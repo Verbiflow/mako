@@ -1,3 +1,4 @@
+import { OutputSelectionSchema, OutputSeriesSchema, OUTPUT_MAX_BYTES } from "@mako/protocol/run-artifacts"
 import { z } from "zod"
 import { ACCESS_TIER_NAMES } from "./access.js"
 import { sha256Hex } from "./sha256.js"
@@ -299,8 +300,11 @@ export const AutomationDefinitionSchema = z.object({
   gate: AutomationGateSchema.optional(),
   limits: AutomationLimitsSchema.default({ overlap: "skip", timeoutMin: 60 }),
   notificationDelivery: AutomationDeliverySchema.optional(),
+  outputs: z.array(OutputSelectionSchema).min(1).max(4).refine(rows => new Set(rows.map(row => row.name)).size === rows.length, "Each output needs its own name.").optional(),
   result: AutomationResultSchema.default("report"),
-}).refine(({ execution, start, triggers, thread, to }) => !execution || (
+}).refine(({ outputs, start, thread, to, execution }) => !outputs || (
+  !execution && start.place === "here" && thread === "new" && to === "new" && awayOrderOf(start).every(step => step === "wait")
+), "Private outputs need a new local Thread with no fallback.").refine(({ execution, start, triggers, thread, to }) => !execution || (
   start.place === "here" && awayOrderOf(start).every(step => step === "wait") && thread === "new" && to === "new" &&
   triggers.every(trigger => trigger.kind === "schedule" || trigger.kind === "manual")
 ), "Per-device schedules run here with no fallback, in a new Thread or by hand.").refine(({ address, to, start, thread, triggers, limits, gate }) => !address || (
@@ -487,8 +491,21 @@ const AutomationRunUsageSchema = z.lazy(() => z.object({
 }))
 export type AutomationRunUsage = z.infer<typeof AutomationRunUsageSchema>
 
+const AutomationOutputSchema = OutputSelectionSchema.extend({
+  series: OutputSeriesSchema,
+  occurrence: z.string().min(1).max(200),
+  at: z.number(),
+  state: z.enum(["pending", "kept", "error"]),
+  sha256: OutputSeriesSchema.optional(),
+  bytes: z.number().int().positive().max(OUTPUT_MAX_BYTES).optional(),
+  revision: z.number().int().positive().optional(),
+  why: z.string().max(200).optional(),
+})
+export type AutomationOutput = z.infer<typeof AutomationOutputSchema>
+
 /** One run, from its trigger to its Thread's result. */
 export const AutomationRunSchema = z.lazy(() => z.object({
+  outputs: z.array(AutomationOutputSchema).max(4).optional(),
   notificationDelivery: AutomationDeliverySchema.optional(),
   /** The first occurrence of an unchanged finding or failure, even after a restart. */
   noticeAt: z.number().optional(),
@@ -697,7 +714,7 @@ export function beforeFingerprint(before: JsonValue | undefined): string | undef
 
 
 /** The parts of a definition a proposal's diff names, in the order a card shows them. */
-const AUTOMATION_DIFF_FIELDS = ["name", "prompt", "triggers", "start", "limits", "gate", "thread", "to", "address", "execution", "notificationDelivery", "result"] as const
+const AUTOMATION_DIFF_FIELDS = ["name", "prompt", "triggers", "start", "limits", "gate", "thread", "to", "address", "execution", "notificationDelivery", "result", "outputs"] as const
 type AutomationDiffField = (typeof AUTOMATION_DIFF_FIELDS)[number]
 
 /** One part that changes, before and after; absent on a side that doesn't have it. */

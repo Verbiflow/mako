@@ -114,6 +114,8 @@ export const HOST_CHANNELS = [
   "mako:automations-forwarded",
   "mako:automations-hook",
   "mako:automations-notebook",
+  "mako:automations-output",
+  "mako:automations-outputs",
   "mako:automations-read",
   "mako:automations-run",
   "mako:automations-run-now",

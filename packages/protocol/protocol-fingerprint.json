@@ -4,7 +4,7 @@
       "PROTOCOL_VERSION": 1,
       "LINK_VERSION": 46
     },
-    "sha256": "1b7418a6c54ffea8c71e616871d83a033625b796eb8aa06280ffef198107dcbb",
+    "sha256": "33ef92d72e2bb8e9f620371222d2b86f26221af6826b3e54a2ad91d2ee677d94",
     "keys": {
       "access-choices:ACCESS_CHOICES_MAX": "e29c9c180c6279b0",
       "access-choices:ACCESS_CHOICES_PATH": "6760ec130fb00f9a",
@@ -793,6 +793,14 @@
       "run-artifacts:ArtifactUploadStartSchema": "dcf94d09d37450cc",
       "run-artifacts:ArtifactUseSchema": "a589d056f080a137",
       "run-artifacts:FOLDER_MIME": "c0e6427ac9e8da95",
+      "run-artifacts:OUTPUTS_PATH": "3e150ae73b1821a2",
+      "run-artifacts:OUTPUT_HISTORY": "ad57366865126e55",
+      "run-artifacts:OUTPUT_MAX_BYTES": "3ac5cd0af3b3c3af",
+      "run-artifacts:OutputReceiptSchema": "d285b158ed06cb58",
+      "run-artifacts:OutputRevisionSchema": "b31b725c6f93ae5b",
+      "run-artifacts:OutputSelectionSchema": "db776703b9718e85",
+      "run-artifacts:OutputSeriesSchema": "250ee78e4c767c54",
+      "run-artifacts:OutputWriteSchema": "85b121420b0faa94",
       "run-artifacts:RunArtifactSchema": "4ae71e595f210267",
       "run-artifacts:Sha256Schema": "5fb4cce1fbe14e75",
       "run-artifacts:SkippedArtifactSchema": "917323cff28feca6",

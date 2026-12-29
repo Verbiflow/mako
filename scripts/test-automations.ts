@@ -7,6 +7,7 @@ import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { AgentAskGate } from "@mako/host/conversations/agent-ask-gate"
+import { AutomationOutputs } from "@mako/host/media/automation-outputs"
 import { AutomationTool } from "@mako/host/conversations/automation-tool"
 import { AgentAskWantSchema, personOnlyAsk, type AgentAsk } from "@mako/host/contracts/agent-asks"
 import { agentAskWords } from "@mako/host/contracts/agent-ask-words"
@@ -130,7 +131,7 @@ interface World {
   soons: number[]
 }
 
-function makeWorld(state: string, open: string[], clock = { now: utc("2026-11-19T06:00:00Z") }, legacyLaunches?: string, claims?: AutomationClaims): World {
+function makeWorld(state: string, open: string[], clock = { now: utc("2026-11-19T06:00:00Z") }, legacyLaunches?: string, claims?: AutomationClaims, outputs?: AutomationOutputs): World {
   const starts: AutomationLaunch[] = []
   const threads = new Map<string, AutomationThreadReading>()
   const stopped: string[] = []
@@ -153,6 +154,7 @@ function makeWorld(state: string, open: string[], clock = { now: utc("2026-11-19
   const gate = new AgentAskGate(liveAsks)
   const soons: number[] = []
   const automations = new Automations({
+    ...(outputs && { outputs }),
     store: new AutomationStore(state),
     scheduler: { start: () => () => {}, soon: (afterMs) => void soons.push(afterMs) },
     emit: (event) => void events.push(event),
@@ -743,6 +745,64 @@ await test("auto-pause after three failures in a row, with the reason; turning i
   await byHand(world, folder, "flaky", "ok")
   await end(world, runsOf(world, folder, "flaky")[0], "done")
   assert.equal((await world.automations.reading(folder)).automations[0]!.local.failures, 0)
+})
+
+await test("approved files survive offline settlement and restart without collecting other files or switching accounts", async () => {
+  const definition = { id: "report", name: "Report", prompt: brief, outputs: [{ name: "Daily", file: "daily.md" }, { name: "Missing", file: "missing.md" }] }
+  assert.ok(automationDiff(undefined, definition).some(row => row.field === "outputs"))
+  assert.equal(AutomationDefinitionSchema.safeParse({ ...definition, thread: "standing" }).success, false)
+  const folder = await project([definition])
+  const state = join(scratch, "output-state")
+  const data = join(scratch, "output-data")
+  await mkdir(data)
+  const selected = join(data, "daily.md")
+  let account = "owner"
+  let online = false
+  let held = false
+  const sends: string[] = []
+  const service = () => new AutomationOutputs({
+    folder: join(state, "pending-outputs"),
+    project: async () => "shared",
+    data: () => data,
+    cloud: () => ({
+      currentDevice: () => ({ origin: "https://example.com", account }),
+      accountHeard: () => online,
+      artifactBlob: async (_sha, method, _path, body) => {
+        if (body && "file" in body) sends.push(await readFile(body.file, "utf8"))
+        return new Response(null, { status: method === "HEAD" ? (held ? 200 : 404) : 201 })
+      },
+      outputKeep: async write => {
+        return { ...write, state: "kept", revision: 1 }
+      },
+    }),
+  })
+  const world = makeWorld(state, [folder], { now: Date.now() }, undefined, undefined, service())
+  const started = await byHand(world, folder, "report", "first")
+  assert.ok("run" in started)
+  await writeFile(selected, "original")
+  await writeFile(join(data, "other.md"), "unselected")
+  await end(world, started.run, "done")
+  const pending = runsOf(world, folder, "report")[0]!
+  assert.deepEqual(pending.outputs?.map(row => row.state), ["pending", "error"])
+  world.automations.stop()
+  await writeFile(selected, "changed")
+  online = true
+  account = "other"
+  const again = service()
+  assert.equal((await again.deliver(pending, pending.outputs![0]!)).state, "pending")
+  assert.deepEqual(sends, [])
+  account = "owner"
+  const restored = makeWorld(state, [folder], world.clock, undefined, undefined, again)
+  await restored.automations.tick()
+  await restored.automations.outputsSettled()
+  assert.deepEqual(sends, ["original"])
+  const kept = runsOf(restored, folder, "report")[0]!.outputs![0]!
+  assert.equal(kept.state, "kept")
+  assert.equal(kept.revision, 1)
+  held = true
+  assert.deepEqual(await again.deliver(pending, pending.outputs![0]!), kept, "a held hash recovers even after the staged copy was released")
+  assert.deepEqual(sends, ["original"])
+  restored.automations.stop()
 })
 
 await test("a run completes when its Thread's turn ends, with its result; a timeout fails it", async () => {

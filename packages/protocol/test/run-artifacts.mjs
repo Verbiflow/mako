@@ -94,3 +94,13 @@ describe("a turn's artifacts on the wire", () => {
     assert.ok(ArtifactUploadSchema.safeParse({ upload: "up-1", part_bytes: ARTIFACT_PART_BYTES, parts: [1, 2] }).success)
   })
 })
+
+test("a private automation revision names one portable file and no Thread", async () => {
+  const { OutputWriteSchema } = await import("../dist/run-artifacts.js")
+  const write = { series: sha("a"), occurrence: "run-1", at: 1, name: "Weather", file: "weather.html", sha256: sha("b"), bytes: 32 }
+  assert.ok(OutputWriteSchema.safeParse(write).success)
+  for (const file of ["../x", "x/y", "x\\y", ".env", "x:stream", "con.txt", "x."])
+    assert.equal(OutputWriteSchema.safeParse({ ...write, file }).success, false)
+  assert.equal(OutputWriteSchema.safeParse({ ...write, thread: "t" }).success, false)
+  assert.equal(OutputWriteSchema.safeParse({ ...write, bytes: 4194305 }).success, false)
+})
