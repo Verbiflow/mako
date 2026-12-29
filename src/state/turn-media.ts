@@ -125,3 +125,12 @@ function remembered(signature: string, answers: MediaAnswer[]): readonly MediaAn
   while (last.size > 2_000) last.delete(last.keys().next().value!)
   return answers
 }
+
+/** Only a person's confirmation sends files. An interrupted save has an unknown outcome. */
+export async function pageBundle(conversation: string, version: string, action: "review" | "save") {
+  try {
+    return await getMako().pageBundle(conversation, version, action)
+  } catch {
+    return { kind: action === "save" ? "unknown" as const : "unavailable" as const }
+  }
+}

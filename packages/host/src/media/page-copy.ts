@@ -112,6 +112,11 @@ async function capture(page: string, staging: string, entry: string, size: numbe
 
 /** Check the complete published tree, including unexpected files the page could load later. */
 export async function intactPage(file: string, digest: string, pageDigest: string): Promise<boolean> {
+  return !!await pageManifest(file, digest, pageDigest)
+}
+
+/** Reconstruct the sorted manifest from the kept copy. An export hashes the very bytes staged for upload. */
+export async function pageManifest(file: string, digest: string, pageDigest: string, staging?: string): Promise<Member[] | undefined> {
   const root = dirname(file)
   const files: Member[] = []
   let remaining = MAX_BYTES
@@ -121,21 +126,25 @@ export async function intactPage(file: string, digest: string, pageDigest: strin
       const path = join(folder, name)
       const source = join(root, path)
       const info = await lstat(source)
-      if (!portable(name) || path.split(sep).length > PAGE_ASSET_DEPTH) return false
+      if (!portable(name) || path.split(sep).length > PAGE_ASSET_DEPTH) return undefined
       if (info.isDirectory()) {
-        if (folders.length > MAX_ASSETS * PAGE_ASSET_DEPTH) return false
+        if (folders.length > MAX_ASSETS * PAGE_ASSET_DEPTH) return undefined
         folders.push(path)
         continue
       }
-      if (!info.isFile() || info.nlink !== 1 || files.length > MAX_ASSETS) return false
+      if (!info.isFile() || info.nlink !== 1 || files.length > MAX_ASSETS) return undefined
       const relativeName = path.split(sep).join("/").normalize()
       if (relativeName !== basename(file)) remaining -= info.size
-      if (remaining < 0) return false
-      files.push([relativeName, await fileSha256(source), info.size])
+      if (remaining < 0) return undefined
+      if (staging) {
+        const hash = createHash("sha256")
+        await snapshot(source, info, join(staging, relativeName), hash)
+        files.push([relativeName, hash.digest("hex"), info.size])
+      } else files.push([relativeName, await fileSha256(source), info.size])
     }
   }
   const entry = basename(file)
-  return files.some(([path, hash]) => path === entry && hash === digest) && identity(entry, files) === pageDigest
+  return files.some(([path, hash]) => path === entry && hash === digest) && identity(entry, files) === pageDigest ? files : undefined
 }
 
 /** Publish only the exact tree the call saw. Concurrent writers can reuse an intact winner. */
