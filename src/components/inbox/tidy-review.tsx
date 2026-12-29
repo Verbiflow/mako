@@ -177,7 +177,7 @@ function Review({ rows, decide, preview }: Props) {
             {message ? <p role="alert" className="text-attention">{message}</p> : null}
             {added || stale.size ? <div role="status">Suggestions changed. <Action disabled={busy} tone="tonal" onClick={() => setShown(rows)}>Review updates</Action></div> : null}
             {preview && !data ? <p role="status">{data === null ? <>Couldn’t check local files. {refresh}</> : "Checking local files…"}</p> : null}
-            <p>Only the owning device can remove verified worktrees and disposable scratch files. Local changes stay. Undo reopens Threads. Worktrees return on next use, but deleted scratch files can’t be restored.</p>
+            <p>Done can remove verified worktrees and disposable scratch files. Devices check with the owner just before cleanup. Undo reopens Threads and can stop pending cleanup. It doesn’t restore removed files.</p>
             {unchecked.length ? <p>Marking Done dismisses {unchecked.length} unchecked suggestion{unchecked.length === 1 ? "" : "s"} until the work changes.</p> : null}
             <div className="flex flex-wrap items-center gap-1 [&_button]:pointer-coarse:min-h-11">
               <Action disabled={disabled} title="Suggest again in a day" onClick={() => void submit("later", Date.now())}>Later</Action>
@@ -198,11 +198,11 @@ function ItemPreview({ label, item }: { label: string; item: Item }) {
   return <p>{label} · {item.reason} {item.allocatedBytes != null ? `${formatBytes(item.allocatedBytes)} allocated.` : null}</p>
 }
 
-function CleanupResult({ label, item, at }: { label: string; item?: Item; at: number }) {
+function CleanupResult({ label, item, at, remote }: { label: string; item?: Item; at: number; remote?: boolean }) {
   const receipt = item?.receipt && item.receipt.at >= at ? item.receipt : undefined
   return (
     <>
-      <p>{label} · {receipt?.reason ?? "Waiting for cleanup results"}</p>
+      <p>{label} · {receipt?.reason ?? (remote ? "Held pending owner confirmation" : "Waiting for cleanup results")}</p>
       {receipt?.freeBefore != null && receipt.freeAfter != null ? (
         <p>Volume free space · {formatBytes(receipt.freeBefore)} → {formatBytes(receipt.freeAfter)}</p>
       ) : null}
@@ -228,17 +228,15 @@ function Outcome({ action, reply, selected, at, data, refresh, failed, review }:
   const cleanup = action === "approve" && confirmed > 0
   return (
     <div className="space-y-3 px-5 py-4 text-label text-muted-foreground">
-      <p ref={summaryRef} tabIndex={-1} role="status" className="text-ui text-foreground outline-none">{confirmed} Thread{confirmed === 1 ? "" : "s"} {summary}</p>
-      {cleanup ? <p>Copies on other devices stay held pending owner confirmation. Reconnecting won’t start cleanup.</p> : null}
+      <p ref={summaryRef} tabIndex={-1} role="status" className="text-ui text-foreground outline-none">{undo ?? `${confirmed} Thread${confirmed === 1 ? "" : "s"} ${summary}`}</p>
+      {cleanup ? <p>{undo ? "Last cleanup check" : "Owner confirmation applies at the time of the check. Undo can stop pending cleanup, but it can’t restore removed files."}</p> : null}
       {cleanup ? selected.map(row => {
         const detail = data?.get(row.thread)
         return (
           <div key={row.id}>
             <p className="truncate font-medium text-foreground">{row.title} · {refresh ? "This device" : row.device}</p>
-            {row.ownerElsewhere ? (
-              <p>Worktree and scratch held here. Check cleanup on {row.device}.</p>
-            ) : refresh ? <CleanupResult label="Worktree" item={detail} at={at} /> : <p>Check cleanup on the owning device.</p>}
-            {!row.ownerElsewhere && detail?.scratch ? <CleanupResult label="Scratch" item={detail.scratch} at={at} /> : null}
+            {refresh ? <CleanupResult label="Worktree" item={detail} at={at} remote={row.ownerElsewhere} /> : <p>Check cleanup on the owning device.</p>}
+            {detail?.scratch ? <CleanupResult label="Scratch" item={detail.scratch} at={at} remote={row.ownerElsewhere} /> : null}
           </div>
         )
       }) : null}
@@ -251,18 +249,18 @@ function Outcome({ action, reply, selected, at, data, refresh, failed, review }:
           {review ? <Action tone="tonal" onClick={review}>Review unconfirmed</Action> : null}
         </div>
       ) : null}
-      {undo ? <p role="status">{undo}</p> : null}
       <div className="flex flex-wrap items-center gap-2">
         {reply.undo && !undo ? <Action tone="tonal" onClick={async () => {
           setUndo("Reopening…")
           try {
             const restored = await reply.undo?.()
-            setUndo(`${restored} of ${confirmed} reopened. Removed worktrees return on next use.`)
+            setUndo(`${restored} of ${confirmed} reopened. Undo can stop pending cleanup. It doesn’t restore removed files.`)
+            summaryRef.current?.focus()
           } catch {
             setUndo("Couldn’t confirm which Threads reopened. Check their status in the rail.")
           }
         }}>Undo</Action> : null}
-        {cleanup ? refresh : null}
+        {cleanup && !undo ? refresh : null}
         <DialogClose asChild><Action tone="solid" className="ml-auto">Close</Action></DialogClose>
       </div>
     </div>

@@ -807,7 +807,7 @@ before choosing Mark as done or, where available, Fold away. Age alone never mar
 Bulk Done leaves Apexes, pins, explicit statuses, unread work, open Fins and busy or uncertain Sessions alone.
 It checks activity again before sending each Thread to its owner. The result counts skipped and unconfirmed
 changes separately. Undo reopens confirmed Threads whose activity and Done mark still match. For a later
-change, open the Done group and choose Reopen. Neither action archives work or removes files.
+change, open the Done group and choose Reopen. Reopening can stop pending cleanup. It cannot restore removed files.
 
 Tidy proposals belong to the device that owns every Session of a Thread. Link version 46 lists the pending
 proposal with its marks, including a fixed explanation chosen from three sentences. Older links omit it.
@@ -851,17 +851,19 @@ device. A changed, withdrawn or offline suggestion stays out of the selected and
 New suggestions wait for a fresh review.
 
 Marking selected Threads Done dismisses unchecked suggestions until the corresponding work changes.
-Later, Dismiss and Keep open affect only checked Threads. Undo reopens confirmed approvals. The desk
-shows local worktree and scratch results separately when available. Undo cannot restore removed scratch files. Refresh reads the result again without repeating
-the decision. A remote review goes to the owning device. Only that device can retire files after a fresh
-local check. A mirrored Done mark or a device coming online never authorizes cleanup of a second copy.
-Other devices keep their worktrees and scratch files pending coordinated owner confirmation. That
-confirmation is not available yet. The desk labels its own preview and receipts separately from the
-Thread owner. If the owner did not confirm a
-decision, Review unconfirmed keeps the remaining choices and sends nothing until another explicit action.
-Free space readings describe the whole volume, including concurrent writes.
+Later, Dismiss and Keep open affect only checked Threads. Undo reopens confirmed approvals and can
+stop pending cleanup. It cannot restore removed files. The desk shows local worktree and scratch
+results separately when available. Refresh reads the result again without repeating the decision.
 
-A person's Done lets the owning device retire a verified checkout as described in [Storage](storage.md). The rail can show historical savings from older builds. Work that starts in a Done Thread ends its Done
+A remote review goes to the owning device. A mirrored Done mark or a device coming online never
+authorizes cleanup of a second copy. Other devices hold local copies pending direct confirmation
+of that exact Done request from the owner. Confirmation applies at the time of the check. Once a
+removal starts, a later change of status cannot reverse it. The desk labels its own preview and
+receipts separately from the Thread owner. Review unconfirmed keeps the remaining choices and
+sends nothing until another explicit action. Free space readings describe the whole volume,
+including concurrent writes.
+
+See [Storage](storage.md) for the checks that protect local work. The rail can show historical savings from older builds. Work that starts in a Done Thread ends its Done
 (`doneEndsAtWork`): its status clears, not back to the one before, so it reads as at work on every surface. It's heard
 at each turn's start and each steer here (`core-conversations.ts`'s `turnStarted` and `steered`), and for a Thread running on the
 cloud or another device, from its batches as they reach this Mac (`CloudConversations`' `workStarted`: once a turn,
