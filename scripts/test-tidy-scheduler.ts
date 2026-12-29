@@ -19,7 +19,7 @@ const root = await mkdtemp(join(tmpdir(), "tidy-schedule-"))
 const hour = 3_600_000
 let clock = Date.UTC(2026, 11, 12)
 let activity = clock - 72 * hour
-let held = false
+let prior: "held" | "uncertain" | "completed" | "interrupted" = "completed"
 let calls = 0
 let launches = 0
 const now = () => clock
@@ -42,7 +42,7 @@ try {
   const review = tidyReviewer({
     decisions, file: join(root, "review.json"), days: async () => 3, idle: () => true, excluded: () => false,
     read: async () => ({ requests: [
-      { id: "first", status: held ? "held" : "completed", attachments: [], text: "Fix the build" },
+      { id: "first", status: prior, attachments: [], text: "Fix the build" },
       { id: "last", status: "completed", attachments: [], text: "Verify the change" },
     ] }),
     reply: () => "The import is fixed and the regression passed.",
@@ -92,10 +92,12 @@ try {
   assert.equal(calls, 1)
   activity = clock
   assert.equal(await advance(6), undefined)
-  held = true
-  assert.equal(await advance(24), undefined)
-  assert.equal(calls, 1)
-  held = false
+  for (prior of ["held", "uncertain", "interrupted"] as const) {
+    activity = clock
+    assert.equal(await advance(30), undefined)
+    assert.equal(calls, 1)
+  }
+  prior = "completed"
   activity = clock
   const next = await advance(30)
   assert.ok(next && next.id !== first.id)
@@ -103,7 +105,7 @@ try {
   assert.equal(launches, 0)
   assert.equal(store.markEntry(thread)?.status, null)
   scheduler.stop()
-  console.log("One catch-up proposal. Dismissal survived restart. Held work skipped. New activity reviewed once. No Thread or cloud execution.")
+  console.log("One catch-up proposal. Dismissal survived restart. Held, uncertain and interrupted work skipped. New activity reviewed once. No Thread or cloud execution.")
 } finally {
   store.close()
   await rm(root, { recursive: true, force: true })

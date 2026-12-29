@@ -80,8 +80,8 @@ export function tidyReviewer(sources: ReviewSources) {
       if (!held) return undefined
       if (held.goal && held.goal.status !== "complete") return null
       const last = held.requests.at(-1)
-      if (!last || last.status !== "completed" || held.requests.some(request =>
-        request.status === "held" || request.status === "queued" || request.status === "dispatching" || request.status === "uncertain")) return null
+      // A cold journal can reveal an unresolved request after the listing passed the gate.
+      if (!last || held.requests.some(request => request.status !== "completed")) return null
       const asks = held.requests.filter(request => !request.actor || request.actor.kind === "person")
       if (!asks.length || asks.some(request => request.attachments.length)) return null
       const requests = asks.map(request => (request.displayText ?? request.text).trim())
