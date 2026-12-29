@@ -11,17 +11,17 @@ export const NotebookTextSchema = z.string().max(NOTEBOOK_BYTES).refine(text => 
 
 const revision = z.number().int().nonnegative()
 const edit = { base: revision, op: z.uuid() }
-export const NotebookChangeSchema = z.discriminatedUnion("action", [
+export const NotebookChangeSchema = z.lazy(() => z.discriminatedUnion("action", [
   z.strictObject({ ...edit, action: z.literal("write"), generation: z.uuid(), text: NotebookTextSchema }),
   z.strictObject({ ...edit, action: z.literal("forget"), generation: z.uuid() }),
   // If the original hasn't arrived yet, advance the revision so it can never land.
   z.strictObject({ ...edit, action: z.literal("settle") }),
-])
-export const NotebookAnswerSchema = z.strictObject({
+]))
+export const NotebookAnswerSchema = z.lazy(() => z.strictObject({
   revision,
   book: z.strictObject({ generation: z.uuid(), text: NotebookTextSchema }).nullable(),
   applied: z.boolean().optional(),
-})
+}))
 export type NotebookChange = z.infer<typeof NotebookChangeSchema>
 export type NotebookAnswer = z.infer<typeof NotebookAnswerSchema>
 
