@@ -29,6 +29,8 @@ import { closeWorkbenchPane, engageWorkbenchPane, focusWorkbenchPane } from "@/s
 import { useTabDrag, type DropSide } from "@/state/tab-drag"
 import { TranscriptSourceContext, useOwnedSource } from "@/components/transcript/source-context"
 import { desktop, useCanOpenHere } from "@/state/desktop"
+import { whenImageAvailable } from "@/state/transcript-media"
+import { PreviewRecoveryContext } from "./preview-recovery"
 import { peerFile } from "@/state/transcript-owner"
 import { prefsStore } from "@/state/prefs"
 import { store } from "@/state/session"
@@ -340,6 +342,16 @@ export function DocumentView({ document }: { document: ViewerDocument }) {
   const source = useOwnedSource(document)
   const canOpenHere = useCanOpenHere(source, document.path)
   const stale = document.fileOwner !== undefined && document.fileOwner !== source.owner.generation
+  useEffect(() => {
+    if (!document.missingImage || !document.liveId || source.owner.unavailable) return
+    if (stale) return void viewer.recoverImage(document)
+    return whenImageAvailable(document.liveId, document.missingImage, () => void viewer.recoverImage(document))
+  }, [document, stale, source.owner])
+  const retry = useCallback((quiet = false) => {
+    if (quiet) return false
+    viewer.retry(personNow(), document.id)
+    return true
+  }, [document.id])
   if (document.kind === "plan" && document.plan) return <PlanDocumentView document={document} of={document.plan} />
   const previewable =
     document.kind === "transcript" ||
@@ -433,13 +445,15 @@ export function DocumentView({ document }: { document: ViewerDocument }) {
           <LazyBoundary fallback={() => <LazyFailed what="The file" />}>
             <Suspense fallback={<PatientFallback what="the file"><GitLoading kind="diff" label={`Opening ${document.title}`} /></PatientFallback>}>
               <TranscriptSourceContext value={source}>
-                <View
-                  file={document.file}
-                  line={document.line}
-                  mode={document.renderMode}
-                  query={document.query}
-                  commentPath={document.kind === "file" ? document.path : undefined}
-                />
+                <PreviewRecoveryContext value={{ retry }}>
+                  <View
+                    file={document.file}
+                    line={document.line}
+                    mode={document.renderMode}
+                    query={document.query}
+                    commentPath={document.kind === "file" ? document.path : undefined}
+                  />
+                </PreviewRecoveryContext>
               </TranscriptSourceContext>
             </Suspense>
           </LazyBoundary>

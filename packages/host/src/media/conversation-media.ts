@@ -53,9 +53,15 @@ export class ConversationMedia {
     // An answer's embed is asked by the answer the window drew; it's kept as the records' own embed of that path.
     const checks = asked.map((check) => named.get(`${check.callId}\0${check.path}`) ??
       (check.callId.startsWith(ANSWER_CALL) ? named.get(`${EMBED_CALL}\0${embedKey(check.path)}`) : undefined))
-    const answers = await this.#media.confirm(checks.flatMap((check) => (check ? [check] : [])))
+    // An untimed embed can be copied, but TurnMedia cannot record its grant until the
+    // answer lands. Returning its path now would make the following read fail.
+    const pending = (check: MediaCheck) => check.evidence === "embedded" && check.endedAt === undefined
+    const answers = await this.#media.confirm(checks.flatMap(check => check && !pending(check) ? [check] : []))
     let next = 0
-    return checks.map((check) => (check ? answers[next++]! : { kind: "dropped", reason: NOT_THIS_CONVERSATIONS }))
+    return checks.map(check => {
+      if (!check) return { kind: "dropped", reason: NOT_THIS_CONVERSATIONS }
+      return pending(check) ? { kind: "pending" } : answers[next++]!
+    })
   }
 
   /** Whether `real`, a resolved path, is the copy Mako kept of a file this conversation's records name. */

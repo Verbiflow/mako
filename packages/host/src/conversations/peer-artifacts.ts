@@ -246,7 +246,7 @@ export class PeerArtifacts {
     const queued = this.#running >= 2
     if (queued) {
       const waiting = purpose ? this.#previews : this.#opens
-      if (waiting.length >= (purpose ? 4 : 16)) return
+      if (waiting.length >= (purpose ? 4 : 16)) throw new Error("The other computer is reading several files. Try again.")
       await new Promise<void>(start => waiting.push(start))
     } else this.#running++
     try {
@@ -266,7 +266,10 @@ export class PeerArtifacts {
     const shown = this.#sources.shown?.(id, path)
     if (shown === null) return // An ambiguous show must not fall through to a different recorded write.
     if (shown?.digest) {
-      if (signedThread || purpose && shown.bytes > INLINE_OUTPUT_BYTES) return
+      // A retained raster can go by the same single-file URL as an open. The inline limit
+      // bounds the message carrying bytes, not the image a visible row can draw.
+      if (signedThread || purpose && shown.bytes > INLINE_OUTPUT_BYTES &&
+          !(shown.kind === "image" && RASTER.test(shown.mimeType))) return
       return verified(path, shown.digest, this.#sources.hide, shown)
     }
     // Inline loads never inspect a full snapshot or ask for live evidence.

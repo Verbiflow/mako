@@ -614,6 +614,9 @@ session ledger.
 reading the account's list again after it missed an update (a repair), for checking what a window does while its reads
 are refused and once they aren't (`npm run test:read-again`):
 
+- `?mock&cloud=signed-in&app=away-device&missing-chart` gives the chart in “Trace the slow checkout”
+  a missing copy on its first read. Try again in the row or call `window.awayScene.repaired()`
+  to see it load without reopening the Thread.
 - `?mock&app=away-device&repairing`: another device's Threads whose file reads (a chart in one, a page and a table in
   another) are refused until `window.awayScene.repaired()` says the repair completed.
 - `?mock&app=long-thread&repairing`: a long Thread whose every read after its first view is refused until
