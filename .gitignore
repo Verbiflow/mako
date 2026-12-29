@@ -14,6 +14,7 @@ yarn-error.log*
 pnpm-debug.log*
 lerna-debug.log*
 
+/.mako-build.lock/
 node_modules
 dist
 dist-electron
@@ -56,6 +57,7 @@ build/make-icns
 build/mako-notification-status
 build/mako-sleep-watch
 build/mako-file-events
+build/mako-publish
 build/mako-device-key
 build/mako-video
 build/mako-video.exe

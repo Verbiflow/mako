@@ -2,7 +2,14 @@
 
 A desktop can show, and drive, the screen of another of the person's computers: a display or one window, with the
 pointer, keys and wheel going back. It's for what isn't a web page: native apps, games, installers. It opens from
-**Settings → Devices & sync**, with **View screen** on another desktop's row, and fills the window until closed.
+**Settings → Devices & sync**, with **View screen** on a paired desktop's row, and fills the window until closed.
+
+The view opens **View only**. **Take control** starts sending pointer, wheel and keyboard input once a picture
+arrives. **Lock pointer** is available during control. Escape releases the pointer. **Stop control** keeps the
+picture open and releases held keys and buttons. A failed screen read or rejected input returns the window to
+view only. **Close** leaves the view. A [Thread link](cloud-experience.md) never opens a device screen.
+To remove trust for future connections, open **Trusted devices** on another trusted desktop and choose
+**Revoke** then **Revoke its key** beside the viewing desktop.
 
 ## The path
 
@@ -17,7 +24,7 @@ pointer, keys and wheel going back. It's for what isn't a web page: native apps,
   every viewer of a source, and stops when the last leaves. The code that captures loads only at the first watch.
 - **Input** goes as a runtime call (`mako:screen-input`) naming the watch's session. The served side takes it only from
   the device that opened that watch. On Windows the helper replays it with `SendInput` (`mako-video input`), as
-  absolute moves over the picture, buttons, wheel, scan-coded keys and text. Only Windows takes input yet.
+  absolute moves over the picture, buttons, wheel, scan-coded keys and text. Only Windows takes input on this fallback path.
 - **Transport.** The screen goes over the device's direct route (`docs/direct-routes.md`). The gateway relays media only
   for a Thread's runtime, so a device whose direct route can't be reached shows why instead of a picture. While its
   media is watched, a device's direct route is taken and kept whatever the gateway's speed.

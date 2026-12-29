@@ -2,9 +2,45 @@ import assert from "node:assert/strict"
 import { toHtml } from "hast-util-to-html"
 import { growingFence, StreamCuts, streamPieces, streamingMarkdown } from "../src/lib/streaming-markdown"
 import { startsWithText } from "../src/lib/text-head"
+import { growingTable } from "../src/lib/growing-table"
 import { parseProse } from "../src/lib/parsed-markdown"
 import { LIVE_AHEAD_MS, LIVE_FRAME_MS } from "@mako/host/contracts/live-conversations"
 import { STREAM_FRAME_MAX_MS, STREAM_FRAME_MIN_MS, STREAM_FRAME_MS, StreamFrames, streamFrameMs, type StreamClock } from "../src/lib/stream-frames"
+
+// A worker reply for only the new rows joins to exactly what a full parse would have sent,
+// including offsets under inline formatting, citation links and the newlines between rows.
+{
+  const header = "Name | Notes | Source\n:--- | :---: | ---:\n"
+  let text = header + "| **First** | [later] | β 🚀 |\n".repeat(145)
+  let tree = parseProse(text)
+  for (const rows of [
+    "| a\\|b | `code\\|span` | [example](https://example.com) |\n",
+    "|\t**字**\t| `./src/main.ts:12` | ~~old~~ &amp; new |\n| missing |\n",
+    "| x | ![alt](./a.png) | <https://example.com> | extra |\n",
+    "|---|---|---|\n|\n| [later]: example | <b>hi</b> | 🚀 |\n",
+  ]) {
+    const before = structuredClone(tree)
+    const next = text + rows
+    const delta = growingTable({ text, tree }, next)
+    assert.ok(delta)
+    assert.equal(delta.text, header + rows)
+    const joined = delta.join(structuredClone(parseProse(delta.text)))
+    assert.deepEqual(tree, before)
+    assert.ok(joined)
+    assert.deepEqual(joined, parseProse(next))
+    tree = joined
+    text = next
+  }
+  const previous = { text, tree }
+  for (const next of [
+    text, text.slice(0, -1), text.replace("First", "Other") + "| row |\n",
+    text + "| unfinished", text + "no leading pipe\n", text + "| cell\r\n",
+    text + "| row |\n\n[later]: https://example.com\n", text + "| row |\n# Heading\n",
+  ]) assert.equal(growingTable(previous, next), undefined)
+  for (const prefix of [header, text.trimEnd(), "Intro\n\n" + text, "> quoted\n", "plain\n"]) {
+    assert.equal(growingTable({ text: prefix, tree: parseProse(prefix) }, prefix + "| row |\n"), undefined)
+  }
+}
 
 // What a streaming answer draws: whole structure, never half of one.
 {

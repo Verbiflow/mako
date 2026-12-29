@@ -136,6 +136,7 @@ const reads = [
   /** Previews what each store could give back, measuring with `du`; removes nothing. */
   "mako:storage-plan",
   /** What Done Threads' build output came to, as the last pass found it. */
+  "mako:done-preview",
   "mako:done-builds",
   "mako:worktree-review",
   "mako:worktree-review-diffs",
@@ -409,6 +410,8 @@ const reads = [
   "mako:automations-read",
   "mako:config-proposal",
   "mako:automations-runs",
+  "mako:automations-outputs",
+  "mako:automations-output",
   "mako:automations-draft",
   "mako:automations-templates",
   "mako:automations-run-of",
@@ -470,7 +473,7 @@ const replays = [
   "mako:storage-free",
   /** Sets the same low-disk switch. */
   "mako:storage-budget-set",
-  /** `DoneBuildOutput.run`: a pass asked for while one runs follows it, and finds nothing more to free. */
+  /** Legacy removal requests only read history. */
   "mako:done-builds-free",
   /** Only the outbox can start another preparation after a disconnect. A cancelled row must stay removed. */
   "mako:cancel-prompt-files",

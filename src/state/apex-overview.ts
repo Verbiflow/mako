@@ -34,13 +34,7 @@ export const OVERVIEW_SHOWN = 10
 export const OVERVIEW_WINDOWED = 100
 
 /** A roster's Fins by section. */
-interface Sections {
-  needs: readonly NativeAgent[]
-  working: readonly NativeAgent[]
-  waiting: readonly NativeAgent[]
-  failed: readonly NativeAgent[]
-  done: readonly NativeAgent[]
-}
+type Sections = { [Section in OverviewSection]: NativeAgent[] }
 
 const NONE: readonly NativeAgent[] = []
 const sectionsOf = new WeakMap<readonly NativeAgent[], Sections>()
@@ -59,21 +53,18 @@ function waitingRank(agent: NativeAgent): number {
 }
 
 function divided(children: readonly NativeAgent[]): Sections {
-  const of = (section: OverviewSection) => children.filter((agent) => sectionOf(agent) === section)
-  // Stable sorts: Fins that rank alike keep the roster's order.
-  const waiting = of("waiting").sort((left, right) => waitingRank(left) - waitingRank(right))
-  const done = of("done").sort((left, right) => stoodSince(right) - stoodSince(left))
-  return { needs: kept(of("needs")), working: kept(of("working")), waiting: kept(waiting), failed: kept(of("failed")), done: kept(done) }
+  const groups: Sections = { needs: [], working: [], waiting: [], failed: [], done: [] }
+  for (const agent of children) groups[sectionOf(agent)].push(agent)
+  // Stable sorts keep the roster's order among Fins that rank alike.
+  groups.waiting.sort((left, right) => waitingRank(left) - waitingRank(right))
+  groups.done.sort((left, right) => stoodSince(right) - stoodSince(left))
+  return groups
 }
 
 /** Where a Fin is listed: the queued and the idle both wait, and so does a finished one until its pull request has landed. */
 function sectionOf(agent: NativeAgent): OverviewSection {
   const group = finGroup(agent)
   return group === "queued" || group === "idle" || (group === "done" && agent.child?.landing) ? "waiting" : group
-}
-
-function kept(agents: NativeAgent[]): readonly NativeAgent[] {
-  return agents.length ? agents : NONE
 }
 
 /** One section's Fins of a roster, divided once per roster however many sections and rows ask. */
@@ -83,7 +74,7 @@ function overviewFins(children: readonly NativeAgent[], section: OverviewSection
     held = divided(children)
     sectionsOf.set(children, held)
   }
-  return held[section]
+  return held[section].length ? held[section] : NONE
 }
 
 export function sameFins(left: readonly NativeAgent[], right: readonly NativeAgent[]): boolean {

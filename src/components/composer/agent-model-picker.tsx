@@ -1,11 +1,20 @@
+import { usePickerFeedback } from "./composer-motion"
+import { isSwitch } from "@/lib/inline-options"
+import { InlineControls } from "./inline-controls"
+import { matchesFavorite, type Favorite } from "@/lib/model-favorites"
+import { useModelFavorites } from "@/state/model-favorites"
 import { useHarnessIdentity } from "@/lib/harness-label"
-import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react"
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type RefObject, type ReactNode } from "react"
 import {
   AlertCircleIcon,
   ArrowRightIcon,
   CheckIcon,
   ChevronDownIcon,
   BrainIcon,
+  ChevronRightIcon,
+  SearchIcon,
+  StarIcon,
+  XIcon,
   NotebookPenIcon,
   PinIcon,
   PinOffIcon,
@@ -34,9 +43,12 @@ import { HarnessIcon } from "@/components/ui/provider-icon"
 import { harnessLabel } from "@/components/rail/harness-meta"
 import {
   chooseComposerModel,
+  composerAccount,
+  composerProfile,
   chooseComposerOption,
   replaceUnusableModel,
   stepComposerReasoning,
+  settingsTargetKey,
   type ComposerTarget,
 } from "@/state/composer-settings"
 import {
@@ -55,6 +67,7 @@ import { openAccountRow } from "@/state/account-row"
 import { accounts, usageKey, useAccounts, type ProviderAccount } from "@/state/accounts"
 import { switchThreadAccount } from "@/state/account-room"
 import { useThreadAccount } from "@/state/thread-account"
+import { useMinuteClock } from "@/lib/minute-clock"
 import { accountHealth, accountLabel, healthAction, healthLoud, healthWords, limitTime } from "@/lib/account-health"
 import { chooseStartAccount } from "@/state/start-account"
 import { readDeviceHarnesses, useDeviceHarnesses } from "@/state/device-harnesses"
@@ -81,22 +94,9 @@ import { settingSourceLabel, settingValueLabel } from "./settings-source"
 import { useComposerSettings, type ComposerSettingsView } from "./use-composer-settings"
 import { flipPlan, PLAN_KEYS, planDetail } from "./plan-actions"
 import { usePlanContext } from "@/state/plan-mode"
-import { ActivityMark } from "@/components/ui/activity-mark"
 import { Shimmer } from "@/components/ui/shimmer"
-import { Skeleton } from "@/components/ui/skeleton"
 import { openSettings } from "@/lib/open-settings"
 
-/**
- * Harness, model, reasoning and speed in one control.
- *
- * The chip reads what the next turn runs on: the harness's mark, the model
- * and its reasoning, and a bolt while the fast lane is on. Opening it puts
- * your models first (Settings › Models, the first five a chord away), then
- * every harness with its models a hover away, then the selected model's own
- * options. Choosing a
- * model in another harness moves the conversation there on send, exactly as
- * choosing the harness alone did when these were three controls.
- */
 /**
  * The composer's harness and model chip. A new Thread to start on another of the person's devices lists that device's
  * harnesses, models and accounts (`DeviceAgentModelPicker`), once that device answers.
@@ -108,6 +108,7 @@ export function AgentModelPicker({ view }: { view: ComposerSettingsView }) {
     <>
       <HereAgentModelPicker view={view} />
       <AccountPicker harness={view.target.harness} />
+      <InlineControls view={view} />
     </>
   )
   return (
@@ -117,8 +118,18 @@ export function AgentModelPicker({ view }: { view: ComposerSettingsView }) {
   )
 }
 
-function HereAgentModelPicker({ view }: { view: ComposerSettingsView }) {
+type PickerView = ComposerSettingsView & { picked(scope: string, model: string): void }
+
+function HereAgentModelPicker({ view: settings }: { view: ComposerSettingsView }) {
+  const trigger = useRef<HTMLButtonElement>(null)
+  const picked = usePickerFeedback(trigger, settingsTargetKey(settings.target), settings.resolved.issues.length ? undefined : settings.model?.id)
+  const view: PickerView = { ...settings, picked }
   const [open, setOpen] = useState(false)
+  const [advanced, setAdvanced] = useState(false)
+  const panel = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    if (advanced) panel.current?.querySelector<HTMLElement>('[role="menuitem"]:not([data-disabled])')?.focus()
+  }, [advanced])
   const harness = view.target.harness
   const issues = view.resolved.issues
 
@@ -129,8 +140,9 @@ function HereAgentModelPicker({ view }: { view: ComposerSettingsView }) {
       onOpenChange={(next) => {
         setOpen(next)
         if (next) {
+          setAdvanced(false)
           // Opening the picker is the person asking what each harness lists now.
-          void providers.askShown(view.target.cwd)
+          void providers.askShown(view.target.cwd, harness)
           void view.refresh().catch(() => {})
         }
       }}
@@ -138,38 +150,43 @@ function HereAgentModelPicker({ view }: { view: ComposerSettingsView }) {
       <MenuTrigger asChild>
         <button
           type="button"
+          ref={trigger}
           data-model-picker
           data-harness={harness}
           aria-label={`Model: ${view.modelLabel}`}
           title={issues.length ? issues.map((issue) => issue.message).join(" ") : undefined}
           className={cn(
-            "pressable no-drag flex h-7 max-w-[22rem] min-w-0 items-center gap-1.5 px-2",
+            "pressable no-drag relative flex h-8 max-w-[16rem] min-w-0 items-center gap-1.5 px-2",
             "text-ui font-medium text-foreground/85",
             "[transition:transform_var(--duration-press)_var(--ease-out),background-color_120ms_ease]",
             "hover:bg-fill-hover data-[state=open]:bg-fill-selected"
           )}
         >
-          <HarnessIcon harness={harness} tinted={false} className="size-3.5 text-muted-foreground" />
-          <ModelSummary choice={composerChoice(view)} label={view.modelLabel} />
+          <HarnessIcon harness={harness} tinted={false} className="size-3.5" />
+          <i aria-hidden data-pick-sweep />
+          <span className="truncate">{view.modelLabel}</span>
+          {issues.length > 0 && <AlertCircleIcon className="size-3.5 text-caution" aria-label="Check model settings" />}
           <ChevronDownIcon className="size-3 shrink-0 text-faint/70" />
         </button>
       </MenuTrigger>
-      <MenuContent side="top" align="start" className="w-[22rem]">
-        <YourModelRows view={view} />
-        <MenuSeparator />
-        <HarnessRows view={view} />
-        <ModelOptionRows choice={composerChoice(view)} />
-        <PlanModeRow view={view} />
-        <MenuSeparator />
-        <MenuItem
-          onSelect={() =>
-            openSettings("models")
-          }
-          className="text-muted-foreground"
-        >
-          <Settings2Icon className="size-3.5 shrink-0" />
-          <span className="flex-1">Edit your models</span>
-        </MenuItem>
+      <MenuContent ref={panel} side="top" align="start" className="w-[22rem]">
+        {advanced ? (
+          <>
+            <YourModelRows view={view} />
+            <MenuSeparator />
+            <HarnessRows view={view} />
+            <ModelOptionRows choice={composerChoice(view)} />
+            <PlanModeRow view={view} />
+            <MenuSeparator />
+            <MenuItem
+              onSelect={() => openSettings("models")}
+              className="text-muted-foreground"
+            >
+              <Settings2Icon className="size-3.5 shrink-0" />
+              <span className="flex-1">Edit your models</span>
+            </MenuItem>
+          </>
+        ) : <ComposerModels view={view} advanced={() => setAdvanced(true)} />}
       </MenuContent>
     </Menu>
   )
@@ -207,7 +224,7 @@ function composerChoice(view: ComposerSettingsView): ModelChoice {
 }
 
 /** The picker chip's reading: the model, its reasoning, a bolt while the fast lane is on. */
-export function ModelSummary({ choice, label }: { choice: ModelChoice; label: string }) {
+export function ModelSummary({ choice, label }: { choice: Pick<ModelChoice, "resolved" | "options">; label: string }) {
   const reasoning = choice.options.find((option) => option.role === "reasoning")
   const speed = choice.options.find((option) => option.role === "speed")
   const effort = reasoning ? knownValueLabel(choice, reasoning) : undefined
@@ -235,9 +252,11 @@ function harnessTarget(view: ComposerSettingsView, harness: string): ComposerTar
 }
 
 /** Pick `model` in `harness`, retargeting the composer when the harness changes. */
-function chooseHarnessModel(view: ComposerSettingsView, harness: string, model: string) {
+function chooseHarnessModel(view: PickerView, harness: string, model: string) {
   if (harness !== view.target.harness) setComposerHarness(harness)
-  chooseComposerModel(harnessTarget(view, harness), model)
+  const target = harnessTarget(view, harness)
+  chooseComposerModel(target, model)
+  view.picked(settingsTargetKey(target), model)
 }
 
 /**
@@ -245,9 +264,11 @@ function chooseHarnessModel(view: ComposerSettingsView, harness: string, model: 
  * the composer to its harness as choosing it would). False when the model has no level that way, so the menu keeps the
  * key (in a harness's list, ArrowLeft then closes it).
  */
-function stepHarnessModel(view: ComposerSettingsView, harness: string, model: string, step: -1 | 1, profile: HarnessProfile | undefined): boolean {
-  const stepped = stepComposerReasoning(harnessTarget(view, harness), model, step, profile)
+function stepHarnessModel(view: PickerView, harness: string, model: string, step: -1 | 1, profile: HarnessProfile | undefined): boolean {
+  const target = harnessTarget(view, harness)
+  const stepped = stepComposerReasoning(target, model, step, profile)
   if (stepped && harness !== view.target.harness) setComposerHarness(harness)
+  if (stepped) view.picked(settingsTargetKey(target), model)
   return stepped
 }
 
@@ -261,9 +282,141 @@ function reasoningKeys(step: (by: -1 | 1) => boolean) {
   }
 }
 
+function ComposerModels({ view, advanced }: { view: PickerView; advanced(): void }) {
+  useHarnessIdentity()
+  const [catalog, setCatalog] = useState(false)
+  const allModels = useRef<HTMLDivElement>(null)
+  const returning = useRef(false)
+  const [query, setQuery] = useState("")
+  const { favorites, toggle } = useModelFavorites()
+  const order = useHarnessOrder()
+  const profiles = useProviders((state) => state.profiles)
+  const contexts = useProviders((state) => state.contexts)
+  const search = useRef<HTMLInputElement>(null)
+  const list = useRef<HTMLDivElement>(null)
+  useModelSearch(list, search, catalog)
+  useLayoutEffect(() => {
+    if (catalog) search.current?.focus()
+    else if (returning.current) allModels.current?.focus()
+  }, [catalog])
+
+  function showCatalog(event: Event) {
+    event.preventDefault()
+    returning.current = true
+    setCatalog(true)
+  }
+
+  const current = view.model && { harness: view.target.harness, model: view.model.id }
+  const starred = (entry: Favorite) => favorites.some((item) => matchesFavorite(item, entry))
+  const includeCurrent = current && !starred(current)
+  function profileFor(harness: string) {
+    if (harness === view.target.harness) return view.profile
+    const target = harnessTarget(view, harness)
+    const account = composerAccount(target)
+    return composerProfile(contexts[providerProfileKey(harness, target.cwd, account)], account ? undefined : profiles[harness])
+  }
+  function row(entry: Favorite, label: string, profile: HarnessProfile | undefined, reason?: string) {
+    const { harness, model } = entry
+    const active = current && matchesFavorite(current, entry)
+    const favorite = starred(entry)
+    const name = harnessLabel(harness)
+    return (
+      <div key={JSON.stringify([harness, model])} className={cn("flex items-center", active && !catalog && "bg-fill-selected")}>
+        <MenuItem
+          className="min-w-0 flex-1"
+          data-model-choice={model}
+          title={reason ?? label + " · " + name}
+          disabled={Boolean(reason)}
+          onKeyDown={reasoningKeys((step) => stepHarnessModel(view, harness, model, step, profile))}
+          onSelect={() => {
+            if (readyModel(entry, harnessTarget(view, harness))) chooseHarnessModel(view, harness, model)
+          }}
+        >
+          <HarnessIcon harness={harness} tinted={false} className="size-3.5 shrink-0" />
+          <span className={cn("truncate", active && "font-medium")}>{label}</span>
+          <span className="min-w-0 flex-1 truncate text-faint">{name}</span>
+          {active && <CheckIcon className="size-3.5 shrink-0" aria-label="Selected" />}
+        </MenuItem>
+        {catalog && toggle && (
+          <MenuItem role="menuitemcheckbox" aria-checked={favorite} aria-label={`Favorite ${label} in ${name}`}
+            onSelect={(event) => {
+              event.preventDefault()
+              toggle(entry)
+            }}>
+            <StarIcon className={cn("size-3.5", favorite ? "fill-current" : "text-faint")} />
+          </MenuItem>
+        )}
+      </div>
+    )
+  }
+  if (!catalog) return (
+    <>
+      <div className="flex items-center justify-between px-2 text-label text-faint">
+        {includeCurrent ? (favorites.length ? "Current and favorites" : "Current model") : "Favorites"}
+        <MenuItem className="font-medium text-muted-foreground" onSelect={showCatalog}>Edit</MenuItem>
+      </div>
+      {(includeCurrent ? [current, ...favorites] : favorites).map((entry) => {
+        const profile = profileFor(entry.harness)
+        const status = rowAvailability(entry, profile)
+        return row(entry, status.label, profile, status.kind === "unavailable" ? status.reason : undefined)
+      })}
+      <MenuSeparator />
+      <MenuItem ref={allModels} data-all-models className="text-muted-foreground" onSelect={showCatalog}>
+        <SearchIcon className="size-4" />
+        <span className="flex-1">All models</span>
+        <ChevronRightIcon className="size-3.5" />
+      </MenuItem>
+    </>
+  )
+  const rows = [...new Set([...order, ...Object.keys(profiles)])].flatMap((harness) => {
+    const profile = profileFor(harness)
+    if (!profile?.available) return []
+    const term = harnessLabel(harness).toLowerCase().includes(query.trim().toLowerCase()) ? "" : query
+    return rankModels(profile.models, term).map((model) => row({ harness, model: model.id }, model.label, profile, model.unavailable))
+  })
+  // A retired or signed-out model can still be unstarred.
+  for (const entry of favorites) {
+    const profile = profileFor(entry.harness)
+    if (profile?.available && profile.models.some((model) => model.id === entry.model)) continue
+    if ((entry.model + " " + harnessLabel(entry.harness)).toLowerCase().includes(query.trim().toLowerCase()))
+      rows.push(row(entry, entry.model, profile, "Unavailable"))
+  }
+  return (
+    <>
+      <div className="flex items-center gap-1.5 pl-2">
+        <SearchIcon className="size-4 shrink-0" />
+        <input ref={search} value={query} placeholder="Search models or harnesses" aria-label="Search models or harnesses"
+          className="h-10 min-w-0 flex-1 placeholder:text-faint focus:outline-none"
+          onChange={(event) => { setQuery(event.target.value); list.current?.scrollTo(0, 0) }}
+          onKeyDown={(event) => {
+            if (event.nativeEvent.isComposing) return
+            if (event.key === "ArrowDown" || event.key === "Enter") {
+              event.preventDefault()
+              const first = list.current?.querySelector<HTMLElement>("[data-model-choice]:not([data-disabled])")
+              if (event.key === "Enter") first?.click()
+              else first?.focus()
+            }
+            if (event.key !== "Escape" && event.key !== "Tab") event.stopPropagation()
+          }} />
+        <MenuItem aria-label="Back to favorites" onSelect={(event) => { event.preventDefault(); setCatalog(false); setQuery("") }}>
+          <XIcon className="size-4" />
+        </MenuItem>
+      </div>
+      <MenuSeparator />
+      <div ref={list} data-model-list="" className="h-56 overflow-y-auto overscroll-contain pr-3">
+        {rows.length ? rows : <MenuLabel>No matching models</MenuLabel>}
+      </div>
+      <MenuSeparator />
+      <MenuItem data-model-settings className="text-muted-foreground" onSelect={(event) => { event.preventDefault(); advanced() }}>
+        <Settings2Icon className="size-3.5" />Harnesses and model settings
+      </MenuItem>
+    </>
+  )
+}
+
 /* --------------------------------------------------------- your models */
 
-function YourModelRows({ view }: { view: ComposerSettingsView }) {
+function YourModelRows({ view }: { view: PickerView }) {
   const rows = useModelRows()
   const list = useModelOrder()
   const current = view.model?.id
@@ -290,7 +443,7 @@ function YourModelRows({ view }: { view: ComposerSettingsView }) {
           effort={row.entry.harness === harness ? currentEffort(view) : undefined}
           onStep={(model, step, profile) => stepHarnessModel(view, row.entry.harness, model, step, profile)}
           onChoose={() => {
-            const ready = readyModel(row.entry, view.target.cwd)
+            const ready = readyModel(row.entry, harnessTarget(view, row.entry.harness))
             if (!ready) return
             if (ready.model) chooseHarnessModel(view, row.entry.harness, ready.model)
             else if (row.entry.harness !== harness) setComposerHarness(row.entry.harness)
@@ -342,6 +495,7 @@ function YourModelRow({
   const { entry, slot } = row
   const profile = useProviders((state) => entry.harness === composer.target.harness ? composer.profile : state.contexts[providerProfileKey(entry.harness, cwd)] ?? state.profiles[entry.harness])
   const availability = rowAvailability(entry, profile)
+  const failed = entry.harness === composer.target.harness && composer.error && availability.kind === "loading"
   const label = availability.label
   const active = current !== undefined && availability.kind === "ready" && availability.model === current
   const model = availability.kind === "ready" ? availability.model : undefined
@@ -359,7 +513,7 @@ function YourModelRow({
         {label}
       </span>
       <span data-row-effort={(active && effort) || undefined} className="min-w-0 flex-1 truncate text-label text-faint">
-        {availability.kind === "ready" ? ((active && effort) || harnessLabel(entry.harness)) : availability.kind === "loading" ? "Checking…" : "Unavailable"}
+        {availability.kind === "ready" ? ((active && effort) || harnessLabel(entry.harness)) : availability.kind === "loading" && !failed ? "Checking…" : "Unavailable"}
       </span>
       {model !== undefined ? <ModelReadings harness={entry.harness} model={{ id: model, label }} /> : null}
       {entry.model !== undefined ? (
@@ -382,7 +536,7 @@ function YourModelRow({
 
 /* ----------------------------------------------------------- harnesses */
 
-function HarnessRows({ view }: { view: ComposerSettingsView }) {
+function HarnessRows({ view }: { view: PickerView }) {
   const listed = useProviders((state) => Object.keys(state.profiles), shallowEqual)
   // In the person's order, as Your models lists them.
   const order = useHarnessOrder()
@@ -397,7 +551,7 @@ function HarnessRows({ view }: { view: ComposerSettingsView }) {
   )
 }
 
-function HarnessRow({ harness, composer }: { harness: string; composer: ComposerSettingsView }) {
+function HarnessRow({ harness, composer }: { harness: string; composer: PickerView }) {
   useHarnessIdentity()
   const view = useComposerSettings(harness)
   const profile = view.profile
@@ -442,17 +596,9 @@ function HarnessRow({ harness, composer }: { harness: string; composer: Composer
       </MenuItem>
     )
   }
-  if (profile && !profile.pending && !profile.available && profile.listingFailed) {
-    // Signed in, and its models didn't load: setting it up again wouldn't help, asking again might.
-    return (
-      <MenuItem title={profile.error} data-harness-retry={harness} onSelect={() => void providers.refreshAccount(harness).catch(() => {})}>
-        <HarnessIcon harness={harness} className="size-3.5" tinted={false} />
-        <span className="flex-1 truncate text-foreground/70">{harnessLabel(harness)}</span>
-        <span className="text-label text-caution">Couldn't load · Retry</span>
-      </MenuItem>
-    )
-  }
-  if (profile && !profile.pending && !profile.available) {
+  // Keep the submenu mounted on a failed listing so the query survives a retry.
+  const failed = view.error || profile?.listingFailed
+  if (profile && !profile.pending && !profile.available && !failed) {
     return (
       <MenuItem onSelect={() => openAccountRow(harness)}>
         <HarnessIcon harness={harness} className="size-3.5" tinted={false} />
@@ -473,8 +619,10 @@ function HarnessRow({ harness, composer }: { harness: string; composer: Composer
         <span data-harness-cloud-blocked={cloudBlocked ? harness : undefined} title={cloudBlocked} className="min-w-0 flex-1 truncate text-right text-label text-faint">
           {cloudBlocked
             ? "Not in the cloud yet"
+            : failed && !profile?.models.length
+            ? "Retry loading models"
             : profileUnread(profile)
-            ? "Checking…"
+            ? "Search models"
             : [view.modelLabel, currentEffort(view)].filter(Boolean).join(" · ")}
         </span>
       </MenuSubTrigger>
@@ -492,7 +640,7 @@ function HarnessModels({
 }: {
   view: ComposerSettingsView
   active: boolean
-  composer: ComposerSettingsView
+  composer: PickerView
 }) {
   const harness = view.target.harness
   return (
@@ -501,6 +649,7 @@ function HarnessModels({
         harness={harness}
         profile={view.profile}
         failure={view.error}
+        retry={() => void view.refresh().catch(() => {})}
         selected={active ? view.model?.id : undefined}
         effort={active ? currentEffort(view) : undefined}
         onChoose={(model) => chooseHarnessModel(composer, harness, model)}
@@ -526,6 +675,7 @@ export function ModelList({
   harness,
   profile,
   failure: loadFailure,
+  retry,
   selected,
   effort,
   named = true,
@@ -535,6 +685,7 @@ export function ModelList({
   harness: string
   profile: HarnessProfile | undefined
   failure?: string
+  retry?(): void
   selected: string | undefined
   /** The selected model's reasoning, said on its row. */
   effort?: string
@@ -548,7 +699,9 @@ export function ModelList({
   const [query, setQuery] = useState("")
   const yours = useModelOrder()
   const models = useMemo(() => rankModels(profile?.models ?? [], query), [profile?.models, query])
-  const searchable = (profile?.models.length ?? 0) > 8
+  // Accept a query while the account is being checked. Keep it when a short list arrives.
+  const [searching, setSearching] = useState(false)
+  const searchable = !profile?.models.length || searching || Boolean(query) || (profile?.models.length ?? 0) > 8
   const failure = loadFailure ?? profile?.configurationError ?? profile?.error
   const list = useRef<HTMLDivElement>(null)
   const search = useRef<HTMLInputElement>(null)
@@ -573,34 +726,7 @@ export function ModelList({
     return () => cancelAnimationFrame(frame)
   }, [harness, selected, listed])
 
-  // Type to search: a letter typed on any row goes to the search, ahead of the menu's own typeahead.
-  useEffect(() => {
-    const menu = list.current?.closest<HTMLElement>("[role=menu]")
-    if (!searchable || !menu) return
-    const redirect = (event: KeyboardEvent) => {
-      const field = search.current
-      if (!field || event.target === field || event.metaKey || event.ctrlKey || event.altKey) return
-      const letter = event.key.length === 1 && event.key !== " "
-      if (!letter && !(event.key === "Backspace" && field.value)) return
-      event.stopPropagation()
-      // Focus moves before the key's default action, so the letter lands in the field.
-      field.focus()
-    }
-    // The pointer resting on the menu: Chromium repeats its last position as the rows move under it (a search
-    // narrowing the list, the panel placed again), and Radix would move focus to the row beneath, or to the panel as
-    // the pointer "leaves" a row, out of the field mid-word. Only a pointer that moved speaks for the person.
-    const still = (event: PointerEvent) => {
-      if (event.movementX === 0 && event.movementY === 0 && document.activeElement === search.current) event.stopPropagation()
-    }
-    menu.addEventListener("keydown", redirect, true)
-    menu.addEventListener("pointermove", still, true)
-    menu.addEventListener("pointerout", still, true)
-    return () => {
-      menu.removeEventListener("keydown", redirect, true)
-      menu.removeEventListener("pointermove", still, true)
-      menu.removeEventListener("pointerout", still, true)
-    }
-  }, [searchable])
+  useModelSearch(list, search, searchable)
 
   const rows = () => [...(list.current?.querySelectorAll<HTMLElement>("[role=menuitemradio]:not([data-disabled])") ?? [])]
   return (
@@ -611,6 +737,8 @@ export function ModelList({
             ref={search}
             value={query}
             aria-label={`Search ${harnessLabel(harness)} models`}
+            onFocus={() => setSearching(true)}
+            onBlur={() => setSearching(false)}
             onChange={(event) => {
               setFloor(event.target.value ? (floor ?? list.current?.clientHeight) : undefined)
               setQuery(event.target.value)
@@ -637,7 +765,14 @@ export function ModelList({
           </span>
         </MenuLabel>
       ) : null}
-      {failure ? <p className="px-2 pb-1.5 text-label text-caution">{failure}</p> : null}
+      {failure && retry && (loadFailure || profile?.stale || !profile?.available) ? (
+        <MenuItem title={failure} data-harness-retry={harness} onSelect={(event) => { event.preventDefault(); retry() }}>
+          <span className="flex-1 text-label text-caution">{profile?.models.length ? "Showing saved models" : "Couldn’t load models"}</span>
+          Retry
+        </MenuItem>
+      ) : failure ? <p className="px-2 pb-1.5 text-label text-caution">{failure}</p> : profile?.stale ? (
+        <p role="status" className="px-2 pb-1.5 text-label text-faint">Refreshing saved models…</p>
+      ) : null}
       <div ref={list} data-model-list="" style={floor ? { minHeight: floor } : undefined} className="max-h-[22rem] min-h-16 overflow-y-auto overscroll-contain">
         {models.map((model) => {
           const listed = listedModel(yours, harness, model.id)
@@ -655,28 +790,15 @@ export function ModelList({
             />
           )
         })}
-        {!profileUnread(profile) && models.length === 0 ? (
+        {!profileUnread(profile) && (!failure || Boolean(profile?.models.length)) && models.length === 0 ? (
           <p className="px-2 py-4 text-center text-ui text-faint">
             {query ? "No models match." : "This harness reported no models."}
           </p>
         ) : null}
-        {profileUnread(profile) ? (
-          <div role="status" className="px-2 py-1.5">
-            <p className="flex h-7 items-center gap-2 text-ui">
-              <ActivityMark state="connecting" size={20} />
-              <Shimmer text={`Asking ${harnessLabel(harness)} for its models…`} />
-            </p>
-            {models.length === 0 ? (
-              <div className="skeleton-rows flex flex-col">
-                {["w-28", "w-36", "w-24", "w-32"].map((width) => (
-                  <div key={width} className="flex h-8 items-center gap-2.5 pl-7">
-                    <Skeleton className={`h-2.5 ${width}`} />
-                    <Skeleton className="ml-auto h-2 w-8 opacity-60" />
-                  </div>
-                ))}
-              </div>
-            ) : null}
-          </div>
+        {profileUnread(profile) && !failure ? (
+          <p role="status" className="px-2 py-2 text-label text-faint">
+            {query ? "Matches will appear when the models load." : "You can search while the models load."}
+          </p>
         ) : null}
       </div>
     </>
@@ -766,8 +888,7 @@ function ModelReadings({ harness, model, scopedOnly = false }: {
   scopedOnly?: boolean
 }) {
   const usage = useActiveUsage(harness)
-  // Read as the menu opens; it opens afresh each time.
-  const [now] = useState(() => Date.now())
+  const now = useMinuteClock()
   const reading = modelQuota(usage, model, now)
   const quota = scopedOnly && reading?.window.scope === undefined ? undefined : reading
   const price = modelPrice(model.id)
@@ -803,7 +924,7 @@ function QuotaText({ quota, now }: { quota: ModelQuota; now: number }) {
 /** A harness's list says the room its account has once, at its head, rather than on every row. */
 function HarnessQuota({ harness }: { harness: string }) {
   const usage = useActiveUsage(harness)
-  const [now] = useState(() => Date.now())
+  const now = useMinuteClock()
   const quota = accountQuota(usage, now)
   return quota ? <span data-harness-quota className="shrink-0 text-label font-normal"><QuotaText quota={quota} now={now} /></span> : null
 }
@@ -892,12 +1013,8 @@ function missingRoles(choice: ModelChoice): OptionRole[] {
   )
 }
 
-/** Two-valued options read as a switch: on/off, or a provider's fast/standard pair. */
-function isSwitch(option: ModelOption) {
-  return option.kind === "boolean" || Boolean(option.booleanValues) || option.presentation === "toggle"
-}
-
 function optionName(option: ModelOption) {
+  if (option.role === "speed" && !isSwitch(option)) return "Speed"
   return option.role ? ROLE_NAMES[option.role] : option.label
 }
 
@@ -942,7 +1059,7 @@ function SwitchOption({ picker, option }: { picker: ModelChoice; option: ModelOp
   )
 }
 
-/** Plan mode beside the model's own options; the composer shows it only while it is on. */
+/** Plan mode beside the model’s own options. */
 function PlanModeRow({ view }: { view: ComposerSettingsView }) {
   const context = usePlanContext(view)
   const { control } = context
@@ -984,20 +1101,25 @@ function AccountPicker({ harness }: { harness: string }) {
   const cooldowns = useAccounts((state) => state.cooldowns)
   const warnAt = usePrefs((state) => state.accountWarnAt)
   const remote = useDeviceHarnesses((state) => device ? state.byDevice[device]?.harnesses.find((entry) => entry.harness === harness)?.accounts : undefined)
-  const [now, setNow] = useState(() => Date.now())
+  const now = useMinuteClock()
   const [moving, setMoving] = useState<string>()
   useEffect(() => {
     if (unavailable) return
     if (device) void readDeviceHarnesses(device)
     else if (!elsewhere) accounts.load()
   }, [device, elsewhere, unavailable])
+  const there = remote?.find((entry) => thread.pinned !== undefined ? entry.name === thread.pinned : entry.active)
+  const account = there?.name ?? thread.account?.name
+  const scope = JSON.stringify([harness, conversation])
+  const trigger = useRef<HTMLButtonElement>(null)
+  const picked = usePickerFeedback(trigger, scope, account)
   if (unavailable) return null
   const choices = elsewhere ? remote : listed
-  const withdrawn = thread.pinned !== undefined && !choices?.some((entry) => entry.name === thread.pinned)
+  const named = thread.pinned ?? thread.chosen
+  const withdrawn = named !== undefined && !choices?.some((entry) => entry.name === named)
   if (!choices || choices.length < (withdrawn ? 1 : 2)) return null
   if (elsewhere ? choices.filter((entry) => entry.active).length !== 1 : !selectable) return null
   const inUse = thread.account
-  const there = remote?.find((entry) => thread.pinned !== undefined ? entry.name === thread.pinned : entry.active)
   const selected = listed.find((entry) => entry.active)
   const label = harnessLabel(harness)
   const confirmation = confirmationText(label, thread.confirmation)
@@ -1007,20 +1129,23 @@ function AccountPicker({ harness }: { harness: string }) {
   const identity = there?.label ?? (inUse ? accountLabel(inUse, listed) : "Choose account")
   const move = (id: string, name: string) => {
     setMoving(name)
-    void switchThreadAccount(id, name).finally(() => setMoving(undefined))
+    void switchThreadAccount(id, name).then((confirmed) => {
+      setMoving(undefined)
+      if (confirmed) picked(scope, name)
+    })
   }
   return (
     <Menu modal={false} onOpenChange={(open) => {
       if (!open) return
-      setNow(Date.now())
       if (device) void readDeviceHarnesses(device)
       else accounts.load()
     }}>
       <MenuTrigger asChild>
-        <button type="button" data-account-picker data-picker-account={there?.name ?? inUse?.name} data-account-health={health?.kind}
+        <button ref={trigger} type="button" data-account-picker data-picker-account={account} data-account-health={health?.kind}
           aria-label={`${title}, ${identity}`} title={`${title} · ${identity}`} disabled={moving !== undefined}
-          className={cn("pressable no-drag flex h-7 min-w-0 max-w-[12rem] items-center gap-1 px-1.5 text-ui hover:bg-fill-hover data-[state=open]:bg-fill-selected", health && healthLoud(health) ? "text-caution" : "text-muted-foreground")}>
+          className={cn("pressable no-drag relative flex h-7 min-w-0 max-w-[12rem] items-center gap-1 px-1.5 text-ui hover:bg-fill-hover data-[state=open]:bg-fill-selected", health && healthLoud(health) ? "text-caution" : "text-muted-foreground")}>
           <UserRoundIcon className="size-3.5 shrink-0" />
+          <i aria-hidden data-pick-sweep />
           <span className="truncate">{moving ? "Switching…" : identity}</span>
           <ChevronDownIcon className="size-3 shrink-0 text-faint" />
         </button>
@@ -1058,6 +1183,7 @@ function AccountPicker({ harness }: { harness: string }) {
                     if (using) return event.preventDefault()
                     if (!thread.conversation) {
                       chooseStartAccount(harness, { name: account.name, label: accountLabel(account, listed) })
+                      picked(scope, account.name)
                       return
                     }
                     move(thread.conversation, account.name)
@@ -1221,4 +1347,35 @@ function SwitchMark({ on }: { on: boolean }) {
       />
     </span>
   )
+}
+
+function useModelSearch(list: RefObject<HTMLDivElement | null>, search: RefObject<HTMLInputElement | null>, searchable: boolean) {
+  // Type to search: a letter typed on any row goes to the search, ahead of the menu's own typeahead.
+  useEffect(() => {
+    const menu = list.current?.closest<HTMLElement>("[role=menu]")
+    if (!searchable || !menu) return
+    const redirect = (event: KeyboardEvent) => {
+      const field = search.current
+      if (!field || event.target === field || event.metaKey || event.ctrlKey || event.altKey) return
+      const letter = event.key.length === 1 && event.key !== " "
+      if (!letter && !(event.key === "Backspace" && field.value)) return
+      event.stopPropagation()
+      // Focus moves before the key's default action, so the letter lands in the field.
+      field.focus()
+    }
+    // The pointer resting on the menu: Chromium repeats its last position as the rows move under it (a search
+    // narrowing the list, the panel placed again), and Radix would move focus to the row beneath, or to the panel as
+    // the pointer "leaves" a row, out of the field mid-word. Only a pointer that moved speaks for the person.
+    const still = (event: PointerEvent) => {
+      if (event.movementX === 0 && event.movementY === 0 && document.activeElement === search.current) event.stopPropagation()
+    }
+    menu.addEventListener("keydown", redirect, true)
+    menu.addEventListener("pointermove", still, true)
+    menu.addEventListener("pointerout", still, true)
+    return () => {
+      menu.removeEventListener("keydown", redirect, true)
+      menu.removeEventListener("pointermove", still, true)
+      menu.removeEventListener("pointerout", still, true)
+    }
+  }, [searchable, list, search])
 }

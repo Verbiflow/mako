@@ -4,7 +4,7 @@ import type { AgentToolRole, AgentOperations, AgentsLinkInput, AgentsLinkResult,
 import type { PriorityClass } from "../contracts/leases.js"
 import { MergeChecks } from "./fin-requirements.js"
 import type { MoveTree, TreePlace } from "@mako/protocol/moves"
-import { childMode, type AgentsCancelInput, type AgentsCancelled, type AgentsCapabilities, type AgentsNoticed, type AgentsNoticeCall, type ApexMailAcked, type ApexMailCall, type AgentsPlaced, type AgentsPlaceInput, type ApexFinRelayed, type ApexCloudFinRelayed, type AgentCaller, type AgentRefused, type AgentsDiagnostics, type AgentsDirected, type AgentsDirectInput, type AgentsRedirected, type AgentsRedirectInput, type ApexSentBack, type AgentsRespondInput, type FinDelivery, type FinDeparture, type ThreadParent, closedFinished, edgeStopped } from "../contracts/agents.js"
+import { childMode, quietProgress, type AgentsCancelInput, type AgentsCancelled, type AgentsCapabilities, type AgentsNoticed, type AgentsNoticeCall, type ApexMailAcked, type ApexMailCall, type AgentsPlaced, type AgentsPlaceInput, type ApexFinRelayed, type ApexCloudFinRelayed, type AgentCaller, type AgentRefused, type AgentsDiagnostics, type AgentsDirected, type AgentsDirectInput, type AgentsRedirected, type AgentsRedirectInput, type ApexSentBack, type AgentsRespondInput, type FinDelivery, type FinDeparture, type ThreadParent, closedFinished, edgeStopped } from "../contracts/agents.js"
 import { KeyedAdmission } from "../base/keyed-admission.js"
 import { FinRestarts } from "./fin-restarts.js"
 import type { RoleRuleLines } from "../contracts/fin-tuning.js"
@@ -48,6 +48,7 @@ import { FinIndex } from "./fin-index.js"
 import { FinStates } from "./fin-states.js"
 import { FinRows } from "./fin-rows.js"
 import { FinCallers } from "./fin-callers.js"
+import { hearNews } from "./fin-news.js"
 import { FinNotes } from "./fin-notes.js"
 import { FinHandoffs } from "./fin-handoff.js"
 import { ThreadReach } from "./thread-reach.js"
@@ -229,6 +230,10 @@ export class Agents implements AgentOperations, ConversationChildren {
       stopped: () => this.stopped,
       generation: this.generation,
       moves: accounts && new FinMoves({
+        approval: deps.limitApproval,
+        verify: deps.verifyLimitAccount,
+        login: deps.finLoginName,
+        choices: deps.finChoices,
         runOut: () => deps.runOut?.() ?? "ask",
         accounts,
         ...(deps.limitWindow && { window: deps.limitWindow }),
@@ -245,6 +250,7 @@ export class Agents implements AgentOperations, ConversationChildren {
       harnessLabel: deps.harnessLabel,
       movedNote: (apex, line) => this.news.movedNote(apex, line),
       entryStale: (child) => this.rows.entryStale(child),
+      local: (conversation) => !deps.movePending?.(conversation) && !deps.archived?.(conversation),
       inTurn: (conversation) => this.states.inTurn(conversation),
       conversationOf: (thread) => this.index.conversationOf(thread),
       frontOf: (thread, started) => this.index.frontOf(thread, started),
@@ -450,6 +456,7 @@ export class Agents implements AgentOperations, ConversationChildren {
       },
       changed: (conversation) => {
         this.pulls.refresh()
+        this.finWaits.settleEvents(conversation)
         this.waitScripts.settle(conversation)
         this.deps.live.waitChanged?.(conversation)
       },
@@ -718,6 +725,7 @@ export class Agents implements AgentOperations, ConversationChildren {
       queue: this.queue,
       engine: {
         finWritten: (child) => this.closing.finWritten(child),
+        pendingAccount: (id) => this.pendingAccount(id),
       },
     })
     this.finMessages = new FinMessages({
@@ -1014,7 +1022,7 @@ export class Agents implements AgentOperations, ConversationChildren {
     this.wakes.leftOver(unheard.map(({ report }) => `notice:${report.child}:${report.id}`))
     for (const { report, wake } of unheard) {
       const edge = edges.of(report.child)
-      if (edge && report.status !== "progress") this.reports.noticeOf(edge, report, wake)
+      if (edge && !quietProgress(report)) this.reports.noticeOf(edge, report, wake)
     }
     for (const edge of edges.all) {
       if (edge.closedAt !== undefined || (edge.run && !edge.run.ended)) continue
@@ -1094,6 +1102,7 @@ export class Agents implements AgentOperations, ConversationChildren {
     this.awayStops.stopStopsWatch()
     this.stopPullWatch()
     this.finPulls.stop()
+    this.finWaits.stopEvents()
     this.turnWaits.stop()
     this.waitScripts.close()
     this.questions.stopDeciding()
@@ -1237,6 +1246,7 @@ export class Agents implements AgentOperations, ConversationChildren {
     this.active(conversation)
     const child = this.index.childOfConversation(conversation)
     const taken = child ? this.store()?.edges().of(child) : undefined
+    if (taken && this.deps.notes) hearNews(this.deps.notes, taken.child, request, input.text)
     // Whatever it is and whoever sent it, a Fin closed as finished that takes input is at work, so it's open again:
     // its turn reports and wakes its Apex, and nothing that asks of open Fins passes it over.
     const edge = taken && closedFinished(taken) ? this.deliveries.reopen(taken, "input its harness took") : taken
@@ -1681,6 +1691,10 @@ export class Agents implements AgentOperations, ConversationChildren {
 
   // ── Moving a Fin (`AgentMoves`) ──
 
+  pendingAccount(conversation: string) {
+    return this.moves.pendingAccount(conversation)
+  }
+
   move(caller: AgentCaller, input: AgentsMoveInput): Promise<AgentsMoveResult> {
     return this.moves.move(caller, input)
   }
@@ -1699,7 +1713,7 @@ export class Agents implements AgentOperations, ConversationChildren {
     return this.door.ruleLines(conversation)
   }
 
-  frontDoor(conversation: string, request: Pick<LiveRequest, "actor"> & Partial<Pick<LiveRequest, "id">>, includeGuidance?: boolean, whole?: boolean, forgot?: boolean, reminders?: ReminderCadence): string[] {
+  frontDoor(conversation: string, request: Pick<LiveRequest, "actor"> & Partial<Pick<LiveRequest, "id" | "nativeDelivery">>, includeGuidance?: boolean, whole?: boolean, forgot?: boolean, reminders?: ReminderCadence): string[] {
     return this.door.frontDoor(conversation, request, includeGuidance, whole, forgot, reminders)
   }
 
@@ -1707,8 +1721,12 @@ export class Agents implements AgentOperations, ConversationChildren {
     this.door.compacted(conversation, how)
   }
 
-  keptNotes(conversation: string): string | undefined {
-    return this.door.keptNotes(conversation)
+  keptNotes(conversation: string, binding: string) {
+    return this.door.keptNotes(conversation, binding)
+  }
+
+  keptNotesAnswered(conversation: string, attempt: string): void {
+    this.door.keptNotesAnswered(conversation, attempt)
   }
 
   // ── Reading Fins (`FinViews`) ──

@@ -56,8 +56,7 @@ export type ChildRole = z.infer<typeof ChildRoleSchema>
 export const LEAD_ROLE = "lead" satisfies ChildRole
 
 /**
- * Where a child runs: this Mac (`here`), another of the person's devices by
- * its name (`device:<name>`), or a cloud machine. Absent: where its parent runs.
+ * An explicit Fin destination pins the start. Without one, Mako can choose a host with room.
  */
 export const PlaceSchema = z.union([z.literal("here"), z.literal("cloud"), z.templateLiteral(["device:", z.string().min(1).max(120)])])
 export type Place = z.infer<typeof PlaceSchema>
@@ -68,11 +67,19 @@ export function placeDevice(place: string | undefined): string | undefined {
   return place?.startsWith("device:") ? place.slice("device:".length) : undefined
 }
 
+export const START_PLACE_WORDS = 'Use place: "here", place: "device:<name>" or place: "cloud". Omit place for automatic placement.'
+
+export function isStartPlace(place: string): place is Place {
+  return PlaceSchema.safeParse(place).success && placeDevice(place)?.trim() !== ""
+}
+
 /**
  * The version of placement a host speaks (`AgentsCapabilities`): Fins started from another device, their notices
  * back, and their Apex's operations on them. A host without it is never a place.
  */
 export const ORCHESTRATION_VERSION = 1
+/** Older hosts must refuse a placement if they would discard its account. */
+export const ACCOUNT_PLACEMENT_VERSION = 2
 
 /**
  * The rules a Fin placed on another device or a cloud machine reads there, as its Apex's device read them when it
@@ -1576,6 +1583,7 @@ export interface AgentsPlaceInput {
    * an Apex no account holds is nobody's (`ThreadStore.startFin`).
    */
   owner?: PlacementAccount
+  account?: string
   brief: Brief
   name: string
   title?: string

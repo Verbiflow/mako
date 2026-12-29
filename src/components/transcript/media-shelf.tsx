@@ -6,6 +6,8 @@ import { visualAsset, type MediaSize } from "@/components/viewer/media-tile-layo
 import { mediaAttachment, mediaSize } from "@/lib/media-shelf"
 import { mediaCheck, useMediaAnswers } from "@/state/turn-media"
 import { TranscriptAttachments } from "./attachment-collection"
+import { useViewOnly } from "./view-only"
+import { PageBundle } from "./page-bundle"
 import { ShownVersion } from "./shown-version"
 import { useVisible } from "./use-visible"
 
@@ -19,7 +21,10 @@ import { useVisible } from "./use-visible"
 export const TurnMedia = memo(function TurnMedia({ media, shown }: { media: readonly MediaCandidate[]; shown?: boolean }) {
   const { ref, visible } = useVisible()
   const checks = useMemo(() => media.map(mediaCheck), [media])
-  const answers = useMediaAnswers(useTranscriptSource(), checks, visible)
+  const source = useTranscriptSource()
+  const viewOnly = useViewOnly()
+  const conversation = source.liveId
+  const answers = useMediaAnswers(source, checks, visible)
   const groups = useMemo(() => {
     const drawn: Drawn[] = []
     for (const [index, candidate] of media.entries()) {
@@ -44,6 +49,11 @@ export const TurnMedia = memo(function TurnMedia({ media, shown }: { media: read
           open
         />
       ))}
+      {shown && !viewOnly && conversation && answers.map((answer, index) => {
+        if (answer?.kind !== "kept" || answer.media.kind !== "html" || !answer.media.pageDigest) return null
+        const version = answer.media.pageDigest
+        return <PageBundle key={JSON.stringify([conversation, version, index])} conversation={conversation} version={version} name={answer.media.file.split(/[\\/]/).pop() ?? "page"} />
+      })}
       {named?.name && groups.length ? <ShownVersion name={named.name} call={named.callId} /> : null}
     </div>
   )
@@ -57,7 +67,7 @@ export const TurnMedia = memo(function TurnMedia({ media, shown }: { media: read
 function sameMedia(before: readonly MediaCandidate[], after: readonly MediaCandidate[]): boolean {
   return before === after || (before.length === after.length && before.every((candidate, index) => {
     const other = after[index]!
-    return candidate.key === other.key && candidate.callId === other.callId && candidate.evidence === other.evidence && candidate.digest === other.digest
+    return candidate.key === other.key && candidate.callId === other.callId && candidate.evidence === other.evidence && candidate.digest === other.digest && candidate.pageDigest === other.pageDigest
       && candidate.caption === other.caption && candidate.title === other.title && candidate.attachment === other.attachment
       && candidate.name === other.name && candidate.version === other.version
       && candidate.startedAt === other.startedAt && candidate.endedAt === other.endedAt

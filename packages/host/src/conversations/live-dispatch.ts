@@ -728,7 +728,7 @@ export class LiveDispatch {
             ...(standing?.lines ?? []),
             ...(instructions?.notices ?? []),
             ...(told ? [checkout ? `${told.account}\n${checkout}` : told.account] : []),
-            ...(dependencies.agents?.()?.frontDoor(resident.snapshot.session.id, request, false, !heardNote, forgot, reminders) ?? []),
+            ...(dependencies.agents?.()?.frontDoor(resident.snapshot.session.id, current, false, !heardNote, forgot, reminders) ?? []),
           ]),
           current.context.reduce((text, manifest) => {
             const from = contextConversation(resident.snapshot.session.id, manifest, control.merges)

@@ -76,7 +76,7 @@ export function openHandOffs({ cloudConversations, environment, late, emit, clou
     const attribution = late.attribution
     return attribution && {
       heard: (checkouts) => attribution.heard(checkouts),
-      settled: (checkouts) => attribution.heard(checkouts ?? []).then(() => undefined),
+      settled: (checkouts) => attribution.settled(checkouts ?? []),
       track: (checkout) => attribution.track(checkout),
       head: (repository) => attribution.head(repository),
       partition: (checkout, thread) => attribution.partitionOffLoop(checkout, thread),

@@ -6,7 +6,7 @@ import { HarnessIcon } from "@/components/ui/provider-icon"
 import { LiveMark } from "@/components/ui/live-mark"
 import { finMarkState, motionOf } from "@/lib/live-mark-state"
 import { useHarnessIdentity, harnessLabel } from "@/lib/harness-label"
-import { backToApex, useApexView, useThreadChildren } from "@/state/apex-fins"
+import { backToApex, useApexView, useThreadFin } from "@/state/apex-fins"
 import { inboxView } from "@/state/inbox-view"
 
 /**
@@ -30,7 +30,7 @@ export function FinMark({ agent, state, read, lit, cut, size }: { agent: NativeA
  */
 export function OpenFinTab({ thread }: { thread: string }) {
   const open = useApexView((state) => (state.open?.apex === thread ? state.open.child : undefined))
-  const agent = useThreadChildren(open ? thread : undefined).find((entry) => entry.child?.thread === open)
+  const agent = useThreadFin(thread, open)
   return agent ? <FinTab agent={agent} onClose={backToApex} /> : null
 }
 

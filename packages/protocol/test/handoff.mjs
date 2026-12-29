@@ -116,7 +116,7 @@ test("a project folder's Thread names its project worktree, absolute and at most
   assert.equal(QuietNoteSchema.safeParse(from).success, true)
   assert.equal(QuietNoteSchema.safeParse({ ...from, threads: [{ ...from.threads[0], projectFrom: "shop" }] }).success, false, "absolute")
   // As a Windows device writes it, for a folder no machine can make. Where the machine holds it stays a path from `/`.
-  assert.equal(CLOUD_PLACE_LINK_VERSION, 46, "sent only to a gateway whose link agreed it")
+  assert.equal(CLOUD_PLACE_LINK_VERSION, 47, "sent only to a gateway whose link agreed it")
   const thread = { ...from.threads[0], project: "/home/mako/projects/acme/api" }
   const reads = (given) => QuietNoteSchema.safeParse({ ...from, threads: [{ ...thread, ...given }] }).success
   for (const folder of ["C:\\Users\\ada\\shop", "c:/Users/ada/shop", "D:\\", "\\\\server\\share\\shop", "/Volumes/work/shop"]) assert.equal(reads({ projectFrom: folder }), true, folder)

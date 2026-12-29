@@ -62,6 +62,7 @@ try {
 
   b.file.you = "Answer in full."
   b.file.youAt = Date.now() + 1
+  b.file.removedMemories = ["rules-proof-lesson"]
   b.file.memories.splice(0)
   await b.follow.follow()
   await a.follow.follow()

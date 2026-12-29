@@ -439,7 +439,7 @@ async function check() {
       await shoot(`${name}-no-room`, "[data-limit-notice]")
       await screen(`${name}-no-room-full`)
       await evaluate("import('/src/state/accounts.ts').then(async ({ accounts }) => { await accounts.reload(); return true })")
-      await until("import('/src/state/accounts.ts').then(({ accountsStore, usageKey }) => { const state = accountsStore.get(); return state.accounts.length > 0 && state.accounts.every(account => state.usage[usageKey(account.harness, account.name)]); })", `${name}: initial account readings arrived`)
+      await until("import('/src/state/accounts.ts').then(({ accountsStore, usageKey }) => { const state = accountsStore.get(); return state.accounts.length > 0 && state.accounts.every(account => Boolean(state.usage[usageKey(account.harness, account.name)]) === !account.missing); })", `${name}: initial account readings arrived`)
       await settle()
       const reads = await evaluate("window.apexScene.shiverReads()")
       await evaluate("import('/src/state/accounts.ts').then(({ accountsStore }) => { const state = accountsStore.get(); accountsStore.set({ accounts: state.accounts.map(account => ({ ...account })) }); window.apexScene.setChildren(window.apexScene.children().map(agent => agent.child?.limitNotice ? { ...agent, title: agent.title + ' update', child: { ...agent.child } } : agent)); return true })")
@@ -646,6 +646,49 @@ async function check() {
       console.log("PASS: several accounts: the tree's Switch all and per-Fin rows, the Thread's line and its Wait choices, a reset no one knows, the line before sending, extra usage, the way back and the Thread's lines")
     }
 
+  }
+
+  if (!part || part === "later" || part === "draft") {
+    await viewport(1440, 900)
+    // A draft choice must not silence its own warning. The host can answer an earlier
+    // query after the new account has already been selected.
+    await load(`${base}?mock&plugins=none`)
+    await until("Boolean(document.querySelector('[data-picker-account=default]'))", "draft: personal")
+    await evaluate(`import('/src/state/accounts.ts').then(({ accounts }) => {
+      window.spent = { status: "ok", readAt: Date.now(), windows: [{ usedPercent: 100, windowMinutes: 300, resetsAt: Date.now() + 3600000 }] }
+      accounts.observed("claude", "default", window.spent)
+      accounts.observed("claude", "account-team", { status: "ok", windows: [{ usedPercent: 0, windowMinutes: 300, resetsAt: Date.now() + 3600000 }] })
+      return true
+    })`)
+    await evaluate(`window.mako.agentsAccountRoom = async (harness, name) => {
+      if (harness !== "claude") return null
+      if (name === "account-team") return new Promise(resolve => { window.answerTeam = resolve })
+      if (window.spent.balances?.[0]?.prepaid) return null
+      return { account: "default", label: "personal@example.com", until: window.spent.windows[0].resetsAt, instead: { name: "account-team", label: "team@example.com" } }
+    }; true`)
+    await click("[data-account-picker]")
+    await until("Boolean(document.querySelector('[data-account-row=default][data-account-health=out]'))", "draft: personal is spent")
+    assert.match(await text("[data-account-row=account-team]"), /100% left/)
+    if (process.env.MAKO_LIMIT_UI_SHOTS) await screen("accounts-draft-choices")
+    await click("[data-account-row=account-team]")
+    await until("Boolean(window.answerTeam && document.querySelector('[data-picker-account=account-team]'))", "draft: Team is queried")
+    await until("!document.querySelector('[data-accounts-table]')", "draft: account menu closed")
+    await settle()
+    await click("[data-account-picker]")
+    await until("Boolean(document.querySelector('[data-account-row=default]'))", "draft: personal available")
+    await click("[data-account-row=default]")
+    await until("Boolean(document.querySelector('[data-picker-account=default]') && document.querySelector('[data-account-room=new]'))", "draft: returning to personal restores the warning")
+    await evaluate('window.answerTeam({ account: "account-team", label: "team@example.com", until: null }); true')
+    await settle()
+    assert.match(await text("[data-account-room]"), /personal@example[.]com is out of usage.*Start on team/s)
+    if (process.env.MAKO_LIMIT_UI_SHOTS) await screen("accounts-draft-return")
+    await evaluate(`import('/src/state/accounts.ts').then(({ accounts }) => {
+      window.spent = { ...window.spent, balances: [{ label: "Credits", remaining: 5, unit: "credits", prepaid: true }] }
+      accounts.observed("claude", "default", window.spent)
+      return true
+    })`)
+    await until("!document.querySelector('[data-account-room]') && Boolean(document.querySelector('[data-picker-account=default][data-account-health=connected]'))", "draft: prepaid credits restore room without a timestamp change")
+    console.log("PASS: Returning to the draft's first account restores its warning despite a late response")
   }
 
   // A ResizeObserver whose loop the browser defers to the next frame is its notice, not the page's error.

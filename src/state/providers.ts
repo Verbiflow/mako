@@ -55,11 +55,6 @@ const admitted = new Map<string, number>()
 const loadedAt = new Map<string, number>()
 const generations = new Map<string, number>()
 const scopes = new Map<string, { provider: string; cwd: string; account?: string }>()
-/**
- * Keys whose profile is the account switched away from (`refreshAccount`), kept on show until the new account's lands.
- * A failure then is the new account's: the old list never stands in for it.
- */
-const previousAccount = new Set<string>()
 interface DiscoveryRetry {
   provider: string
   cwd: string
@@ -140,9 +135,13 @@ function clearRetry(key: string): void {
 
 /** One provider's discovery landed, from a request or a host event. */
 export function admitProfile(profile: HarnessProfile, cwd: string): void {
+  const key = providerProfileKey(profile.id, cwd)
+  if (!profile.pending) {
+    // The host can publish before the matching RPC returns. Its event owns freshness and retry from here.
+    admitted.set(key, (sent.get(key) ?? 0) + 1)
+    requests.delete(key)
+  }
   admit(profile, cwd)
-  if (profile.available && !profile.configurationError && !profile.pending)
-    clearRetry(providerProfileKey(profile.id, cwd))
 }
 
 function admit(profile: HarnessProfile, cwd: string, account?: string): void {
@@ -151,27 +150,24 @@ function admit(profile: HarnessProfile, cwd: string, account?: string): void {
   // A borrowed catalog answers while discovery runs; it never replaces the
   // workspace's own report if that has already landed.
   if (profile.pending && previous && !previous.pending) return
-  const replacing = previousAccount.has(key)
-  if (!profile.pending) previousAccount.delete(key)
-  const failed = !profile.available || Boolean(profile.configurationError)
-  // Only a failed report with no models keeps the last one. One with models is shown as it came: the host's own last
-  // discovered settings with its notice (adding this one said the same thing twice), or a discovery that answered
-  // with a warning, such as a harness with no default model, whose fresh list the old one used to hide.
-  const observed =
-    previous?.available && failed && !profile.models.length && !replacing
-      ? {
-          ...previous,
-          configurationError: `${profile.configurationError ?? profile.error ?? "Settings refresh failed."} Showing the last reported settings.`,
-        }
-      : profile
+  if (!profile.pending && scopes.has(key)) {
+    if (profile.available && !profile.configurationError && !profile.stale) {
+      loadedAt.set(key, Date.now())
+      clearRetry(key)
+    } else {
+      loadedAt.delete(key)
+      scheduleRetry(key, profile.id, cwd)
+    }
+  }
+  // The host knows which login produced the previous list. Only it can decide to keep that list on failure.
   const contextErrors = { ...providerStore.get().contextErrors }
   delete contextErrors[key]
   providerStore.set({
     contextErrors,
-    ...account === undefined && { profiles: { ...providerStore.get().profiles, [profile.id]: observed } },
+    ...account === undefined && { profiles: { ...providerStore.get().profiles, [profile.id]: profile } },
     contexts: {
       ...providerStore.get().contexts,
-      [key]: observed,
+      [key]: profile,
     },
   })
 }
@@ -183,32 +179,24 @@ export function admitRuntimeUpdates(updates: HarnessUpdates): void {
 
 export const providers = {
   /**
-   * The harness's account changed (a switch, a sign-in, a removal): every folder of it is asked again. What each showed
-   * stays on show, marked stale, until the new account's answer replaces it: a picker blanked to "Checking…" for the
-   * seconds a discovery takes, which is no better than the list it had. One with nothing to show is pending.
+   * Only the host can identify the incoming login. Drop the previous choices before asking for its snapshot.
    */
   async refreshAccount(provider: string): Promise<void> {
     generations.set(provider, (generations.get(provider) ?? 0) + 1)
     const contexts = { ...providerStore.get().contexts }
     const contextErrors = { ...providerStore.get().contextErrors }
     const workspaces = new Set<string>()
-    const outgoing = (profile: HarnessProfile): HarnessProfile => profile.available && profile.models.length
-      ? { ...profile, stale: true }
-      : { id: profile.id, label: profile.label, transport: profile.transport, models: [], available: false, pending: true }
+    const outgoing = (profile: HarnessProfile): HarnessProfile =>
+      ({ id: profile.id, label: profile.label, transport: profile.transport, models: [], available: false, pending: true })
+    for (const [key, profile] of Object.entries(contexts)) {
+      if (profile.id === provider) delete contexts[key]
+    }
     for (const [key, scope] of scopes) {
       if (scope.provider !== provider) continue
       if (scope.account !== undefined) {
         // A removed account must not be probed again. Mounted composers ask for their own pin.
-        delete contexts[key]
         scopes.delete(key)
-      } else {
-        workspaces.add(scope.cwd)
-        const shown = contexts[key]
-        if (shown) {
-          contexts[key] = outgoing(shown)
-          previousAccount.add(key)
-        }
-      }
+      } else workspaces.add(scope.cwd)
       delete contextErrors[key]
       loadedAt.delete(key)
       requests.delete(key)
@@ -220,7 +208,7 @@ export const providers = {
     providerStore.set({ profiles, contexts, contextErrors })
     if (!workspaces.size) workspaces.add("")
     await Promise.all(
-      [...workspaces].map((cwd) => providers.load(provider, true, cwd))
+      [...workspaces].map((cwd) => providers.load(provider, false, cwd))
     )
   },
 
@@ -232,6 +220,7 @@ export const providers = {
     if (!hasBridge() || (loaded && !force)) return
     if (loading) return loading
     const accountGenerations = new Map(generations)
+    const before = providerStore.get().profiles
     loading = getMako()
       .harnessProfiles(force)
       .then((profiles) => {
@@ -242,6 +231,8 @@ export const providers = {
             (accountGenerations.get(profile.id) ?? 0)
           )
             continue
+          // A discovery or event that landed while the snapshot was in flight is newer.
+          if (next[profile.id] !== before[profile.id]) continue
           // A placeholder never replaces a discovery that already arrived.
           if (profile.pending && next[profile.id] && !next[profile.id].pending)
             continue
@@ -261,9 +252,9 @@ export const providers = {
    * The picker opened in `cwd`: every harness it lists is asked for its models now. This is the one place a person
    * asks, so a model a harness released since its last discovery appears here.
    */
-  async askShown(cwd: string): Promise<void> {
+  async askShown(cwd: string, except?: string): Promise<void> {
     await providers.loadAll()
-    await Promise.all(Object.keys(providerStore.get().profiles).map((provider) => providers.load(provider, true, cwd).catch(() => {})))
+    await Promise.all(Object.keys(providerStore.get().profiles).filter((provider) => provider !== except).map((provider) => providers.load(provider, true, cwd).catch(() => {})))
   },
 
   /**
@@ -294,25 +285,31 @@ export const providers = {
     const generation = generations.get(provider) ?? 0
     const turn = (sent.get(key) ?? 0) + 1
     sent.set(key, turn)
-    const request = getMako()
-      .harnessTuning(provider, cwd || undefined, force, account)
+    // A disconnected bridge can leave a read unanswered. Give the harness its discovery budget, then free
+    // this key for an explicit retry. A late reply to the abandoned read cannot win the race.
+    const reading = getMako().harnessTuning(provider, cwd || undefined, force, account)
+    const deadline = Promise.withResolvers<HarnessProfile>()
+    const timer = setTimeout(() => deadline.reject(new Error("Model discovery timed out.")), 45_000)
+    const request = Promise.race([reading, deadline.promise])
       .then((profile) => {
         if ((generations.get(provider) ?? 0) !== generation) return
         if (turn < (admitted.get(key) ?? 0)) return
         admitted.set(key, turn)
         admit(profile, cwd, account)
-        if (profile.pending) return
-        if (profile.available && !profile.configurationError) {
-          loadedAt.set(key, Date.now())
-          clearRetry(key)
-        } else {
-          // What was reused is no longer what the host holds: the retry's read must reach it.
-          loadedAt.delete(key)
-          scheduleRetry(key, provider, cwd)
+        if (account && profile.stale && !force) {
+          // Pinned discoveries never broadcast. Keep the snapshot visible while a single ask gets its replacement.
+          void providers.load(provider, true, cwd, account).catch(() => {})
+          return
+        }
+        if (profile.pending) {
+          if (profileUnread(providerStore.get().contexts[key])) throw new Error("Models haven’t loaded yet.")
+          return
         }
       })
       .catch((error) => {
         if ((generations.get(provider) ?? 0) !== generation || turn < (admitted.get(key) ?? 0)) return
+        admitted.set(key, turn)
+        loadedAt.delete(key)
         scheduleRetry(key, provider, cwd)
         providerStore.set({
           contextErrors: {
@@ -326,6 +323,7 @@ export const providers = {
         throw error
       })
       .finally(() => {
+        clearTimeout(timer)
         if (requests.get(key)?.settled === request) requests.delete(key)
       })
     requests.set(key, { settled: request, forced: force })

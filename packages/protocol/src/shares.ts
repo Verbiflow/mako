@@ -1,5 +1,5 @@
 import { z } from "zod"
-import { RunArtifactSchema } from "./run-artifacts.js"
+import { OutputRevisionSchema, RunArtifactSchema } from "./run-artifacts.js"
 
 /**
  * A shared Thread: one conversation its person opened to anyone with a link, read-only and live, with what its turns
@@ -86,6 +86,10 @@ export const SHARE_AUDIENCE_UNAVAILABLE = "share-audience-unavailable"
 /** At most this many people a share names. */
 export const SHARE_EMAILS_MAX = 50
 
+function namedReaders() {
+  return z.strictObject({ kind: z.literal("emails"), emails: z.array(z.email().max(254).transform(email => email.toLowerCase())).min(1).max(SHARE_EMAILS_MAX) })
+}
+
 /**
  * Who may open a share: anyone with its link (`link`), or only the people it names (`emails`), each proving their
  * address by signing in to Mako as it, or a team's members (`team`), which isn't open yet: it's refused as
@@ -94,7 +98,7 @@ export const SHARE_EMAILS_MAX = 50
  */
 export const ShareAudienceSchema = z.lazy(() => z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("link") }).strict(),
-  z.object({ kind: z.literal("emails"), emails: z.array(z.email().max(254).transform((email) => email.toLowerCase())).min(1).max(SHARE_EMAILS_MAX) }).strict(),
+  namedReaders(),
   z.object({ kind: z.literal("team"), team: z.string().min(1).max(200).optional() }).strict(),
 ]))
 export type ShareAudience = z.infer<typeof ShareAudienceSchema>
@@ -106,8 +110,20 @@ export function audienceOpen(audience: ShareAudience): boolean {
 
 const ConversationSchema = z.string().min(1).max(200)
 
-/** `POST` of a share: the conversation the person shares. */
-export const ShareStartSchema = z.lazy(() => z.object({ conversation: ConversationSchema, audience: ShareAudienceSchema.optional() }).strict())
+/** Each output link names one complete account receipt. Only its owner sees this binding. */
+function outputStart() {
+  return z.strictObject({
+    output: OutputRevisionSchema,
+    audience: namedReaders(),
+    expiresAt: z.iso.datetime(),
+  })
+}
+export const OutputShareStartSchema = z.lazy(outputStart)
+export type OutputShareStart = z.infer<typeof OutputShareStartSchema>
+export const ShareStartSchema = z.lazy(() => z.union([
+  z.strictObject({ conversation: ConversationSchema, audience: ShareAudienceSchema.optional() }),
+  OutputShareStartSchema,
+]))
 export type ShareStart = z.infer<typeof ShareStartSchema>
 
 /** `PATCH` of a share: who may open it now. Its link stays the same. */
@@ -132,8 +148,30 @@ export const ShareListingSchema = z.lazy(() => z.object({
 }))
 export type ShareListing = z.infer<typeof ShareListingSchema>
 
+export const OutputListingSchema = z.lazy(() => outputStart().extend({
+  token: ShareTokenSchema,
+  url: z.url(),
+  createdAt: z.iso.datetime(),
+  stoppedAt: z.iso.datetime().optional(),
+  unavailable: z.boolean().optional(),
+}))
+export type OutputListing = z.infer<typeof OutputListingSchema>
+export const ManagedShareSchema = z.lazy(() => z.union([ShareListingSchema, OutputListingSchema]))
+export type ManagedShare = z.infer<typeof ManagedShareSchema>
+
+export const SharedOutputSchema = z.lazy(() => OutputRevisionSchema.pick({ file: true, bytes: true, revision: true }).extend({ expiresAt: z.iso.datetime() }))
+export type SharedOutput = z.infer<typeof SharedOutputSchema>
+export function sharedOutputPath(token: string): string {
+  return `${sharedPath(token)}/output`
+}
+
+/** Keep the Thread list readable by earlier clients. */
+export function managedShares({ shares, outputs }: ShareList): ManagedShare[] {
+  return outputs?.length ? [...shares, ...outputs].sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt)) : shares
+}
+
 /** `GET` of the account's shares, newest first: the live ones, and those stopped in the last week. */
-export const ShareListSchema = z.lazy(() => z.object({ shares: z.array(ShareListingSchema).max(1_000) }))
+export const ShareListSchema = z.lazy(() => z.object({ shares: z.array(ShareListingSchema).max(1_000), outputs: z.array(OutputListingSchema).optional() }))
 export type ShareList = z.infer<typeof ShareListSchema>
 
 /**

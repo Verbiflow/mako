@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { randomUUID } from "node:crypto"
-import { access, mkdir, mkdtemp, readdir, realpath, rm, utimes, writeFile } from "node:fs/promises"
+import { access, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, utimes, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { after, test } from "node:test"
@@ -143,6 +143,8 @@ test("old app data: an archived Thread's goes, its registered scratch and anythi
     await make(join(data, id, "t3bench"))
     await make(join(data, id, "scratch"))
   }
+  const recovery = join(data, archivedThread, ".dist.mako-removing-" + randomUUID())
+  await make(recovery)
   await writeFile(join(data, fresh, "t3bench", "new"), "written today")
   await writeFile(join(data, kept, ".keep"), "")
   await make(join(data, folder, "pool"))
@@ -166,6 +168,7 @@ test("old app data: an archived Thread's goes, its registered scratch and anythi
   const asked = [archivedThread, openThread, fresh, runningApp, kept].map((id) => by(join(data, id)))
   const outcome = await retention.reclaim([...asked, by(join(data, folder, "pool"))], "now")
   assert.equal(outcome.get(by(join(data, archivedThread)).id), true)
+  assert.equal(await exists(join(recovery, "payload")), true, "a previous removal is held for recovery")
   assert.equal(await exists(join(data, archivedThread, "t3bench")), false, "the archived Thread's old folder went")
   assert.equal(await exists(join(data, archivedThread, "scratch")), true, "its registered scratch is the scratch store's")
   for (const id of [openThread, fresh, runningApp, kept]) assert.equal(await exists(join(data, id, "t3bench")), true, `${id}'s stays`)
@@ -176,6 +179,72 @@ test("old app data: an archived Thread's goes, its registered scratch and anythi
   assert.equal(approved.get(by(join(data, folder, "pool")).id), true, "with the person's OK the shared folder goes")
   assert.equal(await exists(join(data, kept, "t3bench")), true, "a .keep holds even with the OK")
   assert.equal(await exists(join(data, fresh, "t3bench", "new")), true, "so does a write from today")
+})
+
+test("old app data: archive cannot waive an unknown owner, even after an earlier clean preview", async () => {
+  const data = join(root, "archived-unknown")
+  const folder = join(data, thread(), "build")
+  const old = new Date(Date.now() - 10 * DAY)
+  await mkdir(folder, { recursive: true })
+  await writeFile(join(folder, "payload"), "sole copy")
+  await utimes(join(folder, "payload"), old, old)
+  await utimes(folder, old, old)
+  let settled = true
+  const retention = new AppDataRetention({
+    root: data, title: () => undefined, known: () => true, owner: () => settled ? { quietAt: 1 } : undefined,
+    archived: () => true, fin: () => false, ancestorsClosed: () => true, whose: () => undefined,
+    runningApps: async () => [], using: async () => [], idleDays: async () => 3, openFiles: async () => [],
+  })
+  const items = await retention.items()
+  assert.equal(items[0]?.class, "now")
+  settled = false
+  const [held] = await retention.items()
+  assert.equal(held?.class, "keep")
+  assert.match(held!.reason, /unknown/)
+  assert.equal((await retention.run()).removed, 0)
+  for (const consent of ["now", "approve"] as const)
+    assert.equal((await retention.reclaim(items, consent)).get(items[0]!.id), held!.reason)
+  assert.equal(await readFile(join(folder, "payload"), "utf8"), "sole copy")
+})
+
+test("old app data: replacing a part or opening its moved folder cancels removal", async () => {
+  const data = join(root, "app-race")
+  const folder = join(data, thread()), part = join(folder, "build")
+  const old = new Date(Date.now() - 10 * DAY)
+  await mkdir(part, { recursive: true })
+  await writeFile(join(part, "payload"), "original")
+  await utimes(join(part, "payload"), old, old)
+  await utimes(part, old, old)
+  let replace = false
+  const retention = new AppDataRetention({
+    root: data, title: () => undefined, known: () => true, owner: () => ({ quietAt: 1 }),
+    archived: () => true, fin: () => false, ancestorsClosed: () => true, whose: () => undefined,
+    runningApps: async () => [], using: async () => [], idleDays: async () => 3,
+    openFiles: async () => (await readdir(folder)).filter(name => name.startsWith(".app-data-retiring-")).map(name => join(folder, name, "payload")),
+    removing: async () => {
+      if (replace) {
+        replace = false
+        await rename(part, join(folder, "previous"))
+        await mkdir(part)
+        await writeFile(join(part, "only"), "replacement")
+        await writeFile(join(folder, ".keep"), "")
+      }
+      return true
+    },
+  })
+  const items = await retention.items()
+  assert.equal(items[0]?.class, "now")
+  replace = true
+  assert.notEqual((await retention.reclaim(items, "now")).get(items[0]!.id), true)
+  assert.equal(await readFile(join(part, "only"), "utf8"), "replacement")
+  await rm(join(folder, ".keep"))
+  await rm(part, { recursive: true })
+  await rename(join(folder, "previous"), part)
+  const fresh = await retention.items()
+  assert.notEqual((await retention.reclaim(fresh, "now")).get(fresh[0]!.id), true)
+  const aside = (await readdir(folder)).find(name => name.startsWith(".app-data-retiring-"))
+  assert.ok(aside)
+  assert.equal(await readFile(join(folder, aside, "payload"), "utf8"), "original")
 })
 
 test("app data: a scratch folder an agent made itself, never registered, goes with the Thread's data", async () => {
@@ -265,7 +334,6 @@ test("worktrees: an archived Thread's is retired like a finished Fin's; uncommit
     }),
     fetch: async () => {},
     remove: async (path, finished, person) => { removed.push([path, finished, person]) },
-    packagesRemoved: async () => {},
   })
   const items = await retention.items()
   const classOf = (name: string) => items.find((item) => item.path === join(checkouts, name))?.class
@@ -350,7 +418,7 @@ test("the disk budget frees what is expendable now, oldest first, until the disk
   assert.equal(events.length, 1)
   const notice = events[0]
   assert.ok(notice?.type === "notice" && notice.level === "info", "told, not warned")
-  assert.match(notice.message, /Mako freed 27\.0 GB: 1 worktree, 2 Threads' scratch/)
+  assert.match(notice.message, /Mako freed about 27\.0 GB: 1 worktree, 2 Threads' scratch/)
   assert.deepEqual(notice.action, { label: "See what went", does: "open-storage" })
   const report = storage.report()
   assert.equal(report.reclaims[0]?.trigger, "low disk")

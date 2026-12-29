@@ -1,3 +1,5 @@
+import { toast } from "sonner"
+import { nativeThreadTarget, threadLifecycle } from "@/state/thread-lifecycle"
 import { useEffect, useState } from "react"
 import type { ThreadIndexAnswer, ThreadIndexHit, ThreadIndexPage, ThreadIndexQuery } from "@mako/host/contracts/thread-index"
 import type { ThreadMatches } from "@/lib/types"
@@ -108,4 +110,21 @@ export async function openIndexedThread(hit: Pick<ThreadIndexHit, "thread">): Pr
     return true
   }
   return false
+}
+
+/** A cold hit must be resolved by its owner before we know the Session to restore. */
+export async function restoreIndexedSession(thread: string): Promise<void> {
+  try {
+    const found = await getMako().threadIndexOpen(thread)
+    if (found.kind === "ref") await threadLifecycle.archive([nativeThreadTarget(found.ref)], false)
+    else if (found.kind === "conversation") await threadLifecycle.archive([{ kind: "live", id: found.conversation }], false)
+    else toast("Restore this Thread from Archived on the device that ran it.")
+  } catch (error) {
+    toast.error("Couldn’t restore this session", { description: error instanceof Error ? error.message : String(error) })
+  }
+}
+
+/** The index pages before we remove hits already in the rail. A page of duplicates can still have a next page. */
+export function indexPage<T extends { thread: string }>(answer: { hits: readonly T[]; total: number }, shown: ReadonlySet<string>, limit: number) {
+  return { hits: answer.hits.filter(hit => !shown.has(hit.thread)), more: answer.total > limit }
 }

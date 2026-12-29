@@ -1,3 +1,6 @@
+import { canSuggest, checkReview, proposed, readTidy, saveTidy } from "./tidy-store.js"
+import type { TidyProposal, TidyReview } from "../contracts/tidy.js"
+import type { AgentsAnswered } from "../contracts/agent-tools.js"
 import { TurnWaitSchema, type TurnWait, type TurnWaitCancel, type TurnWaitMet } from "../contracts/turn-waits.js"
 import { ApiRunBoundSchema, type ApiRunBound } from "@mako/protocol/device-runs"
 import { ReportActionSchema, ReportActionTargetSchema, ReportDispositionSchema, pendingReportAction, type Landing, type ReportAction, type ReportActionTarget, type ReportActionsPage, type ReportDisposition } from "../contracts/report-actions.js"
@@ -67,7 +70,7 @@ import { newPeerSends } from "./peer-sends.js"
 import { reviewForks, type ForkPair } from "./review-forks.js"
 import { JOURNAL_OWNERS_KEY, JOURNAL_OWNERS_VERSION, planOwners, type OwnerProof, type OwnersPlan } from "./journal-owners.js"
 import { ThreadHandles, type HandleFound } from "./thread-handles.js"
-import { ADD_SOURCE, API_RUN_TABLE, APEX_TABLES, changesChildNatives, CLAIM_NATIVE, EDGE_TABLES, ENVIRONMENT_TABLE, EXECUTION_TABLES, heldBy, ISSUE_TABLE, MARK_TABLE, PLACEMENT_LOG, PLACEMENT_LOG_KEEP, PURPOSE_TABLE, RETIRED_WORKTREE_TABLE, SCHEMA, TITLE_COLUMNS, TITLE_TABLES, WORKTREE_REPOSITORY_TABLE, WORKTREE_TABLE, writesExecutions, writesPublication } from "./store-tables.js"
+import { ADD_SOURCE, API_RUN_TABLE, APEX_TABLES, changesChildNatives, CLAIM_NATIVE, EDGE_TABLES, ENVIRONMENT_TABLE, EXECUTION_TABLES, heldBy, ISSUE_TABLE, MARK_TABLE, PLACEMENT_LOG, PLACEMENT_LOG_KEEP, PURPOSE_TABLE, RETIRED_WORKTREE_TABLE, SCHEMA, TITLE_COLUMNS, TITLE_TABLES, WORKTREE_REPOSITORY_TABLE, WORKTREE_TABLE, writesAnswersOrAsides, writesExecutions, writesPublication } from "./store-tables.js"
 import { MetaRowSchema, SessionRowSchema, LocatorRowSchema, LocatorPathRowSchema, AnsweredAskRowSchema, ReportStampRowSchema, AsksStampRowSchema, DeliveredAtRowSchema, RefusedNoticeRowSchema, PendingActionRowSchema, SessionDetailSchema, MembershipRowSchema, JournalHomeRowSchema, ThreadRowSchema, ThreadPlaceRowSchema, OperationRowSchema, PlacementSchema, CountSchema, ReminderCounts, ReportPositionSchema, FirstJournalSchema, VersionSchema, TotalChangesSchema, PlacementChangeRowSchema, ExecutionRowSchema, SessionExecutionRowSchema, ForkRowSchema, SeqRowSchema, JournalThreadRowSchema, SeqRecordRowSchema, ThreadConversationRowSchema, ThreadTitleRowSchema, GroupMemberRowSchema, groupMember, MovePhaseSchema, MoveRowSchema, MoveBeganSchema, MovedSchema, JournalRowSchema, NativeRowSchema, ChildNativeRowSchema, RetiredWorktreeSchema, WorktreeRowSchema, WorktreeRepositoryRowSchema, IssueRowSchema, linkHow, LooseRecordSchema, SplitOriginRowSchema, DerivedRowSchema, PlaceOriginRowSchema, PeerSendRowSchema, MarkRowSchema, PurposeRowSchema, TitleRowSchema, NAMED_THREADS, TITLE_ROW, UNNAMED, TITLE_SETTLED, TITLE_LEASE_MS, GeneratedTitleRowSchema, TitleChangeRowSchema, ColumnRowSchema, PurposeKindSchema, LegacyBackgroundAgentSchema, RecordRowSchema, LimitNoticeRowSchema, FinMoveRowSchema, ReportRowSchema, KeptAnswerSchema, keptAnswer, KeptPullWakeSchema, keptPullWake, FinPullSchema, ApexMessageSchema, ApexSentRowSchema, MailSentRowSchema, MAIL_SENT_KEPT_MS, MailOutRowSchema, apexMessage, keptTurnWait, QueuedSpawnRowSchema, EnvironmentRowSchema, EnvironmentTaken, environmentValues, type ExecutionRow, type KeptMark, type KeptSince, type MoveRow, type MovePhase, type ReleasedMove, type WorktreeRepository, type IssueRow, type TitleRow, type KeptAnswer, type KeptPullWake, type FinPull, type ApexMessage, type WaitingReport } from "./store-rows.js"
 
 /**
@@ -155,6 +158,8 @@ function operationDigest(kind: string, content: OperationContent, actor: Actor):
   return createHash("sha256").update(JSON.stringify({ kind, content, actor })).digest("hex")
 }
 
+export type PendingActionThreads = ReadonlyMap<string, { reported: ReadonlyMap<string, number>; custody: number }>
+
 /** A store whose `reads` is newer than this build: it's left as it is, and the error names the Mako that reads it. */
 export class ThreadStoreVersionError extends NewerStoreError {
   constructor(format: StoreFormat, build = THREAD_STORE_SCHEMA) {
@@ -162,6 +167,13 @@ export class ThreadStoreVersionError extends NewerStoreError {
     this.name = "ThreadStoreVersionError"
   }
 }
+
+const DecisionRow = z.lazy(() => z.object({ fingerprint: z.string(), receipt: z.string().nullable() }))
+const DecisionReceipt = z.lazy(() => z.object({
+  child: z.string(), name: z.string(), ask: z.string().optional(),
+  answered: z.enum(["approval", "question", "report", "person"]),
+  delivery: z.enum(["turn", "steer", "queued", "interrupt"]).optional(),
+}))
 
 /** What a host that only reads a newer Mako's store says when asked to change it. */
 function declinedThreads(format: StoreFormat): NewerStoreReadOnlyError {
@@ -316,6 +328,14 @@ const JsonText = z.string().transform((text, context) => {
     return z.NEVER
   }
 })
+const WaitStartSchema = z.lazy(() => z.object({
+  digest: z.string(),
+  dispatched: z.union([z.literal(0), z.literal(1)]),
+  jobs: JsonText.pipe(z.array(z.object({ job: z.string(), device: z.string().optional() }))),
+  answer: JsonText.pipe(z.object({ outcome: z.literal("already-done"), met: z.array(z.string()), next: z.string() })).nullable(),
+}))
+const DoneRequestSchema = z.uuidv4()
+const MarkReceipt = z.lazy(() => z.object({ thread: ThreadIdSchema }))
 const ArrivedOwnersSchema = z.lazy(() => JsonText.pipe(z.tuple([z.number().int(), z.string()])))
 const ArrivedHandoffSchema = z.lazy(() => JsonText.pipe(HandoffSchema))
 /**
@@ -564,6 +584,8 @@ export class ThreadStore {
   private readonly handlesKept = new ThreadHandles()
   private handlesPlace = 0
   private handlesRevision = -1
+  private readonly answerWrites = new Set<string>()
+  private answersTouched = false
   private readonly reportAsksSeen = new Map<string, readonly Report[]>()
   /** Each tree's notice as `limitNotice` last read it, until a commit: asked of every row of the tree, each a read of the file. */
   private readonly limitNoticesSeen = new Map<string, LimitNotice | null>()
@@ -1609,11 +1631,14 @@ export class ThreadStore {
    * Claims the move for `wait` for host generation `owner`: refused (undefined) when the turn moved for it already or
    * a newer host holds a move; an older host's claim, left by an exit, gives way. The turn as claimed.
    */
-  claimFinMove(child: string, wait: string, owner: number, at: number): FinTurn | undefined {
+  claimFinMove(child: string, wait: string, owner: number, at: number, reserve?: readonly string[]): FinTurn | undefined {
     return this.write(() => {
       const turn = this.finTurn(child) ?? { visited: [], handled: [] }
       if (turn.handled.includes(wait) || (turn.moving && turn.moving.owner > owner)) return undefined
-      const next: FinTurn = { ...turn, moving: { owner, wait, at } }
+      // Reserve automatic visits before switching. Even a crash between landing and recording the
+      // transcript must not send this turn back. A failed reservation still leaves manual moves open.
+      if (reserve && (turn.moving || turn.visited.length + reserve.length > 64)) return undefined
+      const next: FinTurn = { ...turn, ...(reserve && { visited: [...new Set([...turn.visited, ...reserve])] }), moving: { owner, wait, at } }
       this.sql("INSERT INTO fin_moves (child_thread, record) VALUES (?, ?) ON CONFLICT (child_thread) DO UPDATE SET record = excluded.record").run(child, JSON.stringify(next))
       return next
     })
@@ -1824,6 +1849,8 @@ export class ThreadStore {
       if (newest && ReportSchema.parse(JSON.parse(RecordRowSchema.parse(newest).record)).ownerGeneration > report.ownerGeneration) return { stale: true }
       this.sql("INSERT INTO thread_reports (id, child_thread, record, at, delivered_at) VALUES (?, ?, ?, ?, ?)")
         .run(report.id, report.child, JSON.stringify(report), report.at, null)
+      // Only this child can have new or superseded questions. Delivery marks never change what it asked.
+      this.reportAsksSeen.delete(report.child)
       if (report.followUp) {
         const edge = this.edges().of(report.child)
         if (!edge || edge.closedAt !== undefined || edge.placed || edge.remote || !report.action?.trim() || report.question?.trim() || (report.status !== "done" && report.status !== "failed") || report.implicit)
@@ -1923,17 +1950,29 @@ export class ThreadStore {
   }
 
   /**
-   * Every Thread a pending follow-up action names, as the Fin that reported it or as its owner now: one read for a
-   * reader that asks it of many Fins (`Agents.closeFinished`, `agents_list`).
+   * One read for the whole roster. A handoff still counts against the original parent and child. Its new
+   * owner also has custody, while a parent holding its own action only needs to know it has work open.
    */
-  pendingActionThreads(): ReadonlySet<string> {
+  pendingActionThreads(): PendingActionThreads {
     this.syncVersion()
-    const threads = new Set<string>()
+    const threads = new Map<string, { reported: Map<string, number>; custody: number }>()
+    const counts = (thread: string) => {
+      let entry = threads.get(thread)
+      if (!entry) {
+        entry = { reported: new Map(), custody: 0 }
+        threads.set(thread, entry)
+      }
+      return entry
+    }
     if (!this.sql("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'agent_report_actions'").get()) return threads
-    for (const row of this.sql("SELECT child_thread, json_extract(record, '$.owner') AS owner FROM agent_report_actions WHERE pending = 1").all()) {
-      const found = PendingActionRowSchema.parse(row)
-      threads.add(found.child_thread)
-      if (found.owner) threads.add(found.owner)
+    for (const row of this.sql("SELECT parent_thread, child_thread, json_extract(record, '$.owner') AS owner FROM agent_report_actions WHERE pending = 1").all()) {
+      const { parent_thread: parent, child_thread: child, owner } = PendingActionRowSchema.parse(row)
+      const { reported } = counts(child)
+      reported.set(parent, (reported.get(parent) ?? 0) + 1)
+      if (owner) {
+        const held = counts(owner)
+        if (owner !== parent) held.custody++
+      }
     }
     return threads
   }
@@ -1947,10 +1986,8 @@ export class ThreadStore {
   }
 
   /** Bounded indexed projection. Resolved cursor rows remain addressable; clocks never determine page order. */
-  reportActions(parent: string, children: readonly string[], after?: string): ReportActionsPage {
-    this.syncVersion()
-    if (!children.length || !this.sql("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'agent_report_actions'").get()) return { items: [], total: 0 }
-    return this.reportActionPage(`parent_thread = ? AND child_thread IN (${children.map(() => "?").join(",")})`, [parent, ...children], after)
+  reportActions(parent: string, child: string, after?: string): ReportActionsPage {
+    return this.reportActionPage("parent_thread = ? AND child_thread = ?", [parent, child], after)
   }
 
   /** Source Apex retains custody decisions even when source/receiver native work stops or is archived. */
@@ -2018,11 +2055,12 @@ export class ThreadStore {
       const edge = this.edges().of(input.child)
       const mismatch = (why: string) => new ReportActionMismatchError(input.op, why)
       if (!current || current.parent !== input.parent || current.child !== input.child || edge?.parent !== input.parent)
-        throw mismatch(`${input.report} isn't a follow-up this Fin left this Thread: take report and version from its report's followUp or agents_read view actions.`)
+        throw mismatch(`${input.report} isn't a follow-up this Fin left this Thread. Check agents_read ${JSON.stringify({ child: input.child })} for pending actions.`)
       if (!pendingReportAction(current)) throw mismatch(`${input.report} is settled already (${current.disposition.kind}); nothing is left to do with it.`)
-      if (current.version !== input.version) throw mismatch(`${input.report} is at version ${current.version}, not ${input.version}: settle it again with version ${current.version}.`)
+      const review = () => `Review the current action with agents_read ${JSON.stringify({ child: input.child, report: input.report })} before deciding.`
+      if (current.version !== input.version) throw mismatch(`${input.report} is at version ${current.version}, not ${input.version}. ${review()}`)
       if (current.target.ref !== target.ref || current.target.version !== target.version)
-        throw mismatch(`${input.report}'s target is ref ${JSON.stringify(current.target.ref)} at version ${JSON.stringify(current.target.version)}; pass exactly that as target.`)
+        throw mismatch(`${input.report}'s target is ref ${JSON.stringify(current.target.ref)} at version ${JSON.stringify(current.target.version)}. ${review()}`)
       if (current.landing?.phase === "merging") throw mismatch(`Mako is merging ${current.target.ref} now: what comes of it settles this, or brings it back to you.`)
       if (disposition.kind === "supersede") {
         const next = this.reportAction(disposition.report)
@@ -2216,6 +2254,26 @@ export class ThreadStore {
         .run(answer.ask, answer.child, answer.op, JSON.stringify(answer), answer.at)
       return { answer, claimed: true }
     })
+  }
+
+  /** Native decisions, handoffs and placed calls have no local report claim. A crash during dispatch leaves the key uncertain. */
+  reserveDecision(op: string, fingerprint: string): boolean {
+    return this.write(() => this.sql("INSERT OR IGNORE INTO agent_answer_ops (op, fingerprint) VALUES (?, ?)").run(op, fingerprint).changes === 1)
+  }
+
+  finishDecision(op: string, receipt?: AgentsAnswered): void {
+    this.write(() => {
+      if (receipt) this.sql("UPDATE agent_answer_ops SET receipt = ? WHERE op = ?").run(JSON.stringify(DecisionReceipt.parse(receipt)), op)
+      else this.sql("DELETE FROM agent_answer_ops WHERE op = ? AND receipt IS NULL").run(op)
+    })
+  }
+
+  decisionByOp(op: string): { fingerprint: string; receipt?: AgentsAnswered } | undefined {
+    this.syncVersion()
+    const row = this.sql("SELECT fingerprint, receipt FROM agent_answer_ops WHERE op = ?").get(op)
+    if (!row) return undefined
+    const { fingerprint, receipt } = DecisionRow.parse(row)
+    return { fingerprint, ...(receipt && { receipt: DecisionReceipt.parse(JSON.parse(receipt)) }) }
   }
 
   /** The answer an operation claimed with, delivered or not. */
@@ -2549,6 +2607,30 @@ export class ThreadStore {
     this.write(() => this.sql("DELETE FROM apex_messages WHERE at <= ? AND (heard_at IS NOT NULL OR at <= ?)").run(counted, owed))
   }
 
+  /** A start can finish inline without ever creating a turn_waits row. Keep its identity independently. */
+  waitStart(id: string) {
+    this.syncVersion()
+    const row = this.sql("SELECT digest, dispatched, jobs, answer FROM wait_starts WHERE id = ?").get(id)
+    return row ? WaitStartSchema.parse(row) : undefined
+  }
+
+  /** Approval binds the intent but only dispatch consumes it. Two hosts cannot both win this write. */
+  reserveWaitStart(id: string, digest: string, dispatch: boolean): boolean {
+    return this.write(() => {
+      this.sql("INSERT OR IGNORE INTO wait_starts (id, digest, dispatched) VALUES (?, ?, 0)").run(id, digest)
+      if (!dispatch) return this.sql("SELECT 1 FROM wait_starts WHERE id = ? AND digest = ? AND dispatched = 0").get(id, digest) !== undefined
+      return this.sql("UPDATE wait_starts SET dispatched = 1 WHERE id = ? AND digest = ? AND dispatched = 0").run(id, digest).changes === 1
+    })
+  }
+
+  recordWaitJob(id: string, job: { job: string; device?: string }): void {
+    this.write(() => this.sql("UPDATE wait_starts SET jobs = json_insert(jobs, '$[#]', json(?)) WHERE id = ?").run(JSON.stringify({ job: job.job, device: job.device }), id))
+  }
+
+  finishWaitStart(id: string, answer: { outcome: "already-done"; met: string[]; next: string }): void {
+    this.write(() => this.sql("UPDATE wait_starts SET answer = ? WHERE id = ?").run(JSON.stringify(answer), id))
+  }
+
   /**
    * Arms a turn's wait (`contracts/turn-waits.ts`), in one write: the same id again finds the one armed first
    * (`existed`), and a Thread's conversation holds one armed wait, so a newer one ends the one before it (`replaced`).
@@ -2590,6 +2672,15 @@ export class ThreadStore {
     this.syncVersion()
     const row = this.sql("SELECT record FROM turn_waits WHERE conversation = ? AND state = 'armed' ORDER BY at DESC, id DESC").get(conversation)
     return row ? keptTurnWait(row) : undefined
+  }
+
+  /** Only the last wait the turn armed matters when recovering its end after Stop waiting. */
+  stoppedWaitingFrom(conversation: string, request: string): boolean {
+    this.syncVersion()
+    const row = this.sql(`SELECT record FROM turn_waits
+      WHERE conversation = ? AND json_extract(record, '$.originRequest') = ?
+      ORDER BY rowid DESC LIMIT 1`).get(conversation, request)
+    return Boolean(row && keptTurnWait(row).cancelled?.by === "person")
   }
 
   /** A wait can fire while its originating turn is still running. Its queued note still carries the work on. */
@@ -2671,6 +2762,13 @@ export class ThreadStore {
       delete rearmed.cancelled
       return { wait: this.putTurnWait(rearmed), rearmed: true }
     })
+  }
+
+  /** Archive cancels both an armed wait and a fired note still owed to its conversation. */
+  hasPendingTurnWait(conversation: string): boolean {
+    this.syncVersion()
+    return Boolean(this.sql(`SELECT 1 FROM turn_waits WHERE conversation = ? AND
+      (state = 'armed' OR (state = 'fired' AND delivered_at IS NULL AND json_extract(record, '$.cancelled') IS NULL)) LIMIT 1`).get(conversation))
   }
 
   /** Waits fired and not yet delivered, oldest first: what a starting host sends once, under the request each kept. */
@@ -3112,42 +3210,120 @@ export class ThreadStore {
     return [...found.values()]
   }
 
+  /** An older host may have made the store opened by a read-only desk. */
+  private markRows(): string {
+    return this.writable || this.sql("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'thread_tidy'").get()
+      ? "SELECT m.*, t.record AS proposal FROM thread_marks m LEFT JOIN thread_tidy t ON t.thread_id = m.thread_id AND t.pending = 1"
+      : "SELECT m.* FROM thread_marks m"
+  }
+
   /** Every Thread the person marked, following merges into the Thread that stands. */
   marks(): ThreadMarkEntry[] {
     const found = new Map<string, ThreadMarkEntry>()
-    for (const row of this.sql("SELECT thread_id, status, status_at, status_by, unread_at FROM thread_marks ORDER BY updated_at").all()) {
+    for (const row of this.sql(this.markRows() + " ORDER BY updated_at").all()) {
       const parsed = MarkRowSchema.parse(row)
       const thread = this.thread(ThreadIdSchema.parse(parsed.thread_id))
-      if (!thread) continue
+      if (!thread || !thread.sessions.every(session => this.executionState(session).state === "here")) continue
       const entry = markEntry(thread.id, parsed)
-      if (entry.status !== null || entry.unreadAt !== null) found.set(thread.id, entry)
+      const tidy = proposed(row.proposal)
+      if (tidy?.thread === thread.id && !entry.status && !entry.unreadAt) entry.tidy = tidy
+      if (entry.tidy || entry.status !== null || entry.unreadAt !== null) found.set(thread.id, entry)
     }
     return [...found.values()]
+  }
+
+  /** Startup takes only explicit outstanding requests, never a sweep over workflow statuses. */
+  doneRequests(): ThreadMarkEntry[] {
+    const requests: ThreadMarkEntry[] = []
+    for (const row of this.sql("SELECT thread_id, status, status_at, status_by, unread_at FROM thread_marks WHERE status = 'done' AND status_by GLOB 'person:*'").all()) {
+      const mark = MarkRowSchema.parse(row)
+      requests.push(markEntry(mark.thread_id, mark))
+    }
+    return requests
   }
 
   /** One Thread's marks, following merges; an entry of nulls when it has none. */
   markEntry(id: ThreadId): ThreadMarkEntry | undefined {
     const thread = this.thread(id)
-    if (!thread) return undefined
-    const row = this.sql("SELECT thread_id, status, status_at, status_by, unread_at FROM thread_marks WHERE thread_id = ?").get(thread.id)
-    return row ? markEntry(thread.id, MarkRowSchema.parse(row)) : { thread: thread.id, status: null, statusAt: null, by: null, unreadAt: null }
+    if (!thread || !thread.sessions.every(session => this.executionState(session).state === "here")) return undefined
+    const row = this.sql(this.markRows() + " WHERE m.thread_id = ?").get(thread.id)
+    const entry = row ? markEntry(thread.id, MarkRowSchema.parse(row)) : { thread: thread.id, status: null, statusAt: null, by: null, unreadAt: null }
+    const tidy = proposed(row?.proposal)
+    return tidy && !entry.status && !entry.unreadAt ? { ...entry, tidy } : entry
+  }
+
+  canSuggest(thread: ThreadId, stamp: string): boolean {
+    return canSuggest(readTidy(text => this.sql(text), thread), stamp, this.now())
+  }
+
+  propose(thread: ThreadId, stamp: string, activity: number, reason: TidyProposal["reason"], notificationDelivery?: TidyProposal["notificationDelivery"]): ThreadMarkEntry | undefined {
+    return this.write(() => {
+      const mark = this.markEntry(thread)
+      if (this.self.kind !== "device" || mark?.thread !== thread || mark.status || mark.unreadAt !== null ||
+          !this.canSuggest(thread, stamp)) return
+      const at = this.now()
+      this.sql("INSERT OR IGNORE INTO thread_marks (thread_id, updated_at) VALUES (?, ?)").run(thread, at)
+      const proposal = { id: randomUUID(), thread, activity, reason, createdAt: at, ...(notificationDelivery && { notificationDelivery }) }
+      saveTidy(text => this.sql(text), { proposal, stamp, decision: "pending", doneAt: null, at })
+      return { ...mark, tidy: proposal }
+    })
+  }
+
+  reviewTidy(thread: ThreadId, review: TidyReview, operationId: string, current: () => string | undefined): ThreadMarkEntry {
+    return this.write(() => {
+      const actor = this.person()
+      const sql = (text: string) => this.sql(text)
+      this.receipt(operationId, "review-tidy", { thread, marks: review.action + ":" + review.id }, actor, () => {
+        const before = this.markEntry(thread)
+        if (this.self.kind !== "device" || before?.thread !== thread || before.unreadAt !== null ||
+            (review.action === "undo" ? before.status !== "done" || before.by !== "person" : before.status !== null))
+          throw new Error("This Thread changed. Review its status again.")
+        const row = checkReview(readTidy(sql, thread), review, current(), before.statusAt)
+        let doneAt = null
+        if (review.action === "approve" || review.action === "undo") {
+          const approve = review.action === "approve"
+          const change: ThreadMarkChange = { status: approve ? "done" : null }
+          const input = { thread, actor, operationId: randomUUID(), change, humanDone: approve }
+          doneAt = this.markThread(input).statusAt
+        }
+        saveTidy(sql, { ...row, decision: review.action, at: this.now(), doneAt })
+        return { thread, id: review.id, action: review.action, reason: row.proposal.reason }
+      }, MarkReceipt)
+      const entry = this.markEntry(thread)
+      if (!entry) throw new Error("That Thread no longer exists")
+      return entry
+    })
+  }
+
+  private closeSuggestion(thread: ThreadId, reopen: boolean): void {
+    const sql = (text: string) => this.sql(text)
+    if (reopen) return saveTidy(sql, { thread, decision: "reopen", at: this.now() })
+    const row = readTidy(sql, thread)
+    if (row?.decision === "pending" || row?.decision === "approve")
+      saveTidy(sql, { ...row, decision: row.decision === "approve" ? "reopen" : "dismiss", at: this.now() })
   }
 
   /** The person's change to a Thread's marks; a repeat of `operationId` changes nothing again. */
-  markThread(input: { operationId: string; thread: ThreadId; change: ThreadMarkChange; actor: Actor }): ThreadMarkEntry {
+  markThread(input: { operationId: string; thread: ThreadId; change: ThreadMarkChange; humanDone?: boolean; actor: Actor }): ThreadMarkEntry {
     return this.write(() => {
-      const marked = this.receipt(input.operationId, "mark-thread", { thread: input.thread, marks: [input.change.status === undefined ? "" : `status:${input.change.status}`, input.change.unread === undefined ? "" : `unread:${input.change.unread}`].filter(Boolean).join(" ") }, input.actor, () => {
+      const explicit = input.humanDone && input.change.status === "done" && input.actor.kind === "person"
+      const marked = this.receipt(input.operationId, "mark-thread", { thread: input.thread, ...(explicit && { humanDone: true }), marks: [input.change.status === undefined ? "" : `status:${input.change.status}`, input.change.unread === undefined ? "" : `unread:${input.change.unread}`].filter(Boolean).join(" ") }, input.actor, () => {
         const thread = this.thread(input.thread)
         if (!thread) throw new Error("That Thread no longer exists")
+        // An old journal can survive a transfer or withdrawal. Its existence cannot authorize cleanup here.
+        if (!thread.sessions.every(session => this.executionState(session).state === "here"))
+          throw new Error("This Thread moved. Open it on its current computer to change its status.")
         const now = this.now()
         this.sql("INSERT OR IGNORE INTO thread_marks (thread_id, updated_at) VALUES (?, ?)").run(thread.id, now)
+        if (input.change.status !== undefined || input.change.unread)
+          this.closeSuggestion(thread.id, input.change.status !== undefined && input.change.status !== "done" && this.markEntry(thread.id)?.status === "done")
         if (input.change.status !== undefined)
           this.sql("UPDATE thread_marks SET status = ?, status_at = ?, status_by = ?, updated_at = ? WHERE thread_id = ?")
-            .run(input.change.status, input.change.status === null ? null : now, input.change.status === null ? null : "person", now, thread.id)
+            .run(input.change.status, input.change.status === null ? null : now, input.change.status === null ? null : explicit ? `person:${randomUUID()}` : "person", now, thread.id)
         if (input.change.unread !== undefined)
           this.sql("UPDATE thread_marks SET unread_at = ?, updated_at = ? WHERE thread_id = ?").run(input.change.unread ? now : null, now, thread.id)
         return { thread: thread.id }
-      }, z.object({ thread: ThreadIdSchema }))
+      }, MarkReceipt)
       const entry = this.markEntry(marked.thread)
       if (!entry) throw new Error("That Thread no longer exists")
       return entry
@@ -3187,7 +3363,10 @@ export class ThreadStore {
       if (!thread) return undefined
       const changed = this.sql("UPDATE thread_marks SET status = NULL, status_at = NULL, status_by = NULL, updated_at = ? WHERE thread_id = ? AND status = 'done'")
         .run(this.now(), thread.id)
-      return changed.changes ? this.markEntry(thread.id) : undefined
+      if (changed.changes) this.closeSuggestion(thread.id, true)
+      else if (this.markEntry(thread.id)?.tidy) this.closeSuggestion(thread.id, false)
+      else return
+      return this.markEntry(thread.id)
     })
   }
 
@@ -3864,7 +4043,7 @@ export class ThreadStore {
           title_revision = title_revision + 1, revision = revision + 1, ${TITLE_SETTLED} WHERE id = ?`)
           .run(title, input.original?.trim() || null, thread.id)
         return { thread: thread.id }
-      }, z.object({ thread: ThreadIdSchema }))
+      }, MarkReceipt)
       const renamed = this.thread(input.thread)
       if (!renamed) throw new Error("That Thread no longer exists")
       return renamed
@@ -3880,7 +4059,7 @@ export class ThreadStore {
         this.sql(`UPDATE threads SET title = NULL, title_source = NULL, title_revision = title_revision + 1,
           revision = revision + 1, ${TITLE_SETTLED} WHERE id = ?`).run(thread.id)
         return { thread: thread.id }
-      }, z.object({ thread: ThreadIdSchema }))
+      }, MarkReceipt)
       return this.titleEntry(cleared.thread) ?? { thread: cleared.thread, title: null }
     })
   }
@@ -4504,6 +4683,10 @@ export class ThreadStore {
             throw new Error("This handoff is older than what this store knows about its Sessions")
         }
         this.acceptThread(handoff, actor)
+        // A handoff carries no status. A mark from our previous ownership could otherwise authorize cleanup
+        // after a reopen elsewhere. Keep the merged pull receipt so the same merge cannot mark it again.
+        this.sql("UPDATE thread_marks SET status = NULL, status_at = NULL, status_by = NULL, unread_at = NULL, updated_at = ? WHERE thread_id = ?")
+          .run(this.now(), handoff.thread.id)
         this.rejoinFins(handoff.thread.id)
         const receipt = ClaimReceiptSchema.parse({
           move: handoff.move,
@@ -5488,6 +5671,7 @@ export class ThreadStore {
       const held = heldBy(text)
       if (held === "edges" || held === "both") this.edgeWrites.add(text)
       if (held === "threads" || held === "both") this.threadWrites.add(text)
+      if (writesAnswersOrAsides(text)) this.answerWrites.add(text)
       if (writesExecutions(text)) this.executionWrites.add(text)
       if (writesPublication(text)) this.publicationWrites.add(text)
     }
@@ -5499,6 +5683,7 @@ export class ThreadStore {
       if (text !== CLAIM_NATIVE && text !== ADD_SOURCE && changesChildNatives(text)) this.nativeEpoch += 1
     }
     if (this.threadWrites.has(text)) this.threadsTouched = true
+    if (this.answerWrites.has(text)) this.answersTouched = true
     if (this.executionWrites.has(text)) this.executionsTouched = true
     return statement
   }
@@ -5584,11 +5769,16 @@ export class ThreadStore {
       this.threadsSeen.clear()
       this.threadsTouched = false
     }
-    this.reportAsksSeen.clear()
+    // A roster looks up even reports with no answer. Keep those misses through unrelated commits,
+    // but cap how many old report IDs a long run with no questions can leave behind.
+    if (external || this.answersTouched || this.answersSeen.size + this.asidesSeen.size > 8192) {
+      this.reportAsksSeen.clear()
+      this.answersSeen.clear()
+      this.asidesSeen.clear()
+      this.childAsidesSeen.clear()
+    }
+    this.answersTouched = false
     this.limitNoticesSeen.clear()
-    this.answersSeen.clear()
-    this.asidesSeen.clear()
-    this.childAsidesSeen.clear()
     this.forksSeen.clear()
     this.groupsSeen = undefined
     if (external) this.forgetWorktrees()
@@ -5763,6 +5953,8 @@ function markEntry(thread: string, row: z.infer<typeof MarkRowSchema>): ThreadMa
     thread,
     status: status.success ? status.data : null,
     statusAt: status.success ? row.status_at : null,
+    // Older hosts read an unfamiliar author as the person. Replacing the status always clears the request too.
+    ...(row.status === "done" && row.status_by?.startsWith("person:") && { doneRequest: DoneRequestSchema.parse(row.status_by.slice(7)) }),
     by: status.success ? (row.status_by === "pull" || row.status_by === "issue" ? row.status_by : "person") : null,
     unreadAt: row.unread_at,
   }

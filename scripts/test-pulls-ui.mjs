@@ -154,6 +154,7 @@ async function check() {
   // opens the pull request as a tab, Escape goes back.
   await click('[data-rail-top-row="pulls"]')
   await until("document.querySelectorAll('[data-pulls-page] [data-pull]').length > 0", "the page's rows")
+  assert.equal(await evaluate("document.querySelector('[data-workbench]').offsetWidth"), 0, "Pull requests replaces the workbench")
   assert.match(await evaluate("document.querySelector('[data-pulls-page] [data-list-summary]').innerText"), /3 need you · 9 open · 3 repositories in \d+ projects/, "the page's summary")
   assert.deepEqual(
     await evaluate("[...document.querySelectorAll('[data-pulls-page] [data-list-section]')].map((section) => section.dataset.listSection).slice(0, 5)"),
@@ -161,6 +162,17 @@ async function check() {
     "the page's sections are the panel's"
   )
   assert.match(await evaluate("document.querySelector('[data-pulls-page] [data-board-problem]').innerText"), /acme\/infra couldn't be read/, "the page says the failed repository too")
+  const chosen = await evaluate(`(() => {
+    const rows = [...document.querySelectorAll('[data-pulls-page] [data-pull]')].filter(row => !row.closest('[inert]'))
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: async text => { window.copied = text } } })
+    rows[0].dispatchEvent(new MouseEvent("click", { bubbles: true, ctrlKey: true }))
+    rows[2].dispatchEvent(new MouseEvent("click", { bubbles: true, shiftKey: true }))
+    return rows.slice(0, 3).map(row => row.querySelector('[data-list-check]').dataset.listCheck)
+  })()`)
+  await until(`Boolean(document.querySelector('[data-list-bulk="3"]'))`, "Ctrl-click and Shift-click select a range")
+  await click("[data-list-bulk] button")
+  await until("Boolean(window.copied) && !document.querySelector('[data-list-bulk]')", "copy succeeds and clears")
+  assert.equal(await evaluate("delete navigator.clipboard; window.copied"), chosen.join("\n"), "links in page order")
   await evaluate("document.querySelector('[data-pulls-page] [data-pull=\"acme/api#412\"]').click(); true")
   await until("document.querySelector('[data-board-preview]')?.dataset.boardPreview === 'acme/api#412'", "the preview")
   await until("/lint/.test(document.querySelector('[data-board-preview]').innerText) && /Retries now back off/.test(document.querySelector('[data-board-preview]').innerText)", "the preview's checks and description")

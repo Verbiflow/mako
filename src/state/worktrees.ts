@@ -5,7 +5,7 @@ import { toast } from "sonner"
 import type { CheckoutHead, CheckoutHeads, LinkedCheckout } from "@mako/host/contracts/checkout-heads"
 import type { GitDiff } from "@mako/host/contracts/git-workspace-search"
 import type { GitStatus, ThreadRef } from "@/lib/types"
-import type { WorktreeRetentionSettings, WorktreeRetentionReport, ThreadWorktree, WorktreeBranch, WorktreeInventory, WorktreePull, WorktreeRemoval, WorktreeRestored, WorktreeReview, WorktreeStart, WorktreeStartPoint, WorktreeSummary, WorktreeUpdate } from "@mako/host/contracts/thread-worktrees"
+import type { WorktreeRetentionEdit, WorktreeRetentionReport, ThreadWorktree, WorktreeBranch, WorktreeInventory, WorktreePull, WorktreeRemoval, WorktreeRestored, WorktreeReview, WorktreeStart, WorktreeStartPoint, WorktreeSummary, WorktreeUpdate } from "@mako/host/contracts/thread-worktrees"
 import { getMako, hasBridge } from "@/lib/bridge"
 import { ACTION_TOAST_MS } from "@/lib/toast-duration"
 import { landedFor, removable, removedNote, type CheckoutDetail } from "@/lib/worktree-removal"
@@ -608,7 +608,8 @@ export async function archivedWithWorktree(worktree: ThreadWorktree, restore: ()
   const offer = () => toast("Thread archived", {
     description: `Its worktree on ${worktree.branch} is still on disk. Removing it keeps the branch.`,
     duration: ACTION_TOAST_MS,
-    action: { label: "Remove worktree", onClick: () => void removeWorktree(worktree) },
+    action: { label: "Undo", onClick: restore },
+    cancel: { label: "Remove worktree", onClick: () => void removeWorktree(worktree) },
   })
   if (!prefsStore.get().removeLandedOnArchive || !hasBridge()) return void offer()
   const removal = await getMako().worktreeRemoval(worktree.path).catch(() => null)
@@ -617,9 +618,18 @@ export async function archivedWithWorktree(worktree: ThreadWorktree, restore: ()
   removeAfterUndo([worktree], "Thread archived", `Its worktree goes too. ${removedNote(worktree.branch, removal.landing, summary)}`, restore)
 }
 
-/** Retirement previews never delete; saving a mode takes effect on a later host pass. */
-export const readWorktreeRetention = (): Promise<WorktreeRetentionReport> => getMako().worktreeRetention()
-export const saveWorktreeRetention = (settings: WorktreeRetentionSettings): Promise<WorktreeRetentionReport> => getMako().setWorktreeRetention(settings)
+// Keep previews in order across Settings remounts. The host merges each edit under the device lock.
+let savingRetention: Promise<WorktreeRetentionReport> | undefined
+export const readWorktreeRetention = (): Promise<WorktreeRetentionReport> => savingRetention ?? getMako().worktreeRetention()
+
+export function saveWorktreeRetention(edit: WorktreeRetentionEdit): Promise<WorktreeRetentionReport> {
+  const save = () => getMako().setWorktreeRetention(edit)
+  const next = savingRetention ? savingRetention.then(save) : save()
+  savingRetention = next
+  return next.finally(() => {
+    if (savingRetention === next) savingRetention = undefined
+  })
+}
 /** A retired worktree made again now, as its Thread's next message would; null when it was already back. */
 export const bringBackWorktree = (path: string): Promise<WorktreeRestored | null> => getMako().bringBackWorktree(path)
 

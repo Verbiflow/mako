@@ -254,6 +254,7 @@ function NewApex({ folder: asked, cluster, suggestion, named, gathering }: { fol
           <Field label="Starts on" as="div">
             <span data-apex-field="harness" className="flex">
               <TargetPicker
+                forApex
                 target={target ?? { harness }}
                 profiles={profiles}
                 signedIn={signedIn.length ? signedIn : order}

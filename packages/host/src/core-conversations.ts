@@ -185,6 +185,13 @@ export async function openCoreConversations({ late, workspaces, controlSessions,
     },
     sessionProof: (session) => shell.sessionProofs?.prove(session),
     rulesRoot,
+    memoryDevice: () => config.machineAgentFd === undefined ? late.cloud?.rules?.scope()?.device : undefined,
+    memoryDevices: async () => {
+      const before = enrollment()
+      if (!before || config.machineAgentFd !== undefined) return undefined
+      const listed = await late.cloud?.devices?.()
+      return listed && listed.current === late.cloud?.rules?.scope()?.device && before === enrollment() ? listed.devices : undefined
+    },
     rulesEdited: () => rulesEdited?.(),
     rulesStaying: () => rulesAccount?.staying() ?? [],
     ruleProposals: () => late.ruleProposals,
@@ -230,8 +237,8 @@ export async function openCoreConversations({ late, workspaces, controlSessions,
         return late.movers.pulls.checkoutOf(pull)
       },
     },
-    watchCheck: (conversation, tier, onEnd) => late.movers?.appTools?.watchCheck(conversation, tier, onEnd) ?? Promise.resolve(false),
-    watchDeviceAsk: (conversation, device, ask, onEnd) => late.remoteControl?.watchAsk(conversation, device, ask, onEnd) ?? Promise.resolve(false),
+    watchCheck: (conversation, tier, onEnd, signal, item) => late.movers?.appTools?.watchCheck(conversation, tier, onEnd, signal, item) ?? Promise.reject(new Error("Watch unavailable")),
+    watchDeviceAsk: (conversation, device, ask, onEnd, signal) => late.remoteControl?.watchAsk(conversation, device, ask, onEnd, signal) ?? Promise.reject(new Error("Watch unavailable")),
     checksUnderWay: (conversation) => late.movers?.appTools?.checksUnderWay(conversation) ?? Promise.resolve([]),
     deviceWork: (conversation) => late.remoteControl?.left(conversation) ?? [],
     // Loaded for a wait on a device's command alone: a host that starts with one armed follows it again.
@@ -278,6 +285,7 @@ export async function openCoreConversations({ late, workspaces, controlSessions,
     // Only a proof's isolated host opens cloud Fins (`HostConfig.cloudFinProof`); every other host refuses `place: cloud`.
     ...(!fixtureDesk && config.cloudFinProof && { cloudFinProof: () => late.cloud }),
     finDefaults,
+    autoResetEnabled: () => preferences.value("limits.autoReset") !== false,
     prices: () => preferences.value("usage.prices"),
     ...(machineRules && { accountRules: (folder: string) => machineRules.of(folder) }),
     ...(globalInstructions && { globalInstructions: () => globalInstructions.carried() }),
@@ -451,6 +459,14 @@ export async function openCoreConversations({ late, workspaces, controlSessions,
   })
   trace("conversations opened")
   late.conversations = opened
+  if (workspaces.done && threads.store) {
+    const replay = () => {
+      const local = threads.store?.doneRequests() ?? []
+      void workspaces.done?.heard(local)
+    }
+    if (cloudConversations) cloudConversations.replayDone = replay
+    void opened.resumed.then(replay).catch(() => { /* A later opening reads outstanding requests. */ })
+  }
   conversationsOpen(opened)
   cloudConversations?.registerWorktreeProjects(git, opened.projectLinks)
   // An account's limit has room again (a reading shows it, or a turn ran on it): what waits on it goes now, not at its reset.

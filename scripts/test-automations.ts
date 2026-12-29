@@ -7,6 +7,7 @@ import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { AgentAskGate } from "@mako/host/conversations/agent-ask-gate"
+import { AutomationOutputs } from "@mako/host/media/automation-outputs"
 import { AutomationTool } from "@mako/host/conversations/automation-tool"
 import { AgentAskWantSchema, personOnlyAsk, type AgentAsk } from "@mako/host/contracts/agent-asks"
 import { agentAskWords } from "@mako/host/contracts/agent-ask-words"
@@ -130,7 +131,7 @@ interface World {
   soons: number[]
 }
 
-function makeWorld(state: string, open: string[], clock = { now: utc("2026-11-19T06:00:00Z") }, legacyLaunches?: string, claims?: AutomationClaims): World {
+function makeWorld(state: string, open: string[], clock = { now: utc("2026-11-19T06:00:00Z") }, legacyLaunches?: string, claims?: AutomationClaims, outputs?: AutomationOutputs): World {
   const starts: AutomationLaunch[] = []
   const threads = new Map<string, AutomationThreadReading>()
   const stopped: string[] = []
@@ -153,6 +154,7 @@ function makeWorld(state: string, open: string[], clock = { now: utc("2026-11-19
   const gate = new AgentAskGate(liveAsks)
   const soons: number[] = []
   const automations = new Automations({
+    ...(outputs && { outputs }),
     store: new AutomationStore(state),
     scheduler: { start: () => () => {}, soon: (afterMs) => void soons.push(afterMs) },
     emit: (event) => void events.push(event),
@@ -682,8 +684,38 @@ await test("catch-up: one run for slots missed asleep or closed, within the grac
   assert.equal(runsOf(d2, daily, "daily").length, 1, "no catch-up behind the moment it was turned on")
 })
 
+await test("delivery belongs to the approved definition and unchanged findings stay read after a restart", async () => {
+  const task = { id: "review", name: "Review", prompt: brief }
+  assert.equal(AutomationDefinitionSchema.safeParse({ ...task, notificationDelivery: { action: "open" } }).success, false)
+  const definition = AutomationDefinitionSchema.parse({ ...task, notificationDelivery: "desktop" })
+  assert.notEqual(automationFingerprint(definition), automationFingerprint(AutomationDefinitionSchema.parse(task)))
+  const folder = await project([definition])
+  const state = join(scratch, "notice-state")
+  const finish = async (world: World, key: string, title: string, items = ["Build"]) => {
+    const start = await byHand(world, folder, task.id, key)
+    assert.ok("run" in start && start.run.thread)
+    await world.automations.report(start.run.thread.conversation, { decision: "notify", outcome: "findings", title, items, summary: "Open the report." })
+    await end(world, start.run, "done")
+    return runsOf(world, folder, task.id)[0]!
+  }
+  const world = makeWorld(state, [folder])
+  const first = await finish(world, "first", "Review the build")
+  assert.equal(first.noticeAt, first.endedAt)
+  const back = makeWorld(state, [folder])
+  back.clock.now += HOUR
+  const repeated = await finish(back, "second", "Review the build")
+  assert.equal(repeated.noticeAt, first.noticeAt)
+  back.clock.now += HOUR
+  const changed = await finish(back, "third", "Review the build", ["Tests"])
+  assert.equal(changed.noticeAt, changed.endedAt)
+  assert.notEqual(changed.noticeAt, first.noticeAt)
+  back.clock.now += HOUR
+  const renamed = await finish(back, "fourth", "Review the tests", ["Tests"])
+  assert.equal(renamed.noticeAt, renamed.endedAt)
+})
+
 await test("auto-pause after three failures in a row, with the reason; turning it on again clears it", async () => {
-  const folder = await project([{ id: "flaky", name: "Flaky", prompt: brief, triggers: [{ kind: "schedule", cron: "0 * * * *" }] }])
+  const folder = await project([{ id: "flaky", name: "Flaky", notificationDelivery: "desktop", prompt: brief, triggers: [{ kind: "schedule", cron: "0 * * * *" }] }])
   const world = makeWorld(join(scratch, "pause-state"), [folder])
   await turnOn(world, folder, "flaky")
   world.failStart(new AutomationNotStartedError("No provider is signed in."))
@@ -694,6 +726,9 @@ await test("auto-pause after three failures in a row, with the reason; turning i
   assert.deepEqual(statuses(world, folder, "flaky"), ["failed-to-start", "failed-to-start", "failed-to-start"])
   const view = (await world.automations.reading(folder)).automations[0]!
   assert.equal(view.standing, "paused")
+  const failures = runsOf(world, folder, "flaky")
+  assert.equal(view.lastRun?.notificationDelivery, "desktop")
+  assert.equal(view.lastRun?.noticeAt, failures.at(-1)?.endedAt, "an unchanged failure keeps one notice across retries")
   assert.equal(view.local.paused?.kind, "failures")
   assert.match(view.local.paused?.reason ?? "", /Paused after 3 failed runs in a row\. The last: Its Thread didn't start: No provider is signed in\./)
   world.clock.now += HOUR
@@ -713,6 +748,64 @@ await test("auto-pause after three failures in a row, with the reason; turning i
   await byHand(world, folder, "flaky", "ok")
   await end(world, runsOf(world, folder, "flaky")[0], "done")
   assert.equal((await world.automations.reading(folder)).automations[0]!.local.failures, 0)
+})
+
+await test("approved files survive offline settlement and restart without collecting other files or switching accounts", async () => {
+  const definition = { id: "report", name: "Report", prompt: brief, outputs: [{ name: "Daily", file: "daily.md" }, { name: "Missing", file: "missing.md" }] }
+  assert.ok(automationDiff(undefined, definition).some(row => row.field === "outputs"))
+  assert.equal(AutomationDefinitionSchema.safeParse({ ...definition, thread: "standing" }).success, false)
+  const folder = await project([definition])
+  const state = join(scratch, "output-state")
+  const data = join(scratch, "output-data")
+  await mkdir(data)
+  const selected = join(data, "daily.md")
+  let account = "owner"
+  let online = false
+  let held = false
+  const sends: string[] = []
+  const service = () => new AutomationOutputs({
+    folder: join(state, "pending-outputs"),
+    project: async () => "shared",
+    data: () => data,
+    cloud: () => ({
+      currentDevice: () => ({ origin: "https://example.com", account }),
+      accountHeard: () => online,
+      artifactBlob: async (_sha, method, _path, body) => {
+        if (body && "file" in body) sends.push(await readFile(body.file, "utf8"))
+        return new Response(null, { status: method === "HEAD" ? (held ? 200 : 404) : 201 })
+      },
+      outputKeep: async write => {
+        return { ...write, state: "kept", revision: 1 }
+      },
+    }),
+  })
+  const world = makeWorld(state, [folder], { now: Date.now() }, undefined, undefined, service())
+  const started = await byHand(world, folder, "report", "first")
+  assert.ok("run" in started)
+  await writeFile(selected, "original")
+  await writeFile(join(data, "other.md"), "unselected")
+  await end(world, started.run, "done")
+  const pending = runsOf(world, folder, "report")[0]!
+  assert.deepEqual(pending.outputs?.map(row => row.state), ["pending", "error"])
+  world.automations.stop()
+  await writeFile(selected, "changed")
+  online = true
+  account = "other"
+  const again = service()
+  assert.equal((await again.deliver(pending, pending.outputs![0]!)).state, "pending")
+  assert.deepEqual(sends, [])
+  account = "owner"
+  const restored = makeWorld(state, [folder], world.clock, undefined, undefined, again)
+  await restored.automations.tick()
+  await restored.automations.outputsSettled()
+  assert.deepEqual(sends, ["original"])
+  const kept = runsOf(restored, folder, "report")[0]!.outputs![0]!
+  assert.equal(kept.state, "kept")
+  assert.equal(kept.revision, 1)
+  held = true
+  assert.deepEqual(await again.deliver(pending, pending.outputs![0]!), kept, "a held hash recovers even after the staged copy was released")
+  assert.deepEqual(sends, ["original"])
+  restored.automations.stop()
 })
 
 await test("a run completes when its Thread's turn ends, with its result; a timeout fails it", async () => {

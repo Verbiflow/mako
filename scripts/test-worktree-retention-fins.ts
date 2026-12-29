@@ -1,7 +1,7 @@
 import "./lib/scratch-git.mjs"
 import assert from "node:assert/strict"
 import { existsSync } from "node:fs"
-import { mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, utimes, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, readFile, realpath, rename, rm, utimes, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { mock } from "node:test"
@@ -99,7 +99,7 @@ try {
     let users: string[] = [], open: string[] = []
     let blocked: string | null = null, remote = true, ignored: string[] = []
     let kept: RetiredWork | undefined
-    let reads = 0, invalidated = 0
+    let reads = 0
     let onUse: (() => void) | undefined
     const removed: { path: string; finished: boolean }[] = []
     /** Whether each removal kept a record to make the worktree again, and what each removed. */
@@ -112,15 +112,9 @@ try {
       using: async () => { onUse?.(); return users }, openFiles: async () => open,
       repository: async (_row, refresh) => { reads++; await refresh("common"); return { head: "a", blocked, remote, ...(kept && { kept }), ignored } },
       fetch: async () => {}, remove: async (at, fin) => { removed.push({ path: at, finished: fin }) },
-      packagesRemoved: async () => { invalidated++ }, now: () => now,
+      now: () => now,
     })
     const run = () => { now += MIN_RETIREMENT_PASS_MS; return retention.run() }
-    /** An install again where a guard's pass took it, and nothing counted. */
-    const reinstall = async () => {
-      await mkdir(join(path, "node_modules", "example"), { recursive: true })
-      await writeFile(join(path, "node_modules", "example", "index.js"), "module.exports = 1")
-      invalidated = 0
-    }
     assert.deepEqual(await retention.settings(), { mode: "preview", days: 7, kept: [] }, "nothing was ever chosen")
     const plan = async (at = path) => (await retention.preview()).checkouts.find((each) => each.path === at)!
     const keeps = async (what: string, why: RegExp) => {
@@ -135,10 +129,15 @@ try {
     // Each guard a checkout's retirement has still holds it.
     blocked = "It has changes that aren't committed."
     await keeps("uncommitted changes", /aren't committed/)
-    // Its install goes all the same: it's made again, never work.
-    assert.equal(existsSync(join(path, "node_modules")), false, "a finished Fin's kept checkout loses its installed packages")
-    assert.equal(invalidated, 1)
-    await reinstall()
+    assert.equal(await readFile(join(path, "node_modules", "example", "index.js"), "utf8"), "module.exports = 1")
+    blocked = null
+    await keeps("a pushed checkout with installed packages", /local edits/)
+    const item = (await retention.items()).find((each) => each.path === path)!
+    assert.equal(item.class, "keep")
+    assert.equal((await retention.reclaim([item], "approve")).get(item.id), item.reason)
+    assert.equal(removed.length, 0)
+    await rm(join(path, "node_modules"), { recursive: true })
+    remote = false
     blocked = null; remote = false
     await keeps("commits no fetched remote ref holds", /not reachable/)
     // Commits only in this Mac's repository: a ref of Mako's would keep them, so they go only with the person's OK.
@@ -156,23 +155,21 @@ try {
     users = []; open = [join(path, "source.ts")]
     await keeps("an open file", /still has the checkout open/)
     open = []; finished = now
-    await reinstall()
+    await mkdir(join(path, "node_modules"))
+    await writeFile(join(path, "node_modules", "patch"), "sole copy")
     await keeps("a Fin that finished within the quiet days", /finished within 7 days/)
-    assert.equal(invalidated, 0, "nor its install, within the quiet days")
-    // A day on, its install goes; its checkout still waits out the quiet days.
     finished = now - 2 * 86_400_000
     await keeps("a Fin that finished two days ago", /finished within 7 days/)
-    assert.equal(existsSync(join(path, "node_modules")), false, "a finished Fin's install goes after a quiet day")
-    assert.equal(invalidated, 1)
-    await reinstall()
+    assert.equal(await readFile(join(path, "node_modules", "patch"), "utf8"), "sole copy")
+    await rm(join(path, "node_modules"), { recursive: true })
     finished = undefined
     await keeps("a Thread not known to have finished", /not finished/)
     finished = 1; rows = [row(path, thread), row(own, person), { ...row(path, person), path: join(path, "inner") }]
     await keeps("a folder another Thread shares", /Shared/)
     rows = [row(path, thread), row(own, person)]
-    await retention.configure({ mode: "preview", days: 7, kept: [path] })
+    await retention.configure({ kind: "keep", path, keep: true })
     await keeps("a checkout the person keeps", /Explicitly kept/)
-    await retention.configure({ mode: "preview", days: 7, kept: [] })
+    await retention.configure({ kind: "keep", path, keep: false })
     // A project folder of several repositories is retired whole, kept on record so a message makes it again whole.
     const several = join(checkouts, "several")
     await mkdir(join(several, "api"), { recursive: true })
@@ -195,7 +192,7 @@ try {
     rows = [row(path, thread), row(own, person)]
 
     // The person's switch keeps them all, in a file of its own; the settings beside it stay as a build from before reads them.
-    await retention.configure({ mode: "preview", days: 7, kept: [], finishedFins: false })
+    await retention.configure({ kind: "mode", mode: "preview", finishedFins: false })
     assert.deepEqual(await retention.settings(), { mode: "preview", days: 7, kept: [], finishedFins: false })
     assert.deepEqual(WorktreeRetentionSettingsSchema.parse(JSON.parse(await readFile(file, "utf8"))), { mode: "preview", days: 7, kept: [] }, "a build from before the switch still reads the settings")
     assert.deepEqual(JSON.parse(await readFile(join(root, "pass", "settings-fins.json"), "utf8")), { keep: true })
@@ -204,7 +201,7 @@ try {
     assert.deepEqual(removed, [])
     assert.equal(reads, readsOff, "turned off, the pass reads nothing, as preview always did")
     assert.equal((await plan()).finished, undefined)
-    await retention.configure({ mode: "preview", days: 7, kept: [] })
+    await retention.configure({ kind: "mode", mode: "preview", finishedFins: true })
     assert.equal(existsSync(join(root, "pass", "settings-fins.json")), false, "turned on again, the file goes")
 
     // A Fin opened again while its retirement is checked keeps its checkout.
@@ -220,7 +217,6 @@ try {
     assert.equal(reads, readsOpen, "with no Fin closed as finished, the default pass reads nothing")
     closed = new Set([thread])
 
-    await reinstall()
     // Nothing holds it: it goes, by default, and nothing else does.
     assert.equal((await plan()).finished, true)
     assert.equal((await plan()).checkoutSkip, null)
@@ -229,12 +225,11 @@ try {
     const passed = await run()
     assert.deepEqual(removed, [{ path, finished: true }], "the finished Fin's checkout is retired, to be made again when it's reached")
     assert.deepEqual(passed.checkouts.map((each) => each.path), [path], "the person's own Thread's checkout isn't looked at in preview")
-    assert.equal(invalidated, 0, "a checkout that goes takes its install with it")
     assert.equal(existsSync(join(own, "node_modules")), true)
-    assert.equal(existsSync(join(path, "node_modules")), true, "the pass removes through `remove` alone")
+    await rm(join(own, "node_modules"), { recursive: true })
     // Where the person chose checkout removal every finished Thread's goes, each kept on record.
     removed.length = 0
-    await retention.configure({ mode: "checkout", days: 7, kept: [] })
+    await retention.configure({ kind: "mode", mode: "checkout", finishedFins: true })
     await run()
     assert.deepEqual(paths(), [path, own])
     assert.deepEqual(recorded(), [true, true], "each is made again when it's reached, the person's own Thread's too")
@@ -265,6 +260,9 @@ try {
     attach()
     await mkdir(join(worktree, "node_modules", "example"), { recursive: true })
     await writeFile(join(worktree, "node_modules", "example", "index.js"), "module.exports = 1")
+    await assert.rejects(service.remove(worktree, "finished"), /Ignored files/)
+    assert.equal(await readFile(join(worktree, "node_modules", "example", "index.js"), "utf8"), "module.exports = 1")
+    await rm(join(worktree, "node_modules"), { recursive: true })
     await retire()
     const [record] = world.store.retiredWorktrees()
     assert.deepEqual(record && { path: record.path, thread: record.thread, repoRoot: record.repoRoot, branch: record.branch, head: record.head, base: record.base }, { path: worktree, thread, repoRoot: repo, branch: "fin/labels", head, base }, "what it was is kept")
@@ -307,7 +305,7 @@ try {
     // Its project gone: said exactly, nothing changed, the record kept; back once the project is.
     await git.output(worktree, ["checkout", "-q", "fin/labels"])
     await retire()
-    assert.deepEqual(await readdir(join(root, "worktree", "mako", "trash")), [], "Git has released the project before it moves")
+    assert.equal((await git.output(repo, ["worktree", "list", "--porcelain"])).includes("refs/heads/fin/labels"), false, "Git released the retired branch")
     await rename(repo, `${repo}.moved`)
     const gone = await service.restoreRetired(worktree)
     assert.deepEqual(gone, { kind: "failed", path: worktree, why: localWords(`its project, ${repo}, isn't a repository on this Mac anymore: it was moved or deleted.`), project: repo })

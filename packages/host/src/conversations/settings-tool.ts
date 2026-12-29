@@ -127,9 +127,8 @@ export class SettingsTool {
       return set
     }
     if (setting.name === "hot-days") {
-      const current = RetentionSchema.parse(await invoke("mako:worktree-retention", []))
       const days = Number(setting.value)
-      const kept = RetentionSchema.safeParse(await invoke("mako:worktree-retention-set", [{ ...current.settings, days }])).data
+      const kept = RetentionSchema.safeParse(await invoke("mako:worktree-retention-set", [{ kind: "days", days }])).data
       if (kept?.settings.days !== days) throw new Error("Mako kept this setting as it was.")
       return set
     }

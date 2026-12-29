@@ -159,6 +159,7 @@ export function openControlAndFiles({ config, controlSessions, simulatorTools, m
     live,
     automations: workspaceAutomations,
     withHost,
+    windowStream: client => web()?.windowStream(client),
     windowShown: (client, shown) => web()?.windowShown(client, shown) ?? false,
     session: {
       liveSummaries: () => cloudConversations ? cloudConversations.summaries(live.summaries()) : live.summaries(),

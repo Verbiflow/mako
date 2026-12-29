@@ -4,8 +4,6 @@ import { automationsPane, inboxViewStore } from "@/state/inbox-view"
 import { setPref } from "@/state/prefs"
 import { createHook, createStore } from "@/state/store"
 import { personNow, type Origin } from "@/state/screen-origin"
-import { stage } from "@/state/stage"
-import { viewer } from "@/state/viewer"
 
 /**
  * Where Automations stands while it covers the conversation: the list (with its filter and search), one automation
@@ -30,15 +28,13 @@ interface AutomationsViewState {
   query: string
   /** The row the keyboard was on, so coming back to the list lands there. */
   focused?: string
-  /** Rows checked (`x`) for turning on or off together. */
-  checked: readonly string[]
   /** The row whose pending proposals are open under it, by Review proposal or Enter on a proposed one. */
   reviewing?: string
   /** The Templates section, opened or folded by the person; unset, it's folded once there are automations. */
   templatesOpen?: boolean
 }
 
-export const automationsViewStore = createStore<AutomationsViewState>({ route: { kind: "list" }, filter: "all", query: "", checked: [] })
+export const automationsViewStore = createStore<AutomationsViewState>({ route: { kind: "list" }, filter: "all", query: "" })
 export const useAutomationsView = createHook(automationsViewStore)
 
 export function rowKey(project: string, id: string): string {
@@ -51,8 +47,6 @@ export function rowKey(project: string, id: string): string {
  */
 export function openAutomations(by: Origin, route: AutomationsRoute = { kind: "list" }): void {
   by.apply(() => {
-    viewer.showAgent(by)
-    stage.showChat()
     automationsViewStore.set({ route })
     automationsPane.open()
   })

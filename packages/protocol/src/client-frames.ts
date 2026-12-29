@@ -17,7 +17,18 @@ import {
 import { CorrelationIdSchema } from "./ids.js"
 import { MediaStreamIdSchema } from "./media.js"
 import type { Payload } from "./payload.js"
+import { CopyBindingSchema } from "./records.js"
 import { PROTOCOL_VERSION } from "./version.js"
+
+/** On an account connection only. The client offers this query parameter and waits for
+ * copy-ready before sending anything. Neither side sends a new frame to an older build. */
+export const COPY_WATCH_PARAM = "copyWatch"
+export const COPY_WATCH_VERSION = 1
+export const COPY_WATCH_LIMIT = 4
+export const CopyWatchSchema = z.object({
+  watch: z.uuid(), binding: CopyBindingSchema, after: z.number().int().nonnegative(),
+}).strict()
+export type CopyWatch = z.infer<typeof CopyWatchSchema>
 
 /**
  * A client's connection to the gateway: its calls and their replies, its subscriptions and their
@@ -28,6 +39,8 @@ import { PROTOCOL_VERSION } from "./version.js"
  * them, unread (`wire.ts`).
  */
 export const ClientFrameEnvelopeSchema = z.lazy(() => z.discriminatedUnion("type", [
+  CopyWatchSchema.extend({ type: z.literal("copy-watch") }),
+  z.object({ type: z.literal("copy-unwatch"), watch: z.uuid() }).strict(),
   /** An operation; its reply comes back as a `reply` frame with its id, in any order. */
   z
     .object({ type: z.literal("call"), operation: OperationEnvelopeSchema })
@@ -69,6 +82,8 @@ export const ClientFrameEnvelopeSchema = z.lazy(() => z.discriminatedUnion("type
 ]))
 
 export const GatewayClientFrameEnvelopeSchema = z.lazy(() => z.discriminatedUnion("type", [
+  z.object({ type: z.literal("copy-ready"), version: z.literal(COPY_WATCH_VERSION) }).strict(),
+  z.object({ type: z.literal("copy-changed"), watch: z.uuid(), through: z.number().int().positive() }).strict(),
   z.object({ type: z.literal("reply"), reply: ReplyEnvelopeSchema }).strict(),
   z
     .object({ type: z.literal("event"), event: EventFrameEnvelopeSchema })

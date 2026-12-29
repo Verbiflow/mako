@@ -30,10 +30,16 @@ export interface DeviceAccounts {
   isImported(harness: string, account: string): Promise<boolean>
 }
 
+type LocalSignIn = CloudSignInExport & { renewalFingerprint?: string }
+
 export interface DeviceAccountAdapter {
   /** Use local metadata where the Settings list would start a process or ask a server. */
   list?(): Promise<HarnessAccount[]>
-  read(name: string): Promise<CloudSignInExport | null>
+  /** A rotating grant without a public subject can prove continuity locally with its renewal fingerprint. */
+  opaque?: DeviceAccount["kind"]
+  /** Only a default backed by the actual saved credential can resolve a shared choice. */
+  savedDefault?(): Promise<boolean>
+  read(name: string): Promise<LocalSignIn | null>
   identity(payload: CloudSignInPayload): { kind: DeviceAccount["kind"]; principal: string; payload: CloudSignInPayload; expiresAt: string | null } | null
   /** Fields a renewal actually replaces when profile metadata lives separately. */
   access?(payload: CloudSignInPayload): JsonValue
@@ -47,10 +53,12 @@ export interface DeviceAccountAdapter {
 
 const digest = (value: JsonValue) => createHash("sha256").update(stableJsonText(value)).digest("hex")
 const accountName = /^account-[a-f0-9]{8}$/
+const LoginId = z.lazy(() => z.uuidv4())
 const Origins = z.lazy(() => z.array(z.object({
   account: z.string().refine(name => accountName.test(name) || isApiKeyAccount(name)),
   scope: z.string(),
   id: z.string(),
+  login: LoginId.optional(),
   written: z.string().optional(),
   previous: z.string().optional(),
 })))
@@ -78,6 +86,89 @@ function savedKey(payload: CloudSignInPayload): string | null {
   return key && !/[\s\0]/.test(key) ? key : null
 }
 
+// The legacy digest belongs only to the sealed credential exchange. Fin preferences use the random login ID.
+interface LocalEntry extends DeviceAccount {
+  login?: string
+  renewalFingerprint?: string
+}
+
+async function bindOnce(path: string, value: string): Promise<string> {
+  const existing = await readOptionalFile(path)
+  if (existing !== null) return existing
+  try {
+    await publishFile(path, value, { mode: 0o600, dirMode: 0o700, exclusive: true })
+    return value
+  } catch (error) {
+    if (!(error instanceof Error && "code" in error && error.code === "EEXIST")) throw error
+    return (await readOptionalFile(path)) ?? ""
+  }
+}
+
+function opaque(capability: SelectableAccountCapability, entry: DeviceAccount) {
+  return entry.kind !== "chain" || capability.deviceAccounts?.opaque === "chain"
+}
+
+// Even after withdrawal or restart a peer cannot bind the same ID to a different key.
+async function bound(root: AccountRoot, login: string, id: string) {
+  return await bindOnce(join(root.path, ".device-logins", login), id) === id
+}
+
+async function sourceLogin(root: AccountRoot, entry: LocalEntry) {
+  const binding = entry.kind === "chain" ? digest([entry.id, entry.renewalFingerprint ?? entry.signIn.payload]) : entry.id
+  // Filesystem errors include the path, whose private lookup key must stay out of logs.
+  const login = LoginId.parse(await bindOnce(join(root.path, ".device-logins", binding), randomUUID()).catch(() => {
+    throw new Error("The saved login could not be identified.")
+  }))
+  if (!await bound(root, login, entry.id)) throw new Error("The shared login changed.")
+  return login
+}
+
+// Old receivers validate the digest, then allocate a local slot for an unfamiliar name. A slot hint
+// lets newer receivers keep the original name where safe. Neither receiver launches the synthetic name.
+const sharedPrefix = "shared."
+function publicationName(entry: DeviceAccount, login: string) {
+  const hint = accountName.test(entry.account) || isApiKeyAccount(entry.account) ? entry.account : "saved"
+  return sharedPrefix + login + "." + hint
+}
+
+async function sharedEntry(root: AccountRoot, entry: DeviceAccount): Promise<LocalEntry | null> {
+  const separator = entry.account.indexOf(".", sharedPrefix.length)
+  if (separator < 0) return null
+  const login = entry.account.slice(sharedPrefix.length, separator)
+  const local = { ...entry, account: entry.account.slice(separator + 1), login }
+  if (!LoginId.safeParse(login).success || publicationName(local, login) !== entry.account) return null
+  return await bound(root, login, entry.id) ? local : null
+}
+
+export async function identifyDeviceLogins(root: AccountRoot, capability: SelectableAccountCapability, rows: HarnessAccount[], purpose: "catalog" | "fin") {
+  const adapter = capability.deviceAccounts
+  const candidates = rows.filter(row => !row.portableIdentity && !row.missing && !row.signedOut &&
+    (row.source === "mako" ? isApiKeyAccount(row.name) || adapter?.opaque : row.name === "default" && adapter?.savedDefault))
+  if (!candidates.length) return
+  const origins = await deviceOrigins(root, capability.provider)
+  // An unreadable credential must only disable its own choice.
+  await Promise.allSettled(candidates.map(async row => {
+    if (row.name === "default" && !await adapter?.savedDefault?.()) return
+    const entry = await read(capability, row)
+    if (!entry || !opaque(capability, entry) || (entry.signIn.expiresAt && Date.parse(entry.signIn.expiresAt) <= Date.now())) return
+    const origin = origins.find(item => item.account === row.name && item.written)
+    if (origin && (origin.id !== entry.id || origin.written !== stampOf(capability, entry))) return
+    const login = origin ? origin.login : await sourceLogin(root, entry)
+    if (!login) return
+    // A key can be replaced while the first read or its provenance is in flight. Only a
+    // launch needs this second read. Catalog refreshes remain a single pass.
+    if (purpose === "fin") {
+      const current = await read(capability, row)
+      if (!current || current.id !== entry.id || current.renewalFingerprint !== entry.renewalFingerprint
+        || stampOf(capability, current) !== stampOf(capability, entry)) return
+      if (row.name === "default" && !await adapter?.savedDefault?.()) return
+      if (origin && !(await deviceOrigins(root, capability.provider)).some(item => item.account === row.name
+        && item.scope === origin.scope && item.login === login && item.written === origin.written)) return
+    }
+    row.portableIdentity = digest(["device-login", entry.harness, login])
+  }))
+}
+
 function identify(capability: SelectableAccountCapability, account: string, signIn: CloudSignIn): DeviceAccount | null {
   const { payload } = signIn
   const key = capability.cloudSignIn?.keySignIn && savedKey(payload)
@@ -100,15 +191,17 @@ export async function deviceCredentialMatches(capability: SelectableAccountCapab
   return !!entry && digest([entry.id, stampOf(capability, entry)]) === expected
 }
 
-async function read(capability: SelectableAccountCapability, row: Pick<HarnessAccount, "name" | "email">): Promise<DeviceAccount | null> {
+async function read(capability: SelectableAccountCapability, row: Pick<HarnessAccount, "name" | "email">): Promise<LocalEntry | null> {
   try {
     const { name } = row
-    const value = isApiKeyAccount(name) && capability.cloudSignIn?.keySignIn
+    const value: LocalSignIn | null | undefined = isApiKeyAccount(name) && capability.cloudSignIn?.keySignIn
       ? await capability.cloudSignIn.keySignIn(name)
       : await capability.deviceAccounts?.read(name)
     if (!value) return null
-    const signIn = CloudSignInSchema.parse({ ...value, harness: capability.provider, label: value.label ?? row.email ?? null })
-    return identify(capability, name, signIn)
+    const signIn = CloudSignInSchema.parse({ payload: value.payload, expiresAt: value.expiresAt, harness: capability.provider, label: value.label ?? row.email ?? null })
+    const entry: LocalEntry | null = identify(capability, name, signIn)
+    if (entry && value.renewalFingerprint) entry.renewalFingerprint = value.renewalFingerprint
+    return entry
   } catch {
     // An invalid credential file can appear verbatim in a parser error.
     throw new Error("A device sign-in could not be read.")
@@ -144,13 +237,14 @@ export function deviceAccounts(
       const local = () => root.withMutation(harness, async () => {
         ensureCurrent()
         const imports = await origins(harness)
-        const entries: DeviceAccount[] = []
+        const entries: LocalEntry[] = []
         for (const row of await rows(capability)) {
           if (row.source !== "mako" || row.signedOut || row.missing || removing(harness, row.name) || imports.some(item => item.account === row.name && item.written)) continue
           const entry = await read(capability, row)
-          if (!entry || entries.some(other => other.id === entry.id)) continue
-          if (entry.account === "default") entry.account = "saved-" + entry.id.slice(0, 16)
-          entries.push(entry)
+          if (!entry) continue
+          const login = opaque(capability, entry) ? await sourceLogin(root, entry) : undefined
+          if (entries.some(other => other.id === entry.id && other.login === login)) continue
+          entries.push({ harness, account: entry.account, id: entry.id, kind: entry.kind, signIn: entry.signIn, login })
         }
         return entries
       })
@@ -165,25 +259,30 @@ export function deviceAccounts(
       }
       // The provider may have refreshed even after an ambiguous result. Publish only what its store now says.
       const fresh = renewed ? await local() : entries
-      result.push(...fresh.filter(entry => includeExpired || !entry.signIn.expiresAt || Date.parse(entry.signIn.expiresAt) > Date.now()))
+      for (const entry of fresh) {
+        if (!includeExpired && entry.signIn.expiresAt && Date.parse(entry.signIn.expiresAt) <= Date.now()) continue
+        // Renewal above needs the actual local slot. Only the publication uses the synthetic name.
+        const account = entry.login ? publicationName(entry, entry.login) : entry.account
+        result.push({ harness, account, id: entry.id, kind: entry.kind, signIn: entry.signIn })
+      }
     }
     ensureCurrent()
     return result
   }
 
-  async function reconcile(capability: SelectableAccountCapability, incoming: DeviceAccount[], foreignOnly = false): Promise<boolean> {
+  async function reconcile(capability: SelectableAccountCapability, incoming: LocalEntry[], foreignOnly = false): Promise<boolean> {
     const harness = capability.provider
     const adapter = capability.deviceAccounts
     const owned = await origins(harness)
     if (!incoming.length && !owned.length) return false
     ensureCurrent()
     const listed = await rows(capability)
-    const wanted = new Map<string, DeviceAccount>()
+    const wanted = new Map<string, LocalEntry>()
     for (const entry of incoming) {
-      const prior = wanted.get(entry.id)
+      const prior = wanted.get(entry.login ?? entry.id)
       const expiry = entry.signIn.expiresAt ? Date.parse(entry.signIn.expiresAt) : Infinity
       if (expiry <= Date.now() || (prior && (!prior.signIn.expiresAt || Date.parse(prior.signIn.expiresAt) >= expiry))) continue
-      wanted.set(entry.id, entry)
+      wanted.set(entry.login ?? entry.id, entry)
     }
     const selected = await root.readSelection(harness)
     const free = (name: string, reservation?: typeof owned[number]) => (name !== selected || reservation?.account === name)
@@ -206,12 +305,24 @@ export function deviceAccounts(
       if (foreignOnly && origin.scope === scope) continue
       const name = origin.account
       const here = local.get(name)
-      const next = origin.scope === scope ? wanted.get(origin.id) : undefined
       const absent = !here && !listed.some(row => row.name === name)
       const stamp = here && stampOf(capability, here)
       if (here && stamp && here.id === origin.id && (origin.written === stamp || origin.previous === stamp)) {
+        let next = origin.scope === scope ? wanted.get(origin.login ?? origin.id) : undefined
+        // A build change can add or remove the UUID. Preserve the slot and any proven choice only
+        // for the exact same credential. A shared email cannot connect two rotating grants.
+        if (!next && origin.scope === scope) {
+          const matches = [...wanted.values()].filter(entry => entry.id === origin.id && (!origin.login || !entry.login)
+            && (entry.kind !== "chain" || stampOf(capability, entry) === stamp))
+          if (matches.length === 1) next = matches[0]
+        }
         if (next && !removing(harness, name)) {
-          wanted.delete(origin.id)
+          wanted.delete(next.login ?? next.id)
+          if (next.login && !origin.login) {
+            origin.login = next.login
+            await save()
+            changed = true
+          }
           if (!adapter?.update || stamp === stampOf(capability, next)) continue
           if (next.signIn.expiresAt && here.signIn.expiresAt && Date.parse(next.signIn.expiresAt) < Date.parse(here.signIn.expiresAt)) continue
           origin.previous = stamp
@@ -221,14 +332,17 @@ export function deviceAccounts(
           await adapter.update(name, next.signIn)
           delete origin.previous
           await save()
-          accounts.usage.forget(harness, name)
+          accounts.catalogChanged(harness, name)
           changed = true
           continue
         }
         ensureCurrent()
-        if (await accounts.withdrawImport(capability, name, digest([here.id, stamp]))) changed = true
+        if (await accounts.withdrawImport(capability, name, digest([here.id, stamp]))) {
+          accounts.catalogChanged(harness, name)
+          changed = true
+        }
         if (removing(harness, name)) {
-          wanted.delete(origin.id)
+          wanted.delete(origin.login ?? origin.id)
           continue
         }
         local.delete(name)
@@ -250,21 +364,26 @@ export function deviceAccounts(
       await save()
     }
     for (const entry of wanted.values()) {
-      if ([...local.values()].some(other => other.id === entry.id)) continue
+      const sameAccess = (other: DeviceAccount) => stampOf(capability, other) === stampOf(capability, entry)
+      if ([...local.values()].some(other => other.id === entry.id && (!entry.login || entry.kind !== "chain" || sameAccess(other)))) continue
       const safe = entry.kind === "key" ? isApiKeyAccount(entry.account) : accountName.test(entry.account)
-      const reservation = owned.find(item => item.id === entry.id && item.scope === scope && !item.written)
+      // For static credentials the legacy digest already proves the exact key, even after a
+      // withdrawal. A rotating grant needs its UUID too before it can reclaim a pinned slot.
+      const reservation = owned.find(item => item.id === entry.id && item.scope === scope && !item.written
+        && (item.login === entry.login || (entry.kind !== "chain" && (!item.login || !entry.login))))
       const preferred = reservation?.account ?? (safe ? entry.account : undefined)
       const name = preferred && free(preferred, reservation) ? preferred : entry.kind === "key" ? apiKeyAccountName() : "account-" + randomUUID().slice(0, 8)
       if (!free(name, reservation)) throw new Error("A device account name was taken.")
       // Record ownership before creating a visible profile, including across a crash between these writes.
       if (reservation) owned.splice(owned.indexOf(reservation), 1)
-      owned.push({ scope, account: name, id: entry.id, written: stampOf(capability, entry) })
+      owned.push({ scope, account: name, id: entry.id, login: entry.login ?? reservation?.login, written: stampOf(capability, entry) })
       await save()
       ensureCurrent()
       const key = savedKey(entry.signIn.payload)
       if (entry.kind === "key" && key && capability.addApiKey && capability.cloudSignIn?.keySignIn) await capability.addApiKey(name, key)
       else if (adapter) await adapter.create(name, entry.signIn)
       else throw new Error("This harness cannot import the sign-in.")
+      accounts.catalogChanged(harness, name)
       changed = true
     }
     return changed
@@ -288,17 +407,24 @@ export function deviceAccounts(
       ensureCurrent()
       if (scope === "signed-out" && entries.length) throw new Error("This device has signed out.")
       const providers = selectable()
-      const valid: DeviceAccount[] = []
+      const valid: LocalEntry[] = []
       for (const entry of entries) {
         const capability = providers.find(provider => provider.provider === entry.harness)
         if (!capability || entry.harness !== entry.signIn.harness) continue
+        let verified: DeviceAccount | null
         try {
-          const verified = identify(capability, entry.account, CloudSignInSchema.parse(entry.signIn))
-          if (verified?.id === entry.id && verified.kind === entry.kind && digest(verified.signIn.payload) === digest(entry.signIn.payload))
-            valid.push(verified)
+          verified = identify(capability, entry.account, CloudSignInSchema.parse(entry.signIn))
+          if (!verified || verified.id !== entry.id || verified.kind !== entry.kind || digest(verified.signIn.payload) !== digest(entry.signIn.payload)) continue
         } catch {
           // A peer's malformed credential must neither block withdrawals nor reach the logs.
+          continue
         }
+        // A storage error must abort the snapshot instead of withdrawing a valid import.
+        if (verified.account.startsWith(sharedPrefix)) {
+          if (!opaque(capability, verified)) continue
+          const shared = await sharedEntry(root, verified)
+          if (shared) valid.push(shared)
+        } else valid.push(verified)
       }
       let changed = false
       for (const capability of providers) {

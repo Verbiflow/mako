@@ -15,12 +15,12 @@ export const HELD_BY_TABLE = new Map<string, "edges" | "threads" | "both" | "nei
   thread_parents: "edges", native_claims: "edges", sources: "edges",
   memberships: "both", threads: "both", sessions: "both",
   journals: "threads", journal_accounts: "neither", fin_launches: "neither", session_reservations: "neither", journal_natives: "neither", placed_admissions: "neither",
-  agent_answers: "neither", agent_asks_aside: "neither", agent_cancels: "neither", agent_notice_refusals: "neither", agent_placings: "neither", agent_pull_wakes: "neither", agent_report_action_ops: "neither",
+  agent_answer_ops: "neither", agent_answers: "neither", agent_asks_aside: "neither", agent_cancels: "neither", agent_notice_refusals: "neither", agent_placings: "neither", agent_pull_wakes: "neither", agent_report_action_ops: "neither",
   agent_report_actions: "neither", agent_spawns: "neither", apex_mail_out: "neither", apex_messages: "neither", apexes: "neither", fin_messages: "neither", fin_pulls: "neither", app_environments: "neither", executions: "neither", fin_moves: "neither",
   limit_notices: "neither", locators: "neither", moves: "neither", operations: "neither", placement_changes: "neither", principals: "neither",
   retired_worktrees: "neither", store_meta: "neither", store_migrations: "neither", thread_environments: "neither", thread_places: "neither",
-  thread_api_runs: "neither", thread_issues: "neither", thread_marks: "neither", thread_purposes: "neither", thread_reports: "neither", thread_splits: "neither", thread_worktree_repositories: "neither",
-  thread_worktrees: "neither", title_changes: "neither", title_exchanges: "neither", turn_waits: "neither",
+  thread_api_runs: "neither", thread_issues: "neither", thread_marks: "neither", thread_tidy: "neither", thread_purposes: "neither", thread_reports: "neither", thread_splits: "neither", thread_worktree_repositories: "neither",
+  thread_worktrees: "neither", title_changes: "neither", title_exchanges: "neither", turn_waits: "neither", wait_starts: "neither",
 }))
 
 /** The tables a Session's execution is read from (`executionsOf`): its row, its Session's merges, its move. */
@@ -63,6 +63,13 @@ export function writesExecutions(text: string): boolean {
   const table = TABLE_WRITE.exec(text)?.[1]
   if (table) return EXECUTION_READS.has(table) || !HELD_BY_TABLE.has(table)
   return !READ_ONLY.test(text)
+}
+
+/** A report alone cannot answer a question or set one aside. Unknown writes still drop both views. */
+export function writesAnswersOrAsides(text: string): boolean {
+  const table = TABLE_WRITE.exec(text)?.[1]
+  if (!table) return !READ_ONLY.test(text)
+  return table === "agent_answers" || table === "agent_asks_aside" || !HELD_BY_TABLE.has(table)
 }
 
 /** The tables a device's Session publication is read from (`publication`). */
@@ -220,6 +227,8 @@ CREATE TABLE IF NOT EXISTS thread_purposes (
  * unchecked so a later build can add one; a build that doesn't know a status shows none. Added without a number.
  */
 export const MARK_TABLE = `
+CREATE TABLE IF NOT EXISTS thread_tidy (
+  thread_id TEXT PRIMARY KEY REFERENCES threads(id), record TEXT NOT NULL, pending INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS thread_marks (
   thread_id TEXT PRIMARY KEY REFERENCES threads(id), status TEXT, status_at INTEGER, status_by TEXT, merged_pull TEXT,
   unread_at INTEGER, updated_at INTEGER NOT NULL);
@@ -361,6 +370,7 @@ CREATE TABLE IF NOT EXISTS agent_cancels (op TEXT PRIMARY KEY, at INTEGER NOT NU
 CREATE TABLE IF NOT EXISTS agent_notice_refusals (report TEXT PRIMARY KEY, reason TEXT NOT NULL, at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS fin_moves (child_thread TEXT PRIMARY KEY, record TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS limit_notices (root_thread TEXT NOT NULL, id TEXT NOT NULL, record TEXT NOT NULL, PRIMARY KEY (root_thread, id));
+CREATE TABLE IF NOT EXISTS agent_answer_ops (op TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, receipt TEXT);
 CREATE TABLE IF NOT EXISTS agent_answers (
   ask TEXT PRIMARY KEY, child_thread TEXT NOT NULL, op TEXT NOT NULL, record TEXT NOT NULL, at INTEGER NOT NULL, delivered_at INTEGER);
 CREATE INDEX IF NOT EXISTS agent_answers_child ON agent_answers(child_thread, at);
@@ -372,6 +382,8 @@ CREATE TABLE IF NOT EXISTS agent_pull_wakes (
   wait TEXT PRIMARY KEY, child_thread TEXT NOT NULL, record TEXT NOT NULL, at INTEGER NOT NULL, delivered_at INTEGER);
 CREATE INDEX IF NOT EXISTS agent_pull_wakes_waiting ON agent_pull_wakes(at) WHERE delivered_at IS NULL;
 CREATE TABLE IF NOT EXISTS fin_pulls (pull TEXT PRIMARY KEY, child_thread TEXT NOT NULL, record TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS wait_starts (
+  id TEXT PRIMARY KEY, digest TEXT NOT NULL, dispatched INTEGER NOT NULL, jobs TEXT NOT NULL DEFAULT '[]', answer TEXT);
 CREATE TABLE IF NOT EXISTS turn_waits (
   id TEXT PRIMARY KEY, conversation TEXT NOT NULL, state TEXT NOT NULL, record TEXT NOT NULL, at INTEGER NOT NULL,
   request TEXT, delivered_at INTEGER);

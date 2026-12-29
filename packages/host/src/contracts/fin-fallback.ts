@@ -12,8 +12,8 @@ export type { AccountContinuation } from "./several-accounts.js"
  * family; then their next harness in Settings › Models order, on the model
  * they use there. A step at its limit, unread, above the Fin's access, on a
  * connection turned off, or already run on in this turn is never offered.
- * The order only offers: every step is the person's click (`FinMoves`), and
- * Mako moves nothing by itself.
+ * The order proposes steps. Automatic choices additionally require the
+ * person’s local login and model approvals (`FinMoves.approved`).
  */
 
 /** One of the harness's accounts as the order reads it, in the person's order (Settings › Accounts). */

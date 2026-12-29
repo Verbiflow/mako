@@ -1,3 +1,4 @@
+import { displayBinding } from "./copy-binding.js"
 import { readFile } from "node:fs/promises"
 import type { SyncRecorder } from "../contracts/sync-readings.js"
 import { join } from "node:path"
@@ -22,7 +23,7 @@ export const UPLOAD_BATTERY_FLOOR = 20
 const POWER_EVERY_MS = 60_000
 
 /** Where this device's two forms go in the account, its reading copies and its originals; or why nothing goes. */
-export type UploadLinks = { state: "on"; copies: RecordsLink; originals: RecordsLink } | { state: "off"; reason: "signed-out" | "no-cloud" }
+export type UploadLinks = { state: "on"; owner?: { account: string; device: string }; copies: RecordsLink; originals: RecordsLink } | { state: "off"; reason: "signed-out" | "no-cloud" }
 
 type FinLookup = (parent: string, harness: string, nativeId: string) => { threadId: string; sessionId?: string; path: string } | undefined
 
@@ -71,6 +72,7 @@ type UploadSources = {
 const WITHHELD_SAID = 30
 
 type Inventory = {
+  owner?: { account: string; device: string }
   enrollment?: string
   natives: ReadonlyMap<string, string>
   copies: string
@@ -112,7 +114,7 @@ export function uploadScope(
   withheld?: Withheld,
 ): SyncScope {
   const threads = threadActivity(rows)
-  const ranked: { key: string; at: number; moved: number; path?: string; tier?: SyncTier; thread: string; harness: string; nativeId: string; journal?: true }[] = []
+  const ranked: { row?: ReportedSession; key: string; at: number; moved: number; path?: string; tier?: SyncTier; thread: string; harness: string; nativeId: string; journal?: true }[] = []
   const rosters = new Map<string, ReportedSession>()
   const parents = new Map<string, number>()
   const listed = new Set(rows.map(row => row.session))
@@ -134,7 +136,7 @@ export function uploadScope(
     if (tier && native) parents.set(row.thread, at)
     // A journal-backed Session whose harness file is gone is read from its journal: a copy only, never an original.
     const journal = !native && !row.capture ? inventory?.journal?.(row.conversation) : undefined
-    ranked.push({ key, harness: row.harness, nativeId: row.nativeId, thread: row.thread, path: native ?? journal, tier, at, moved, ...journal && { journal: true as const } })
+    ranked.push({ row, key, harness: row.harness, nativeId: row.nativeId, thread: row.thread, path: native ?? journal, tier, at, moved, ...journal && { journal: true as const } })
   }
   // The Thread store remembers every binding of a Fin. Only its current work may use the live lane.
   const earlier = new Set<string>()
@@ -194,11 +196,15 @@ export function uploadScope(
   const sessions: SyncScope["sessions"] = []
   const readings: { key: string; path: string }[] = []
   const keys = new Set<string>()
-  for (const { key, path, harness, nativeId, thread, tier, journal } of ranked) {
+  for (const { key, path, harness, nativeId, thread, tier, journal, row } of ranked) {
     if (keys.has(key)) continue
     keys.add(key)
     if (!path) continue
-    if (tier && !journal && sessions.length < SYNC_SCOPE_MOST) sessions.push({ harness, nativeId, path, thread, busy: tier === "now", tier })
+    if (tier && !journal && sessions.length < SYNC_SCOPE_MOST) sessions.push({
+      harness, nativeId, path, thread, busy: tier === "now", tier,
+      ...row && inventory?.owner && listed.has(row.session) && !row.move && row.state !== "moving" &&
+        { display: displayBinding(inventory.owner.account, inventory.owner.device, row) },
+    })
     else if (inventory) readings.push({ key, path })
   }
   const paused = power.lowPower || (power.onBattery && (power.percent ?? 100) < UPLOAD_BATTERY_FLOOR)
@@ -341,7 +347,7 @@ export class SessionUploads {
         (!natives || (looked.scope.inventory?.enrollment === enrollment && looked.scope.inventory?.copies === links.copies.id && looked.scope.inventory.originals === links.originals.id))) return looked.scope
     const withheld: Withheld = new Map()
     const scope = uploadScope(rows, power, (harness, nativeId) => this.#sources.path(harness, nativeId), now, this.#sources.agents?.(), this.#sources.fins?.(),
-      natives && { natives, enrollment, copies: links.copies.id, originals: links.originals.id, unlisted: this.#sources.unlisted?.() ?? [], archive, journal: (conversation) => this.#sources.journal?.(conversation) }, withheld)
+      natives && { natives, owner: links.owner, enrollment, copies: links.copies.id, originals: links.originals.id, unlisted: this.#sources.unlisted?.() ?? [], archive, journal: (conversation) => this.#sources.journal?.(conversation) }, withheld)
     this.#heldBack(withheld)
     const scopeKey = JSON.stringify(scope)
     if (scopeKey !== this.#scopeKey) {

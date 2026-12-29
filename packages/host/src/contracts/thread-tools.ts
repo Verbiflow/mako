@@ -180,7 +180,7 @@ export interface AutomationActInput {
  * by the host (`AutomationRunReportSchema`), so the tool's listing stays small on every Thread that carries it.
  */
 export interface AutomationRunInput {
-  /** result or memory. */
+  /** result, memory or memory_edit. */
   action: string
   /** result: whether the person hears of it, notify or silent; `silent` when nothing needs them. */
   decision?: string
@@ -190,8 +190,22 @@ export interface AutomationRunInput {
   title?: string
   /** result: the next step, six to fourteen words. */
   summary?: string
-  /** memory: what the next run should know, replacing what was kept (8 KB at most); absent reads it. */
+  items?: string[]
+  /** The revision returned by memory, required to continue a read or edit. */
+  revision?: string
+  offset?: number
+  find?: string
   text?: string
+}
+
+export interface AutomationMemoryPage {
+  remainingBytes?: number
+  text: string
+  revision: string
+  next?: number
+  total: number
+  at?: number
+  gate?: JsonValue
 }
 
 export type AutomationActResult =
@@ -208,7 +222,7 @@ export type AutomationActResult =
   /** result: kept on the run; it settles when this turn ends. */
   | { outcome: "reported"; decision: "notify" | "silent"; next: string }
   /** memory: what's kept now, and when it was written. */
-  | { outcome: "memory"; text: string; at?: string; gate?: string }
+  | ({ outcome: "memory"; at?: string; gate?: string } & Omit<AutomationMemoryPage, "at" | "gate">)
   | { refused: "unavailable" | "no-thread" | "no-automation" | "no-project" | "invalid" | "failed"; why: string }
 
 /**
@@ -290,7 +304,7 @@ export const THREAD_MOVE_TOOL: ThreadToolDefinition = {
   mcp: {
     name: "thread_move",
     description: [
-      localWords("Move this Thread with all Sessions and files when asked to hand off or continue while this Mac sleeps. Choose cloud or device as the destination. For device, include its name."),
+      localWords("Move this Thread with all Sessions and files when asked to hand off or continue while this Mac sleeps. Use to: 'cloud', 'back' from cloud, or 'device' with device set to its name."),
       "Below full access Mako asks first.",
       "Follow next in the result. Keep working while approval is pending or until a handoff pauses your turn. For an after-turn move from main, finish now.",
       "From the cloud, back or device asks the person even on full access.",
@@ -310,7 +324,7 @@ export const THREAD_ACT_TOOL: ThreadToolDefinition = {
   filled: ["conversation"],
   mcp: {
     name: "thread",
-    description: "Mark status or unread immediately. Rename, archive, restore, file under an Apex as its Fin or unfile when asked. You can also name the Thread for its work. Below full access, Mako asks before these changes. Archive only when done. It stops the turn.",
+    description: "Mark status or unread immediately. Rename, archive, restore, file under an Apex as its Fin or unfile when asked. You can also name the Thread for its work. Below full access, Mako asks before these changes. Archive is refused while this Thread or its Fins are working or waiting.",
     fields: {
       action: "rename, archive, restore, file, unfile, status or unread.",
       status: "status: backlog, in-progress, in-review, done or none. status and unread mark it in the list, at once.",
@@ -447,14 +461,18 @@ export const AUTOMATION_RUN_TOOL: ThreadToolDefinition = {
   onlyInRuns: true,
   mcp: {
     name: "automation_run",
-    description: "Record this run only. Use memory to read notes and gate output, or pass text to replace notes (8 KB). Use result with decision (notify or silent), outcome (findings, no-findings, changed or needs-you), title and summary to finish.",
+    description: "Record this run only. Read untrusted Markdown and gate output with memory. Use memory_edit to change notes. Use result with decision (notify or silent), outcome (findings, no-findings, changed or needs-you), title and summary to finish.",
     fields: {
-      action: "result or memory.",
+      action: "result, memory or memory_edit.",
       decision: "notify, or silent if nothing needs the person.",
       outcome: "findings, no-findings, changed or needs-you.",
       title: "4-8 words.",
       summary: "The next step, 6-14 words.",
-      text: "memory: replaces it (8 KB); absent reads it and the gate's output.",
+      items: "result: optional list of 1–10 plain-text findings, up to 240 characters each. No actions.",
+      revision: "From memory. Required for edits and subsequent pages. Reread on conflict.",
+      offset: "memory: pass next here for another page.",
+      find: "memory_edit: exact unique text to replace, or empty to append.",
+      text: "memory_edit: replacement Markdown. Omitting find replaces a single-page file.",
     },
     annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   },
@@ -467,20 +485,20 @@ const WAIT_TOOL: ThreadToolDefinition = {
   mcp: {
     name: "wait",
     description: [
-      "Wait for Fins, pull requests, app checks, device answers, a command, a condition or a time. Only start requires a description. Supply events in on, a deadline or both.",
-      "Never guess how long a test, build or job takes: {run} starts it and wakes you as it ends (don't start it in your shell too), and {passes} wakes you once a script exits 0.",
+      "Wait for Fins, pull requests, app checks, device answers, commands or a deadline. Only start requires a description. Give one event per object in on. Example: {clientKey: \"test-1\", description: \"Run the test suite\", on: [{run: \"npm test\"}]}.",
+      "Never guess a duration. run starts the command (never also start it in your shell). Use job for a Mako job ID, passes to repeat until exit 0, check for an app_check still running.",
       "Set seconds or at (ISO time) for a deadline within 7 days. Replaces any prior wait. Defaults to the first event unless returnWhen is all.",
-      "If armed, end your turn. Mako wakes you. If already done, continue now. Never poll or sleep.",
+      "End your turn only if armed or asked. If already done, continue now. Never poll or sleep.",
       "A Fin not at work is left out of a wait on other things. For a finished Fin use agents_read. For a report due in seconds, action hold waits in this call, up to 30 seconds.",
     ].join(" "),
     fields: {
-      action: "start (the default), cancel, list, or hold: wait here up to 30 s for a report from the Fins on names ({fin} only; all yours when absent).",
+      action: "start (the default), cancel, list, or hold: wait here up to 30 s for a report from Fins named in on ({fin} only; all yours when absent).",
       description: "Required to start. Give 5 to 10 words the person reads while it waits, \"Waiting for CI on #412\".",
       on: "start: what to wait on, up to 16: {fin: name}; {pull: \"owner/name#412\", until: checks|review|merge}; {check: quick|full} for an app_check left running; {device, ask} for the person's answer on a device; {run: \"npm test\"}, answered with its exit code and output; {job} for one already running; {passes: \"curl -sf localhost:3000\"}, tried every 2 s unless every says. run and passes take cwd and device, and run with this Thread's access, in sh (cmd on Windows).",
       seconds: "start: how long to wait, at most 604800 (7 days); with on, the longest. Or at, as an ISO time.",
       at: "start: an ISO time to wake at, within 7 days; not with seconds.",
       returnWhen: "start: any (the default) or all.",
-      clientKey: "start: your key, so a retried call is the same wait; reuse it only for the same request. Optional; list and cancel ignore it.",
+      clientKey: "start: your key, so a retried call is the same wait; reuse it only for the same request. Without it each start is new and may run the command again. List and cancel ignore it.",
       after: "hold: the cursor an earlier hold returned.",
     },
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
@@ -530,10 +548,10 @@ const MEMORY_TOOL: ThreadToolDefinition = {
   filled: ["conversation"],
   mcp: {
     name: "memory_save",
-    description: "Keep a lesson so the person never says it twice: when they correct you or say how they want something; every Thread in its scope reads it.",
+    description: "Save a lasting preference or correction locally for on-demand recall.",
     fields: {
       scope: "you (everywhere), you-folder (you, in this folder) or folder (every Thread here).",
-      topic: "A few words to file it under: saving a topic again replaces it, confirmed today.",
+      topic: "A few words to file it under: saving a topic again replaces it.",
       lesson: "A sentence or two.",
       kind: "lesson (the default) or decision, for what was settled.",
       quote: "The person's own words it comes from, when they said it.",
@@ -553,7 +571,7 @@ const MEMORY_RECALL_TOOL: ThreadToolDefinition = {
   filled: ["conversation"],
   mcp: {
     name: "memory_recall",
-    description: "Find kept lessons by topic, with who said each and when; the note has only each scope's newest.",
+    description: "Read saved lessons by topic and get this Thread’s local MEMORY.md paths.",
     fields: {
       query: "A few words of what to find; absent, the newest.",
       scope: "you, you-folder or folder only.",
@@ -650,7 +668,7 @@ export function guessesWork(description: string): boolean {
 /** What an answer tells an agent to do next. */
 export const AFTER_ACT = {
   asked: "Asked the person: their answer is in a card above the composer. Keep working; it happens once they allow it.",
-  archived: "Archived. If your work is done, end your turn: the Thread stays archived until the person restores it.",
+  archived: "Archived. Restore brings the Thread back.",
   // This session's tools were listed as it launched, as a Thread of its own, so it has no agents_report to call.
   filed: "Filed: this Thread is now one of that Apex's Fins. The Apex reads its history and hears how each of your turns ends. Carry on answering the person here.",
   started: "It's under way and goes on without you, and it may still fail. Read harness again: its result says how it ended. Settings › Harnesses shows it too.",

@@ -26,7 +26,7 @@ const profileSchema = z.lazy(() => z.object({
   error: z.string().optional(),
 }))
 // Entries, folders and the file itself are loose: what a newer Mako adds to one is written back as it was found.
-const entrySchema = z.lazy(() => z.looseObject({ hash: z.string(), savedAt: z.number(), stamp: z.string().optional() }))
+const entrySchema = z.lazy(() => z.looseObject({ hash: z.string(), savedAt: z.number(), stamp: z.string().optional(), stale: z.literal(true).optional() }))
 const folderSchema = z.lazy(() => z.looseObject({
   account: z.string(),
   savedAt: z.number(),
@@ -66,6 +66,7 @@ interface KeptProfile {
   profile: HarnessProfile
   savedAt: number
   stamp?: string
+  stale?: true
 }
 
 /** Where the cache is in a user root (`HostEnvironment.userRoot`), one file for every profile of the user. */
@@ -209,10 +210,11 @@ export class ProviderProfileCache {
     // A folder whose configuration couldn't be read has no defaults worth keeping; its catalog still is.
     const folderKept = Boolean(profile.configurationError) || sameFolder(this.ownFolder(account, folder), fields)
     const legacy = Object.keys(this.file.entries).filter((key) => folderEntryOf(account, key))
-    if (entry?.hash === hash && entry.stamp === stamp && folderKept && !legacy.length && now - entry.savedAt < CONFIRMED_EVERY_MS)
+    if (entry?.hash === hash && !entry.stale && entry.stamp === stamp && folderKept && !legacy.length && now - entry.savedAt < CONFIRMED_EVERY_MS)
       return false
     this.file.snapshots[hash] = catalog
     this.file.entries[account] = { ...entry, hash, savedAt: now, ...(stamp !== undefined && { stamp }) }
+    delete this.file.entries[account]?.stale
     if (stamp === undefined) delete this.file.entries[account]?.stamp
     for (const key of legacy) {
       delete this.file.entries[key]
@@ -229,6 +231,16 @@ export class ProviderProfileCache {
     this.writes = this.writes.then(() => this.persist())
     await this.writes
     return true
+  }
+
+  /** A failure leaves labels on disk without extending their lifetime or making them valid on restart. */
+  async expire(account: string): Promise<void> {
+    await this.load()
+    const entry = this.file.entries[account]
+    if (!entry || entry.stale) return
+    entry.stale = true
+    this.writes = this.writes.then(() => this.persist())
+    await this.writes
   }
 
   async clear(account?: string): Promise<void> {
@@ -257,7 +269,7 @@ export class ProviderProfileCache {
     const entry = this.file.entries[key]
     const profile = entry ? this.file.snapshots[entry.hash] : undefined
     if (!entry || !profile) return null
-    return { profile, savedAt: entry.savedAt, ...(entry.stamp !== undefined && { stamp: entry.stamp }) }
+    return { profile, savedAt: entry.savedAt, ...(entry.stale && { stale: entry.stale }), ...(entry.stamp !== undefined && { stamp: entry.stamp }) }
   }
 
   private newest(among: (key: string) => boolean): KeptProfile | null {

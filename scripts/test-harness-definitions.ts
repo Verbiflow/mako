@@ -13,7 +13,7 @@ import {
 import { createHarnessHost, detachedHarnessContext } from "@mako/host/harnesses/harness-host"
 import type { LoadedLiveDriver } from "@mako/host/harnesses/session-code"
 import type { AdmittedLiveDriver, ProviderLiveDriver } from "@mako/host/harnesses/live-driver"
-import { capabilityText, harnessLacks, liveCapabilities, makoLacks, LIVE_CAPABILITY_KEYS } from "@mako/host/harnesses/live-capabilities"
+import { capabilityText, harnessLacks, liveCapabilities, makoLacks, resumesFromWindows, LIVE_CAPABILITY_KEYS } from "@mako/host/harnesses/live-capabilities"
 import { HARNESS_USAGE_KEYS } from "@mako/host/contracts/harness-usage"
 import { HARNESS_FEATURE_KEYS, HARNESS_FEATURES, makosOwn, native, shownAs, TOOL_ROWS, type FeatureDeclarations } from "@mako/host/contracts/harness-features"
 import type { ProviderRegistry, ProviderCapability } from "@mako/host/harnesses/registry"
@@ -84,6 +84,12 @@ assert.equal(readFileSync(GENERATED_PATH, "utf8"), renderHarnessDescriptors(prov
 assert.equal(readFileSync(FACES_PATH, "utf8"), renderHarnessFaces(providerHost), "src/dev/harness-faces.ts is behind the definitions; run npm run harness:descriptors")
 assert.equal(readFileSync(IDS_PATH, "utf8"), renderHarnessIds(providerHost), "src/dev/harness-ids.ts is behind the definitions; run npm run harness:descriptors")
 assert.equal(readFileSync(CLOUD_PATH, "utf8"), renderHarnessCloud(providerHost), "src/dev/harness-cloud.ts is behind the definitions; run npm run harness:descriptors")
+// Read as whoever records a build reads it, from the file's text: the harnesses that go on with a session recorded in
+// another folder are the ones a machine of that build names itself (`mako:move-ready`).
+const recorded = z.array(z.object({ provider: z.string(), foreignFolder: z.boolean() })).parse(JSON.parse(readFileSync(GENERATED_PATH, "utf8").split("= ").at(-1)!))
+const opensForeign = providerHost.liveDrivers.list().filter(resumesFromWindows).map((driver) => driver.provider)
+assert.ok(opensForeign.length > 0)
+assert.deepEqual(new Set(recorded.filter((each) => each.foreignFolder).map((each) => each.provider)), new Set(opensForeign), "the generated descriptors name each harness that opens a session from a Windows folder")
 assert.deepEqual(new Set(readableHarnesses()), new Set(harnesses.map((entry) => entry.provider)), "every installed harness has a saved-history reader in @mako/sessions, and every reader a harness")
 assert.ok(harnesses.length > 0)
 assert.equal(new Set(harnesses.map((entry) => entry.provider)).size, harnesses.length)

@@ -1,3 +1,4 @@
+import "./test-usage-events.ts"
 import assert from "node:assert/strict"
 import { providerTextEvidence } from "@mako/host/contracts/provider-failure"
 import { mock } from "node:test"
@@ -12,7 +13,9 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { createHarnessHost, detachedHarnessContext } from "@mako/host/harnesses/harness-host"
 import { HarnessAccounts } from "@mako/host/harnesses/accounts"
-import { AccountRoot } from "@mako/host/harnesses/accounts-common"
+import { finLogin, finLoginName, savedFinLogin } from "@mako/host/contracts/fin-tuning"
+import { placeHarnesses } from "@mako/host/harnesses/place-harnesses"
+import { AccountRoot, portableIdentity } from "@mako/host/harnesses/accounts-common"
 import type { AccountUsage, HarnessAccount } from "@mako/host/contracts/accounts"
 import { CODE_REVIEW_SCOPE, parseChatGptUsage } from "@mako/host/harnesses/chatgpt-usage"
 import { UsageViewers } from "@mako/host/harnesses/usage-viewers"
@@ -237,11 +240,33 @@ assert.deepEqual(grokAccounts, [
     name: "default",
     email: "grok@example.com",
     identity: "xai:user-fixture:",
+    portableIdentity: portableIdentity("grok", "user-fixture", null),
     dir: "/fixture/.grok/auth.json",
     active: true,
     source: "cli",
   },
 ])
+const teamOnly = parseGrokAccounts(JSON.stringify({ issuer: { email: "team@example.com", team_id: "group" } }), "/fixture")[0]!
+assert.equal(finLogin(teamOnly), undefined, "a team cannot identify the person")
+const multiple = parseGrokAccounts(JSON.stringify({ first: { email: "a@example.com", user_id: "a" }, second: { email: "b@example.com", user_id: "b" } }), "/fixture")
+assert.equal(finLogin(multiple[0]!), undefined, "an ambiguous login cannot travel")
+const grokChoice = finLogin(grokAccounts[0]!)!
+assert.match(grokChoice, /^login:[a-f0-9]{64}$/)
+assert.equal(finLoginName(grokAccounts, grokChoice), "default")
+assert.equal(finLoginName([...grokAccounts, ...grokAccounts], grokChoice), undefined)
+for (const source of ["adc", "/Users/someone/config/credentials.json"]) {
+  const platform: HarnessAccount = {
+    harness: "antigravity", name: "project", label: "Project", active: true, dir: "",
+    kind: "agent-platform", identity: "agent-platform:project:region:" + source,
+  }
+  assert.equal(finLogin(platform), undefined, "a project and its credential source never name a portable login")
+  assert.equal(savedFinLogin("login:" + platform.identity), "login:", "a legacy identity cannot travel to the destination")
+  const wire = placeHarnesses({
+    harnesses: ["antigravity"], updates: {}, profiles: [], signsIn: false,
+    accounts: { providers: [{ provider: "antigravity", label: "Antigravity", mode: "selectable", loginCommand: "" }], accounts: [platform] },
+  })
+  assert.deepEqual(wire.harnesses[0]?.accounts, [{ name: "project", label: "Project", active: true }])
+}
 for (const secret of Object.values(grokSecrets))
   assert.equal(JSON.stringify(grokAccounts).includes(secret), false)
 
@@ -359,8 +384,16 @@ assert.equal(accounts.usage.spent("not-a-provider"), false)
   let read = 0
   for (let run = 0; run < 60; run += 1) {
     const before = read
-    while (!accounts.usage.spent("grok", 5)) await new Promise((resolve) => setTimeout(resolve, 1))
-    assert.equal(accounts.usage.spent("grok", 5, () => { read += 1 }), false)
+    // Both uses happen together even if the process is descheduled between calls.
+    // Restore the real clock before the trailing timer can fire.
+    const login = `timing-${run}`
+    mock.timers.enable({ apis: ["Date"], now: Date.now() })
+    try {
+      assert.equal(accounts.usage.spent("grok", 5, undefined, login), true)
+      assert.equal(accounts.usage.spent("grok", 5, () => { read += 1 }, login), false)
+    } finally {
+      mock.timers.reset()
+    }
     for (const deadline = performance.now() + 1_000; read === before; await new Promise((resolve) => setTimeout(resolve, 1)))
       assert.ok(performance.now() < deadline, `run ${run}: the use inside the throttle was read when it ended`)
   }

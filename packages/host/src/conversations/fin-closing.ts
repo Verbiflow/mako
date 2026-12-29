@@ -4,7 +4,7 @@ import { errorMessage } from "../base/error-message.js"
 import { type ThreadParent, closedFinished, FINISHED_CLOSE } from "../contracts/agents.js"
 import type { KeyedAdmission } from "../base/keyed-admission.js"
 import { pendingWake } from "../contracts/background-work.js"
-import type { ThreadStore } from "../threads/index.js"
+import type { PendingActionThreads, ThreadStore } from "../threads/index.js"
 import type { AgentRuns } from "./agent-runs.js"
 import type { AgentWakes } from "./agent-wakes.js"
 import type { AgentsDeps } from "./agent-deps.js"
@@ -33,7 +33,7 @@ interface FinishedFacts {
   store: ThreadStore
   now: number
   /** Threads a pending follow-up action names, as its Fin or its owner. */
-  actions: ReadonlySet<string>
+  actions: PendingActionThreads
   /** Fins with a report, an answer or a pull request's outcome kept and not delivered. */
   pending: ReadonlySet<string>
   /** Fins, and starts by their op, that a queued start or an armed wait names; an Apex with a start queued. */

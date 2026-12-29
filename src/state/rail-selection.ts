@@ -1,3 +1,8 @@
+import { selectionRange } from "@/lib/selection-range"
+import { doneCandidate, eligibleDone, finishPicked, type DoneCandidate } from "@/state/rail-done"
+import { settleCandidate, type SettleRow } from "@/state/rail-settle"
+import { toast } from "sonner"
+import { ARCHIVE_BUSY } from "@mako/host/contracts/thread-lifecycle"
 import { createHook, createStore } from "@/state/store"
 import { threadLifecycle, type ThreadTarget } from "@/state/thread-lifecycle"
 import { wholeThreadTargets } from "@/state/session-archive"
@@ -12,7 +17,11 @@ export interface PickedRow {
   /** The row's key in the rail (`data-flip-key`). */
   key: string
   thread?: string
+  archiveBlocked?: boolean
+  archived?: boolean
   target: ThreadTarget
+  settle?: SettleRow
+  doneCandidate?: DoneCandidate
 }
 
 interface RailSelection {
@@ -29,7 +38,12 @@ const pickable = new Map<string, PickedRow>()
 export function offerPick(row: PickedRow): () => void {
   pickable.set(row.key, row)
   return () => {
-    if (pickable.get(row.key) === row) pickable.delete(row.key)
+    if (pickable.get(row.key) !== row) return
+    pickable.delete(row.key)
+    // A rerender can immediately offer the same key again. A folded or filtered row stays gone.
+    if (railSelectionStore.get().picked.some(each => each.key === row.key)) queueMicrotask(() => {
+      if (!pickable.has(row.key)) railSelectionStore.set(state => ({ picked: state.picked.filter(each => each.key !== row.key) }))
+    })
   }
 }
 
@@ -46,10 +60,18 @@ export function pickByClick(row: PickedRow, event: { metaKey: boolean; ctrlKey: 
   return true
 }
 
+// A Thread that works or becomes eligible after the click wasn't picked for that activity.
+function pickedNow(row: PickedRow): PickedRow {
+  const settle = settleCandidate(row.key, row.thread)
+  const current = pickable.get(row.key)
+  const candidate = current && current.thread === row.thread ? doneCandidate(current) : undefined
+  return { ...row, ...(settle && { settle }), ...(candidate && { doneCandidate: candidate }) }
+}
+
 /** ⌘-click: picks the row, or drops it if it's picked. */
 export function togglePicked(row: PickedRow): void {
   const { picked } = railSelectionStore.get()
-  railSelectionStore.set({ picked: picked.some((each) => each.key === row.key) ? picked.filter((each) => each.key !== row.key) : [...picked, row] })
+  railSelectionStore.set({ picked: picked.some((each) => each.key === row.key) ? picked.filter((each) => each.key !== row.key) : [...picked, pickedNow(row)] })
 }
 
 /**
@@ -62,14 +84,13 @@ export function pickRange(row: PickedRow, order: readonly PickedRow[]): void {
   const from = anchor ? order.findIndex((each) => each.key === anchor.key) : -1
   const to = order.findIndex((each) => each.key === row.key)
   if (from < 0 || to < 0) {
-    railSelectionStore.set({ picked: [row] })
+    railSelectionStore.set({ picked: [pickedNow(row)] })
     return
   }
-  const [low, high] = from < to ? [from, to] : [to, from]
-  const range = order.slice(low, high + 1)
+  const range = selectionRange(order, from, to)
   const held = new Set(picked.map((each) => each.key))
   // The row clicked is the next range's anchor.
-  railSelectionStore.set({ picked: [...picked, ...range.filter((each) => !held.has(each.key) && each.key !== row.key), ...(held.has(row.key) ? [] : [row])] })
+  railSelectionStore.set({ picked: [...picked, ...range.filter((each) => !held.has(each.key) && each.key !== row.key).map(pickedNow), ...(held.has(row.key) ? [] : [pickedNow(row)])] })
 }
 
 export function clearPicked(): void {
@@ -87,9 +108,13 @@ export async function markPickedRead(): Promise<void> {
 export async function archivePicked(): Promise<void> {
   const { picked } = railSelectionStore.get()
   if (!picked.length) return
-  clearPicked()
+  const rows = pickableRows(picked.map(row => row.key)).filter(row => !row.archived)
+  if (rows.some(row => row.archiveBlocked)) {
+    toast("Nothing archived", { description: ARCHIVE_BUSY })
+    return
+  }
   const seen = new Set<string>()
-  const targets = picked.flatMap((row) => {
+  const targets = rows.flatMap((row) => {
     const whole = (row.thread && wholeThreadTargets(row.thread)) || [row.target]
     return whole.filter((target) => {
       const key = target.kind === "live" ? `live:${target.id}` : JSON.stringify(target)
@@ -98,5 +123,24 @@ export async function archivePicked(): Promise<void> {
       return true
     })
   })
-  await threadLifecycle.archive(targets, true)
+  if (targets.length && await threadLifecycle.archive(targets, true) && railSelectionStore.get().picked === picked) clearPicked()
+}
+
+export function selectQuietThreads(keys: readonly string[]): string | undefined {
+  const cutoff = Date.now() - 24 * 3600_000
+  const picked = []
+  for (const row of pickableRows(keys)) {
+    const item = pickedNow(row)
+    if (item.doneCandidate && item.doneCandidate.activity <= cutoff) picked.push(item)
+  }
+  railSelectionStore.set({ picked })
+  if (!picked.length) toast("No quiet Threads to select", { description: "Show read, unpinned Threads with no status or open Fins and 24 quiet hours." })
+  return picked[0]?.key
+}
+
+export function markPickedDone(): Promise<void> {
+  const { picked } = railSelectionStore.get()
+  const rows = eligibleDone(picked, pickable)
+  clearPicked()
+  return finishPicked(rows, picked.length)
 }

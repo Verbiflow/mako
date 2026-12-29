@@ -4,6 +4,26 @@ This page holds what the desk shows and doesn't, the calm rail, and notification
 
 ## Product surface
 
+Inbox, Pull requests and Automations each take the full space beside the rail. Their lists start at the same
+left gutter. A narrow Pull requests page puts the preview below the list. The Automations “Needs you” filter
+counts the same decisions as its section, including new proposals and problems reading project files.
+
+A checkbox marks each row that can act with others. Click it, drag down or up its column, or use
+Command-click (Ctrl-click on Windows and Linux) on a row. Shift-click adds a range in display order.
+With focus on a row, Space or X toggles it, Shift and the up or down arrow extend the selection, and
+Command-A or Ctrl-A checks all eligible rows in the current view. B focuses the action in the header.
+Enter confirms it. Escape cancels a drag or clears the checks before leaving the page.
+
+Automations turns off enabled switches. Turning one on and approving changes still happen individually.
+Inbox marks finished or failed Threads read, leaving requests and reviews alone. Pull requests copies
+links in display order, including in the Issues view. Changing search, view or account clears the checks.
+A refresh keeps the same rows checked across reordering and drops hidden or changed targets. After a
+partial failure the remaining eligible rows stay checked so the person can review them.
+
+Opening a page parks the whole workbench. Its tabs, splits, panels and drafts stay in place. Only navigation,
+window commands and the page’s own keys apply. Escape goes back within the page first, then returns to the
+workbench. Choosing a Thread or opening a pull request as a diff leaves the page.
+
 Provider sessions and the current git diff. No worktree manager. There is no status bar, and the titlebar is not
 one either: its right cluster carries only what has something to say — a
 lost host, a downloaded update — and the context/cost readings sit beside
@@ -367,12 +387,11 @@ steering message or an approval is a notice above the composer only while it
 is under way or went wrong (`src/desk/notices.ts`), and an idle provider
 closes itself after ten minutes. A notice that no longer stands is not kept
 anywhere to be found later. The
-composer's one control row holds what a person touches every message: plus,
-the harness and model with its reasoning, Plan while it's on, and at its end
+desktop composer groups plus, the model picker, account access and the
+effort, Fast and Plan controls the harness supports. At the end it keeps
 the context reading (a running Session's ring, its popover the account's
-windows and the context) beside the send it prices. The ring and the send are
-the row's fixed end: short of room, the model chip scrolls behind its fade
-first. Where and how the work runs (this Mac or the cloud, the project folder
+windows and the context) beside the send it prices. In a narrow Reader pane, controls wrap above the send.
+Console keeps one scrolling row. Where and how the work runs (this Mac or the cloud, the project folder
 or its branch, the access level in words, coloured only for full access, the
 Thread's Fins and relations) is a quiet status line under the box, each still
 the control it was. The ring once stood at that line's end, under the box it
@@ -381,7 +400,7 @@ gives way in a fixed order as the pane narrows (the centre can be 450px),
 found by measuring rather than a width breakpoint (`use-compact-row.ts`):
 where it runs and the access level drop to their glyphs first, the branch
 second, and what still overflows scrolls behind a faded edge instead of being
-cut off silently. The model and its reasoning are never shortened.
+cut off silently.
 
 Settings › Projects & Git is one page per project (`projects-section.tsx`, opened by `openProjectSettings`, the rail's
 project menu and the palette's "Project settings: <name>"), the list grouped Active and Hidden (`hiddenProjects`).
@@ -582,7 +601,8 @@ The left rail at rest draws a row's fin, its title and its time, and nothing els
 selection, or in the row's tip (`rail-tip.tsx`). A Thread row is 28 px: the fin (`LiveMark`, 18 px, harness badge),
 the title in 14 px fading at its edge (`.rail-fade`) and a trailing slot (`RowEnd`). The title uses 80% ink,
 full ink when open, unread or waiting on the person, and muted ink once Done. The slot holds the status glyph the person set
-(`WorkGlyph`), then the time, or "Failed" in faint grey. Under the pointer the slot gives way to Archive and `⋯`.
+(`WorkGlyph`), then the time, or "Failed" in faint grey. Under the pointer the slot gives way to Done or Reopen, Archive and `⋯`.
+The scroll fade uses layout positions so a row gliding away from the edge cannot carry the fade into the list.
 A Thread whose ended turn left only a process running (a dev server) keeps its idle mark with a faint terminal glyph
 after its title, and its tip names the process (`docs/updates-and-exit.md`, "Processes agents leave running").
 The row lights up and shows its actions together, even when Windows reports no hover capability.
@@ -715,6 +735,10 @@ home directory, a number distinguishes the rows instead. Where another device li
 this device's one heading of a name is never "Local · #4". The hint is only for display.
 By project keeps the New thread (+) button and project menu visible beside each project name, even on
 devices without hover. Long names fade before the buttons. A folded project can still show its attention dot.
+Keyboard jumps, arrow navigation and range selection skip its rows as soon as it starts closing.
+Ordinary Thread titles line up under the project even when they lead Fins. Choose Show Fins or Hide Fins
+from the row menu (long press on touch), or press → or ← on the focused row. Apexes keep their avatar.
+The Show Fins view keeps every group open and leaves the other views’ fold choices alone.
 
 A project row wears a 16 px avatar (`rail-avatars.tsx`): its GitHub owner's public picture when its `origin` is on
 GitHub (`repo-avatars.ts` asks `mako:repo-avatar` with the owner alone; the host fetches
@@ -781,8 +805,40 @@ the rail the drag is the row's own `pressTab`). Folders stand above the Apexes i
 to the top. Equal dates break ties by Thread ID, and moving one Apex in Manual preserves the relative order of
 the others, including pinned and filtered Apexes. All of it is `rail.apexes` (`contracts/apex-places.ts`), kept in prefs and following the account like the
 theme (`account-preferences.ts`); a folded folder is remembered there, and deleting one puts its Apexes back at the
-top level. `test-apex-places.ts` holds it. In Apexes & Threads, a Thread at rest (Done for three days, or quiet for a week
-with nothing waiting, unread or given a Status, and not pinned) waits under one "N settled" line at the foot.
+top level. `test-apex-places.ts` holds it.
+
+In Apexes & Threads and Show Fins, quiet Threads fold under “N settled” after seven days. Choose Fold away
+in a Thread’s menu to fold it immediately, even a minute after work ends. For several, ⌘/Ctrl-click rows or
+Shift-click a range and choose Fold away in the footer. A partial count shows how many can fold. Only visible
+Threads with a stable ID can be folded by hand. Pinned, unread, status-marked, busy and uncertain work stays
+out of the fold, including work waiting in another Session or an open Fin. Apexes keep their places.
+New activity brings a Thread back. Undo reverses the batch. Expand the fold and choose Show in Threads for another
+seven quiet days in the list.
+
+Fold away only changes this desk’s list. It keeps up to 1,000 recent choices per account on this device,
+keyed by Thread ID and activity. Done records completion immediately. Folding never marks work Done,
+archives a Thread or stops work. Disk retention is separate from these rail actions.
+
+In By project, Recent, Apexes & Threads and Show Fins, ⌘/Ctrl-click Threads or Shift-click a range.
+The footer shows how many you selected and how many you can mark as done. Choose Select quiet Threads in
+the sidebar view menu to preview listed Threads with at least 24 hours of inactivity. Adjust the selection
+before choosing Mark as done or, where available, Fold away. Age alone never marks a Thread Done.
+
+Bulk Done leaves Apexes, pins, explicit statuses, unread work, open Fins and busy or uncertain Sessions alone.
+It checks activity again before sending each Thread to its owner. The result counts skipped and unconfirmed
+changes separately. Undo reopens confirmed Threads whose activity and Done mark still match. For a later
+change, open the Done group and choose Reopen. Reopening can stop pending cleanup. It cannot restore removed files.
+
+Tidy proposals belong to the device that owns every Session of a Thread. Link version 46 lists the pending
+proposal with its marks, including a fixed explanation chosen from three sentences. Older links omit it.
+The store keeps one decision per Thread separately from model memory. A new turn withdraws the proposal.
+Ignoring it leaves it pending. Dismiss and leaving a row unchecked on approval suppress the same activity.
+Later waits at least a day before the next assessment. Keep open and reopening approved work veto new suggestions.
+
+The desk sends each choice to the owner through the same mark route. It checks the proposal ID, activity across
+Sessions, ownership and busy state again when the click arrives. Only approval sets the person's Done mark.
+Undo checks that the same approval still holds. A missing reply counts as unconfirmed. Offline desks never
+schedule a new approval for later. The next listing reconciles the mark with the owner.
 
 A Thread's workflow status (Backlog, In progress, In review, Done) and Mark as unread are the Thread store's
 (`thread_marks`, `contracts/thread-marks.ts`, `mako:thread-mark`, replayed by its operation id), told to windows as
@@ -794,9 +850,44 @@ the local catalog. Archive and withdrawal take rows out of the active list as us
 
 A merged pull request of a Thread's worktree marks it Done once per pull request (`markPullMerged`), as its linked
 issues all closing do once per closing (`issueRead`), and a Done
-Thread folds into its project's "N done" after three days. Once Done ten minutes and idle, a Thread gives back its
-tagged build caches and ignored `node_modules` (`docs/storage.md`, "Build output of Done Threads"); the "N done" line says what its Threads freed,
-faintly at its end ("60.1 GB freed"), and nothing else tells of it. Work that starts in a Done Thread ends its Done
+Thread folds immediately under "N done" in the rail, including Recent and search results. Hover a row and click the
+check to mark it Done, or use Mark as done in its menu. Open the count to find a Thread and use Reopen to clear its
+status. The conversation stays open if selected, with its draft intact. A pin returns on reopening. Quiet Threads
+without a status stay separate under "N settled". The owner keeps the status. A native window lists another
+device’s marks at startup and hears changes even while following the open conversation. It sends a change to
+the owner through the existing thread-mark call. The desk and phone require a single owner across all listed Sessions. A transfer or conflicting owners block the change. The browser also refuses an ambiguous conversation ID before opening a terminal Session.
+Those listed marks never enter this computer’s cleanup store. Transfers carry no marks. A successful claim clears
+the old status and unread flag on the receiving computer, so an earlier Done cannot hide new work on return.
+
+The desk shows Done and settled groups 20 Threads at a time. Show more moves focus to the first new row.
+Closing a group resets its page. Reopening one Thread keeps its siblings visible.
+
+Automation reviews share one trigger, count and popover in Inbox and on the automation page.
+A run with a list of findings uses its existing To read row. The list is read-only.
+Tidy finished work puts one review in Proposed and adds one to the Inbox count. Silent suggestions
+stay on the automation page. Enter opens the selected review. Space or X toggles a checkbox,
+J and K move between checkboxes, and Shift-click changes a range. Expand a title to inspect the
+reason, device and last activity without changing the selection. A shield marks a protected or
+unverified checkout. The desk checks local files on demand. The phone sends decisions only to a live
+device. A changed, withdrawn or offline suggestion stays out of the selected and dismissed sets.
+New suggestions wait for a fresh review.
+
+Marking selected Threads Done dismisses unchecked suggestions until the corresponding work changes.
+Select all available and Shift selection skip blocked and outdated suggestions. The header counts
+those separately because the decision leaves them unchanged. Later defers checked suggestions for
+a day, Dismiss hides them until work changes and Keep open stops suggestions for those Threads. Undo reopens confirmed approvals and can
+stop pending cleanup. It cannot restore removed files. The desk shows local worktree and scratch
+results separately when available. Refresh reads the result again without repeating the decision.
+
+Remote approval goes to the owning device. Only that device can retire its files. It rechecks local
+ownership and protections before removing each repository. Worktrees and scratch files left on another
+device stay there. Neither a mirrored Done mark nor reconnecting authorizes removal. Supporting those
+copies would require coordination with the owner through the point where removal becomes irreversible.
+The desk labels local file checks separately from the Thread owner. Review unconfirmed keeps the
+remaining choices and sends nothing until another explicit action. Free space readings describe the
+whole volume, including concurrent writes.
+
+See [Storage](storage.md) for the checks that protect local work. The rail can show historical savings from older builds. Work that starts in a Done Thread ends its Done
 (`doneEndsAtWork`): its status clears, not back to the one before, so it reads as at work on every surface. It's heard
 at each turn's start and each steer here (`core-conversations.ts`'s `turnStarted` and `steered`), and for a Thread running on the
 cloud or another device, from its batches as they reach this Mac (`CloudConversations`' `workStarted`: once a turn,
@@ -831,9 +922,10 @@ without opening them; one already open, as the list stays under its open Thread,
 again over what its stream said, so its approval and model stay while its Mac sleeps); anything more (several
 questions, typed words, a sign-in) opens the Thread. The Fins asking
 follow as the Inbox's cards, then Finished, the turns that ended unread, newest first, then everything running as one
-"Working · 2" line that names its Threads and unfolds to their rows; the projects below still list every Thread. A
-finished or failed Thread not yet read swipes left to Done beside Archive: Done marks it read here and on its owner
-(`markRead`, as the hold menu's Mark as read), so it leaves Finished and stays listed, where Archive would put it away.
+"Working · 2" line that names its Threads and unfolds to their rows; the projects below still list every Thread. An
+idle or failed Thread swipes left to Done beside Archive. Done marks it read and sets its workflow status in
+one request to its owner. Hold a row to mark it Done or reopen it. A new completion closes the Done group.
+Phone Search uses the palette. Done Threads appear only for an explicit query and carry a Done label.
 Finish setting up is one row under them that unfolds; Search and the Inbox stand in the bar, so the Threads start right
 under that. The Inbox's waiting Threads are the same cards. An ask need not be answered to go: a card swipes left to
 Dismiss (with Undo), and Clear beside Needs you dismisses those waiting over a day, or all of them
@@ -894,3 +986,19 @@ only place `UNUserNotificationCenter` answers from; it is listed for signing.
 `notify` resolves on `show`, `failed`, or a 1.5 s grace, never before.
 `npm run test:notifications` (`scripts/test-notifications.ts`, in CI) covers the policy, bursts, retirement,
 replays, live and external transitions, the readout, and the platform side.
+
+## Archive and restore
+
+Archive is available when a Thread and its Fins have finished working. The rail hides the hover action while
+they work. A selection containing active work stays put when the person presses E. The host checks again before
+writing archive keys, including for requests from agents and other devices. A refused archive never takes
+effect later, even if the same request arrives again. A timer still blocks archive after it fires until its
+wake is delivered. Before a bulk archive, the desk asks about each Session. If work starts after those checks,
+the host can still refuse, and Undo covers the local Sessions already archived. Stop and Stop waiting remain
+separate choices.
+
+A local archive offers Undo. The command palette keeps the last ordinary archive in that window after the toast
+goes away. The sidebar’s Archived view and rail search both offer Restore. Worktrees have their own Undo
+alongside the existing removal choices. A device that archives one of its own Sessions drops it from other
+devices’ lists, so that device is where to restore it. A browser offers Undo before sending a device archive.
+Cloud Threads keep their separate archive and restore flow.

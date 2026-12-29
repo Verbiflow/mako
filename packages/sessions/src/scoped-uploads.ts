@@ -4,7 +4,7 @@ import { setImmediate as nextTurn, setTimeout as delay } from "node:timers/promi
 import { recordsOverHttp } from "@mako/protocol/records-http"
 import type { LinkCredential } from "./link-credential.js"
 import { GatewayHttpError, describeGatewayFailure } from "@mako/protocol/gateway-http"
-import { CHUNK_HEADER_BYTES, RECORD_ASK_HASHES, currentVersions, type PackedChunk, type RecordHoldings, type RecordRemote } from "@mako/protocol/records"
+import { CopyBindingSchema, CHUNK_HEADER_BYTES, RECORD_ASK_HASHES, currentVersions, type PackedChunk, type RecordHoldings, type RecordRemote } from "@mako/protocol/records"
 import { z } from "zod"
 import type { CapturedBytes, CaptureHeads, RecordStore } from "./record-store.js"
 import { namedWork, type WorkUnderWay } from "./loop-watch.js"
@@ -22,7 +22,7 @@ export type SyncTier = z.infer<typeof SyncTierSchema>
 export const SYNC_TIERS = SyncTierSchema.options
 
 /** One Session of a scope: its native session, where the catalog reads it, its Thread, and its tier. */
-export const SyncScopeSessionSchema = z.object({ harness: z.string().min(1), nativeId: z.string().min(1), path: z.string().min(1), thread: z.string().min(1), busy: z.boolean(), tier: SyncTierSchema })
+export const SyncScopeSessionSchema = z.object({ display: CopyBindingSchema.optional(), harness: z.string().min(1), nativeId: z.string().min(1), path: z.string().min(1), thread: z.string().min(1), busy: z.boolean(), tier: SyncTierSchema })
 /** At most this many Sessions in a scope. */
 export const SYNC_SCOPE_MOST = 10_000
 

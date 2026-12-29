@@ -1,5 +1,5 @@
 import { memo, useEffect, useState, type ReactNode } from "react"
-import { CheckIcon, CornerDownLeftIcon, KeyRoundIcon, RotateCcwIcon, XIcon } from "lucide-react"
+import { ClipboardListIcon, CheckIcon, CornerDownLeftIcon, KeyRoundIcon, RotateCcwIcon, XIcon } from "lucide-react"
 import { approvalWords, childStateOf, questionWords } from "@mako/host/contracts/children"
 import { planQuestion } from "@mako/host/contracts/apexes"
 import { ProposalBlock } from "@/components/automations/automation-proposal"
@@ -452,6 +452,7 @@ export function ReadRow({ item, selected, read, onSelect, onSettle }: { item: Re
       selected={selected}
       data-inbox-item={item.key}
       data-inbox-kind={item.kind}
+      check={!read ? { label: item.title, revision: `${item.kind}:${item.at}` } : undefined}
       data-inbox-read={read || undefined}
       onClick={() => {
         onSelect(item.key)
@@ -486,8 +487,8 @@ export function ReadRow({ item, selected, read, onSelect, onSettle }: { item: Re
   )
 }
 
-/** An automation whose newest run failed since Automations was last opened: its name and why, opening its page. */
-export function AutomationFailRow({ rowKey, name, why, at, selected, onSelect, onOpen }: { rowKey: string; name: string; why?: string; at: number; selected: boolean; onSelect: (key: string) => void; onOpen: () => void }) {
+/** An automation with a finding or failure opens its page. */
+export function AutomationFailRow({ rowKey, name, kind, at, selected, onSelect, onOpen }: { rowKey: string; name: string; kind: "failed" | "finished"; at: number; selected: boolean; onSelect: (key: string) => void; onOpen: () => void }) {
   return (
     <ListRow
       rowKey={rowKey}
@@ -501,11 +502,11 @@ export function AutomationFailRow({ rowKey, name, why, at, selected, onSelect, o
       className="h-9"
     >
       <span className="flex size-5 shrink-0 items-center justify-center">
-        <LiveMark state="failed" label="Failed" />
+        {kind === "failed" ? <LiveMark state="failed" label="Failed" /> : <ClipboardListIcon className="size-3.5 text-muted-foreground" />}
       </span>
       <span className="min-w-0 shrink truncate text-ui font-medium text-foreground">{name}</span>
       <span className={cn(ROW_META, "hidden shrink-[4] @md/list:block")}>Automation</span>
-      <span className="min-w-0 flex-1 truncate text-label text-negative/90">{why ?? "Failed"}</span>
+      <span className={cn("min-w-0 flex-1 truncate text-label", kind === "failed" ? "text-negative/90" : "text-muted-foreground")}>{kind === "failed" ? "Failed · Review run" : "Review findings"}</span>
       <span className={cn(ROW_AGE, "w-14")}>{formatRelative(at)}</span>
     </ListRow>
   )

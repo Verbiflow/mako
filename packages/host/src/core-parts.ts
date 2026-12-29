@@ -87,6 +87,7 @@ export interface CoreShell {
 
 /** Parts of the core built further down `openCore`; reached before then only through `?.`, by a caller that came early. */
 export interface LateParts {
+  done?: import("./workspaces/index.js").Workspaces["done"]
   /** The build lane (`BuildLane`), which opens with capacity after the harnesses: until then a build goes as it always did. */
   builds?: BuildGate
   /** The person's trust in a project for a harness as the account's rules keep it, once those are read here. */

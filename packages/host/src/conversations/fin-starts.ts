@@ -7,7 +7,7 @@ import { meetings, overlapWhy, touchesRefusal, touchPath, type OverlapMate } fro
 import { FinRequirementsSchema } from "../contracts/fin-requirements.js"
 import { sameRequirements } from "./fin-requirements.js"
 import { accessModeId } from "../contracts/access.js"
-import { childAccess, ruleWords, childMode, type Brief, PlaceSchema, type CarriedFile, type PlacedRules, LEAD_ROLE, STARTED_IT, FIN_WORD, type AgentCaller, type ChildStart, type ChildSpec, type Report, type ThreadParent, edgeStopped } from "../contracts/agents.js"
+import { childAccess, ruleWords, childMode, type Brief, isStartPlace, START_PLACE_WORDS, type CarriedFile, type PlacedRules, LEAD_ROLE, STARTED_IT, FIN_WORD, type AgentCaller, type ChildStart, type ChildSpec, type Report, type ThreadParent, edgeStopped } from "../contracts/agents.js"
 import { capitalized, mergeDecisionPacket, briefText, finName } from "../contracts/children.js"
 import { askedRefusal, fitBrief } from "../contracts/brief-fit.js"
 import type { KeyedAdmission } from "../base/keyed-admission.js"
@@ -54,9 +54,6 @@ const OVERLAP_RETRY_MS = 15 * 60_000
 /** Keys held for that per conversation: past it the oldest goes. */
 const OVERLAP_RETRIES_KEPT = 32
 
-/** What a start refused for a place no host speaks is told: the places there are. */
-const PLACE_WORDS = "place is here, device:<name> or cloud."
-
 /** A `wait` start holding for its Fin: the Apex's conversation whose turn made the call, and how it hears the Fin move. */
 interface Hold {
   child: string
@@ -65,8 +62,8 @@ interface Hold {
   end(): void
 }
 
-function waitedReport(report: Report): WaitedReport {
-  return { status: report.status, ...(report.unfinished && { unfinished: true as const }), summary: report.summary, ...(report.artifacts?.length && { artifacts: report.artifacts }), ...(report.question && { question: report.question }), ...(report.decides && { decides: report.decides }) }
+function waitedReport(store: ThreadStore, report: Report): WaitedReport {
+  return { status: report.status, ...(report.action && { action: report.action }), ...(report.followUp && { followUp: store.reportAction(report.id) }), ...(report.unfinished && { unfinished: true as const }), summary: report.summary, ...(report.artifacts?.length && { artifacts: report.artifacts }), ...(report.question && { question: report.question }), ...(report.decides && { decides: report.decides }) }
 }
 
 function withoutPlacedBecause(input: AgentsStartInput): AgentsStartInput {
@@ -175,6 +172,8 @@ export class FinStarts {
   admitOnce(caller: AgentCaller, input: AgentsStartInput, prepared?: { source: CommittedFinSource; root: string }, placed?: { rules?: PlacedRules; shared?: string; files?: CarriedFile[] }): Promise<AgentsStartResult> {
     const apex = this.callers.apexOf(caller)
     if ("refused" in apex) return Promise.resolve(apex)
+    // Check before joining an in-flight key. An invalid destination must never answer as a successful retry.
+    if (input.place !== undefined && !isStartPlace(input.place)) return Promise.resolve(refuse(input.clientKey, "place-unavailable", START_PLACE_WORDS))
     if (prepared) { apex.source = prepared.source; apex.sourceRoot = prepared.root }
     if (placed?.rules && apex.away) apex.away.rules = placed.rules
     if (placed?.shared && apex.away) apex.away.shared = placed.shared
@@ -432,9 +431,6 @@ export class FinStarts {
     const fitted = fitBrief(this.inheritedBrief(apex, rawInput.brief))
     if ("refused" in fitted) return refuse(rawInput.clientKey, "conflict", fitted.refused)
     const input: AgentsStartInput = { ...rawInput, brief: fitted.brief }
-    // A place no host speaks (such as an older host's view of a gated start) is a place refusal, before the record's
-    // check would call it a conflict.
-    if (input.place !== undefined && !PlaceSchema.safeParse(input.place).success) return refuse(rawInput.clientKey, "place-unavailable", PLACE_WORDS)
     const unkept = askedRefusal(askedOf(input))
     if (unkept) return refuse(rawInput.clientKey, "conflict", unkept)
     const answer = await this.admitFitted(apex, input, start)
@@ -443,7 +439,7 @@ export class FinStarts {
 
   private async admitFitted(apex: Apex, input: AgentsStartInput, start: StartRecord): Promise<AgentsStartResult> {
     const store = this.store()!
-    const place = input.place === undefined ? HERE : PlaceSchema.safeParse(input.place).data
+    const place = input.place ?? HERE
     if (input.requires !== undefined) {
       const needs = FinRequirementsSchema.safeParse(input.requires)
       if (!needs.success || needs.data.length + (input.after?.length ?? 0) > AFTER_LIMIT)
@@ -451,7 +447,6 @@ export class FinStarts {
       if (apex.away || place !== HERE) return refuse(input.clientKey, "unsupported", "Evidence requires the local host. Start this Fin here with local prerequisites.")
       input.requires = needs.data
     }
-    if (!place) return refuse(input.clientKey, "place-unavailable", PLACE_WORDS)
     const op = `start:${apex.session}:${input.clientKey}`
     // Asked by a turn answering an API run's message: the start keeps that binding, so it launches bound even after the
     // turn ends.
@@ -492,6 +487,8 @@ export class FinStarts {
       away = { facts: `${chosen.place === "cloud" ? "cloud" : chosen.place.slice("device:".length)}: ${placed.why}` }
     }
     if (away && "facts" in away) start.facts = away.facts
+    if (input.account !== undefined && !input.harness && input.rule === undefined)
+      return refuse(op, "unknown-harness", "Name the harness that owns the requested account.")
     if (place !== HERE) return this.away.admitAway(apex, input, start, place)
     const kept = store.edges().byOp(op)
     if (kept) return this.started(kept, apex, true)
@@ -521,7 +518,7 @@ export class FinStarts {
     let cloudNote: string | undefined
     if (keeps && asked) {
       const nearest = await this.room.nearestCloud(asked)
-      if (input.harness !== undefined || followed || byRole || !nearest) return refuse(op, "unknown-harness", this.room.cloudWords(asked, keeps, nearest, `${this.deps.harnessLabel(asked)} on one of their devices (place: device:<name>)`))
+      if (input.harness !== undefined || ruled?.target.account !== undefined || followed || byRole || !nearest) return refuse(op, "unknown-harness", this.room.cloudWords(asked, keeps, nearest, `${this.deps.harnessLabel(asked)} on one of their devices (place: device:<name>)`))
       cloudNote = `${cloudUnavailableLine(this.deps.harnessLabel(asked))}, so it runs on ${this.deps.harnessLabel(nearest)}, the person's next harness that does.`
       asked = nearest
     }
@@ -532,16 +529,23 @@ export class FinStarts {
     if (!allowed) return refuse(op, "access", `A ${FIN_WORD} runs at most at its lead's access: this Thread is on ${own}, so ${input.access} is refused.`)
     const fit = await this.models.fitAccess(apex, asked, allowed, own, input, ruled)
     if ("refused" in fit) return refuse(op, "access", fit.refused)
-    // A Fin starts where it was asked, its account at its limit or not: Mako never moves work by itself. One on an
-    // account that's out waits for the reset in its tree's notice, where the person's click takes it elsewhere.
+    // A warning at start is only a reading. An approved move requires a real held request.
     const harness = fit.harness
     const fitted = fit
-    const held = await this.models.heldStart(harness)
+    const account = this.models.startAccount(harness, input, ruled?.target)
+    if (account !== undefined) input = { ...input, account }
+    const selected = account !== undefined ? await this.models.accountFor(harness, account, input.model) : undefined
+    if (selected && "refused" in selected) return refuse(op, selected.refused, selected.why)
+    const held = selected ? undefined : await this.models.heldStart(harness)
     const mode = childMode(this.deps.modes(harness), fitted.tier)
     if (!mode) return refuse(op, "access", `${this.deps.harnessLabel(harness)} runs on ${offered(this.deps.modes(harness))}, each above ${fitted.tier}, the most this ${FIN_WORD} may have. Start it on another harness.`)
     const tier = mode.tier
-    const decided: Tuned | { refused: string } = await this.models.tuningOf(apex, harness, input, ruled)
+    const decided: Tuned | { refused: string } = await this.models.tuningOf(apex, harness, selected ? { ...input, account: selected.account } : input, ruled)
     if ("refused" in decided) return refuse(op, "unknown-model", decided.refused)
+    if (account !== undefined && decided.settings?.model && decided.settings.model !== input.model) {
+      const resolved = await this.models.accountFor(harness, account, decided.settings.model)
+      if ("refused" in resolved) return refuse(op, resolved.refused, resolved.why)
+    }
     const note = [cloudNote, fitted.note, held, decided.note].filter(Boolean).join(" ")
     const tuned: Tuned = {
       ...decided,
@@ -646,6 +650,7 @@ export class FinStarts {
     if (queued.away) return this.away.launchAway(op, queued, start)
     const store = this.store()!
     const { lead: apex, input, tier, harness } = queued
+
     const began = performance.now()
     const others = [...this.starts.values()].flatMap((other) => (other !== start && other.thread === apex.thread && other.name ? [other.name] : []))
     const name = uniqueName(input.name ?? input.title ?? input.brief.objective, new Set([...store.edges().children(apex.thread).map((edge) => edge.name), ...others]))
@@ -675,7 +680,9 @@ export class FinStarts {
       stages[`${name}Ms`] = Math.round(at - mark)
       mark = at
     }
-    const decided = queued.tuned ?? await this.models.tuningOf(apex, harness, input)
+    const selected = input.account !== undefined ? await this.models.accountFor(harness, input.account, queued.tuned?.settings?.model) : undefined
+    if (selected && "refused" in selected) return refuse(op, selected.refused, selected.why)
+    const decided = queued.tuned ?? await this.models.tuningOf(apex, harness, selected ? { ...input, account: selected.account } : input)
     stage("tuning")
     if ("refused" in decided) return refuse(op, "unknown-model", decided.refused)
     parent.tuned = { source: decided.source, ...(decided.settings?.model && decided.words && { model: decided.settings.model, words: decided.words }), ...(decided.note && { note: decided.note }), ...(decided.rerouted && { rerouted: decided.rerouted }), ...(decided.rule && { rule: decided.rule }) }
@@ -697,6 +704,7 @@ export class FinStarts {
       conversationId,
       ...(bound && { apiRun: bound }),
       ...(decided.rerouted?.to?.why === "account" && { account: decided.rerouted.to.account }),
+      ...(selected && { account: selected.account }),
       // A lead Fin starts Fins too: it reads the person's rules with its brief.
       initialRequest: { id: namedUuid(`${op}\nbrief`), ...await this.reach.withContext([briefText(input.brief, name, input.role, edits, shared), ...(input.role === LEAD_ROLE ? [this.models.policyLines().join("\n")] : []), pictureNote(files)].filter(Boolean).join("\n\n"), attached), attachments: files },
       title: input.title ?? name,
@@ -813,10 +821,10 @@ export class FinStarts {
     const edge = store?.edges().of(child)
     if (!store || !edge) return { outcome: "result", report: { status: "failed", summary: "Its Thread is gone from this device." } }
     const last = store.reportsOf(child, 0).filter((report) => report.status !== "progress").at(-1)
-    if (last && (last.status === "done" || last.status === "failed")) return { outcome: "result", report: waitedReport(last) }
+    if (last && (last.status === "done" || last.status === "failed")) return { outcome: "result", report: waitedReport(store, last) }
     const state = this.states.stateOf(edge)
     if (state.kind === "blocked") {
-      const asking = last && (last.status === "blocked" || last.status === "needs-input") ? waitedReport(last) : undefined
+      const asking = last && (last.status === "blocked" || last.status === "needs-input") ? waitedReport(store, last) : undefined
       return { outcome: "question", question: state.question, answers: state.on === "lead" ? "you" : "the person", ...(asking && { report: asking }) }
     }
     // A turn's end writes its report just after it shows as ended; only a closed delegation ends without one.

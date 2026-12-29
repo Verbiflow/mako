@@ -1,9 +1,11 @@
+import { preserveRegistration, retirementAdmin } from "./retirement-admin.js"
 import { createHash } from "node:crypto"
 import { dirname, join } from "node:path"
 import type { Git } from "@mako/git"
 import { PROJECT_CHECKOUT_FILE, type RetiredRepository, type RetiredWorktree } from "../contracts/thread-worktrees.js"
 import { copyBytes } from "./cloud-carry-read.js"
 import { isProjectMarker } from "./cold-worktree-checkpoint.js"
+import { movedRegistration, retirementTree, visitRetirement } from "./retirement-tree.js"
 import { pruneEmpty } from "./worktree-move.js"
 import { sourcePresent, verifySource } from "./worktree-sources.js"
 import { diskFiles } from "../base/physical-files.js"
@@ -35,13 +37,17 @@ async function identity(path: string): Promise<string> {
 interface Move {
   member: RetiredRepository
   aside: string
+  tree: Awaited<ReturnType<typeof retirementTree>>
   id: string
+  admin: Awaited<ReturnType<typeof retirementAdmin>>
 }
 
 interface Checks {
   reserve(): void
   undo(): void
   verify(member: RetiredRepository, aside: string): Promise<void>
+  beforeDelete?(hold: string): Promise<void>
+  recheck?(hold: string): Promise<void>
   current(): boolean
   finish(): Promise<void>
 }
@@ -51,7 +57,7 @@ interface Checks {
  * any time. If Git's answer is lost, keep both paths and the retirement record.
  * Never sweep an uncertain move as trash, including on the next host start.
  */
-export async function removeCold(git: Git, record: RetiredWorktree, checks: Checks): Promise<void> {
+export async function removeRetiringCheckout(git: Git, record: RetiredWorktree, checks: Checks): Promise<void> {
   const { path, repositories } = record
   const hold = coldHolding(path)
   const shell = join(hold, "project")
@@ -78,8 +84,11 @@ export async function removeCold(git: Git, record: RetiredWorktree, checks: Chec
     for (const member of repositories ?? [record]) {
       const aside = join(hold, String(moved.length))
       const id = await identity(member.path)
+      const tree = await retirementTree(member.path)
+      const admin = await retirementAdmin(git, member.path)
       await git.output(member.repoRoot, ["worktree", "move", member.path, aside])
-      moved.push({ member, aside, id })
+      moved.push({ member, aside, id, tree, admin })
+      await movedRegistration(aside, tree)
     }
     if (repositories) {
       // Only empty slot parents and Mako's own exact marker can go with a
@@ -97,15 +106,28 @@ export async function removeCold(git: Git, record: RetiredWorktree, checks: Chec
       await checks.verify(member, aside)
     }
     for (const { member } of moved) {
-      if (!member.pinned) throw new Error(interrupted)
+      if (!member.pinned) continue
       // Never replace a previous retirement's ref, even on another host.
       await git.output(member.repoRoot, ["update-ref", member.pinned, member.head, ""])
       pinned.push(member)
     }
-    for (const { member, aside, id } of moved) {
+    for (const { aside, tree } of moved) await visitRetirement(aside, tree, false)
+    await checks.beforeDelete?.(hold)
+    // Check every repository before committing any part of a project to retirement.
+    for (const { aside, admin } of moved) {
+      const current = await retirementAdmin(git, aside)
+      if (current.folder !== admin.folder || current.identity !== admin.identity) throw new Error(interrupted)
+    }
+    for (const { aside, id, tree, admin } of moved) {
+      if (checks.recheck) {
+        await checks.recheck(hold)
+        const current = await retirementAdmin(git, aside)
+        if (current.folder !== admin.folder || current.identity !== admin.identity) throw new Error(interrupted)
+      }
       if (await identity(aside) !== id || !await absent(path) || !checks.current()) throw new Error(interrupted)
       deleting = true
-      await git.output(member.repoRoot, ["worktree", "remove", "--force", aside], true)
+      await preserveRegistration(admin)
+      await visitRetirement(aside, tree, true)
     }
     if (shellMoved) {
       const again = await markerBytes()

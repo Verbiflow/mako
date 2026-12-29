@@ -29,11 +29,26 @@ and endpoint, never the whole environment or a salted fingerprint, since every h
 where it keeps a sign-in (`signIn`: stores the host stamps by metadata to notice a login or logout made outside Mako).
 `docs/access-and-steering.md` describes both, and `scripts/test-sign-in-watch.ts` holds them for every harness.
 
-OpenCode's picker uses the same `provider/model` ID as its native session. Its profile declares
-`nativeModelIds` so a model-only start or reply skips a separate discovery server. The session server
-still reads the project's catalog after plugin activation. OpenCode resolves a model missing from that
-list when the turn runs. An explicit reasoning level still goes through `HarnessProfiles.resolveLaunch`
-for validation against the catalog, and a headless run still reads the defaults it needs.
+The host scopes a saved catalog to the harness, login name, loader key and sign-in store metadata. It stores a
+digest of those fields. A changed sign-in stamp starts a new cache entry even for the same login name. A token
+renewal can also change that stamp. A folder that defines models has its own list and expiry.
+
+The composer and Fin pickers show the selected login's saved catalog immediately. A pinned account publishes no
+default events, so the desk follows an expired snapshot with one explicit check. The host holds the account
+environment until that check finishes. An account switch drops the previous choices. The chip can still use the
+harness's labels for an explicitly selected model and effort while its login loads. Search stays local and keeps
+its query during discovery and retry. An unanswered bridge call expires after 45 seconds.
+
+A failed refresh leaves saved models visible and marks their cache entry stale across restarts. A new model
+choice requires a current listing. A model-free start can use native defaults.
+
+A local session on a loader declaring `nativeModelIds` can keep its own model without another discovery
+process. The host matches the ID against its live session or the settings it recorded for a verified resume.
+OpenCode resolves `provider/model` when the turn runs, after plugins can register providers. Its Zen restriction
+still applies. Claude Code takes the model through its SDK. A pin must still be available. Options, new picks,
+moves, remote calls and agent calls require catalog validation. No client field can declare a native session ID.
+`scripts/test-opencode-settings.ts` checks both loaders and OpenCode's native model parser.
+Run `npx tsx scripts/bench-model-catalog.ts` for synthetic cold, warm, switch, restart, failure and search timings.
 
 Every harness's launch, and so every command its agent runs, starts from the person's login shell's `PATH`
 (`base/login-path.ts`, `HarnessAccounts.launchOnLoginPath`). An app opened from the Finder has launchd's `PATH`, and
@@ -858,9 +873,9 @@ the model's speed option, or its fast sibling where the harness lists one as
 a model (Grok, Devin). The host keeps the choices and what the person used in
 `<user root>/fin-defaults.json` (`mako:fin-defaults`), so the web app reads
 them through the Mac, and a Fin's row says its model, reasoning and fast lane
-(`NativeAgent.runsOn`). When a model runs out, Mako never moves work to
-another account, model or harness by itself: the person clicks once
-(`docs/multiple-accounts.md`). A Fin whose harness's account in use is at its
+(`NativeAgent.runsOn`). When a model runs out, the person can move it with one click.
+The only automatic moves are [explicitly approved plan fallbacks](multiple-accounts.md#automatic-moves-at-a-plan-limit).
+The following describes the default behavior. A Fin whose harness's account in use is at its
 limit (`HarnessAccounts.limited`, read for at most `LIMIT_READ_MS`) starts
 there anyway and waits for the reset (`heldStart`): its answer and its row's
 note say until when, which other account of that harness has room, and that
@@ -1256,7 +1271,11 @@ A Fin can run on another of the person's devices: `agents_start` with
 `place: device:<name>` (`conversations/agent-places.ts`). The name is
 resolved among the account's devices that run Threads, whatever its case;
 none or several of that name is refused with the names there are, and this
-device's own name is `here`. The Apex's host asks the device what it offers
+device's own name pins the start just like `place: "here"`. If this host is full,
+the start waits here or returns a budget refusal with `queue: false`. Only
+omitting `place` lets Mako choose another host. Both MCP and the host reject
+unknown top-level start fields, including `device` alongside a valid `place`,
+before admission. A corrected call can reuse its key. The Apex's host asks the device what it offers
 (`mako:agents-capabilities`: the version of placement it speaks, its slots
 used of how many, its harnesses; a stand-in for the runtime link's
 `advertise` frame, whose `slots` these are, until that lands and the probe

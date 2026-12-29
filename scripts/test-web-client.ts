@@ -2801,7 +2801,7 @@ test("a Thread's marks and project come from its rows: any row's Status, the new
   assert.deepEqual([chat.projectFolder, chat.workStatus, chat.markedUnread], [undefined, undefined, undefined])
 })
 
-test("the list groups by project in the list's order, the chats last, and Done past three days folds", () => {
+test("the list groups by project in the list's order, the chats last, and Done folds immediately", () => {
   const now = Date.parse(at(0))
   const day = 24 * 60 * 60_000
   const rows = [
@@ -2812,12 +2812,12 @@ test("the list groups by project in the list's order, the chats last, and Done p
     row(5, { thread: uuid(5), folder: "/Users/ana/api", workStatus: "done" }),
   ]
   const { threads } = foldThreads({ rows, devices, quiet: new Map(), waiting: new Map(), archived: [] })
-  const groups = railGroups(threads, (thread) => shownMarks(thread, { status: {}, unread: {} }), now)
+  const groups = railGroups(threads, (thread) => shownMarks(thread, { status: {}, unread: {} }))
   assert.deepEqual(groups.map((group) => [group.key, group.name, group.threads.map((thread) => thread.id), group.done.map((thread) => thread.id)]), [
     ["/Users/ana/site", "site", [uuid(2)], []],
-    ["/Users/ana/api", "api", [uuid(5), uuid(4)], [uuid(3)]],
+    ["/Users/ana/api", "api", [], [uuid(5), uuid(4), uuid(3)]],
     ["", "Chats", [uuid(1)], []],
-  ], "the waiting one's project first; Done four days ago folds, a day ago or since an unknown time doesn't")
+  ], "the waiting one's project first; Done folds even without a timestamp")
 })
 
 test("a mark asked of a Thread's owner shows at once, and the rows speak again once they say it", () => {
@@ -3006,7 +3006,28 @@ test("the browser's Settings are the sections a browser reaches, under the deskt
     assert.equal(sectionForLink(sections, old)?.id, now, `${old} opens ${now}`)
 })
 
-test("a phone's held row asks the Thread's owner for its marks, and opening one marked unread asks it to read it, once", async () => {
+test("a duplicate conversation never captures or marks the first device in the phone list", async t => {
+  const before = accountListStore.get()
+  t.after(() => accountListStore.set(before))
+  const gateway = new Gateway({ origin: "https://example.test", connect: async () => { throw Error("No network") } })
+  const sends = t.mock.method(gateway.session, "call", async () => { throw Error("wrong destination") })
+  const first = row(81, { thread: uuid(810), capture: { path: "/terminal" } })
+  const target = row(82, { thread: uuid(820), conversation: first.conversation, runsOn: { kind: "device", deviceId: STUDIO } })
+  const { markOnOwner } = await import("../src/web-client/thread-marks")
+  for (const rows of [[first, target], [target, first]]) {
+    accountListStore.set({ phase: "live", rows })
+    const web = new WebConversations({ gateway, deviceId: uuid(7), account: uuid(2), row: id => rows.find(each => each.conversation === id) })
+    const client = Object.assign(Object.create(WebClient.prototype), { conversations: async () => web })
+    const thread = foldThreads({ rows, devices, quiet: new Map(), waiting: new Map(), archived: [] }).threads.find(each => each.id === target.thread)!
+    await assert.rejects(markOnOwner(client, thread, { status: "done" }), /changed/)
+    assert.equal(sends.mock.callCount(), 0)
+  }
+})
+
+test("a phone's held row asks the Thread's owner for its marks, and opening one marked unread asks it to read it, once", async t => {
+  const before = accountListStore.get()
+  t.after(() => accountListStore.set(before))
+
   const { markOnOwner, readOnOwnerWhenOpened } = await import("../src/web-client/thread-marks")
   const calls: Array<{ conversation: string; channel: string; args: unknown[] }> = []
   let refuse = false
@@ -3016,6 +3037,7 @@ test("a phone's held row asks the Thread's owner for its marks, and opening one 
     calls.push({ conversation, channel, args })
   } }) } as never
   const rows = [row(81, { thread: uuid(810), workStatus: "in-progress", workStatusAt: 1 }), row(82, { thread: uuid(820), markedUnread: true }), row(83, { thread: uuid(830) })]
+  accountListStore.set({ phase: "live", rows })
   const listed = () => foldThreads({ rows, devices, quiet: new Map(), waiting: new Map(), archived: [] }).threads
   const thread = (id: number) => listed().find((each) => each.id === uuid(id))!
   askedMarksStore.set({ status: {}, unread: {} })
@@ -3029,6 +3051,24 @@ test("a phone's held row asks the Thread's owner for its marks, and opening one 
   await assert.rejects(markOnOwner(client, thread(810), { status: "done" }), /owner unreachable/)
   assert.equal(shownMarks(thread(810), askedMarksStore.get()).workStatus, "in-progress", "a refused ask puts the rows' word back")
   refuse = false
+
+  await markOnOwner(client, thread(810), { status: "done" })
+  rows[0] = row(81, { thread: uuid(810), listedAt: at(90) })
+  settleAskedMarks(listed())
+  assert.equal(shownMarks(thread(810), askedMarksStore.get()).workStatus, undefined, "a coalesced reopen wins")
+  const stale = thread(810)
+  rows.push(row(84, { thread: uuid(810), runsOn: { kind: "device", deviceId: STUDIO } }))
+  await assert.rejects(markOnOwner(client, thread(810), { status: "done" }), /finish updating/)
+  await assert.rejects(markOnOwner(client, stale, { status: "done" }), /changed/)
+  rows.pop()
+
+  const { markDone } = await import("../src/web-client/thread-marks")
+  const { paletteThreads } = await import("../src/web-client/palette-threads")
+  await markDone(client, thread(810))
+  assert.deepEqual(calls.at(-1)?.args[2], { status: "done", unread: false, humanDone: true }, "one swipe sets Done and reads it")
+  const [result] = paletteThreads([thread(810)], each => shownMarks(each, askedMarksStore.get()).workStatus === "done")
+  assert.equal(result?.queryOnly, true, "the phone finds Done only on an explicit search")
+  assert.match(result?.meta ?? "", /Done/)
 
   // Opened while its rows say it's marked unread: its owner is asked to read it, once however often it's drawn.
   calls.length = 0
@@ -3149,7 +3189,7 @@ test("sharing from the list or Settings, before any conversation is opened, goes
     })
     await threadShares.load()
     assert.equal(sharesStore.get().listFailure, null)
-    assert.deepEqual(sharesStore.get().shares?.map((share) => share.conversation), ["c-1"], "the live share the panel shows as live")
+    assert.deepEqual(sharesStore.get().shares?.map((share) => "conversation" in share && share.conversation), ["c-1"], "the live share the panel shows as live")
     assert.equal((await threadShares.share("c-1"))?.token, "s1-x")
     assert.equal(await threadShares.stop(listing), true)
     await new Promise((resolve) => setImmediate(resolve))
@@ -3205,4 +3245,35 @@ test("a phone's Needs you answers in one tap only what one tap answers, and open
     { id: "d", waitingFor: "approval", activityAt: 3 },
   ] as never[]
   assert.deepEqual(needsYouOrder(waiting).map((thread: { id: string }) => thread.id), ["c", "d", "b", "a"], "approvals, then questions, then the rest; the newest first, the one whose notice brought the person here")
+})
+
+test("Tidy on the phone sends only live device decisions and binds Undo to the original account", async t => {
+  const before = accountListStore.get()
+  t.after(() => accountListStore.set(before))
+  const { reviewOnOwner } = await import("../src/web-client/review-on-owner")
+  const account = uuid(8)
+  const proposal = { thread: uuid(100), id: uuid(140), activity: 1, createdAt: 2, reason: "The requested answer was delivered." } as const
+  const device = row(7, { runsOn: { kind: "device", deviceId: STUDIO }, tidy: proposal })
+  const listed = (item: ListedSession) => foldThreads({ rows: [item], devices, quiet: new Map(), waiting: new Map(), archived: [] }).threads[0]?.tidy
+  assert.equal(listed(device), proposal)
+  assert.equal(listed(row(8, { tidy: proposal })), undefined)
+  assert.equal(listed({ ...device, tidy: { ...proposal, notificationDelivery: "silent" } }), undefined)
+  assert.equal(listed({ ...device, workStatus: "done" }), undefined)
+  const calls: unknown[] = []
+  const client = Object.assign(Object.create(WebClient.prototype), { conversations: async () => ({
+    call: async (conversation: string, channel: string, args: unknown[]) => {
+      calls.push([conversation, channel, args[1], args[2]])
+      return { thread: proposal.thread, status: "done", by: "person", doneRequest: uuid(123) }
+    },
+  }) })
+  const review = reviewOnOwner(client, account)
+  accountListStore.set({ phase: "live", accountId: account, rows: [device], quiet: new Map([[STUDIO, at(0)]]) })
+  assert.equal((await review([proposal], "approve")).unconfirmed, 1)
+  accountListStore.set({ quiet: new Map() })
+  assert.equal((await review([{ ...proposal, id: uuid(141) }], "approve")).unconfirmed, 1)
+  const result = await review([proposal], "approve")
+  assert.equal(result.confirmed, 1)
+  accountListStore.set({ accountId: uuid(9) })
+  assert.equal(await result.undo?.(), 0)
+  assert.deepEqual(calls, [["c7", "mako:thread-mark", proposal.thread, { review: { id: proposal.id, action: "approve" } }]])
 })

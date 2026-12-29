@@ -1,7 +1,10 @@
+import { AutomationNotebooks } from "./automation-notebooks.js"
 import { createHash, randomUUID } from "node:crypto"
 import { copyFile, readdir, readFile, rm } from "node:fs/promises"
-import { join } from "node:path"
+import { dirname, join } from "node:path"
 import { z } from "zod"
+import type { AutomationRunInput } from "../contracts/thread-tools.js"
+import { archiveMemory, automationMemory } from "./automation-memory.js"
 import { publishFile } from "../base/published-files.js"
 import type { JsonValue } from "../contracts/json.js"
 import { hostWarn } from "../base/host-log.js"
@@ -48,6 +51,7 @@ export type StandingBinding = z.infer<typeof StandingSchema>[string]
 interface Entry {
   local: AutomationLocal
   standing?: Record<string, StandingBinding>
+  retired?: string[]
   runs: AutomationRun[]
 }
 /** One project: its automations by id, and when a window last had it open (one with nothing on is let go after a while). */
@@ -94,6 +98,7 @@ const OFF: AutomationLocal = { enabled: false, failures: 0 }
 
 const RecordSchema = z.lazy(() => z.record(z.string(), z.unknown()))
 const JsonSchema = z.json()
+const RetiredRunsSchema = z.lazy(() => z.array(z.string()).optional())
 const UnknownListSchema = z.lazy(() => z.array(z.unknown()))
 const CursorSchema = z.number().int().nonnegative()
 const NumberSchema = z.number()
@@ -144,7 +149,13 @@ export function readState(raw: JsonValue): StateReading {
         automations[id] = { local: OFF, runs }
         continue
       }
-      automations[id] = { local: local.data, runs, ...(standing.data && { standing: standing.data }) }
+      const retired = RetiredRunsSchema.safeParse(record?.retired)
+      if (!retired.success) {
+        dropped.push(`retired runs of ${id} in ${project}`)
+        automations[id] = { local: OFF, retired: runs.map(run => run.occurrence), runs }
+        continue
+      }
+      automations[id] = { local: local.data, runs, ...(retired.data && { retired: retired.data }), ...(standing.data && { standing: standing.data }) }
     }
     state.projects[project] = { automations, ...(seenAt !== undefined && { seenAt }) }
   }
@@ -197,7 +208,7 @@ function written(state: State, needs: ReadonlyMap<string, OlderNeeds>): Omit<Sta
     const automations: Record<string, WrittenEntry> = {}
     for (const [id, held] of Object.entries(entry.automations)) {
       const runs = inlineRuns(held.runs, needs.get(runsKey(project, id)))
-      automations[id] = { local: held.local, ...(held.standing && { standing: held.standing }), ...(runs.length > 0 && { runs }) }
+      automations[id] = { local: held.local, ...(held.retired && { retired: held.retired }), ...(held.standing && { standing: held.standing }), ...(runs.length > 0 && { runs }) }
     }
     projects[project] = { automations, ...(entry.seenAt !== undefined && { seenAt: entry.seenAt }) }
   }
@@ -278,7 +289,7 @@ export function mergeRuns(file: readonly AutomationRun[], inline: readonly Autom
   const read = new Set(inline.map((run) => run.occurrence))
   // The older build's order first, so runs of the same moment keep it; the sort is stable.
   const runs = [...inline.map((run) => ({ ...inFile.get(run.occurrence), ...run })), ...file.filter((run) => !read.has(run.occurrence))].sort((a, b) => b.at - a.at)
-  return runs.filter((run, index) => index < AUTOMATION_RUNS_KEPT || run.status === "fired" || run.status === "queued" || (run.external && run.external.request.reply.state !== "confirmed"))
+  return runs.filter((run, index) => index < AUTOMATION_RUNS_KEPT || run.outputs?.some(output => output.state === "pending") || run.status === "fired" || run.status === "queued" || (run.external && run.external.request.reply.state !== "confirmed"))
 }
 
 /**
@@ -323,6 +334,9 @@ const PROPOSALS_KEPT = 200
 
 export class AutomationStore {
   readonly #path: string
+  /** A revision from another device or host lifetime can never authorize an edit here. */
+  readonly notebooks: AutomationNotebooks
+  readonly #memoryScope = randomUUID()
   readonly #runsFolder: string
   #state: State = { version: 1, projects: {}, proposals: [], cloud: { cursor: 0, registrations: [] } }
   /** Automations whose runs changed since they were last written (`runsKey`): only their files are written. */
@@ -337,6 +351,7 @@ export class AutomationStore {
   #unreadable = false
 
   constructor(folder: string) {
+    this.notebooks = new AutomationNotebooks(folder)
     this.#path = join(folder, "state.json")
     this.#runsFolder = join(folder, RUNS_FOLDER)
   }
@@ -452,6 +467,45 @@ export class AutomationStore {
     return this.#state.projects[project]?.automations[id]?.local ?? OFF
   }
 
+  ownsMemory(run: AutomationRun): boolean {
+    const entry = this.#state.projects[run.project]?.automations[run.automation]
+    return !!entry && !entry.retired?.includes(run.occurrence)
+  }
+
+  async retireMemory(project: string, id: string) {
+    const entry = this.#state.projects[project]?.automations[id]
+    if (entry) {
+      // A removed automation may still have an executing turn or a standing Thread with private history.
+      const retired = entry.runs.map(run => run.occurrence)
+      if (retired.length) entry.retired = retired
+      delete entry.standing
+      if (entry.local.memory) await this.memory(project, id, "retire", { action: "memory" })
+      await this.save(true)
+    }
+    await this.notebooks.retire(project, id)
+    await archiveMemory(dirname(this.#path), project, id)
+  }
+
+  memory(project: string, id: string, request: string, input: AutomationRunInput, check?: () => void) {
+    return automationMemory({
+      folder: dirname(this.#path), project, id, request: this.#memoryScope + request,
+      check,
+      legacy: () => this.local(project, id).memory,
+      retireLegacy: async () => {
+        const local = this.local(project, id)
+        const next = { ...local }
+        delete next.memory
+        this.setLocal(project, id, next)
+        try {
+          await this.save(true)
+        } catch (error) {
+          this.setLocal(project, id, { ...this.local(project, id), memory: local.memory })
+          throw error
+        }
+      },
+    }, input)
+  }
+
   setLocal(project: string, id: string, local: AutomationLocal): void {
     this.#entry(project, id).local = AutomationLocalSchema.parse({ ...local, ...(local.paused && { paused: { ...local.paused, reason: local.paused.reason.slice(0, 1000) } }), ...(local.cloudIssue !== undefined && { cloudIssue: local.cloudIssue.slice(0, 1000) }) })
   }
@@ -468,7 +522,8 @@ export class AutomationStore {
   }
 
   /** Forgets an automation that left the file, its runs included. */
-  forget(project: string, id: string): void {
+  async forget(project: string, id: string): Promise<void> {
+    await this.retireMemory(project, id)
     const entry = this.#state.projects[project]
     if (entry) delete entry.automations[id]
     this.#runsChanged.add(runsKey(project, id))
@@ -498,7 +553,7 @@ export class AutomationStore {
     const entry = this.#entry(project, id)
     const kept = entry.standing?.[key]
     if (kept) return kept
-    const previous = entry.runs.find(run => run.thread?.conversation === key && !run.cloud && !run.external && !run.to?.apex &&
+    const previous = entry.runs.find(run => this.ownsMemory(run) && run.thread?.conversation === key && !run.cloud && !run.external && !run.to?.apex &&
       (!run.thread.place || run.thread.place === "here") && run.status !== "failed-to-start")
     if (!previous?.thread) return
     const witness = { request: previous.thread.request, occurrence: previous.occurrence, thread: previous.thread.thread }
@@ -527,7 +582,7 @@ export class AutomationStore {
     const others = entry.runs.filter((each) => each.occurrence !== run.occurrence)
     const was = entry.runs.find((each) => each.occurrence === run.occurrence)
     // A burst of skips must not discard the Fin whose terminal receipt still needs to reach the account.
-    const dropped = !was ? entry.runs.slice(AUTOMATION_RUNS_KEPT - 1).filter(each => !each.external || each.external.request.reply.state === "confirmed") : []
+    const dropped = !was ? entry.runs.slice(AUTOMATION_RUNS_KEPT - 1).filter(each => !each.outputs?.some(output => output.state === "pending") && (!each.external || each.external.request.reply.state === "confirmed")) : []
     entry.runs = !was ? [run, ...others.filter(each => !dropped.includes(each))] : entry.runs.map((each) => (each.occurrence === run.occurrence ? run : each))
     this.#runsChanged.add(runsKey(run.project, run.automation))
     if (!this.#byConversation) return

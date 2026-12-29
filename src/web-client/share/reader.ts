@@ -1,6 +1,6 @@
 import { z } from "zod"
 import {
-  SHARE_NOT_INVITED, SHARE_SIGN_IN, SHARE_STOPPED, SharedThreadSchema, sharedArtifactPath, sharedPath, sharedReadPath, type SharedRead, type SharedReadChannel, type SharedThread,
+  SHARE_NOT_INVITED, SHARE_SIGN_IN, SHARE_STOPPED, SharedOutputSchema, type SharedOutput, SharedThreadSchema, sharedArtifactPath, sharedPath, sharedReadPath, type SharedRead, type SharedReadChannel, type SharedThread,
 } from "@mako/protocol/shares"
 import type { RunArtifact } from "@mako/protocol/run-artifacts"
 import { createMakoBridge, type MakoBridge } from "@mako/host/contracts/renderer-bridge"
@@ -108,16 +108,25 @@ export class ShareReader {
     for (const listener of this.#listeners) listener(event)
   }
 
-  /** The shared Thread, read again: its artifacts with fresh URLs, and whether its place is asleep. */
+  /** An output ends here, before installing any transcript or live subscription. */
+  async open(): Promise<SharedOutput | undefined> {
+    const answer = await this.#fetch("GET", sharedPath(this.token))
+    const output = SharedOutputSchema.safeParse(answer).data
+    if (output) return output
+    this.#acceptThread(SharedThreadSchema.parse(answer))
+    return undefined
+  }
+
+  #acceptThread(thread: SharedThread): SharedThread {
+    this.#thread = thread
+    this.#readAt = Date.now()
+    for (const listener of this.#changed) listener()
+    return thread
+  }
+
   async read(): Promise<SharedThread> {
     this.#reading ??= this.#fetch("GET", sharedPath(this.token))
-      .then((answer) => {
-        const thread = SharedThreadSchema.parse(answer)
-        this.#thread = thread
-        this.#readAt = Date.now()
-        for (const listener of this.#changed) listener()
-        return thread
-      })
+      .then(answer => this.#acceptThread(SharedThreadSchema.parse(answer)))
       .finally(() => {
         this.#reading = undefined
       })

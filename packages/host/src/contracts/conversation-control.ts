@@ -53,6 +53,8 @@ export const ProviderBindingSchema = z.object({
   path: z.string().optional(),
   tuning: ProviderSelectionSchema.optional(),
   modeId: z.string().optional(),
+  /** An automatic choice stays bound to this login across relaunches, even if the CLI slot changes hands. */
+  approvedLogin: z.string().regex(/^login:[a-f0-9]{64}$/).optional(),
   /** The account this binding runs on whatever is selected, for a Thread moved to it: a Fin's or an Apex's alike (`LiveConversations.pinnedAccount`). */
   account: z.string().optional(),
   /**

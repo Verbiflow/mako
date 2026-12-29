@@ -6,6 +6,10 @@ import { createHook, createStore } from "@/state/store"
  * One at a time; whatever leaves the Inbox for a Thread (a row, a notification, a new Thread) leaves the others too.
  */
 export const inboxViewStore = createStore<{ open: boolean; automations: boolean; pulls: boolean }>({ open: false, automations: false, pulls: false })
+export function standalonePage(state: ReturnType<typeof inboxViewStore.get>): boolean {
+  return state.open || state.automations || state.pulls
+}
+
 export const useInboxView = createHook(inboxViewStore)
 
 /**

@@ -2,6 +2,7 @@ import { useMemo, useRef, useState } from "react"
 import { RotateCwIcon, SlidersHorizontalIcon } from "lucide-react"
 import { multiRepositoryKeys, needsYou, repositoryKey, type BoardIssue, type BoardPull } from "@mako/host/contracts/project-pulls"
 import { ListPage, ListSearch, ListToolbar, ViewChips, type ListView } from "@/components/ui/list"
+import { useListBulk } from "@/components/ui/use-list-bulk"
 import { useListKeys } from "@/components/ui/use-list-keys"
 import { IconAction } from "@/components/ui/kit"
 import { BoardList } from "@/components/pulls/board-list"
@@ -88,6 +89,16 @@ export function PullsPage({ given }: { given?: readonly string[] }) {
     if (folder) void startThreadFromIssue(issue, folder)
   }
 
+  const bulk = useListBulk(root, {
+    label: "Copy links",
+    scope: JSON.stringify([board.viewer, filter, query]),
+    success: count => count === 1 ? "Copied 1 link" : `Copied ${count} links`,
+    run: async (picked) => {
+      const links = picked.filter(row => byKey.get(row.key)?.url === row.revision)
+      if (links.length) await navigator.clipboard.writeText(links.map(row => row.revision).join("\n"))
+      return links.map(row => row.key)
+    },
+  })
   useListKeys({
     root,
     enabled: true,
@@ -121,57 +132,60 @@ export function PullsPage({ given }: { given?: readonly string[] }) {
     ].filter(Boolean).join(" · ")
 
   return (
-    <section data-pulls-page data-loading={board.loading || undefined} className="absolute inset-0 z-30 flex min-h-0 bg-surface">
-      <div ref={root} className="flex min-h-0 min-w-0 flex-1 flex-col">
-        <ListPage
-          title="Pull requests"
-          summary={summary}
-          summaryTone={needs ? "attention" : "faint"}
-          actions={
-            <>
-              <IconAction
-                size="sm"
-                label={grouping === "repository" ? (kind === "pulls" ? "Group by next step" : "Group by state") : "Group by repository"}
-                keys={["G"]}
-                aria-pressed={grouping === "repository"}
-                data-group-by-repository={grouping === "repository" || undefined}
-                className={grouping === "repository" ? "bg-fill-selected text-foreground" : undefined}
-                onClick={() => setPullsView("page", { grouping: grouping === "repository" ? "state" : "repository" satisfies BoardGrouping })}
-              >
-                <SlidersHorizontalIcon />
-              </IconAction>
-              <IconAction size="sm" label="Read again" keys={["R"]} onClick={() => void readBoard(folders, kind, "refresh")}><RotateCwIcon /></IconAction>
-            </>
-          }
-          toolbar={
-            <ListToolbar>
-              <ViewChips views={views} value={filter} onChange={pick} label="Show" />
-              <ListSearch ref={search} className="w-32 @xl/list:w-48" placeholder="Search" value={query} onChange={(event) => setQuery(event.target.value)} aria-label="Search" />
-            </ListToolbar>
-          }
-        >
-          <ProblemLines repositories={board.repositories} folders={folders} kind={kind} />
-          {rows.length === 0 && !board.loading ? (
-            <p data-board-empty className="py-16 text-center text-ui text-faint">
-              {query ? `Nothing matches "${query}"` : filter === "needs" ? "Nothing needs you" : filter === "mine" ? "None of yours are open" : kind === "pulls" ? "No open pull requests" : "No open issues"}
-            </p>
-          ) : (
-            <BoardList
-              place="page"
-              kind={kind}
-              rows={rows}
-              projects={board.projects}
-              now={now}
-              selected={selected}
-              onSelect={(key) => setPullsView("page", { selected: key })}
-              onOpen={openRow}
-              projectOf={(row) => projectOfRepository.get(repositoryKey(row.repository))}
-              onStart={start}
-            />
-          )}
-        </ListPage>
+    <section data-pulls-page data-loading={board.loading || undefined} className="absolute inset-0 z-30 flex min-h-0 bg-surface @container/board">
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col @3xl/board:flex-row">
+        <div ref={root} className="flex min-h-0 min-w-0 flex-1 flex-col">
+          <ListPage
+            bulk={bulk}
+            title="Pull requests"
+            summary={summary}
+            summaryTone={needs ? "attention" : "faint"}
+            actions={
+              <>
+                <IconAction
+                  size="sm"
+                  label={grouping === "repository" ? (kind === "pulls" ? "Group by next step" : "Group by state") : "Group by repository"}
+                  keys={["G"]}
+                  aria-pressed={grouping === "repository"}
+                  data-group-by-repository={grouping === "repository" || undefined}
+                  className={grouping === "repository" ? "bg-fill-selected text-foreground" : undefined}
+                  onClick={() => setPullsView("page", { grouping: grouping === "repository" ? "state" : "repository" satisfies BoardGrouping })}
+                >
+                  <SlidersHorizontalIcon />
+                </IconAction>
+                <IconAction size="sm" label="Read again" keys={["R"]} onClick={() => void readBoard(folders, kind, "refresh")}><RotateCwIcon /></IconAction>
+              </>
+            }
+            toolbar={
+              <ListToolbar>
+                <ViewChips views={views} value={filter} onChange={pick} label="Show" />
+                <ListSearch ref={search} className="w-32 ml-auto @lg/list:w-48" placeholder="Search" value={query} onChange={(event) => setQuery(event.target.value)} aria-label="Search" />
+              </ListToolbar>
+            }
+          >
+            <ProblemLines repositories={board.repositories} folders={folders} kind={kind} />
+            {rows.length === 0 && !board.loading ? (
+              <p data-board-empty className="py-16 text-center text-ui text-faint">
+                {query ? `Nothing matches "${query}"` : filter === "needs" ? "Nothing needs you" : filter === "mine" ? "None of yours are open" : kind === "pulls" ? "No open pull requests" : "No open issues"}
+              </p>
+            ) : (
+              <BoardList
+                place="page"
+                kind={kind}
+                rows={rows}
+                projects={board.projects}
+                now={now}
+                selected={selected}
+                onSelect={(key) => setPullsView("page", { selected: key })}
+                onOpen={openRow}
+                projectOf={(row) => projectOfRepository.get(repositoryKey(row.repository))}
+                onStart={start}
+              />
+            )}
+          </ListPage>
+        </div>
+        {shown ? <BoardPreview row={shown} multi={multi} project={projectOfRepository.get(repositoryKey(shown.repository))} onStart={start} /> : null}
       </div>
-      {shown ? <BoardPreview row={shown} multi={multi} project={projectOfRepository.get(repositoryKey(shown.repository))} onStart={start} /> : null}
     </section>
   )
 }

@@ -1,3 +1,4 @@
+import { OutputSelectionSchema, OutputSeriesSchema, OUTPUT_MAX_BYTES } from "@mako/protocol/run-artifacts"
 import { z } from "zod"
 import { ACCESS_TIER_NAMES } from "./access.js"
 import { sha256Hex } from "./sha256.js"
@@ -276,8 +277,14 @@ export function automationOwner(definition: Pick<AutomationDefinition, "to">): s
   return definition.to.startsWith("apex:") ? definition.to.slice(5) : undefined
 }
 
+/** Absent keeps the original Thread notices and failure handling. */
+export const AutomationDeliverySchema = z.enum(["silent", "inbox", "desktop"])
+export type AutomationDelivery = z.infer<typeof AutomationDeliverySchema>
+
 /** One automation as the project's file keeps it. */
 export const AutomationDefinitionSchema = z.object({
+  /** Each device owns its slots. Only the on/off switch travels. */
+  execution: z.literal("per-device").optional(),
   id: AutomationIdSchema,
   name: z.string().trim().min(1).max(120),
   /**
@@ -292,13 +299,37 @@ export const AutomationDefinitionSchema = z.object({
   triggers: z.array(AutomationTriggerSchema).max(8).default([{ kind: "manual" }]),
   gate: AutomationGateSchema.optional(),
   limits: AutomationLimitsSchema.default({ overlap: "skip", timeoutMin: 60 }),
+  notificationDelivery: AutomationDeliverySchema.optional(),
+  outputs: z.array(OutputSelectionSchema).min(1).max(4).refine(rows => new Set(rows.map(row => row.name)).size === rows.length, "Each output needs its own name.").optional(),
   result: AutomationResultSchema.default("report"),
-}).refine(({ address, to, start, thread, triggers, limits, gate }) => !address || (
+}).refine(({ outputs, start, thread, to, execution }) => !outputs || (
+  !execution && start.place === "here" && thread === "new" && to === "new" && awayOrderOf(start).every(step => step === "wait")
+), "Private outputs need a new local Thread with no fallback.").refine(({ execution, start, triggers, thread, to }) => !execution || (
+  start.place === "here" && awayOrderOf(start).every(step => step === "wait") && thread === "new" && to === "new" &&
+  triggers.every(trigger => trigger.kind === "schedule" || trigger.kind === "manual")
+), "Per-device schedules run here with no fallback, in a new Thread or by hand.").refine(({ address, to, start, thread, triggers, limits, gate }) => !address || (
   to === `apex:${address.apex}` && thread === "new" && start.place === "here" && awayOrderOf(start).every(step => step === "wait") &&
   ["ask", "plan", "chat", "deny"].includes(start.access) && !gate && limits.overlap === "skip" &&
   triggers.length > 0 && triggers.every(trigger => externalTrigger(address, trigger))
 ), "An external address takes comments or messages for its named Apex in a new local Fin. Use restricted access, no gate, no fallback and skip overlap.")
 export type AutomationDefinition = z.infer<typeof AutomationDefinitionSchema>
+
+/** The scheduler supplies the installation’s minute. The mock desk supplies a fixed one. */
+export function tidyDefinition(timezone: string, minute: number): AutomationDefinition {
+  return AutomationDefinitionSchema.parse({
+    id: "tidy-finished-work",
+    name: "Tidy finished work",
+    execution: "per-device",
+    notificationDelivery: "inbox",
+    prompt: {
+      objective: "Review quiet Threads on this device. Suggest Done only when the answer, verification or your confirmation covers the whole request.",
+      boundaries: ["Read only. Never archive, delete or mark anything Done.", "Use a low-cost utility model for uncertain cases only."],
+    },
+    start: { access: "chat", place: "here", whenAway: "queue" },
+    triggers: [{ kind: "schedule", cron: `${minute} */6 * * *`, timezone }],
+    limits: { overlap: "skip", maxRunsPerDay: 4, timeoutMin: 1, tokenBudget: 10_000 },
+  })
+}
 
 /**
  * What a definition holds, as the `automation` tool's list says it to an agent writing a create: the schema above in
@@ -307,11 +338,13 @@ export type AutomationDefinition = z.infer<typeof AutomationDefinitionSchema>
 export const AUTOMATION_DEFINITION_GUIDE = [
   "id: lowercase letters, digits, . _ -, at most 80; name: up to 120 characters; prompt: {objective, doneWhen?: [..], boundaries?: [..], output?: what its report carries}",
   "start?: {harness?: claude|codex|cursor|grok|opencode|devin, model?, reasoning?, rule?: n, access = edits (plan|chat|ask|edits|auto|full|deny), place = here (here|cloud|device:<name>), whenAway = [devices, cloud, wait] for a create (an ordered list of devices|cloud|wait: where a run goes when its place is away; [wait] for one that reads this device's own history), workspace?: {base?, branch?, may hold {date} {time} {automation} {run}}}",
+  "execution? Set per-device to run a schedule on each device independently. Use here, queue, new and only manual or schedule triggers.",
   "thread = new (new|standing)",
   "to = new (new: a Thread of its own each run | apex:<handle>: that Apex owns it; standing, each run is a task in its Thread; new, a Fin of it | route: each run goes to the Apex that handles it, for events that vary)",
   "triggers = [{kind: manual}], up to 8: {kind: schedule, cron: five fields, timezone = UTC} | {kind: commit, branch?} | {kind: manual} | {kind: pull-checks} (checks failed on a pull request one of the person's Threads opened and that Thread is gone; theirs only, no runWhen) | {kind: github, event: release|push|pull_request|check_failed|issue_comment|issues|workflow_run, repo: owner/name} | {kind: slack, event: message|mention|reaction, channels?} | {kind: linear, event: issue_created|issue_updated|comment, team?} | {kind: sentry, event: issue_created|issue_regressed|alert, project?} | {kind: webhook, secret: its name, coalesce?: {windowS}}; all but manual and pull-checks take runWhen?: one sentence an event must meet, and the cloud's (github on) filters?: {field: value or [values]}",
   "gate?: {command: exit 0 runs, 1 skips; timeoutS = 60}",
   "limits?: {overlap = skip (skip|queue), maxRunsPerDay?, timeoutMin = 60, tokenBudget?}",
+  "notificationDelivery?: silent|inbox|desktop for findings and failures. Omit for the usual Thread notices.",
   "result = report (report|pull-request|act)",
   "address?: {service: github|linear|slack, installation, scope: repository, team or channel ID, actors: [sender IDs], apex: its Thread ID, delegates?: [Apex Thread IDs]}: takes a github issue_comment, linear comment or slack message|mention for that Apex; with it, to = apex:<apex>, thread = new, place = here, whenAway = [wait], access plan|chat|ask|deny, no gate, overlap = skip. Stable IDs only, never a credential",
   "A create turns on when the person approves it: don't propose an enable after it. startOff: true leaves it off once approved (a template, or one they turn on later).",
@@ -401,11 +434,8 @@ export const AutomationLocalSchema = z.lazy(() => z.object({
   cloudRegistered: z.boolean().optional(),
   /** Why the cloud account wouldn't register it (a repository Mako's GitHub App can't read), in its words; its row says so. */
   cloudIssue: z.string().max(1000).optional(),
-  /**
-   * What its runs keep for the next one, written by a run's agent through the `automation` tool (`memory`): what it
-   * reported, what the person dismissed. The next run reads it fenced as untrusted, with when it was written.
-   */
-  memory: z.object({ text: z.string().max(AUTOMATION_MEMORY_MAX), at: z.number() }).optional(),
+  /** Older builds kept notes inline. Preserve even overlong notes until copied to Markdown. */
+  memory: z.object({ text: z.string(), at: z.number() }).optional(),
 }))
 export type AutomationLocal = z.infer<typeof AutomationLocalSchema>
 
@@ -415,8 +445,6 @@ export const AUTOMATION_PAUSE_AFTER_FAILURES = 3
 export const AUTOMATION_QUEUE_LIMIT = 3
 /** Run records kept for each automation. */
 export const AUTOMATION_RUNS_KEPT = 100
-/** What an automation's memory holds at most, in characters: about two pages. */
-export const AUTOMATION_MEMORY_MAX = 8192
 
 /* ------------------------------------------------------------------ */
 /* runs                                                                 */
@@ -467,6 +495,8 @@ export const AutomationRunReportSchema = z.lazy(() => z.object({
   outcome: z.enum(["findings", "no-findings", "changed", "needs-you"]),
   title: z.string().trim().min(1).max(120),
   summary: z.string().trim().min(1).max(400),
+  /** Plain text only. Navigation belongs to the desk, never the reporting agent. */
+  items: z.array(z.string().trim().min(1).max(240)).min(1).max(10).optional(),
   at: z.number(),
 }))
 export type AutomationRunReport = z.infer<typeof AutomationRunReportSchema>
@@ -480,8 +510,24 @@ const AutomationRunUsageSchema = z.lazy(() => z.object({
 }))
 export type AutomationRunUsage = z.infer<typeof AutomationRunUsageSchema>
 
+const AutomationOutputSchema = OutputSelectionSchema.extend({
+  series: OutputSeriesSchema,
+  occurrence: z.string().min(1).max(200),
+  at: z.number(),
+  state: z.enum(["pending", "kept", "error"]),
+  sha256: OutputSeriesSchema.optional(),
+  bytes: z.number().int().positive().max(OUTPUT_MAX_BYTES).optional(),
+  revision: z.number().int().positive().optional(),
+  why: z.string().max(200).optional(),
+})
+export type AutomationOutput = z.infer<typeof AutomationOutputSchema>
+
 /** One run, from its trigger to its Thread's result. */
 export const AutomationRunSchema = z.lazy(() => z.object({
+  outputs: z.array(AutomationOutputSchema).max(4).optional(),
+  notificationDelivery: AutomationDeliverySchema.optional(),
+  /** The first occurrence of an unchanged finding or failure, even after a restart. */
+  noticeAt: z.number().optional(),
   /** Last account revision observed here, separate from the local turn and its private result. */
   external: z.object({ request: ExternalRequestSchema, seq: z.number().int().positive(), stopSent: z.boolean().optional() }).optional(),
   /** Names the run within its automation: a schedule's slot (`2026-11-19T06:17Z`), `commit-<sha>`, `now-<key>`. */
@@ -560,6 +606,17 @@ export const AutomationRunSchema = z.lazy(() => z.object({
   }).optional(),
 }))
 export type AutomationRun = z.infer<typeof AutomationRunSchema>
+
+type NoticeRun = Pick<AutomationRun, "status" | "report" | "notificationDelivery" | "at" | "endedAt" | "noticeAt">
+
+/** Only an explicit finding or request needs a review. A failure takes precedence over a partial report. */
+export function automationNotice(run: NoticeRun): "failed" | "finished" | undefined {
+  if (run.notificationDelivery === "silent") return undefined
+  if (run.status === "failed" || run.status === "failed-to-start") return "failed"
+  if (run.notificationDelivery && run.status === "completed" && run.report?.decision === "notify" &&
+    (run.report.outcome === "findings" || run.report.outcome === "needs-you")) return "finished"
+  return undefined
+}
 
 /** Whether a run ended quiet: its agent said nothing needs the person. */
 export function runQuiet(run: Pick<AutomationRun, "status" | "report">): boolean {
@@ -676,7 +733,7 @@ export function beforeFingerprint(before: JsonValue | undefined): string | undef
 
 
 /** The parts of a definition a proposal's diff names, in the order a card shows them. */
-const AUTOMATION_DIFF_FIELDS = ["name", "prompt", "triggers", "start", "limits", "gate", "thread", "to", "address", "result"] as const
+const AUTOMATION_DIFF_FIELDS = ["name", "prompt", "triggers", "start", "limits", "gate", "thread", "to", "address", "execution", "notificationDelivery", "result", "outputs"] as const
 type AutomationDiffField = (typeof AUTOMATION_DIFF_FIELDS)[number]
 
 /** One part that changes, before and after; absent on a side that doesn't have it. */
@@ -946,3 +1003,17 @@ export function cloudTriggerWaiting(trigger: AutomationTrigger, cloudRegistered:
 
 /** Why a Slack trigger never fires: Mako's cloud has no Slack app yet, and the account refuses to register one, saying this. */
 export const SLACK_UNCONNECTED = "Slack isn't connected to Mako's cloud yet"
+
+/** Desktop-only review. No notebook content travels on an automation event or a registration. */
+export type NotebookAction = "review" | "empty" | "import" | "join" | "forget" | "local" | "accept" | "publish"
+export interface NotebookReview {
+  status: "local" | "synced" | "conflict" | "detached"
+  token: string
+  revision: number
+  local?: string
+  oversized?: boolean
+  localBytes?: number
+  remote?: string
+  draft?: string
+  canPublish?: boolean
+}

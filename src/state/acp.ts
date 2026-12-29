@@ -1,3 +1,4 @@
+import { refsByPath } from "@/state/thread-store"
 import { stopLive, stopTask } from "./live-stop"
 import { answerLiveApproval } from "./live-approvals"
 import { inboxView } from "@/state/inbox-view"
@@ -99,7 +100,6 @@ export {
   acpStore,
   activeAcp,
   activeLiveAcp,
-  liveAcpConversations,
   liveAcpForThread,
   useAcp,
 }
@@ -182,6 +182,31 @@ function activateNow(key: string, conversation: AcpConversation, refresh: boolea
     run: null,
   })
   return true
+}
+
+interface MissingRecord {
+  conversation: LiveAcpConversation
+  harness: string
+  nativeId: string
+}
+
+/** Remember only the Sessions missing from the catalog. When several stores match, the first one wins. */
+function movedRecords(refs: readonly ThreadRef[], missing: readonly MissingRecord[]) {
+  const records = new Map<string, Map<string, ThreadRef | null>>()
+  for (const { harness, nativeId } of missing) {
+    let byId = records.get(harness)
+    if (!byId) {
+      byId = new Map()
+      records.set(harness, byId)
+    }
+    byId.set(nativeId, null)
+  }
+  for (const ref of refs) {
+    const byId = records.get(ref.harness)
+    const id = ref.nativeId
+    if (byId?.get(id) === null) byId.set(id, ref)
+  }
+  return records
 }
 
 export const acp = {
@@ -307,28 +332,28 @@ export const acp = {
           ref.bytes !== active.base.ref.bytes || ref.updatedAt !== active.base.ref.updatedAt))
         void hydrateLive(active.key, false, false, false, "native-changed")
     }
-    const claimedPaths = new Set(
-      liveAcpConversations(state)
-        .map((conversation) => conversation.threadPath)
-        .filter((path): path is string => Boolean(path))
-    )
-    const listed = new Set(threadsStore.get().threads.map((ref) => ref.path))
+    const catalog = threadsStore.get().threads
+    const single = refs.length === 1 ? refs[0] : undefined
+    const missing: MissingRecord[] = []
     for (const conversation of Object.values(state.conversations)) {
-      // A bound conversation follows its record when the record moves (Claude
-      // Code entering a worktree), never to another store under the same id.
-      // A peer's native paths and IDs belong to its own catalog, even if one matches here.
-      if (
-        conversation.kind !== "live" || conversation.elsewhere ||
-        (conversation.threadPath && listed.has(conversation.threadPath)) ||
-        !conversation.session.nativeId
-      )
-        continue
-      const ref = refs.find(
-        (candidate) =>
-          candidate.harness === conversation.session.harness &&
-          candidate.nativeId === conversation.session.nativeId
-      )
-      if (!ref || ref.path === conversation.threadPath || claimedPaths.has(ref.path)) continue
+      // A peer's native paths and IDs belong to its own catalog.
+      if (conversation.kind !== "live" || conversation.elsewhere) continue
+      const { harness, nativeId } = conversation.session
+      if (!nativeId) continue
+      // Most updates name one record. Rule out unrelated Sessions before reading the catalog.
+      if (single && (single.harness !== harness || single.nativeId !== nativeId || single.path === conversation.threadPath)) continue
+      // Never jump to another store under the same id while the original is listed.
+      if (conversation.threadPath && refsByPath(catalog).has(conversation.threadPath)) continue
+      missing.push({ conversation, harness, nativeId })
+    }
+    if (!missing.length) return
+    const incoming = single ? undefined : movedRecords(refs, missing)
+    let claimedPaths: Set<string> | undefined
+    for (const { conversation, harness, nativeId } of missing) {
+      const ref = single ?? incoming?.get(harness)?.get(nativeId)
+      if (!ref || ref.path === conversation.threadPath) continue
+      claimedPaths ??= new Set(liveAcpConversations(state).map(other => other.threadPath).filter((path): path is string => Boolean(path)))
+      if (claimedPaths.has(ref.path)) continue
       claimedPaths.add(ref.path)
       void readLive(conversation.key, () => getMako().liveBind(conversation.key, ref.path))
         .catch((error) => toast.error(String(error)))
@@ -656,9 +681,8 @@ export const acp = {
   async goal(command: GoalCommand, key = activeAcp(acpStore.get())?.key): Promise<boolean> {
     const current = key ? acpStore.get().conversations[key] : undefined
     if (!current || !hasBridge()) return false
-    const promoted = () => Object.values(acpStore.get().conversations).find((item) => item.draftKey === current.draftKey && item.kind === "live")
-    const live = current.kind === "live" ? current : await waitForPromotion(current.draftKey).then((ready) => ready ? promoted() : undefined)
-    if (live?.kind !== "live") return false
+    const live = current.kind === "live" ? current : await waitForPromotion(current.key)
+    if (!live) return false
     try {
       const tuning = command.kind === "set" ? await settingsForSend(liveSettingsTarget(live)) : undefined
       const refusal = refusedNarrowing(live.key, await modeSettled(live.key))
@@ -675,9 +699,8 @@ export const acp = {
   async review(target: ReviewTarget, key = activeAcp(acpStore.get())?.key): Promise<boolean> {
     const current = key ? acpStore.get().conversations[key] : undefined
     if (!current || !hasBridge()) return false
-    const promoted = () => Object.values(acpStore.get().conversations).find((item) => item.draftKey === current.draftKey && item.kind === "live")
-    const live = current.kind === "live" ? current : await waitForPromotion(current.draftKey).then((ready) => ready ? promoted() : undefined)
-    if (live?.kind !== "live") return false
+    const live = current.kind === "live" ? current : await waitForPromotion(current.key)
+    if (!live) return false
     try {
       const tuning = await settingsForSend(liveSettingsTarget(live))
       const refusal = refusedNarrowing(live.key, await modeSettled(live.key))
@@ -890,25 +913,21 @@ export const acp = {
     if (current.kind === "starting") {
       const requestId = messageRequestId(attachments)
       attachments = durableAttachments(attachments)
+      // The receipt can arrive while settings load. Follow that exact start even if its temporary row disappears.
+      const promotion = waitForPromotion(current.key)
       const tuning = current.deviceTuning ?? await settingsForSend(current.settingsTarget)
-      const deliver = (promoted: LiveAcpConversation) => {
-        updateAcpConversation(promoted.key, (conversation) => ({ ...conversation,
-          pendingPrompts: conversation.pendingPrompts?.filter((prompt) => prompt.id !== requestId),
-        }))
-        stagePrompt(promoted.key, { id: requestId, text, attachments,
-          bindingId: promoted.replyBindingId, delivery: { tuning } })
-        return sendTo(promoted.key, text, attachments, requestId, promoted.replyBindingId)
+      if (acpStore.get().conversations[current.key]?.kind === "starting") {
+        saveMessage({ kind: "queued", startId: current.key, requestId, text, attachments, tuning })
+        stagePrompt(current.key, { id: requestId, text, attachments, delivery: { tuning } })
       }
-      const promoted = Object.values(acpStore.get().conversations).find((item) => item.draftKey === current.draftKey && item.kind === "live")
-      if (promoted?.kind === "live") return deliver(promoted)
-      if (!acpStore.get().conversations[current.key]) return false
-      saveMessage({ kind: "queued", startId: current.key, requestId, text, attachments, tuning })
-      stagePrompt(current.key, { id: requestId, text, attachments, delivery: { tuning } })
-      return waitForPromotion(current.draftKey).then((ready) => {
-        const promoted = Object.values(acpStore.get().conversations).find((item) => item.draftKey === current.draftKey && item.kind === "live")
-        if (!ready || promoted?.kind !== "live") { settleMessage(requestId); return false }
-        return deliver(promoted)
-      })
+      const promoted = await promotion
+      if (!promoted) {
+        settleMessage(requestId)
+        return false
+      }
+      stagePrompt(promoted.key, { id: requestId, text, attachments,
+        bindingId: promoted.replyBindingId, delivery: { tuning } })
+      return sendTo(promoted.key, text, attachments, requestId, promoted.replyBindingId)
     }
     return sendTo(current.key, text, attachments, undefined, current.replyBindingId)
   },

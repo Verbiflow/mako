@@ -24,7 +24,7 @@ type Instant = number
  * The SHA-256 of a copy the host kept, as hex.
  * @wire z.string().regex(/^[a-f0-9]{64}$/)
  */
-type Digest = string
+export type Digest = string
 
 /**
  * One file a turn's records say the turn made or showed (`MediaCandidate`
@@ -43,11 +43,13 @@ export interface MediaCheck {
   endedAt?: Instant
   /** The copy `show` kept, when its result said; for a file the turn's record of changes names, the content the turn left. */
   digest?: Digest
+  /** The whole page, including the files beside it, when shown by a build that kept them together. */
+  pageDigest?: Digest
 }
 
 /**
  * A turn's checks, answered in one call, in order.
- * @wire z.array(z.object({ callId: z.string().min(1).max(512), path: z.string().min(2).max(4_096).regex(/^(?:\/|[A-Za-z]:[\\/]|\\\\)/), evidence: z.enum(["shown", "produced", "wrote", "named", "embedded"]), startedAt: z.number().int().nonnegative().max(8_640_000_000_000_000).optional(), endedAt: z.number().int().nonnegative().max(8_640_000_000_000_000).optional(), digest: z.string().regex(/^[a-f0-9]{64}$/).optional() })).max(200)
+ * @wire z.array(z.object({ callId: z.string().min(1).max(512), path: z.string().min(2).max(4_096).regex(/^(?:\/|[A-Za-z]:[\\/]|\\\\)/), evidence: z.enum(["shown", "produced", "wrote", "named", "embedded"]), startedAt: z.number().int().nonnegative().max(8_640_000_000_000_000).optional(), endedAt: z.number().int().nonnegative().max(8_640_000_000_000_000).optional(), digest: z.string().regex(/^[a-f0-9]{64}$/).optional(), pageDigest: z.string().regex(/^[a-f0-9]{64}$/).optional() })).max(200)
  */
 export type MediaChecks = MediaCheck[]
 
@@ -61,6 +63,8 @@ export interface KeptMedia {
    */
   file: string
   digest?: string
+  /** The SHA-256 of the entry name and relative file manifest. */
+  pageDigest?: string
   kind: MediaKind
   mimeType: string
   bytes: number
@@ -78,3 +82,10 @@ export type MediaConfirmation =
   | { kind: "kept"; media: KeptMedia }
   | { kind: "dropped"; reason: string }
   | { kind: "pending" }
+
+/** Review lists only the captured paths. Saving never changes whether a run keeps artifacts. */
+export type PageBundleResult =
+  | { kind: "review"; files: string[]; bytes: number }
+  | { kind: "saved" | "off" | "full" | "unavailable" }
+
+export type PageBundleAction = "review" | "save"

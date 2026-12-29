@@ -1,6 +1,6 @@
 import { opendir, lstat } from "node:fs/promises"
 import { homedir } from "node:os"
-import { basename, join, resolve, sep } from "node:path"
+import { basename, dirname, join, resolve } from "node:path"
 import type { Git } from "@mako/git"
 import { chatsRoot } from "../base/chats.js"
 
@@ -21,12 +21,17 @@ export interface RepositoryDiscovery {
 /** A project folder of more repositories than this reads as a folder of projects. */
 export const MAX_PROJECT_REPOSITORIES = 12
 
+/** These folders collect unrelated projects. They are never the active checkout. */
+export function projectContainer(root: string): boolean {
+  const target = resolve(root)
+  return target === dirname(target) || target === resolve(homedir()) || target === chatsRoot()
+}
+
 /** Workspace discovery, not Git's upward lookup. Never walk a repository's
  * contents or follow symlinks into unrelated trees. Worktree .git files count. */
 export async function discoverRepositories(root: string, options: { maxDirectories?: number; maxEntries?: number; maxDepth?: number; maxRepositories?: number } = {}): Promise<RepositoryDiscovery> {
   // The disk, the home folder and the Chats folder hold other people's and other chats' repositories, never this workspace's.
-  const target = resolve(root)
-  if (target === sep || target === resolve(homedir()) || target === chatsRoot()) return { roots: [], limited: false, walked: [] }
+  if (projectContainer(root)) return { roots: [], limited: false, walked: [] }
   const maxDirectories = options.maxDirectories ?? 2000
   const maxEntries = options.maxEntries ?? 20000
   const maxDepth = options.maxDepth ?? 8

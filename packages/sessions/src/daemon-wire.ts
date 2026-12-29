@@ -92,7 +92,7 @@ export type DaemonRequestFrame =
   /** Pulls sessions' records from a remote store into this one ahead of a move (`SessionCatalog.stageRecords`). */
   | { id: number; op: "stage-records"; link: RecordsLink; sessions: ReceivingSession[] }
   /** A page of the copy another device keeps of a Session, at its records in the account (`SessionCatalog.copyPage`). */
-  | { id: number; op: "copy-page"; link: RecordsLink; harness: string; nativeId: string; before?: number; limit: number }
+  | { id: number; op: "copy-page"; minimum?: number; link: RecordsLink; harness: string; nativeId: string; before?: number; limit: number }
 
 export type DaemonResponseFrame =
   | {
@@ -356,7 +356,7 @@ const VerifyHeldRequest = z.lazy(() => z.object({ sessions: z.array(HeldQuerySch
 const HeldVerdictList = z.lazy(() => z.array(HeldVerdictSchema))
 const ColdRecordsRequest = z.lazy(() => z.object({ sessions: z.array(HeldQuerySchema).max(HELD_QUERY_MOST), evict: z.boolean() }))
 const ColdOutcomeList = z.lazy(() => z.array(ColdOutcomeSchema))
-const CopyPageRequest = z.lazy(() => z.object({ link: RecordsLinkSchema, harness: z.string().min(1), nativeId: z.string().min(1), before: z.number().int().nonnegative().optional(), limit: z.number().int().positive().max(1_000) }))
+const CopyPageRequest = z.lazy(() => z.object({ minimum: z.number().int().positive().optional(), link: RecordsLinkSchema, harness: z.string().min(1), nativeId: z.string().min(1), before: z.number().int().nonnegative().optional(), limit: z.number().int().positive().max(1_000) }))
 
 /** Every op this build reads: one outside it is another build's (`refusedRequest`). */
 const DAEMON_OPS = {

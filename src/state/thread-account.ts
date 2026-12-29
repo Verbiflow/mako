@@ -3,7 +3,9 @@ import { useAccounts } from "@/state/accounts"
 import { useCloudAccount } from "@/state/cloud-account"
 import { scopedAcp, useConversationScope } from "@/state/conversation-scope"
 import { listedDesktop } from "@/state/listed-desktop"
-import { useStartAccount } from "@/state/start-account"
+import { composerDraftKey, useRunPlace } from "@/state/run-place"
+import { useSession } from "@/state/session"
+import { startAccountFor, useStartAccount } from "@/state/start-account"
 import { shallowEqual } from "@/state/store"
 import { usageLimitWait } from "@/state/usage-limit-wait"
 import { useThreads } from "@/state/thread-store"
@@ -37,7 +39,9 @@ export function useThreadAccount(requested?: string) {
     }
   }, shallowEqual)
   const harness = requested ?? live.harness ?? composer
-  const chosen = useStartAccount((state) => !live.conversation && !live.unavailable ? state.chosen[harness]?.name : undefined)
+  const cwd = useSession((state) => state.meta?.cwd ?? "")
+  const key = useRunPlace(place => composerDraftKey(cwd, place))
+  const chosen = useStartAccount((state) => !live.conversation && !live.unavailable ? startAccountFor(harness, key, state)?.name : undefined)
   const named = live.pinned ?? chosen
   const account = useAccounts((state) => {
     if (live.elsewhere || live.unavailable) return undefined

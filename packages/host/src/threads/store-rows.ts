@@ -24,7 +24,7 @@ export const ReportStampRowSchema = z.lazy(() => z.object({ seq: z.number(), cou
 export const AsksStampRowSchema = z.lazy(() => z.object({ reports: z.number(), reportCount: z.number(), answers: z.number(), answerCount: z.number(), asides: z.number() }))
 export const DeliveredAtRowSchema = z.lazy(() => z.object({ delivered_at: z.number().nullable() }))
 export const RefusedNoticeRowSchema = z.lazy(() => z.object({ report: z.string() }))
-export const PendingActionRowSchema = z.lazy(() => z.object({ child_thread: z.string(), owner: z.string().nullable() }))
+export const PendingActionRowSchema = z.lazy(() => z.object({ parent_thread: z.string(), child_thread: z.string(), owner: z.string().nullable() }))
 export const SessionDetailSchema = z.lazy(() => z.object({
   id: z.string(),
   origin: z.string(),
@@ -229,6 +229,8 @@ export const KeptAnswerSchema = z.lazy(() => z.object({
   op: z.string().min(1).max(600),
   by: z.enum(["lead", "person"]),
   answer: z.string().max(400),
+  /** The original decision before option matching and truncation. Older claims cannot prove an exact retry. */
+  fingerprint: z.string().optional(),
   /** Canonical option selected at claim time. Older answers and free text cannot prove a choice. */
   choice: z.string().max(200).optional(),
   request: z.string().min(1).max(200),

@@ -24,6 +24,10 @@ but for those few functions, and no renderer imports it at all.
 
 ## Copies that don't write the bytes again
 
-`@mako/lazy/clone-file` copies a file (`cloneFile`, `cloneFileSync`) or a folder (`cloneFolder`) as a copy-on-write
-clone where the volume makes one. Node's `COPYFILE_FICLONE` only does so on Linux: on macOS it writes every byte and
-says nothing, so these start `cp -c` there for a file of 256 KB or more.
+`@mako/lazy/clone-file` creates independent files with `cloneFile` and `cloneFileSync`.
+Linux tries FICLONE, Windows uses the system copy, and macOS uses `cp -c` for files of at least
+256 KiB. Use `copyTree` across platforms for a caller-owned stage.
+
+Only the Mac updater uses `cloneFolder`. It publishes a complete directory with
+`renamex_np(RENAME_EXCL)`. Other platforms return `ENOTSUP` before staging. A build outside
+the Mac updater skips optional dependency seeding and checks its own lockfile.

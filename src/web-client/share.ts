@@ -31,14 +31,15 @@ export async function startShareViewer(element: HTMLElement, options: ShareViewe
   const [viewer, sonner, refused] = await Promise.all([
     import("./share/viewer").catch(failed),
     import("@/components/ui/sonner").catch(failed),
-    reader.read().then(() => undefined, (error: Error) => error),
+    reader.open().catch((error: Error) => error),
   ])
   if (!viewer || !sonner) return
   const { ShareMissing, ShareSignIn, ShareStopped, ShareViewer } = viewer
   if (refused instanceof ShareStoppedError) return root.render(createElement(ShareStopped))
   if (refused instanceof ShareMissingError) return root.render(createElement(ShareMissing))
   if (refused instanceof ShareAccessError) return root.render(createElement(ShareSignIn, { why: refused.why, message: refused.message }))
-  if (refused) return failed(refused)
+  if (refused instanceof Error) return failed(refused)
+  if (refused) return root.render(createElement(viewer.OutputViewer, { output: refused, token: options.token }))
   wearLook(reader.thread?.look)
   window.mako = reader.bridge
   root.render(createElement(StrictMode, null, createElement(ShareViewer, { reader }), createElement(sonner.Toaster)))

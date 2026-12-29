@@ -27,7 +27,14 @@ import type { Relocation } from "@mako/host/workspaces/conversations"
 import type { LiveSummary } from "@mako/host/contracts/live-conversations"
 import { gitActionPrompt } from "@mako/host/contracts/git-actions"
 
-const gitRunner = new Git()
+class InventoryGit extends Git {
+  scans = 0
+  override output(cwd: string, args: readonly string[], background = false): Promise<string> {
+    if (args.includes("--ignored")) this.scans++
+    return super.output(cwd, args, background)
+  }
+}
+const gitRunner = new InventoryGit()
 
 const root = realpathSync(mkdtempSync(join(tmpdir(), "mako-workspace-moves-")))
 const git = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8" }).trim()
@@ -563,7 +570,9 @@ try {
   mkdirSync(join(project, "shots"))
   for (let index = 0; index < 30; index++) writeFileSync(join(project, "shots", `frame-${index}.png`), "")
   // By default: a count, what the recipe's carry names, and the credentials and installed packages this worktree lacks; never every path.
+  const scans = gitRunner.scans
   const inventory = parseYaml(text(await agent.callTool({ name: "worktree_status", arguments: {} }))).ignoredInMain
+  assert.equal(gitRunner.scans - scans, 1, "the count, carried files and missing files share one listing")
   assert.equal(inventory.folder, project)
   assert.equal(inventory.count, 5, "every ignored entry is counted, a folder once")
   assert.equal(inventory.paths, undefined, "the paths aren't listed unless asked")

@@ -9,6 +9,7 @@ import { createProviderHost, type ProviderHost } from "@mako/host/harnesses/host
 import { CLAUDE_SHARED_ENTRIES, claudeAccountCapability } from "@mako/host/harnesses/claude/accounts"
 import { ensureSharedLinks, shareEntries } from "@mako/host/harnesses/accounts-common"
 import { codexAccountCapability } from "@mako/host/harnesses/codex/accounts"
+import { deviceAccounts } from "@mako/host/harnesses/device-accounts"
 import { DiscoveryProcesses } from "@mako/host/harnesses/discovery-process"
 
 /*
@@ -65,16 +66,19 @@ try {
     const calls = join(home, "calls")
     await writeFile(executable, String.raw`#!${process.execPath}
 const fs = require("node:fs");
-if (process.env.CODEX_HOME !== ${JSON.stringify(dir)}) process.exit(1);
+const isolated = process.env.CODEX_HOME !== ${JSON.stringify(dir)};
+if (isolated && JSON.parse(fs.readFileSync(process.env.CODEX_HOME + "/auth.json")).tokens.refresh_token !== "") process.exit(1);
 require("node:readline").createInterface({ input: process.stdin }).on("line", line => {
   const { method, params, id } = JSON.parse(line);
   fs.appendFileSync(${JSON.stringify(calls)}, method + "\n");
+  if (method === "initialize" && fs.existsSync(${JSON.stringify(join(dir, "startup"))})) process.exit(1);
   if (method === "initialized") return;
+  if (method === "account/rateLimits/read" && fs.existsSync(${JSON.stringify(join(dir, "limits"))})) process.exit(1);
   if (method === "account/read" && !params.refreshToken) process.exit(1);
   if (method === "account/read" && fs.existsSync(${JSON.stringify(join(dir, "fail"))})) process.exit(1);
   if (method === "account/read" && fs.existsSync(${JSON.stringify(join(dir, "renew"))})) {
-    const access = "fixture." + Buffer.from(JSON.stringify({ exp: Math.floor(Date.now() / 1000) + 3600 })).toString("base64url") + ".fixture";
-    fs.writeFileSync(${JSON.stringify(join(dir, "auth.json"))}, JSON.stringify({ tokens: { access_token: access, refresh_token: "new" } }));
+    const access = "fixture." + Buffer.from(JSON.stringify({ sub: "user", exp: Math.floor(Date.now() / 1000) + 3600 })).toString("base64url") + ".fixture";
+    fs.writeFileSync(${JSON.stringify(join(dir, "auth.json"))}, JSON.stringify({ tokens: { account_id: "workspace", access_token: access, refresh_token: "new" } }));
   }
   const result = method === "account/rateLimits/read" ? { rateLimits: { primary: { usedPercent: 37 } } } : {};
   console.log(JSON.stringify({ id, result }));
@@ -85,32 +89,83 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", li
     process.env.CODEX_EXECUTABLE = executable
     globalThis.fetch = async () => new Response(null, { status: 401 })
     const save = (grant: string) => writeFile(join(dir, "auth.json"), JSON.stringify({
-      tokens: { access_token: "fixture." + Buffer.from(JSON.stringify({ exp: 1 })).toString("base64url") + ".fixture", refresh_token: grant },
+      tokens: { account_id: "workspace", access_token: "fixture." + Buffer.from(JSON.stringify({ sub: "user", exp: 1 })).toString("base64url") + ".fixture", refresh_token: grant },
     }))
     try {
+      const probes = codex.usageProbes!
+      await save("startup")
+      await writeFile(join(dir, "startup"), "")
+      assert.equal((await codex.accountUsage("inactive")).status, "stale-token", "startup failure does not ask for a new login")
+      const early = await codex.renewal!.inspect("inactive")
+      assert.ok(early && await probes.held(early.fingerprint) && !await probes.needsSignIn(early.fingerprint))
+      assert.equal(await readFile(calls, "utf8"), "initialize\n")
+      await rm(join(dir, "startup"))
+      await rm(calls)
       await save("first")
       const [limits] = await Promise.all([codex.accountUsage("inactive"), codex.refreshForExport?.("inactive")])
-      assert.equal(limits.status === "ok" && limits.windows[0]?.usedPercent, 37)
+      assert.equal(limits.status, "missing-credentials", "cached limits cannot prove a refresh of expired access")
+      const first = await codex.renewal!.inspect("inactive")
+      assert.ok(first && await probes.held(first.fingerprint))
+      await codex.refreshForExport?.("inactive")
       const start = "initialize\ninitialized\naccount/read\n"
       const success = start + "account/rateLimits/read\n"
       assert.equal(await readFile(calls, "utf8"), success, "one renewal and no turn")
+      await save("interrupted")
       await writeFile(join(dir, "fail"), "")
+      globalThis.fetch = async () => { throw new Error("Offline") }
       assert.equal((await codex.accountUsage("inactive")).status, "missing-credentials")
       await codex.refreshForExport?.("inactive")
+      const held = await codex.renewal!.inspect("inactive")
+      assert.ok(held && await probes.needsSignIn(held.fingerprint))
+      const sync = deviceAccounts(installed.accounts, installed.accountCapabilities, "fixture", () => true)
+      const published = async () => (await sync.list()).find(entry => entry.harness === "codex" && entry.account === "inactive")
+      assert.equal(await published(), undefined, "expired access stays local")
+      assert.equal((await codexAccountCapability(profile.accounts.root, processes).accountUsage("inactive")).status, "missing-credentials")
+      globalThis.fetch = async () => new Response(null, { status: 401 })
       await save("")
       assert.equal((await codex.accountUsage("inactive")).status, "missing-credentials")
       assert.equal(await readFile(calls, "utf8"), success + start, "neither a failed pair nor an access-only import starts another process")
       await rm(join(dir, "fail"))
+      await save("first")
+      assert.equal((await codex.accountUsage("inactive")).status, "missing-credentials")
+      assert.equal(await readFile(calls, "utf8"), success + start, "restoring the first expired pair cannot refresh it again")
       await save("second")
+      const staging = join(accounts, "codex", ".login-inactive")
+      await mkdir(staging)
+      await writeFile(join(staging, "auth.json"), await readFile(join(dir, "auth.json")))
+      await save("interrupted")
+      assert.deepEqual(await installed.accounts.finishLogin("codex", { name: "inactive", renew: true }, {}), { status: "renewed", name: "inactive" })
+      assert.ok(await probes.held(held.fingerprint))
+      await writeFile(join(dir, "renew"), "")
       assert.equal((await codex.accountUsage("inactive")).status, "ok")
       assert.equal(await readFile(calls, "utf8"), success + start + success, "a replacement grant is usable at once")
-      await writeFile(join(dir, "renew"), "")
+      await save("third")
+      await writeFile(join(dir, "limits"), "")
       await installed.accounts.renewals.renew(codex, "inactive")
       const renewed = await codex.renewal?.inspect("inactive")
       assert.ok(renewed && renewed.expiresAt > Date.now())
+      const replacement = await published()
+      assert.ok(replacement && replacement.signIn.expiresAt === new Date(renewed.expiresAt).toISOString(), "sync picks up the new pair even after the limits request failed")
       await profile.accounts.renewals.renew(codex, "inactive")
       assert.equal(await readFile(calls, "utf8"), success + start + success.repeat(2), "another host reads the renewed access without a prompt or another start")
       assert.equal(await installed.accounts.root.readSelection("codex"), "work")
+      assert.equal((await installed.accounts.launch("codex", {}, { account: "inactive" })).env.CODEX_HOME, dir)
+      globalThis.fetch = async () => new Response("{}")
+      assert.equal((await codex.accountUsage("inactive")).status, "ok")
+      assert.equal(await probes.held(renewed.fingerprint), false, "a failed usage read cannot hold a fresh grant")
+      await rm(join(dir, "limits"))
+      const after = await codex.accountUsage("inactive")
+      assert.equal(after.status === "ok" && after.windows[0]?.usedPercent, 37)
+      assert.ok((await readFile(calls, "utf8")).endsWith("initialize\ninitialized\naccount/rateLimits/read\n".repeat(2)))
+      assert.ok(!(await readdir(accounts)).some(name => name.startsWith(".codex-usage-")))
+      // The stand-in always returns the same grant. Codex never opts into reusable grants.
+      await save("new")
+      assert.equal((await codex.accountUsage("inactive")).status, "ok")
+      assert.ok(await probes.held(renewed.fingerprint))
+      const count = await readFile(calls, "utf8")
+      await save("new")
+      await profile.accounts.renewals.renew(codex, "inactive")
+      assert.equal(await readFile(calls, "utf8"), count, "an access advance alone cannot permit Codex replay")
     } finally {
       if (previous === undefined) delete process.env.CODEX_EXECUTABLE
       else process.env.CODEX_EXECUTABLE = previous

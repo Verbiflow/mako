@@ -4,6 +4,7 @@
 // command reply's `command.data`. The bare summary, the shape the binary's `printmode.quotaJSON` declares, still reads;
 // the refusal is agy 1.5.22's own, captured signed out in a scratch home on 2026-12-02.
 import assert from "node:assert/strict"
+import { mock } from "node:test"
 import { subscribe, unsubscribe } from "node:diagnostics_channel"
 import { existsSync } from "node:fs"
 import { chmod, lstat, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
@@ -11,6 +12,9 @@ import { tmpdir } from "node:os"
 import { basename, join } from "node:path"
 import { z } from "zod"
 import { memorySecrets } from "@mako/host/base/secrets"
+import { HarnessAccounts } from "@mako/host/harnesses/accounts"
+import { ProviderRegistry } from "@mako/host/harnesses/registry"
+import type { ProviderAccountCapability } from "@mako/host/harnesses/account-capability"
 import { AccountRoot, clearLoginPending } from "@mako/host/harnesses/accounts-common"
 import { agyArgs } from "@mako/host/harnesses/antigravity/acp"
 import { ensureAgyAccountDirectory } from "@mako/host/harnesses/antigravity/account-directory"
@@ -269,6 +273,48 @@ cat "${scratch}/signed-in.json"
     await writeFile(join(gemini, agySignInDirectory("work"), "antigravity-oauth-token"), JSON.stringify({ auth_method: "consumer", id_token_email: " someone@example.com ", token: { access_token: "a", refresh_token: "r" } }))
     const named = (await accounts.listAccounts(null)).find((account) => account.name === "work")
     assert.deepEqual([named?.email, named?.signedOut], ["someone@example.com", undefined])
+    // A successful Google renewal changes access and expiry while keeping the grant.
+    const file = join(gemini, agySignInDirectory("work"), "antigravity-oauth-token")
+    const nativeCalls = join(scratch, "native-calls")
+    const start = Date.now()
+    let clock = start
+    const time = mock.method(Date, "now", () => clock)
+    const credential = (generation: number) => JSON.stringify({
+      auth_method: "consumer", id_token_email: "someone@example.com",
+      token: { access_token: "access-" + generation, refresh_token: "stable", expiry: new Date(start + generation * 3600_000).toISOString() },
+    })
+    const save = (generation: number) => writeFile(file, credential(generation))
+    const answer = (generation: number, fail = false) => writeFile(join(bin, "agy"), `#!/bin/sh
+echo probe >> "${nativeCalls}"
+echo '${credential(generation)}' > "$HOME/.gemini/antigravity-cli/antigravity-oauth-token"
+${fail ? "exit 1" : 'cat "' + scratch + '/signed-in.json"'}
+`)
+    try {
+      await save(0)
+      for (const generation of [1, 2]) {
+        clock += 1000
+        const restarted = antigravityAccounts(root, secrets)
+        await answer(generation)
+        const registry = new ProviderRegistry<ProviderAccountCapability>()
+        registry.register(restarted)
+        await new HarnessAccounts(registry, root).renewals.check()
+        const fresh = await restarted.renewal!.inspect("work")
+        assert.equal(fresh?.expiresAt, start + generation * 3600_000, "the scheduler can renew at each expiry")
+        await save(generation - 1)
+        await antigravityAccounts(root, secrets).accountUsage("work")
+        assert.equal((await readFile(nativeCalls, "utf8")).trim().split("\n").length, generation, "a stale profile cannot use the stable grant")
+        await save(generation)
+        clock = start + generation * 3600_000
+      }
+      await answer(3, true)
+      await accounts.accountUsage("work")
+      clock += 3600_000
+      await antigravityAccounts(root, secrets).accountUsage("work")
+      assert.equal((await readFile(nativeCalls, "utf8")).trim().split("\n").length, 3, "a changed file with a lost reply is still held")
+    } finally {
+      time.mock.restore()
+    }
+    console.log("PASS: stable Google grants renew twice across restart, stale profiles and uncertain outcomes stay fenced")
     // Signed out: its file gone, it says so and a launch asks for the sign-in.
     await rm(join(gemini, agySignInDirectory("work"), "antigravity-oauth-token"))
     assert.equal((await accounts.listAccounts(null)).find((account) => account.name === "work")?.signedOut, true)
@@ -347,6 +393,8 @@ process.stdin.on("data", (chunk) => {
     await accounts.confirmAccountLogin!({ name: "platform", renew: false })
     await clearLoginPending(root.dir("antigravity", "platform"))
     const platform = (await accounts.listAccounts(null)).find((account) => account.name === "platform")
+    assert.equal(platform?.portableIdentity, undefined)
+    assert.ok(!JSON.stringify(platform).includes(keyFile), "a local service key path cannot be an account identifier")
     assert.deepEqual([platform?.label, platform?.plan, platform?.email, platform?.signedOut], ["my-project · us-central1", "Agent Platform", undefined, undefined])
     // agy keeps its own settings in the same file: they stay, and the sign-in's are put back at each launch.
     await writeFile(join(gemini, agySignInDirectory("platform"), "settings.json"), JSON.stringify({ auth: { type: "oauth-personal" }, ui: { theme: "dark" } }))

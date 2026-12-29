@@ -290,7 +290,7 @@ const MINUTES_OF_HOUR = Array.from({ length: 12 }, (_, index) => index * 5)
 const DATES = Array.from({ length: 28 }, (_, index) => index + 1)
 
 /** "Every [weekday] at [9:00] in [Europe/London]", or a custom cron and its timezone. */
-function ScheduleSentence({ cron, timezone, onChange }: { cron: string; timezone: string; onChange: (cron: string, timezone: string) => void }) {
+export function ScheduleSentence({ cron, timezone, onChange }: { cron: string; timezone: string; onChange: (cron: string, timezone: string) => void }) {
   // Custom stays custom while its cron happens to read as a preset, until another is picked.
   const [custom, setCustom] = useState(() => presetOf(cron).kind === "custom")
   const preset: SchedulePreset = custom ? { kind: "custom", cron } : presetOf(cron)
@@ -325,10 +325,11 @@ function ScheduleSentence({ cron, timezone, onChange }: { cron: string; timezone
       )
       break
     case "hourly":
+    case "sixHours":
       middle = (
         <>
           <span className={WORD}>at</span>
-          <select aria-label="Minute past the hour" className={cn(CHIP, "tabular")} value={preset.minute} onChange={(event) => write({ kind: "hourly", minute: Number(event.target.value) })}>
+          <select aria-label="Minute past the hour" className={cn(CHIP, "tabular")} value={preset.minute} onChange={(event) => write({ kind: preset.kind, minute: Number(event.target.value) })}>
             {[...new Set([...MINUTES_OF_HOUR, preset.minute])].sort((a, b) => a - b).map((minute) => (
               <option key={minute} value={minute}>
                 :{String(minute).padStart(2, "0")}

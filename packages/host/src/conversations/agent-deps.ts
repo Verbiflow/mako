@@ -1,3 +1,5 @@
+import type { CheckWatch } from "../contracts/turn-waits.js"
+import type { LimitApproval } from "../contracts/limit-policy.js"
 import type { GlobalInstructionFile } from "../contracts/cloud-global-instructions.js"
 import type { LastSleep } from "../base/machine-sleep.js"
 import type { CloudPlacement } from "../contracts/cloud-placement.js"
@@ -123,8 +125,10 @@ export interface AgentsDeps {
   toolsListed?(conversation: string): ReadonlySet<string> | undefined
   /** Whether the person archived a conversation's Thread: a Fin's work ends there for good, until they restore it. */
   archived?(conversation: string): boolean
+  /** The person's account for new Fins on this harness, independent of the default model. */
+  finAccount?(harness: string): string | undefined
   /** What a Fin of `harness` in `cwd` may run on: the harness's catalog, Mako's pick for it, and the person's own choices there. */
-  finChoices?(harness: string, cwd: string): Promise<FinChoices>
+  finChoices?(harness: string, cwd: string, account?: string): Promise<FinChoices>
   /** `harness`'s catalog as this host last read it, for a Fin's row; undefined before it's read. */
   catalogOf?(harness: string): readonly SessionModel[] | undefined
   /** `harness`'s account in use when it's at its limit (`HarnessAccounts.limited`); undefined while it has room. */
@@ -140,11 +144,13 @@ export interface AgentsDeps {
   harnessOrder?(): Promise<readonly string[]>
   /** The person's rules for which work goes to which harness and model (Settings › Models). */
   finPolicy?(): FinPolicy | undefined
+  /** Whether the destination supports selecting this login for a single Thread. */
+  finLoginName?(harness: string, choice: string): Promise<string | undefined>
   /**
    * A harness's accounts in the person's order as a Fin's fallback order reads them (`HarnessAccounts.standing`):
    * with it, a Fin whose account runs out starts on, or goes on at, the next step of its order (`FinMoves`).
    */
-  accounts?(harness: string, on?: string, all?: boolean): Promise<readonly FallbackAccount[]>
+  accounts?(harness: string, on?: string, all?: boolean, model?: string): Promise<readonly FallbackAccount[]>
   /** The limit `account` is out on, as every line names it ("5-hour limit", `HarnessAccounts.limitWindow`). */
   limitWindow?(harness: string, account: string, model?: string, until?: number): Promise<string | undefined>
   /** The person's model connections as `harness`'s declared routes take them. */
@@ -153,6 +159,8 @@ export interface AgentsDeps {
   accountContinuation?(harness: string): AccountContinuation | undefined
   /** When a plan runs out mid-work (`RunOut`, Settings › Models); absent, ask. */
   runOut?(): RunOut
+  limitApproval?(): LimitApproval
+  verifyLimitAccount?(harness: string, account: string, login: string, model: string, source: boolean): Promise<(() => boolean) | undefined>
   budget?: Partial<TreeBudget>
   /** The host is closing its conversations to quit, restart or update: what waits is the next host's to start. */
   exiting?(): boolean
@@ -293,9 +301,9 @@ export interface AgentsDeps {
   /** Git for Fins' pull requests beside their bases (`PullUpkeep`); without it none is kept current. */
   pullBases?: PullUpkeepGit
   /** A conversation's app check under way, heard as it ends (`EnvironmentTools.watchCheck`); false when none is. */
-  watchCheck?(conversation: string, tier: "quick" | "full", onEnd: (words: string) => void): Promise<boolean>
+  watchCheck?(conversation: string, tier: "quick" | "full", onEnd: (words: string) => void, signal: AbortSignal, item: CheckWatch): Promise<boolean>
   /** Reads the person's answer to a call of the conversation's on a device until it comes (`RemoteControl.watchAsk`); false when no such ask waits. */
-  watchDeviceAsk?(conversation: string, device: string, ask: string, onEnd: (words: string) => void): Promise<boolean>
+  watchDeviceAsk?(conversation: string, device: string, ask: string, onEnd: (words: string) => void, signal: AbortSignal): Promise<boolean>
   /** The commands and scripts this host runs for waits (`WaitRuns`); without it a wait runs none here. */
   waitRuns?: WaitScriptsDeps["runs"]
   /** The servers agents left running by hand (`KeptServers`), which end with their Thread. */

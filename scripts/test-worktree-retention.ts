@@ -64,7 +64,7 @@ try {
       using: async () => [], openFiles: async () => [],
       repository: (row, fetch) => service.retirementRepository(row, fetch),
       fetch: async () => { throw new Error("Preview must not fetch") },
-      remove: async () => { throw new Error("Preview must not remove") }, packagesRemoved: async () => {},
+      remove: async () => { throw new Error("Preview must not remove") },
     })
     assert.equal((await readOnly.preview()).repositoryFetches, 0)
     assert.equal(await git.output(project, ["for-each-ref", "--format=%(refname) %(objectname)", "refs/remotes/"]), cachedRefs, "preview does not prune even a stale remote ref")
@@ -112,6 +112,13 @@ try {
       assert.equal(continued.quietSince(placed.thread), undefined)
       elsewhere = false
       assert.ok(continued.finished(placed.thread) !== undefined, "local completion can qualify after the continued routing has been removed")
+      for (const status of ["failed", "interrupted", "uncertain", "completed"] as const) {
+        const previous = snapshot
+        snapshot = { ...snapshot, revision: snapshot.revision + 1, requests: [{ ...snapshot.requests[0]!, status }] }
+        journal.commit(snapshot, previous)
+        assert.equal(state.finished(placed.thread) !== undefined, status === "completed", status)
+        assert.equal(state.quietSince(placed.thread) !== undefined, status === "completed", status)
+      }
       const previous = snapshot
       snapshot = { ...snapshot, revision: snapshot.revision + 1, session: { ...snapshot.session, status: "closed" } }
       journal.commit({ ...snapshot, requests: [{ id: "queued", text: "fixture", createdAt: 1, status: "queued", attachments: [] }] }, previous)
@@ -129,27 +136,46 @@ try {
   let now = Date.now(), finished: number | undefined = now
   let users: string[] = [], open: string[] = []
   let remoteProof = false, blocked: string | null = "dirty", ignored = [".env.local"]
-  let head = "a", reads = 0, fetches = 0, invalidated = 0, failInvalidation = false, failOpen = false
+  let head = "a", reads = 0, fetches = 0, failOpen = false
   let archived = false, snapshots = 0
   let onUse: (() => Promise<void>) | undefined
   const removed: string[] = []
-  const retention = new WorktreeRetention({
-    file: join(root, "settings.json"), root: join(root, "checkouts"), worktrees: () => rows,
+  const device = (name: string) => new WorktreeRetention({
+    file: join(root, name, "settings.json"), root: join(root, "checkouts"), worktrees: () => rows,
     finished: () => finished, archived: () => archived, using: async () => { await onUse?.(); return users },
     openFiles: async () => { snapshots++; if (failOpen) throw new Error("unknown files"); return open },
     repository: async (_row, refresh) => { reads++; await refresh("common"); return { head, blocked, remote: remoteProof, ignored } },
     fetch: async () => { fetches++ },
     remove: async p => { removed.push(p) },
-    packagesRemoved: async () => { invalidated++; if (failInvalidation) throw new Error("invalidation failed") },
     now: () => now,
   })
-  const configure = (mode: "preview" | "packages" | "checkout", days = 7) => retention.configure({ mode, days, kept: [] })
+  const retention = device(".")
+  const laptop = device("laptop")
+  assert.equal((await laptop.settings()).days, 7)
+  const secondProfile = device("laptop")
+  assert.deepEqual(await secondProfile.settings(), await laptop.settings())
+  await laptop.configure({ kind: "mode", mode: "preview", finishedFins: false })
+  await secondProfile.configure({ kind: "days", days: 14 })
+  assert.equal((await laptop.settings()).finishedFins, false, "a stale window only changed days")
+  await Promise.all([
+    laptop.configure({ kind: "keep", path: "/first", keep: true }),
+    secondProfile.configure({ kind: "keep", path: "/second", keep: true }),
+  ])
+  const merged = await secondProfile.settings()
+  assert.deepEqual(merged.kept.sort(), ["/first", "/second"])
+  assert.equal(merged.finishedFins, false)
+
+  assert.equal((await device("laptop").settings()).days, 14)
+  assert.equal((await retention.settings()).days, 7)
+  await writeFile(join(root, "laptop", "settings.json"), "{")
+  await assert.rejects(laptop.settings(), SyntaxError)
+  const configure = (mode: "packages" | "checkout") => retention.configure({ kind: "mode", mode, finishedFins: true })
   const run = () => { now += MIN_RETIREMENT_PASS_MS; return retention.run() }
   const plan = async () => (await retention.preview()).checkouts[0]!
   const dirty = await plan()
   assert.equal(dirty.skip, null)
-  assert.equal(dirty.packageSkip, null)
-  assert.equal(dirty.packages.length, 1, "recent dirty/unpushed checkout still has a reinstallable package candidate")
+  assert.match(dirty.packageSkip ?? "", /local edits/)
+  assert.equal(dirty.packages.length, 1, "recent dirty/unpushed checkout still has a protected install")
   assert.match(dirty.checkoutSkip ?? "", /Thread finished within 7 days/)
   assert.equal(reads, 0, "a recent Thread needs no Git inspection in preview")
   const before = reads
@@ -186,21 +212,19 @@ try {
     assert.match(shared.find(row => row.path === path)?.skip ?? "", /Shared/, "another spelling still holds the native checkout")
     assert.match(shared.find(row => row.path === alias)?.skip ?? "", /Shared|outside its owned root or uses a link/, "the alias is also held")
     rows.pop()
-    await retention.configure({ mode: "packages", days: 7, kept: [alias] })
+    await retention.configure({ kind: "keep", path: alias, keep: true })
     assert.match((await plan()).skip ?? "", /Explicitly kept/)
+    await retention.configure({ kind: "keep", path: alias, keep: false })
   }
-  await retention.configure({ mode: "packages", days: 7, kept: [path] })
+  await retention.configure({ kind: "keep", path, keep: true })
   assert.match((await plan()).skip ?? "", /Explicitly kept/)
+  await retention.configure({ kind: "keep", path, keep: false })
   await configure("packages")
-  let inspections = 0
-  onUse = async () => { if (++inspections === 2) open = [join(path, "source.ts")] }
-  assert.match((await run()).checkouts[0]!.skip ?? "", /conditions changed/, "a handle opened after planning still protects the install")
-  assert.equal(invalidated, 0)
-  onUse = undefined
-  open = []
+  const patch = join(path, "node_modules", "example", "index.js")
+  await writeFile(patch, "sole copy")
   const gitBeforePackages = reads, fetchBeforePackages = fetches
   await Promise.all([run(), run()])
-  assert.equal(invalidated, 1)
+  assert.equal(await readFile(patch, "utf8"), "sole copy")
   assert.equal(reads, gitBeforePackages, "package-only passes never inspect Git")
   assert.equal(fetches, fetchBeforePackages, "package-only passes never fetch")
   assert.deepEqual(removed, [])
@@ -209,11 +233,13 @@ try {
   await retention.run()
   assert.equal(reads, beforeThrottle)
 
-  // Independent Git/age/private guards only hold the checkout.
-  await mkdir(join(path, "node_modules"))
   await mkdir(join(path, ".venv"))
   await writeFile(join(path, ".venv", "pyvenv.cfg"), "FIXTURE=1")
   assert.equal((await plan()).packages.length, 2)
+  await run()
+  assert.equal(await readFile(patch, "utf8"), "sole copy")
+  await rename(join(path, "node_modules"), join(root, "replaced-install"))
+  await rm(join(path, ".venv"), { recursive: true })
   finished = 1
   const old = new Date(now - 8 * 86400000)
   await utimes(join(path, "source.ts"), old, old)
@@ -249,27 +275,21 @@ try {
   assert.equal(reads - beforeAutomaticReads, 4, "both Git proofs run in the plan and again before checkout removal")
   assert.equal(fetches - beforeAutomaticFetch, 1, "the automatic checkout pass still refreshes each repository only once")
 
-  // Rechecks preserve ownership and physical install identity without gating packages on Git changes.
-  await mkdir(join(path, "node_modules"))
+  // Ownership is rechecked before removing a checkout.
   let uses = 0
   onUse = async () => { if (++uses === 3) rows = rows.map(row => ({ ...row, thread: other })) }
   const ownerChanged = await run()
   assert.match(ownerChanged.checkouts[0]!.skip ?? "", /ownership changed|conditions changed/)
   onUse = undefined; rows = rows.map(row => ({ ...row, thread }))
+  const count = removed.length
   uses = 0
   onUse = async () => {
-    if (++uses === 3) { await rename(join(path, "node_modules"), join(root, "replaced-install")); await mkdir(join(path, "node_modules")) }
+    if (++uses === 3) await mkdir(join(path, "node_modules"))
   }
   const replaced = await run()
-  assert.match(replaced.checkouts[0]!.skip ?? "", /package folder changed/i)
+  assert.match(replaced.checkouts[0]!.skip ?? "", /local edits/)
+  assert.equal(removed.length, count)
   onUse = undefined
-  failInvalidation = true
-  const count = removed.length
-  const failure = await run()
-  assert.match(failure.checkouts[0]!.skip ?? "", /invalidation failed/)
-  assert.equal(removed.length, count, "a failed package action cannot continue into checkout removal")
-  failInvalidation = false
-  await mkdir(join(path, "node_modules"))
   await mkdir(join(root, "settings.json.lock"))
   assert.match((await run()).checkouts[0]!.skip ?? "", /Another retirement/)
   await rmdir(join(root, "settings.json.lock"))
@@ -291,5 +311,5 @@ try {
   await assert.rejects(retention.preview(), /host is stopping/, "closing during a Settings preview cancels it before Git inspection")
   assert.equal(reads, beforeClose)
   await assert.rejects(retention.items(), /host is stopping/, "storage cannot start a new scan while the host drains")
-  console.log("worktree retention: independent immediate packages; global/top-level Thread records; remote/current/detached HEAD; fetch cache; private data; open files; identity/resumption/claim/failure controls passed")
+  console.log("worktree retention: protected installs; global/top-level Thread records; remote/current/detached HEAD; fetch cache; private data; open files; identity/resumption/claim/failure controls passed")
 } finally { await rm(root, { recursive: true, force: true }) }

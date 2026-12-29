@@ -1,4 +1,5 @@
 import "./lib/scratch-git.mjs"
+import "./test-local-update-seed.mjs"
 import assert from "node:assert/strict"
 import { execFileSync, spawn } from "node:child_process"
 import { readFileSync, statSync } from "node:fs"

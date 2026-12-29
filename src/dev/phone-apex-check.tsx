@@ -1,4 +1,5 @@
 // Explicit isolated fixture for the phone's Apex and its Fins; never imported by the application entry point.
+import type { ThreadMarkChange } from "@mako/host/contracts/thread-marks"
 import { personNow } from "@/state/screen-origin"
 import { createRoot } from "react-dom/client"
 import { Toaster } from "@/components/ui/sonner"
@@ -142,6 +143,13 @@ const client: WebClient = Object.assign(Object.create(WebClient.prototype), {
       syncingStore.set({ conversation })
       void hydrateLive(conversation).finally(() => syncingStore.set({ conversation: undefined }))
       return () => undefined
+    },
+    // The phone's Done swipe asks the owner to mark the Thread, then hears its new status in the list.
+    call: async (conversation: string, channel: string, [, thread, change]: readonly [string, string, ThreadMarkChange]) => {
+      const { rows } = accountListStore.get()
+      if (channel !== "mako:thread-mark" || !change?.humanDone || change.status !== "done" || change.unread !== false ||
+        !rows.some((item) => item.conversation === conversation && item.thread === thread)) throw new Error("Expected a Done swipe on a listed Thread")
+      accountListStore.set({ rows: rows.map((item) => item.thread === thread ? { ...item, workStatus: "done", workStatusAt: Date.now() } : item) })
     },
     // A waiting card reads its Session in place (`WebConversations.peek`); the scene's are in the store already.
     peek: () => () => undefined,

@@ -1,6 +1,8 @@
 import { CheckIcon } from "lucide-react"
 import { useEffect, useState } from "react"
 import { Action, Eyebrow, ListCard, SettingRow, Toggle } from "@/components/ui/kit"
+import { personNow } from "@/state/screen-origin"
+import { openAutomations } from "@/state/automations-view"
 import { playFeedback } from "@/state/feedback"
 import { noticeRouteWords } from "@/lib/notice-route-words"
 import { cloudAccount, useCloudAccount } from "@/state/cloud-account"
@@ -98,7 +100,7 @@ export function NotificationsSection() {
                     ? "Not available on this desk"
                     : permission === "default" && desktop
                       ? "macOS asks once, on the first banner."
-                      : "While Mako is in the background. Click one to open its thread."
+                      : "While Mako is in the background. Click a banner to open its Thread or Inbox."
             }
           >
             <Toggle
@@ -156,6 +158,12 @@ export function NotificationsSection() {
 
       <ListCard>
         {/* What reaches you was three switches; it's one row of three, each pressed on or off. */}
+        <SettingRow title="Automations" description="Choose delivery in each automation’s editor. Desktop banners follow the settings here.">
+          <Action tone="quiet" onClick={() => {
+            window.dispatchEvent(new CustomEvent("mako:close-settings"))
+            openAutomations(personNow())
+          }}>Manage automations</Action>
+        </SettingRow>
         <SettingRow title="Tell me when" anchor="tell-me-when" description="A turn finished in a Thread you weren't watching, an approval or a question waiting, a run that failed (only as a banner; its error shows in the Thread)">
           <div role="group" aria-label="Tell me when" className="flex shrink-0 items-center gap-1">
             {([

@@ -179,9 +179,13 @@ export function openCloudConversations({ git, late, environment, fixtureDesk, co
         },
         // Another device's Session while that device is off: read from the copy it keeps in the account.
         copies: {
-          page: async (device, harness, nativeId, before, limit) => {
+          page: async (device, harness, nativeId, before, limit, demand) => {
             const cloud = late.cloud
-            return cloud ? catalog.copyPage(await cloud.deviceRecords(device), harness, nativeId, before, limit) : null
+            if (!cloud) return null
+            const enrollment = cloud.sessionEnrollment?.()
+            const link = await cloud.deviceRecords(device)
+            if (cloud !== late.cloud || enrollment !== cloud.sessionEnrollment?.()) return null
+            return catalog.copyPage(demand ? { ...link, id: demand.scope } : link, harness, nativeId, before, limit, demand?.minimum)
           },
         },
         archivedChanged: (account, archived) => {

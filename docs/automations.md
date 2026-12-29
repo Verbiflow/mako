@@ -4,6 +4,8 @@ This page holds prompt-driven recurring work run as Threads. It was a section of
 
 ## Automations
 
+The list, templates, editor and automation details start at the same left gutter on a wide desk. Run comparisons can use the full page width while the brief and editor stay narrower.
+
 An automation is a stored `agents_start` plus triggers (`contracts/automations.ts`): its brief, start (harness,
 model, access, place, worktree with a branch template), `thread: new|standing`, triggers (`schedule` with a
 timezone, `commit`, `manual` here; GitHub, Slack, Linear, Sentry and webhook ones the cloud fires once it registers
@@ -214,7 +216,14 @@ default, left out of the file and the fingerprint so every older definition keep
 `route`. `AutomationRoutes` (`conversations/automation-routes.ts`) applies it as a run starts, before its own Thread
 would: `apex:` with `thread: standing` is a task in that Apex's own Thread under Mako's actor (`Apexes.deliver`, the
 header `automationTaskHeader` writes), with `thread: new` a Fin started for the Apex through `Agents.start` under the
-run's client key; `route` asks the router at receipt with the event's words and gives a `clear` or `likely` run to that
+run's client key. The start carries the chosen place explicitly, including `here`. Before dispatch, the scheduler saves
+the Fin's conversation and brief IDs derived from the Apex Session and run key. A queued start stays with that queue
+across restarts. A remote acceptance without a local conversation, a conflict or a lost reply never starts a second
+Thread. The scheduler follows the saved turn and reports an unknown outcome if it cannot confirm it by the deadline.
+Only a known non-start, such as a budget refusal, allows an ordinary run to fall back. External runs still require
+their approved local turn.
+
+`route` asks the router at receipt with the event's words and gives a `clear` or `likely` run to that
 Apex, anything less a Thread of its own. An Apex elsewhere, archived or gone leaves the run a Thread of its own, its
 `run.to.missed` saying why. Each routed task keeps a record (`RoutingRecords`, `<dataRoot>/routing/records.json`,
 `contracts/routing.ts`) under its source's key with every owner since the router's; the router reads a source's newest
@@ -228,7 +237,7 @@ note names its paused ones (`Automations.pausedFor`). `test-automation-routes.ts
 `test-routing-lines.ts` hold it.
 
 A run's agent ends it with a result through the `automation_run` tool (`AUTOMATION_RUN_TOOL`, `mako:automations-run`,
-`action: "result"`, `AutomationRunReportSchema`). The tool writes only Mako's record of the calling run, so it is marked
+`action: "result"`, `AutomationRunReportSchema`). The tool writes only the run's record and its automation's notes, so it is marked
 read-only: a harness at plan access, which asks before any other write, runs it unasked, and an unattended run isn't left
 waiting on a card nobody answers. Only a Thread a run works in lists it (`onlyInRuns`), so it costs no other Thread's
 tool budget; its words are plain strings the host checks, for the same reason. The broader `automation` tool keeps its
@@ -245,11 +254,46 @@ still knows what the last one checked. Removing the exchange would leave the age
 find again, and a side session that never posts would cost a second turn whenever a run did have something to say. The
 projection keeps every turn, so paging, residency and recovery count the conversation as the harness holds it; only
 what's drawn leaves them out. A notify run posts as it always did. `test-quiet-fold.ts` holds it. A run the person opened and left, that ended done in a Thread of its own nobody wrote in
-after, is archived as they leave it (`archiveOnceRead`). Only a failed run counts in the Inbox's badge.
+after, is archived as they leave it (`archiveOnceRead`). With default delivery only failures count in Inbox.
 
-Each automation keeps a memory of at most 8 KB (`AUTOMATION_MEMORY_MAX`, `local.memory`), written by its runs with
-`action: "memory"` and given to the next run at its start, fenced as untrusted data with when the last run started, so
-an automation can say "already reported" without the person's help. A run records what its turns spent from the usage
+### Review findings in Inbox
+
+Choose **Edit → Notifications → Inbox only** or **Inbox and desktop** and ask for a list in the prompt.
+For example, ask a weekly test review to list each failing suite and the next check to try.
+Loose ends already asks for one item per finding. Its delivery stays at the usual Thread alerts
+unless you change it. Review the change before turning it on.
+
+A running agent can call `automation_run` with this result.
+
+```json
+{
+  "action": "result",
+  "decision": "notify",
+  "outcome": "findings",
+  "title": "Two tests need review",
+  "summary": "Check these failures before the next release.",
+  "items": [
+    "Search loses focus. Check keyboard navigation.",
+    "Export times out. Compare the last two builds."
+  ]
+}
+```
+
+The optional list takes 1–10 nonempty plain-text strings of at most 240 characters each. The desk
+renders them as text. Only the desk supplies controls to close the review or open its automation.
+Run history, comparison and text downloads include the list where the run report is available.
+
+A completed local run with `notify` and `findings` or `needs-you` uses the existing notification
+for Inbox or desktop delivery. The latest unread run adds one row under **To read**, regardless
+of list length. A changed item can make the finding new even when its summary stays the same.
+Opening Automations marks run notices read. Closing the popover alone leaves them unread.
+Silent delivery and silent results stay out of Inbox. A report without a list still opens the
+automation directly. Older readers can ignore the optional field and use the title and summary.
+
+Each automation has [private Markdown memory](automation-memory.md) on the device running it. Its runs use
+`automation_run` to read pages and edit notes, including what they already reported or dismissed.
+
+A run records what its turns spent from the usage
 ledger once it settles (`automationUsageOf`, `run.usage`); an automation's view carries `week` (`automationWeek`): a mark
 a day for the last seven of done, quiet, failed or missed, the mean tokens of its newest runs and how many ran this
 week, which the row and page draw (`WeekStrip`, `WeekLine`). A schedule's slot this device was away for past the grace
@@ -259,7 +303,7 @@ device or the run before it is drawn amber too.
 The person's own automations live in no project: the project `user:` (`USER_AUTOMATIONS`), read and written through
 `UserAutomations` (`workspaces/user-automations.ts`, `<dataRoot>/automations/user.json`) and run in a Chats folder of
 their own (`Automations` under the chats root). Automations shows them first, as Yours, each with its switch on the row.
-Mako ships four there, defined in code (`automation-defaults.ts`); three are on for every person: **Loose ends**, weekdays at
+Mako ships five there, defined in code (`automation-defaults.ts`); three are on for every person: **Loose ends**, weekdays at
 08:30 in the person's timezone moved up to five minutes by a fixed per-install jitter (so a default's fingerprint differs
 between installs, and the account keeps its home's), **Agent friction**, Mondays
 at 09:00, and **Fix failing checks**, below. The first two are each chat access, a standing Thread, a token budget (150k, 300k: a run's first call writes the harness's instructions to its cache, which counts) and a timeout (15, 30 minutes), and waits
@@ -417,3 +461,82 @@ destination's receipt for an explicit post. A connector without posting support 
 An unanswered post stays unconfirmed. Private messages, the Fin's output and local approvals never
 become automatic posts. Stop targets the original turn. Reassignment changes who owes the reply,
 keeping one execution if the Fin has already started. The host only sends turn IDs and work status.
+
+## Tidy finished work
+
+Tidy finished work ships off. **Run now** checks once. Turning it on schedules checks.
+Open its page to review outstanding suggestions even when scheduling is off or delivery is silent.
+With Inbox or desktop delivery they also appear as one review under **Proposed**.
+The proposals carry that notice, so the run itself stays silent. Only a person can mark selected
+Threads Done. This can start cleanup on their owning device. Undo can stop pending cleanup and
+reopen Threads but cannot restore removed files.
+
+The switch follows the account. Each device runs its own six-hour schedule and keeps
+its own history and limits. After time away it checks once for the latest slot. The optional
+`execution: "per-device"` applies to local manual and scheduled definitions with no fallback. It leaves existing
+definitions and fingerprints unchanged. The account never receives these schedules for execution or offers a
+slot to another device. A machine host has no personal defaults.
+
+Tidy uses the scheduler's approval, overlap and daily limits. The host reads eligible Threads directly. No shell
+gate, agent Thread or tool runs. The only action a review can take is to propose Done for a person to review.
+
+A Thread first qualifies after one third of the worktree retention period, between six hours and three days.
+Review alternates between newly eligible work and the oldest backlog. A pass reads up to twelve local histories
+while agent work is idle. A direct confirmation can qualify without a model. Missing evidence, unfinished goals,
+unresolved requests and known blockers never qualify. Long or attachment-dependent requests are left alone.
+
+Ambiguous work can use the utility connection chosen for commit messages. Its list prices must be known and at
+most $1 input and $5 output per million tokens. One call compares up to four sets of requests and final replies,
+at most 8,000 bytes of evidence and 256 output tokens. Each device reserves at most four calls in a rolling day,
+including manual reviews and unsuccessful calls. Only fixed verdicts in the expected order and count can propose
+anything. Reports stay silent. The run keeps reported tokens and estimated cost when available.
+
+For a local backlog estimate, run `npx tsx scripts/tidy-dry-run.ts USER_ROOT DATA_ROOT` after building the
+workspace. Supply the folders containing `threads.sqlite` and `thread-index.sqlite`, respectively. The second
+also holds `conversations/`. Use canonical local paths. The command prints counts by first exclusion. Add
+`--private-list` only in a private terminal to include Thread IDs for manual review. Open each Thread by ID
+and verify current work, holds and the full request before deciding. A direct confirmation means the person's
+last request matches a confirmation phrase. Uncertain means the evidence would need judgment. Unavailable
+means the reader couldn't establish the evidence, including a journal with pending WAL data.
+
+The estimate uses independent immutable checkpoints, without WAL updates. It assumes seven days of retention
+(56 quiet hours), skips known decisions and reports whether the decision table exists. It considers only a
+single local journal per Thread, up to 256 journals, 32 explicitly personal requests and 64 trailing blocks
+per journal. It reads only request text and final text after the last tool for evaluation, with a 7,600-byte
+limit on each side. No host, provider, history writes, marks or cleanup are involved. Live activity, native
+queues, automation history, current ownership and unsaved changes cannot be verified this way. Neither
+the counts nor the IDs establish eligibility for Done or storage recovery.
+
+Turning Tidy off invalidates pending reviews on the device as soon as the switch changes here or syncs from
+another device. Turning it back on cannot revive a late result. A call already sent still counts against the
+budget and keeps its reported usage, even if it fails. It cannot publish a suggestion or a failure notice.
+
+The local file `automations/tidy-finished-work.json` holds Thread activity stamps and recent call times.
+It contains no prompts or replies. The gate records stamps before a call, so a lost answer stays unresolved and
+is never replayed automatically. A changed stamp makes the Thread eligible again after another quiet period.
+A missing or expensive model defers uncertain cases without reloading their history each time. Run
+`npx tsx scripts/test-tidy-finished-work.ts` for a disposable evaluation with simulated prior reviews and a fake model.
+Run `npx tsx scripts/test-tidy-scheduler.ts` to drive the scheduler and a temporary SQLite decision store through
+catch-up, dismissal, restart, held work and new activity. Only the model and conversation input are scripted.
+
+## Private output history
+
+To keep a file after a successful local run, include `"outputs": [{"name":"Daily report","file":"daily.html"}]` in the definition and review the change before approving it. Select one to four uniquely named files. Use a new Thread here with no fallback. Each run writes fresh, self-contained files directly in `MAKO_THREAD_DATA_DIR`. Use simple filenames, up to 120 characters, with letters, numbers, dots, hyphens and underscores. A file must be nonempty and at most 4 MiB. Links, folders, linked stylesheets and other unselected files are excluded. A standalone HTML report needs its styles inline.
+
+This requires a signed-in account and a project identity. A run may complete while its outputs are still pending. Mako saves the selected copies before archiving and resumes on its regular automation check when the same account reconnects. At 64 pending files a new selection reports an error. Missing or rejected files have their own error. Check history before generating a replacement.
+
+The account numbers accepted outputs across the automation and retains its last 100 revisions, including repeated content. Match by name to compare versions. A delayed output older than the retired history can expire. The history is private across the account's devices. Keeping it does not turn on Thread sharing or general artifact collection. Sharing a Thread separately can still expose files shown there.
+
+### Reviewing a run
+
+Open an automation’s **Runs** to see its most recent 100 records on this device, including account runs already synced here. **Results only** hides runs without a report, final reply or selected file. **Review result** opens the recorded text even if the Thread is archived. Compare it with the preceding available result or download it as plain text. This exports only the report and reply. Gate context and the rest of the conversation stay out of the download.
+
+**Check account files** fetches the account’s recent file records on demand. Files from the same occurrence appear together. Expand **Account files without a run here** for earlier or other-device files whose run record is missing. Revision numbers cover all file names. Compare uses the previous available revision with the same name in the same series. Open displays UTF-8 source up to 128 KiB and 1,000 lines, including HTML as text. Download retrieves the selected revision, including binary files. An older local receipt can outlive the file in the account.
+
+Review never creates a link. A live Thread link covers the conversation and its files, including future updates. It cannot pin a single file version or collect comments tied to that version.
+
+### Share one saved file
+
+On the desktop, open **Runs**, check the file and choose **Share file…** beside the version you want. Review its filename, version and byte count. Enter the readers’ email addresses and check the expiry before choosing **Create link for 7 days**. Copy the link to share it yourself. Mako sends no invitations.
+
+Each link allows only the named people to sign in and download that exact file, including its full unedited contents. HTML downloads as a file. No Thread, other files, newer revisions or comments come with it. To change readers, stop the link in **Shared links** and create another. Links expire at the displayed time or stop working earlier if the revision leaves account history. Sharing does not extend retention. Stopping access cannot recall downloaded copies.

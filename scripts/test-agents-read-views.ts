@@ -96,7 +96,7 @@ try {
   assert.ok(!("refused" in report) && report.text.includes("tidying the docs"), `the report view is its last report: ${JSON.stringify(report)}`)
   const outcome = await world.agents.read(apex.caller, { child: "cache", view: "outcome" })
   assert.ok(!("refused" in outcome), JSON.stringify(outcome))
-  assert.ok(outcome.text.startsWith("done:") && outcome.text.includes("dropped the tenant"), `the outcome view is its result: ${outcome.text}`)
+  assert.ok(outcome.text.startsWith("Currently working.\ndone:") && outcome.text.includes("dropped the tenant"), `the outcome shows current work above the previous result: ${outcome.text}`)
   assert.ok(!outcome.text.includes("tidying the docs"), "without the progress after it")
   assert.ok(report.text.includes("b".repeat(64)) && !report.text.includes("a".repeat(64)))
   assert.ok(outcome.text.includes("a".repeat(64)) && !outcome.text.includes("b".repeat(64)), "the same path can name distinct versions")

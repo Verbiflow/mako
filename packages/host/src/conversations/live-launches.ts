@@ -359,10 +359,10 @@ export class LiveLaunches {
           threadEnvironment,
           nativeRouting: launchRouting(dependencies, conversation, conversationTools),
           finStop: launchFinStop(dependencies, conversation, conversationTools),
-          keptNotes: launchKeptNotes(dependencies, conversation),
+          keptNotes: launchKeptNotes(dependencies, conversation, id),
           promptSuggestions: launchSuggestions(dependencies, conversation),
           nativeCalls: launchCalls(dependencies, conversation, cwd, conversationTools, threadEnvironment),
-          pinnedAccount: launchAccount(resident, provider),
+          ...launchAccount(resident, provider),
           unattended: dependencies.unattended,
         }))
       })

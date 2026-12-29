@@ -947,7 +947,11 @@ export class CodexRecords {
   /** What this reader knew before the line it read last, when one could begin at that line inside its turn. */
   private before: CodexCarry | undefined
 
-  constructor(carry?: CodexCarry) {
+  /** Before the first turn, a replayed history may consist entirely of response messages. */
+  private messagesOnly: boolean
+
+  constructor(carry?: CodexCarry, continuingMessages = false) {
+    this.messagesOnly = !carry || continuingMessages
     this.placed = carry !== undefined
     this.held = { calls: new Set(), pending: new Set(carry?.pending), stash: new Set(carry?.stash), waiting: new Set(carry?.turn?.waiting), plans: new Set(carry?.plans) }
     if (!carry) return
@@ -1040,7 +1044,10 @@ export class CodexRecords {
   private read(event: CodexRolloutEvent): CodexRead[] {
     const out: CodexRead[] = []
     const carry = event.turn === "started" ? this.carry() : undefined
-    this.before = this.beginsHere(event) ? this.carry(true) : undefined
+    if (event.kind !== "session_meta" && event.kind !== "user_response" && event.kind !== "assistant_response") this.messagesOnly = false
+    this.before = this.messagesOnly && event.kind === "assistant_response" && this.started
+      ? this.carry()
+      : this.beginsHere(event) ? this.carry(true) : undefined
     const previousAt = this.lastAt
     const inTurn = this.turnOpen
     if (event.at) this.lastAt = event.at

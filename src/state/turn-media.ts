@@ -1,6 +1,7 @@
-import { useSyncExternalStore } from "react"
+import { useEffect, useSyncExternalStore } from "react"
 import type { MediaCheck, MediaConfirmation } from "@mako/host/contracts/turn-media"
 import type { MediaCandidate } from "@mako/sessions/turn-media"
+import { imageReadPoint, whenImageAvailable } from "./transcript-media"
 import { resolveBatches, type TranscriptFileSource } from "./transcript-owner"
 import { getMako, hasBridge } from "@/lib/bridge"
 
@@ -18,7 +19,12 @@ const PENDING_MS = 3_000
 const MAX_KEPT = 20_000
 const MAX_BATCH = 200
 
-const kept = new Map<string, { answer: MediaConfirmation; at: number }>()
+interface SavedAnswer {
+  answer: MediaConfirmation
+  at: number
+  retry?: ReturnType<typeof imageReadPoint>
+}
+const kept = new Map<string, SavedAnswer>()
 const inFlight = new Set<string>()
 const asking = new Map<string, { source: TranscriptFileSource; items: [string, MediaCheck][] }>()
 const listeners = new Map<string, Set<() => void>>()
@@ -31,13 +37,15 @@ export function mediaCheck(candidate: MediaCandidate): MediaCheck | undefined {
   if (candidate.startedAt !== undefined) check.startedAt = Math.round(candidate.startedAt)
   if (candidate.endedAt !== undefined) check.endedAt = Math.round(candidate.endedAt)
   if (candidate.digest) check.digest = candidate.digest
+  if (candidate.pageDigest) check.pageDigest = candidate.pageDigest
   return check
 }
 
-const keyOf = (group: string, check: MediaCheck) => JSON.stringify([group, check.callId, check.path, check.evidence, check.digest, check.endedAt])
+const groupOf = (source: TranscriptFileSource) => JSON.stringify([source.liveId, source.threadPath, source.owner?.generation])
+const keyOf = (group: string, check: MediaCheck) => JSON.stringify([group, check.callId, check.path, check.evidence, check.digest, check.pageDigest, check.endedAt])
 
-function fresh(entry: { answer: MediaConfirmation; at: number } | undefined, now: number): boolean {
-  return Boolean(entry) && (entry!.answer.kind !== "pending" || now - entry!.at < PENDING_MS)
+function fresh(entry: SavedAnswer | undefined, now: number): boolean {
+  return !!entry && ((!entry.retry && entry.answer.kind !== "pending") || now - entry.at < PENDING_MS)
 }
 
 function request(source: TranscriptFileSource, group: string, check: MediaCheck, key: string): void {
@@ -58,6 +66,7 @@ function request(source: TranscriptFileSource, group: string, check: MediaCheck,
 
 async function send(source: TranscriptFileSource, batch: [string, MediaCheck][], current: boolean): Promise<void> {
   const remote = source.owner?.remote ? source.liveId : undefined
+  const point = remote ? imageReadPoint(remote) : undefined
   let answers: readonly MediaConfirmation[] = []
   try {
     if (current && hasBridge()) {
@@ -68,10 +77,12 @@ async function send(source: TranscriptFileSource, batch: [string, MediaCheck][],
     answers = []
   }
   const at = Date.now()
-  batch.forEach(([key], index) => {
+  batch.forEach(([key, check], index) => {
     inFlight.delete(key)
     kept.delete(key)
-    kept.set(key, { answer: answers[index] ?? { kind: "dropped", reason: "Mako couldn't check it" }, at })
+    const answer = answers[index] ?? { kind: "dropped", reason: "Mako couldn't check it" }
+    const retry = !answers[index] || answer.kind === "pending" || (check.evidence === "embedded" && answer.kind === "dropped")
+    kept.set(key, { answer, at, retry: retry ? point : undefined })
     for (const listener of listeners.get(key) ?? []) listener()
   })
   while (kept.size > MAX_KEPT) kept.delete(kept.keys().next().value!)
@@ -83,7 +94,7 @@ async function send(source: TranscriptFileSource, batch: [string, MediaCheck][],
  * reads what the host already answered, asking nothing.
  */
 export function useMediaAnswers(source: TranscriptFileSource, checks: readonly (MediaCheck | undefined)[], ask = true): readonly MediaAnswer[] {
-  const group = JSON.stringify([source.liveId, source.threadPath, source.owner?.generation])
+  const group = groupOf(source)
   const keys = checks.map((check) => (check ? keyOf(group, check) : ""))
   const signature = keys.join("\u0001")
   const answers = useSyncExternalStore(
@@ -111,7 +122,28 @@ export function useMediaAnswers(source: TranscriptFileSource, checks: readonly (
       return remembered(signature, found)
     },
   )
+  useEffect(() => {
+    if (!ask || !source.liveId || !source.owner?.remote) return
+    const liveId = source.liveId
+    const stops = signature.split("\u0001").flatMap(key => {
+      const entry = kept.get(key)
+      if (!entry?.retry) return []
+      return [whenImageAvailable(liveId, entry.retry, () => {
+        if (kept.get(key) === entry) forgetAnswer(key)
+      })]
+    })
+    return () => stops.forEach(stop => stop())
+  }, [answers, ask, signature, source.liveId, source.owner])
   return answers
+}
+
+function forgetAnswer(key: string) {
+  kept.delete(key)
+  for (const listener of listeners.get(key) ?? []) listener()
+}
+
+export function recheckEmbed(source: TranscriptFileSource, check: MediaCheck) {
+  forgetAnswer(keyOf(groupOf(source), check))
 }
 
 /** One array per signature and answers, so a snapshot that didn't change is the same object. */
@@ -123,4 +155,13 @@ function remembered(signature: string, answers: MediaAnswer[]): readonly MediaAn
   last.set(signature, answers)
   while (last.size > 2_000) last.delete(last.keys().next().value!)
   return answers
+}
+
+/** Only a person's confirmation sends files. An interrupted save has an unknown outcome. */
+export async function pageBundle(conversation: string, version: string, action: "review" | "save") {
+  try {
+    return await getMako().pageBundle(conversation, version, action)
+  } catch {
+    return { kind: action === "save" ? "unknown" as const : "unavailable" as const }
+  }
 }

@@ -197,17 +197,19 @@ export function openCoreBase({ shell, machineLink, trace }: CoreBaseParts) {
 
   const spent = spendWatch(
     (id) => late.conversations?.live.session(id)?.harness,
-    (harness, throttle, later) => providerHost.accounts.usage.spent(harness, throttle, later),
-    (harness, refused, end) => {
-      void providerHost.accounts.limitOffer(harness, refused)
+    (...args) => providerHost.accounts.usage.spent(...args),
+    (harness, refused, end, name) => {
+      void providerHost.accounts.limitOffer(harness, refused, name)
         .then((offer) => { if (offer) emit({ type: "account-limit", offer }) })
         .catch((error) => hostWarn("accounts", "limit offer failed", { harness, error: error instanceof Error ? error.message : String(error) }))
       // The account's cooldown, for every Thread on it: a refusal on its limit steps it, a turn that ran ends it.
-      const session = late.conversations?.live.session(end.conversation)
-      const launched = session?.executionContext?.account
-      if (launched?.kind === "configured") void noteTurnEnd(providerHost.accounts, harness, launched.name, session?.settings?.model, end)
+      if (name) void noteTurnEnd(providerHost.accounts, harness, name, late.conversations?.live.session(end.conversation)?.settings?.model, end)
     },
     (event) => emit(event),
+    (id) => {
+      const account = late.conversations?.live.session(id)?.executionContext?.account
+      return account?.kind === "configured" ? account.name : undefined
+    },
   )
   const emit = eventFanOut({ shell, web, spent, late })
   const viewHints = new ViewHints(emit)
