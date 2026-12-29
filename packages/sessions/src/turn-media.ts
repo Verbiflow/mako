@@ -76,6 +76,7 @@ const MediaFile = z.lazy(() => z.object({
   path: AbsolutePath,
   caption: z.string().trim().min(1).max(500).optional().catch(undefined),
   digest: z.string().regex(/^[a-f0-9]{64}$/).optional().catch(undefined),
+  pageDigest: z.string().regex(/^[a-f0-9]{64}$/).optional().catch(undefined),
 }))
 /** The longest name `show` versions what it shows under. */
 export const SHOW_NAME_CHARS = 80
@@ -142,6 +143,8 @@ export interface MediaCandidate {
   version?: number
   /** The SHA-256 of the copy Mako kept when `show` showed it. */
   digest?: string
+  /** The page and all the files kept beside it. */
+  pageDigest?: string
   /** An attachment of a file the call only looked at: kept only when another call of the turn made that file. */
   viewed?: true
   /** When the call ran, in epoch milliseconds: what a `named` file's change must fall within. */
@@ -215,6 +218,7 @@ export function callMedia(call: MediaCall, identity?: ToolIdentity): MediaCandid
       if (!candidate) continue
       if (file.caption) candidate.caption = file.caption
       if (file.digest) candidate.digest = file.digest
+      if (file.pageDigest) candidate.pageDigest = file.pageDigest
       if (detail.title) candidate.title = detail.title
       if (detail.name) candidate.name = detail.name
       if (detail.version) candidate.version = detail.version

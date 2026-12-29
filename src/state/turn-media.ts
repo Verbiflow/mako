@@ -31,10 +31,11 @@ export function mediaCheck(candidate: MediaCandidate): MediaCheck | undefined {
   if (candidate.startedAt !== undefined) check.startedAt = Math.round(candidate.startedAt)
   if (candidate.endedAt !== undefined) check.endedAt = Math.round(candidate.endedAt)
   if (candidate.digest) check.digest = candidate.digest
+  if (candidate.pageDigest) check.pageDigest = candidate.pageDigest
   return check
 }
 
-const keyOf = (group: string, check: MediaCheck) => JSON.stringify([group, check.callId, check.path, check.evidence, check.digest, check.endedAt])
+const keyOf = (group: string, check: MediaCheck) => JSON.stringify([group, check.callId, check.path, check.evidence, check.digest, check.pageDigest, check.endedAt])
 
 function fresh(entry: { answer: MediaConfirmation; at: number } | undefined, now: number): boolean {
   return Boolean(entry) && (entry!.answer.kind !== "pending" || now - entry!.at < PENDING_MS)
