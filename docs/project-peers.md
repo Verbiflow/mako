@@ -1,0 +1,59 @@
+# Direct project mail proof
+
+Run `node_modules/.bin/tsx --tsconfig tsconfig.scripts.json scripts/test-project-peers.ts`.
+Only the fixture registers these MCP tools. It starts an in-memory client and server and opens
+a disposable SQLite database. No model runs, no provider selection changes and no public wire changes.
+
+An image tester searches `project_peers` for the renderer's claimed path before starting duplicate work.
+Results match the Thread ID, title or claimed path. Pass `next` as `after` for more matches.
+The tester sends the failing case to that one owner with `project_send`. A useful message names the
+source and revision so the owner can verify the evidence with its own access. Both Threads can have
+different parents or no parent. The sender cannot steer, forward the person's words, answer a question,
+delegate work or grant access. Each Fin still owes its own parent the result. Small tasks stay solo.
+
+Where project retrieval is available, send the exact JSON serialization of a search hit’s
+`source` as the evidence text. It names the project, optional Thread, artifact, revision and
+kind. The recipient can request a range with `thread_read({sources: [{...source, start: 0, end: 120}]})`
+under its own grants. A missing or stale source remains unverified. The fixture checks the
+round trip of a synthetic pointer only. It has no transcript reader.
+
+## Host interface
+
+Bind one MCP connection to one authenticated Thread. Supply `registerProjectPeers` with the mailbox
+and an authority whose `caller()` returns the current account, project ID, enrollment generation and
+Thread ID, or nothing after revocation. Its `read(threadId)` takes the same snapshot as
+`projectCoordination.read(threadId)`. Its synchronous `canContact(from, to)` checks the direction of
+contact against current permissions. The registrar checks the original grant before and after the
+asynchronous read. Discovery and sending check outgoing permission. Reading checks incoming
+permission. The mailbox separates mail, retry records and checkpoints by account, project and
+enrollment. A new enrollment must use a fresh generation shared by its participants.
+
+## What a receipt means
+
+- The host supplies the caller and eligible peers on every call. Credentials and membership never
+  come from tool arguments. A claim by an absent Thread cannot add it to discovery.
+- A stored message waits for a read. It starts no turn, sends no notification and changes no parent
+  report, approval or pending wait. An offline recipient can catch up later. The sender needs the
+  authority online to write. Reuse the same client key and exact inputs if the reply is lost.
+  Changing the destination or contents conflicts. The journal records each key and message together.
+- Consecutive identical progress for one sender, recipient and topic shares one entry. A changed
+  report, blocker, resolution or evidence breaks the run. A resolution is only the sender's assertion.
+- Read `project_inbox` at a work boundary. Pass its cursor as `after` while `more` is true, even on an
+  empty page if access changed. Every message has a stable ID for deduplication across rereads. The cursor belongs to one recipient in one project. After recording
+  relevant facts and open blockers, save the cursor with `project_checkpoint`. After compaction
+  the default read resumes there. Use `after: "start"` to recover earlier mail. Reading alone never
+  acknowledges anything.
+
+## Measurements and limits
+
+In one local run, 186, 471 and 1,000 senders each submitted the same progress twice under distinct
+keys. The recipient read 186, 471 and 1,000 entries in 23,809, 60,448 and 128,371 bytes respectively,
+including page metadata. Each subsequent empty page cost 76 bytes. These are serialized JSON bytes
+before MCP wrapping. The test also pages through 1,000 matches using the MCP client.
+
+The fixture models one trusted authority and a stable enrollment. It measures sequential local
+writes and paged reads. It does not measure network or model latency. Before enabling these tools,
+provide a live authority that checks access, placement, stops and revocation. Keep message bodies out of shared
+project snapshots. Persist only on the authorized route and define retention for messages and retry
+receipts together. The synchronous SQLite proof keeps both indefinitely and needs an isolated writer
+and the existing host rate controls before live use. No live host or cross-device route uses it.
