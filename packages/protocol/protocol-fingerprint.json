@@ -4,7 +4,7 @@
       "PROTOCOL_VERSION": 1,
       "LINK_VERSION": 46
     },
-    "sha256": "33ef92d72e2bb8e9f620371222d2b86f26221af6826b3e54a2ad91d2ee677d94",
+    "sha256": "ed19c6dbca472711a1b04169184f024406011ac55473e25636ec6e1331777a86",
     "keys": {
       "access-choices:ACCESS_CHOICES_MAX": "e29c9c180c6279b0",
       "access-choices:ACCESS_CHOICES_PATH": "6760ec130fb00f9a",
@@ -899,6 +899,9 @@
       "setup:SetupRowSchema": "e21df40d0770165d",
       "setup:SetupViewSchema": "cc65979ac5aab9c5",
       "setup:SyncStateSchema": "63cd2779e2f7b94e",
+      "shares:ManagedShareSchema": "bba9956e510bb6aa",
+      "shares:OutputListingSchema": "7a043795d8921ce4",
+      "shares:OutputShareStartSchema": "96754bb6528b73ed",
       "shares:SHARED_HOME": "16eb8153916778ee",
       "shares:SHARED_LIVE_EVENTS[0]": "42d2b70866ba77b8",
       "shares:SHARED_LIVE_EVENTS[1]": "cee6055f0649cc51",
@@ -916,10 +919,11 @@
       "shares:SHARE_STOPPED": "960051b9a5c75996",
       "shares:ShareAudienceSchema": "264957c764e6fc66",
       "shares:ShareChangeSchema": "60a9a811883d9e78",
-      "shares:ShareListSchema": "e5384a7ea159f534",
+      "shares:ShareListSchema": "1964e77ea3f39dc5",
       "shares:ShareListingSchema": "9a013028a8df87da",
-      "shares:ShareStartSchema": "f3da4b49c1f2442d",
+      "shares:ShareStartSchema": "31c9ce7c823a3853",
       "shares:ShareTokenSchema": "05775c92907f5a8e",
+      "shares:SharedOutputSchema": "5cf9bc89d4a904f8",
       "shares:SharedReadSchema": "26dbb80eaf111a53",
       "shares:SharedThreadSchema": "da60ad9bb862fd36",
       "socket:NUMBERED_PARAM": "b576ce1679d278d3",
@@ -1097,7 +1101,12 @@
       "wake:WakeMediumSchema": "b4ebf49c01dad4a1",
       "wake:WakeSendAnswerSchema": "e147887a7baf014e"
     },
-    "compatibleChanges": []
+    "compatibleChanges": [
+      {
+        "sha256": "ed19c6dbca472711a1b04169184f024406011ac55473e25636ec6e1331777a86",
+        "reason": "Output links use a separate strict creation variant and optional outputs alongside unchanged Thread listings. packages/protocol/test/shares.mjs covers both."
+      }
+    ]
   },
   "public-api": {
     "versions": {

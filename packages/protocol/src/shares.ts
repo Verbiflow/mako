@@ -1,5 +1,5 @@
 import { z } from "zod"
-import { RunArtifactSchema } from "./run-artifacts.js"
+import { OutputRevisionSchema, RunArtifactSchema } from "./run-artifacts.js"
 
 /**
  * A shared Thread: one conversation its person opened to anyone with a link, read-only and live, with what its turns
@@ -92,9 +92,10 @@ export const SHARE_EMAILS_MAX = 50
  * `SHARE_AUDIENCE_UNAVAILABLE` until Teams is, so the primitive needn't change when it comes. Shares are always
  * read-only; an audience never grants an action.
  */
+const NamedReaders = z.object({ kind: z.literal("emails"), emails: z.array(z.email().max(254).transform((email) => email.toLowerCase())).min(1).max(SHARE_EMAILS_MAX) }).strict()
 export const ShareAudienceSchema = z.lazy(() => z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("link") }).strict(),
-  z.object({ kind: z.literal("emails"), emails: z.array(z.email().max(254).transform((email) => email.toLowerCase())).min(1).max(SHARE_EMAILS_MAX) }).strict(),
+  NamedReaders,
   z.object({ kind: z.literal("team"), team: z.string().min(1).max(200).optional() }).strict(),
 ]))
 export type ShareAudience = z.infer<typeof ShareAudienceSchema>
@@ -106,8 +107,17 @@ export function audienceOpen(audience: ShareAudience): boolean {
 
 const ConversationSchema = z.string().min(1).max(200)
 
-/** `POST` of a share: the conversation the person shares. */
-export const ShareStartSchema = z.lazy(() => z.object({ conversation: ConversationSchema, audience: ShareAudienceSchema.optional() }).strict())
+/** Each output link names one complete account receipt. Only its owner sees this binding. */
+export const OutputShareStartSchema = z.strictObject({
+  output: OutputRevisionSchema,
+  audience: NamedReaders,
+  expiresAt: z.iso.datetime(),
+})
+export type OutputShareStart = z.infer<typeof OutputShareStartSchema>
+export const ShareStartSchema = z.lazy(() => z.union([
+  z.strictObject({ conversation: ConversationSchema, audience: ShareAudienceSchema.optional() }),
+  OutputShareStartSchema,
+]))
 export type ShareStart = z.infer<typeof ShareStartSchema>
 
 /** `PATCH` of a share: who may open it now. Its link stays the same. */
@@ -132,8 +142,31 @@ export const ShareListingSchema = z.lazy(() => z.object({
 }))
 export type ShareListing = z.infer<typeof ShareListingSchema>
 
+export const OutputListingSchema = OutputShareStartSchema.extend({
+  token: ShareTokenSchema,
+  url: z.url(),
+  createdAt: z.iso.datetime(),
+  stoppedAt: z.iso.datetime().optional(),
+  unavailable: z.boolean().optional(),
+})
+export type OutputListing = z.infer<typeof OutputListingSchema>
+export const ManagedShareSchema = z.union([ShareListingSchema, OutputListingSchema])
+export type ManagedShare = z.infer<typeof ManagedShareSchema>
+
+export const SharedOutputSchema = OutputRevisionSchema.pick({ file: true, bytes: true, revision: true }).extend({ expiresAt: z.iso.datetime() })
+export type SharedOutput = z.infer<typeof SharedOutputSchema>
+export function sharedOutputPath(token: string): string {
+  return `${sharedPath(token)}/output`
+}
+
+/** Keep the Thread list readable by earlier clients. */
+export function managedShares(answer: unknown): ManagedShare[] {
+  const { shares, outputs } = ShareListSchema.parse(answer)
+  return outputs?.length ? [...shares, ...outputs].sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt)) : shares
+}
+
 /** `GET` of the account's shares, newest first: the live ones, and those stopped in the last week. */
-export const ShareListSchema = z.lazy(() => z.object({ shares: z.array(ShareListingSchema).max(1_000) }))
+export const ShareListSchema = z.lazy(() => z.object({ shares: z.array(ShareListingSchema).max(1_000), outputs: z.array(OutputListingSchema).optional() }))
 export type ShareList = z.infer<typeof ShareListSchema>
 
 /**
