@@ -191,11 +191,10 @@ export function SettingsPanes({ sections, active, query, onQuery, onSectionChang
       <main ref={main} tabIndex={-1} aria-label={active.title} className="min-w-0 flex-1 overflow-y-auto bg-surface outline-hidden">
         <div
           key={active.id}
-          className="mx-auto flex max-w-[50rem] flex-col gap-8 px-4 pt-5 pb-16 sm:px-8 lg:px-10 lg:pt-9 animate-in fade-in-0 slide-in-from-bottom-1 duration-200"
+          className="flex w-full max-w-[50rem] flex-col gap-8 px-[clamp(1rem,2vw,2rem)] pt-5 pb-16 lg:pt-9 animate-in fade-in-0 slide-in-from-bottom-1 duration-200"
         >
           <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2">
-            <h2 className="flex items-center gap-2.5 text-title font-semibold">
-              <active.icon className="size-4 text-faint" />
+            <h2 className="text-title font-semibold">
               {active.title}
             </h2>
             {shortcuts.length ? (

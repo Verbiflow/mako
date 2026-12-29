@@ -218,6 +218,29 @@ async function check() {
     await open("updates")
     await until('!!document.querySelector("#updates")')
     await expectCalls("Updates after a previous search", [])
+    // Keep page headings on the same gutter as Inbox, even beyond the reading width.
+    for (const width of [1512, 1920, 430]) {
+      await page.debugger.sendCommand("Emulation.setDeviceMetricsOverride", { width, height: 900, deviceScaleFactor: 1, mobile: false })
+      for (const [id, selector] of [["rules", "#account-rules"], ["skills", "#skills input"]]) {
+        await open(id)
+        await until(`!!document.querySelector("${selector}")`)
+        await frames(page)
+        const aligned = await evaluate(`(() => {
+          const main = document.querySelector("${selector}").closest("main")
+          const left = main.querySelector("h2").getBoundingClientRect().left - main.getBoundingClientRect().left
+          const rem = parseFloat(getComputedStyle(document.documentElement).fontSize)
+          return Math.abs(left - Math.max(rem, Math.min(innerWidth * 0.02, 2 * rem))) < 1 && main.scrollWidth <= main.clientWidth
+        })()`)
+        assert.ok(aligned, `${id} at ${width} stays on the left gutter without overflow`)
+      }
+      if (width === 430) {
+        assert.ok(await evaluate(`(() => {
+          const field = document.querySelector("#skills input")
+          const refresh = field.parentElement.querySelector("button")
+          return field.nextElementSibling.getBoundingClientRect().top >= refresh.getBoundingClientRect().bottom
+        })()`), "the skill count fits below Refresh")
+      }
+    }
     app.exit(0)
   } catch (error) {
     console.error(error)

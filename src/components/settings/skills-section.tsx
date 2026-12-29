@@ -30,7 +30,7 @@ export function SkillsSection() {
   ).length
 
   return (
-    <div id="skills">
+    <div id="skills" className="@container/skills">
       <h3 className="text-ui font-medium">Installed skills</h3>
       <p className="pt-1 pb-3 text-label leading-relaxed text-muted-foreground">
         Copies on this device come from <code className="font-mono">.agents/skills</code>, provider folders and this project.
@@ -43,15 +43,15 @@ export function SkillsSection() {
 
       {snapshot ? (
         <>
-          <div className="mb-2 flex flex-wrap items-center gap-2">
+          <div className="mb-2 grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2 @xl/skills:grid-cols-[12rem_1fr_auto]">
             <input
               value={query}
               onChange={(event) => setQuery(event.target.value)}
               placeholder="Filter skills"
               aria-label="Filter skills"
-              className={cn(FIELD, "h-7 w-48 px-2 text-label")}
+              className={cn(FIELD, "h-7 min-w-0 w-full px-2 text-label")}
             />
-            <span className="min-w-24 flex-1 text-label text-faint">
+            <span className="col-span-full row-start-2 text-label text-faint @xl/skills:col-auto @xl/skills:row-auto">
               {snapshot.skills.length === 1
                 ? "1 skill"
                 : `${snapshot.skills.length} skills`}
