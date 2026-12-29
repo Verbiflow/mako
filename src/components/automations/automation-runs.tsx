@@ -1,3 +1,5 @@
+import { RunResult } from "./run-result"
+import { previousResults, resultText } from "@/lib/automation-results"
 import { TidyResults } from "@/components/inbox/tidy-desk"
 import { memo, useEffect, useState } from "react"
 import { ChevronRightIcon, ExternalLinkIcon, GitPullRequestIcon, KeyRoundIcon } from "lucide-react"
@@ -19,6 +21,7 @@ import { desktop } from "@/state/desktop"
  * a row fold into one line that opens to show each.
  */
 export function AutomationRuns({ project, id, harness, definition }: { project: string; id: string; harness?: string; definition?: Pick<AutomationDefinition, "start"> }) {
+  const [resultsOnly, setResultsOnly] = useState(false)
   const runs = useAutomations((state) => state.runs[runsKey(project, id)])
   useEffect(() => {
     void automations.loadRuns(project, id)
@@ -27,14 +30,26 @@ export function AutomationRuns({ project, id, harness, definition }: { project: 
   const tidy = isUserAutomations(project) && id === "tidy-finished-work"
   if (tidy && !runs.length) return <TidyResults />
   if (!runs.length)
-    return <p data-runs-empty className="py-3 text-ui text-faint">No runs yet. Run now starts one; its Thread shows here.</p>
+    return <p data-runs-empty className="py-3 text-ui text-faint">No runs recorded here yet.</p>
+  const previous = previousResults(runs)
+  const results = runs.filter(run => resultText(run))
+  const visible = resultsOnly ? results : runs
   return (
     <>
       {tidy ? <TidyResults /> : null}
-      <ol data-automation-runs={runs.length} className="-mx-2 flex flex-col">
-        {foldSkips(runs).map((entry) => (
+      <div className="flex flex-wrap items-center justify-between gap-1 text-label text-faint">
+        <span>Recent runs on this device, including synced account records</span>
+        {results.length > 0 && (
+          <label className="flex cursor-pointer items-center gap-1.5 text-muted-foreground">
+            <input type="checkbox" data-results-only checked={resultsOnly} onChange={event => setResultsOnly(event.target.checked)} />
+            Results only ({results.length})
+          </label>
+        )}
+      </div>
+      <ol data-automation-runs={visible.length} className="-mx-2 flex flex-col">
+        {foldSkips(visible).map((entry) => (
           <li key={entry.kind === "run" ? entry.run.occurrence : `skips:${entry.runs[0]!.occurrence}`}>
-            {entry.kind === "run" ? <RunRow run={entry.run} harness={harness} definition={definition} /> : <SkipFold entry={entry} harness={harness} />}
+            {entry.kind === "run" ? <RunRow previous={previous.get(entry.run)} run={entry.run} harness={harness} definition={definition} /> : <SkipFold entry={entry} harness={harness} />}
           </li>
         ))}
       </ol>
@@ -66,8 +81,10 @@ function RequestStatus({ request }: { request: NonNullable<AutomationRun["extern
   )
 }
 
-const RunRow = memo(function RunRow({ run, harness, definition }: { run: AutomationRun; harness?: string; definition?: Pick<AutomationDefinition, "start"> }) {
+const RunRow = memo(function RunRow({ run, previous, harness, definition }: { run: AutomationRun; previous?: AutomationRun; harness?: string; definition?: Pick<AutomationDefinition, "start"> }) {
   const [open, setOpen] = useState(false)
+  const [review, setReview] = useState(false)
+  const result = resultText(run)
   const status = runStatus(run)
   const line = runLine(run)
   // A run that ran here or in the cloud after its preferred place couldn't take it says so above its result.
@@ -76,7 +93,7 @@ const RunRow = memo(function RunRow({ run, harness, definition }: { run: Automat
   const eventUrl = run.cause.kind === "event" ? run.cause.url : undefined
   const thread = run.thread
   const context = run.gate?.context !== undefined ? JSON.stringify(run.gate.context, null, 2) : undefined
-  const details = Boolean(run.gate || run.thread?.branch || (line && line.length > 90) || checked || eventUrl)
+  const details = Boolean(run.gate || run.thread?.branch || (!result && line && line.length > 90) || checked || eventUrl)
   return (
     <div data-run={run.occurrence} data-run-status={run.status} className="group/run flex flex-col">
       <div className="flex min-w-0 items-start gap-2.5 px-2 py-2 transition-colors hover:bg-fill-hover">
@@ -90,7 +107,7 @@ const RunRow = memo(function RunRow({ run, harness, definition }: { run: Automat
           )}
         </span>
         <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-          <div className="flex min-w-0 items-center gap-2">
+          <div className="flex min-w-0 flex-wrap items-center gap-x-2">
             <span className={cn("shrink-0 text-ui font-medium", TONE_TEXT[status.tone])}>{status.label}</span>
             <span className="min-w-0 truncate text-label text-muted-foreground" title={causeWords(run.cause)}>
               {causeWords(run.cause)}
@@ -112,9 +129,15 @@ const RunRow = memo(function RunRow({ run, harness, definition }: { run: Automat
           </div>
           {run.external ? <RequestStatus request={run.external.request} /> : null}
           {placed ? <p data-run-placed className="text-label text-muted-foreground">{placed}</p> : null}
-          {line ? <p data-run-line className={cn("text-label leading-relaxed", status.tone === "negative" ? "text-negative/90" : status.tone === "caution" ? "text-caution" : "text-muted-foreground", !open && "line-clamp-2")}>{line}</p> : null}
+          {line && !review ? <p data-run-line className={cn("text-label leading-relaxed", status.tone === "negative" ? "text-negative/90" : status.tone === "caution" ? "text-caution" : "text-muted-foreground", !open && "line-clamp-2")}>{line}</p> : null}
+          {review && <RunResult run={run} previous={previous} />}
           {thread && run.report?.decision !== "silent" ? <LooseEndItems run={run} /> : null}
           <div className="flex min-w-0 flex-wrap items-center gap-1 pt-0.5">
+            {result && (
+              <button type="button" data-review-result aria-expanded={review} onClick={() => setReview(!review)} className="pressable flex h-6 items-center px-1.5 text-label text-foreground hover:bg-fill-selected">
+                {review ? "Close result" : "Review result"}
+              </button>
+            )}
             <WaitingRunActions run={run} definition={definition} />
             {thread ? (
               <button type="button" data-run-thread={thread.conversation} onClick={() => void openRunThread(run)} className="pressable flex h-6 items-center gap-1 px-1.5 text-label text-muted-foreground hover:bg-fill-selected hover:text-foreground">
