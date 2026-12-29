@@ -11,6 +11,7 @@ import { acpStore, railAcpStore } from "../src/state/acp-state"
 import { agentsChipReading, agentsRowReading, agentsRowWords, apexOnScreen, rosterOnScreen } from "../src/state/agents-offered"
 import { apexConversation, apexViewStore, backToApex, childConversation, finOpening, openFinInApex, threadChildren, threadRollup, watchApexView } from "../src/state/apex-fins"
 import { overviewChildren } from "../src/state/apex-overview"
+import { threadsStore } from "../src/state/thread-store"
 import { personAsks } from "../src/state/fin-asks"
 import { applyLiveBatch, applyLiveSnapshot, listLive } from "../src/state/live-recovery"
 import { auditSnapshot } from "./performance-audit-fixtures"
@@ -112,6 +113,29 @@ test("checking a roster shares one search for the Fins' conversations", () => {
   assert.equal(scans, before, "the other rows do not walk the conversation list again")
   assert.equal(childConversation({ ...state, activeKey: second.key }, finThread), second, "the Session on screen wins")
   assert.equal(childConversation({ ...state, conversations: { another: second } }, finThread), second, "a withdrawn Session is gone")
+})
+
+test("saved Fins share the catalog search and keep the first Session until it leaves", () => {
+  const agents = boot()
+  const state = acpStore.get()
+  const held = threadsStore.get().threads
+  const child = agents[1]!
+  const first = { harness: child.provider, nativeId: "first", path: "/mock/first", title: child.title, threadId: child.child!.thread }
+  const second = { ...first, nativeId: "second", path: "/mock/second" }
+  let reads = 0
+  const threads = [first, second]
+  Object.defineProperty(threads, 0, { get() { reads++; return first } })
+  try {
+    threadsStore.set({ threads })
+    assert.deepEqual(finOpening(state, child), { kind: "saved", ref: first })
+    const before = reads
+    for (const agent of agents.slice(2)) assert.equal(finOpening(state, agent), undefined)
+    assert.equal(reads, before, "other rows reuse the catalog lookup")
+    threadsStore.set({ threads: [second] })
+    assert.deepEqual(finOpening(state, child), { kind: "saved", ref: second })
+  } finally {
+    threadsStore.set({ threads: held })
+  }
 })
 
 test("a Fin opened in place, and everything that can come after: one Fin at a time, and the Apex's roster only while it's there", () => {

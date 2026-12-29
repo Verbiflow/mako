@@ -12,7 +12,7 @@ import { acp, acpStore, activeAcp, useAcp } from "@/state/acp"
 import { actionableFins, finActionOwner, useRailAcp } from "@/state/acp-state"
 import { followCheckouts, useCheckoutHead } from "@/state/checkout-heads"
 import { FIN_WORD, STARTED_IT } from "@mako/host/contracts/agents"
-import { backToApex, childConversation, threadChildren, unaddress, useAddressee, useApexView, useThreadChildren, type FinInApex } from "@/state/apex-fins"
+import { backToApex, childConversation, threadChildren, unaddress, useAddressee, useApexView, useThreadFin, type FinInApex } from "@/state/apex-fins"
 import { useOnScreen } from "@/state/thread-sessions"
 import { localWords } from "@mako/protocol/computer-words"
 import { upperFirst } from "@/lib/format"
@@ -21,7 +21,7 @@ import { upperFirst } from "@/lib/format"
 function useFinInApex(): { open: FinInApex; agent: NativeAgent | undefined } | null {
   const here = useOnScreen().thread
   const open = useApexView((state) => (state.open && state.open.child === here ? state.open : null))
-  const agent = useAcp((state) => (open ? threadChildren(state, open.apex).find((entry) => entry.child?.thread === open.child) : undefined))
+  const agent = useThreadFin(open?.apex, open?.child)
   return open ? { open, agent } : null
 }
 
@@ -88,12 +88,12 @@ export function ChildBreadcrumb() {
 export function ChildComposerNote() {
   const shown = useFinInApex()
   const here = useOnScreen().thread
-  const fins = useThreadChildren(shown ? undefined : here)
+  const hasFins = useRailAcp(state => !shown && threadChildren(state, here).length > 0)
   const conversation = useAcp((state) => (shown ? undefined : activeAcp(state)?.key))
   const addressee = useAddressee((state) => (conversation ? state.to[conversation] : undefined))
   const apexTitle = useAcp((state) => (conversation ? state.conversations[conversation]?.title : undefined))
   if (shown) return null
-  if (!fins.length) return null
+  if (!hasFins) return null
   if (addressee && conversation)
     return (
       <div data-child-note="direct" data-addressee={addressee.name} className="flex min-w-0 items-center gap-1.5 px-4 pt-2.5 text-label text-faint">

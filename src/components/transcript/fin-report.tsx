@@ -9,7 +9,7 @@ import { harnessLabel, useHarnessIdentity } from "@/lib/harness-label"
 import { cn } from "@/lib/utils"
 import { useAcpConversation } from "@/state/acp-state"
 import { acpStore } from "@/state/acp"
-import { openFinInApex, threadChildren, useApexTitle, useThreadChildren } from "@/state/apex-fins"
+import { openFinInApex, threadChildren, useApexTitle, useThreadFin } from "@/state/apex-fins"
 import { scrollShiverNeedsIntoView } from "@/state/shiver-card-view"
 import { asked, asksPerson, reportsPhrase, reportStays, said } from "@/lib/fin-report-words"
 import { Collapse } from "@/components/ui/collapse"
@@ -135,8 +135,7 @@ export const FinReport = memo(function FinReport({ card, timestamp, block }: { c
   const source = useTranscriptSource()
   const thread = useAcpConversation(source.liveId, (conversation) => conversation?.threadId)
   const apexTitle = useApexTitle(source.liveId, source.threadPath)
-  const children = useThreadChildren(card.apex ? undefined : thread)
-  const fin = children.find((agent) => agent.child?.thread === card.fin)
+  const fin = useThreadFin(thread, card.apex ? undefined : card.fin)
   const [whole, setWhole] = useState(false)
   const { word, tone } = said(card)
   const routed = use(RoutedOpenContext)

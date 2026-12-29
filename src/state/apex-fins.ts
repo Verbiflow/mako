@@ -5,14 +5,13 @@ import type { NativeAgent } from "@mako/host/contracts/native-agents"
 import { FIN_WORD, type AgentsDirected, type AgentsRedirected, type AgentsRedirectInput, type ThreadParentChange } from "@mako/host/contracts/agents"
 import type { ThreadRef } from "@/lib/types"
 import type { PromptAttachment } from "@mako/host/contracts/providers-acp"
-import { useMemo } from "react"
 import { toast } from "sonner"
 import { ACTION_TOAST_MS } from "@/lib/toast-duration"
 import { getMako, hasBridge } from "@/lib/bridge"
 import { personAsks, type PersonAsk } from "@/state/fin-asks"
 import { acp, acpStore, useAcp, type AcpState } from "@/state/acp"
 import { listLive } from "@/state/live-recovery"
-import { finSources, railDerived, remoteFinParent, rosterConversation, threadChildren, updateAcpConversation, type AcpConversation } from "@/state/acp-state"
+import { useRailAcp, finSources, railDerived, remoteFinParent, rosterConversation, threadChildren, updateAcpConversation, type AcpConversation } from "@/state/acp-state"
 import { threadAsking, threadRollup } from "@/state/fin-rollup"
 import { createHook, createStore } from "@/state/store"
 import { currentOnScreen } from "@/state/thread-sessions"
@@ -22,12 +21,24 @@ import { threadGroupsStore } from "@/state/thread-groups"
 import { inboxView } from "@/state/inbox-view"
 import { type Origin, personNow } from "@/state/screen-origin"
 
-const NO_CHILDREN: readonly NativeAgent[] = []
-
 export { threadAsking, threadChildren, threadRollup }
 
 /** A Fin on its parent's host can open through that parent even when only the roster is listed here. */
 type FinOpening = { kind: "conversation"; key: string } | { kind: "remote"; parent: string } | { kind: "saved"; ref: ThreadRef } | { kind: "native"; ref: ThreadRef }
+
+// Openable rows fall back to the same first saved Session. A catalog replacement retires the lookup.
+const savedByCatalog = new WeakMap<readonly ThreadRef[], Map<string, ThreadRef>>()
+
+function savedFin(thread: string): ThreadRef | undefined {
+  const refs = threadsStore.get().threads
+  let index = savedByCatalog.get(refs)
+  if (!index) {
+    index = new Map()
+    for (const ref of refs) if (ref.threadId && !index.has(ref.threadId)) index.set(ref.threadId, ref)
+    savedByCatalog.set(refs, index)
+  }
+  return index.get(thread)
+}
 
 export function finOpening(state: AcpState, child: NativeAgent): FinOpening | undefined {
   const target = child.child
@@ -50,7 +61,7 @@ export function finOpening(state: AcpState, child: NativeAgent): FinOpening | un
   }
   // A path from another host is never a path on this computer.
   if (parent) return target.place || target.state?.kind === "queued" ? undefined : { kind: "remote", parent }
-  const saved = threadsStore.get().threads.find((ref) => ref.threadId === thread)
+  const saved = savedFin(thread)
   if (saved) return { kind: "saved", ref: saved }
   if (target.path && target.nativeId) return { kind: "native", ref: { harness: child.provider, nativeId: target.nativeId, path: target.path, title: child.title, threadId: thread } }
   return undefined
@@ -67,21 +78,23 @@ export function useThreadChildren(thread: string | undefined): readonly NativeAg
 
 /** What a Thread's Fins ask the person (`personAsks`), the same array while its roster is unchanged. */
 export function useThreadAsks(thread: string | undefined): readonly PersonAsk[] {
-  const children = useThreadChildren(thread)
-  return useMemo(() => personAsks(children), [children])
+  return useRailAcp(state => personAsks(threadChildren(state, thread)), sameAsks)
 }
 
-const stoppableOf = new WeakMap<readonly NativeAgent[], readonly NativeAgent[]>()
-
-/** The Fins an Apex's Stop all stops: any a stop can reach, queued and asking included, so none starts after its Apex stops. */
-function stoppableChildren(children: readonly NativeAgent[]): readonly NativeAgent[] {
-  let held = stoppableOf.get(children)
-  if (!held) {
-    held = children.some((child) => child.stoppable) ? children.filter((child) => child.stoppable) : NO_CHILDREN
-    stoppableOf.set(children, held)
-  }
-  return held
+function sameAsks(left: readonly PersonAsk[], right: readonly PersonAsk[]): boolean {
+  return left === right || (left.length === right.length && left.every((ask, index) => {
+    const other = right[index]!
+    return ask.fin === other.fin && ask.title === other.title && ask.harness === other.harness &&
+      ask.question === other.question && ask.ask === other.ask && ask.limit === other.limit && ask.done === other.done
+  }))
 }
+
+/** A tab, breadcrumb or report follows its own Fin through the roster, including a move to another group. */
+export function useThreadFin(thread: string | undefined, child: string | undefined): NativeAgent | undefined {
+  return useRailAcp(state => child ? threadChildren(state, thread).find(entry => entry.child?.thread === child) : undefined)
+}
+
+const stoppableOf = new WeakMap<readonly NativeAgent[], StopCounts>()
 
 /** How many of an Apex's Fins work, and how many its Stop all reaches: what the Apex's Stop asks about. */
 interface StopCounts {
@@ -90,8 +103,16 @@ interface StopCounts {
 }
 
 export function stopCounts(children: readonly NativeAgent[]): StopCounts {
-  const reached = stoppableChildren(children)
-  return { working: reached.filter((child) => childGroup(childStateOf(child)) === "working").length, reached: reached.length }
+  const held = stoppableOf.get(children)
+  if (held) return held
+  const counts = { working: 0, reached: 0 }
+  for (const child of children) {
+    if (!child.stoppable) continue
+    counts.reached++
+    if (childGroup(childStateOf(child)) === "working") counts.working++
+  }
+  stoppableOf.set(children, counts)
+  return counts
 }
 
 /**

@@ -18,8 +18,12 @@ export interface PersonAsk {
   limit?: NonNullable<NonNullable<NativeAgent["child"]>["limitNotice"]>
 }
 
+const asksOf = new WeakMap<readonly NativeAgent[], readonly PersonAsk[]>()
+
 /** Every ask of these Fins that's the person's, a done Fin's decision too, in the roster's order. */
-export function personAsks(children: readonly NativeAgent[]): PersonAsk[] {
+export function personAsks(children: readonly NativeAgent[]): readonly PersonAsk[] {
+  const held = asksOf.get(children)
+  if (held) return held
   const asks: PersonAsk[] = []
   // A limit's notice follows every Fin's own question, as the host's `personAsk` orders them.
   const notices: PersonAsk[] = []
@@ -29,12 +33,13 @@ export function personAsks(children: readonly NativeAgent[]): PersonAsk[] {
     if (agent.child && notice?.waiting)
       notices.push({ fin: agent.child.thread, title: "Usage", harness: notice.harness, question: notice.line, limit: notice, ask: { kind: "report", id: notice.id, options: [] } })
     if (!agent.child) continue
-    const owner = { fin: agent.child.thread, title: agent.title, harness: agent.provider }
     for (const open of personQuestions(agent)) {
-      if (open.ask) asks.push({ ...owner, question: open.question, ask: open.ask, ...(open.done && { done: true as const }) })
+      if (open.ask) asks.push({ fin: agent.child.thread, title: agent.title, harness: agent.provider, question: open.question, ask: open.ask, ...(open.done && { done: true as const }) })
     }
   }
-  return [...asks, ...notices]
+  const result = notices.length ? [...asks, ...notices] : asks.length ? asks : NO_ASKS
+  asksOf.set(children, result)
+  return result
 }
 
 /**
