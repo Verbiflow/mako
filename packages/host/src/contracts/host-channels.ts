@@ -520,6 +520,7 @@ export const HOST_CHANNELS = [
   "mako:project-identities",
   "mako:project-image",
   "mako:project-link",
+  "mako:project-mail",
   "mako:project-peer",
   "mako:project-settings",
   "mako:project-settings-save",

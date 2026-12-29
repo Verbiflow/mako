@@ -1,4 +1,4 @@
-import type { ProjectCoordination, ProjectRead, ProjectEdit, StagingRequest, StagingView } from "./project-coordination.js"
+import type { ProjectMailRequest, ProjectMailView, ProjectCoordination, ProjectRead, ProjectEdit, StagingRequest, StagingView } from "./project-coordination.js"
 import type { LimitApproval } from "./limit-policy.js"
 import type { LandCancelled } from "./native-agents.js"
 import type { CloudHistoryAnswer, CloudHistoryRequest } from "./cloud-history.js"
@@ -692,6 +692,7 @@ export function createMakoBridge(transport: BridgeTransport) {
     projectLink: (request: ProjectRequest, local: string) => invokeTrustedHost<string | null>("mako:project-link", request, local),
     projectHere: (request: ProjectRequest, approved?: ProjectPreview) => invokeTrustedHost<ProjectHere>("mako:project-here", request, approved),
     folderSource: (folder: string) => invokeTrustedHost<FolderSource>("mako:folder-source", folder),
+    projectMail: (request: ProjectMailRequest) => invokeTrustedHost<ProjectMailView>("mako:project-mail", request),
     projectStaging: (request: StagingRequest) => invokeTrustedHost<StagingView | null>("mako:project-staging", request),
     projectCoordination: (request: ProjectRead) => invokeTrustedHost<ProjectCoordination>("mako:project-coordination", request),
     projectCoordinate: (request: ProjectEdit) => invokeTrustedHost<ProjectCoordination>("mako:project-coordinate", request),

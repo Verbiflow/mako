@@ -17,13 +17,6 @@ export interface HostConfig {
   project?: {
     scope: { owner: string } | { localOnly: true }
     projectId: string
-    peers?: {
-      enrollment: string
-      includes(thread: string): boolean
-      /** Opt in on both desktops. Rotate enrollment when a pinned Session moves. */
-      placements?(): readonly { thread: string; device: string; session: string; generation: number }[]
-      canContact(sender: string, recipient: string): boolean
-    }
     integration?: {
       queue: import("./git/index.js").IntegrationQueue
       destination: string

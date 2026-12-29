@@ -1485,8 +1485,15 @@ export function installMockBridge() {
     }
   }
 
+  const mailGrants: { from: string; to: string }[] = []
   window.mako = {
     ...(scene === "rail" && { localWindow: true }),
+    projectMail: async request => {
+      const choices = railProject(request.threadId)?.threads.map(row => ({ id: row.threadId, session: row.threadId, title: row.title })) ?? []
+      if (request.action === "allow") mailGrants.push({ from: request.from, to: request.to })
+      if (request.action === "revoke") mailGrants.length = 0
+      return { revision: String(mailGrants.length), choices, grants: [...mailGrants], disconnected: false }
+    },
     ...mockApexes(emit),
     ...mockBelonging(),
     boot: async () => {

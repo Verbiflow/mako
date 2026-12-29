@@ -9,12 +9,12 @@ import { unwatchedWork } from "@mako/host/base/event-loop"
 import { HostMethods } from "@mako/host/transport/methods"
 import { decodeRuntimeValue } from "@mako/host/contracts/runtime-value"
 import { hostCallReplay } from "@mako/host/contracts/host-call-policy"
+import { declareProjectMail } from "@mako/host/conversations/project-enrollment"
 import { projectPeerLink } from "@mako/host/conversations/project-peer-link"
 import { ProjectPeers, registerProjectPeers } from "@mako/host/conversations/project-peers"
 
 const projectId = "github.com/acme/project"
 const owner = "account"
-const enrollment = randomUUID()
 const pin = () => ({ thread: randomUUID(), session: randomUUID(), generation: 1, device: randomUUID() })
 const a = pin()
 const b = pin()
@@ -32,18 +32,27 @@ const result = z.array(z.object({ text: z.string() }))
 const peerWrite = z.object({ message: z.object({}) })
 let lost = false
 let sends = 0
+let listings = 0
 let offline = false
 let via = "desktop"
 let signed = true
 let changed = false
+let beforeWrite: (() => void) | undefined
 
 async function device(here: typeof a, title: string) {
   const box = new ProjectPeers(":memory:")
   const table = new HostMethods({ fixtureDesk: false, route: async () => ({ handled: false }), presentHistory: value => value,
     breadcrumb() {}, declaring: async () => {}, work: unwatchedWork })
   methods.set(here.device, table)
-  const grant = { projectId, threadId: here.thread, enrollment, account: JSON.stringify([owner]) }
-  const state = { owner, live: true, allowed: true }
+  declareProjectMail(table, async () => ({ revision: "test", choices: [], grants: [], disconnected: false }))
+  const access = [{ threadId: here.thread, action: "read" }]
+  for (const via of ["gateway:web:", "gateway:desktop:", "gateway:runtime:"])
+    await assert.rejects(table.invoke("mako:project-mail", access, via + a.device), /own windows/)
+  await assert.rejects(table.invoke("mako:project-mail", access, "desk", false, undefined, { sessionProof: "fixture" }), /desktop/)
+  await table.invoke("mako:project-mail", access, "desk")
+  assert.equal(hostCallReplay("mako:project-mail"), "never")
+  const grant = { projectId, threadId: here.thread, enrollment: randomUUID(), account: JSON.stringify([owner]) }
+  const state = { owner, live: true, allowed: true, paired: true, grant }
   const read = async () => ({
     projectId, threads: [{ threadId: here.thread, title, parentThreadId: randomUUID() }],
     claims: [{ ownerThreadId: b.thread, path: "src/build" }, { ownerThreadId: outside.thread, path: "src/build" }],
@@ -52,15 +61,18 @@ async function device(here: typeof a, title: string) {
   const link = projectPeerLink(table, box, {
     read, canContact, placements: () => pins,
     local: p => state.live && p.thread === here.thread ? grant : undefined,
-    trust: { refresh: async () => {}, callerAuth: async () => ({}), check: async () => ({ run: true, trust: signed ? "free" : "unchecked" }) },
+    trust: { projectDevice: () => state.paired ? "Paired" : undefined, refresh: async () => {}, callerAuth: async () => ({}), check: async () => ({ run: true, trust: signed ? "free" : "unchecked" }) },
     account: () => ({
       owner: state.owner, device: here.device, current: () => state.owner === owner,
-      listings: async () => rows,
+      listings: async () => { listings++; return rows },
       direct: async (target, args, current) => {
         assert.ok(current())
         if (offline) throw new Error("Offline")
         const write = peerWrite.safeParse(args[0]).success
-        if (write) sends++
+        if (write) {
+          sends++
+          beforeWrite?.()
+        }
         const value = await methods.get(target)!.invoke("mako:project-peer", [...args], "gateway:" + via + ":" + here.device)
         if (changed) state.owner = "other"
         if (write && lost) throw new Error("Lost reply")
@@ -85,9 +97,12 @@ async function device(here: typeof a, title: string) {
 
 const first = await device(a, "Tester")
 const second = await device(b, "Builder")
+const initialRecipient = second.state.grant.enrollment
 const search = () => first.call("project_peers", { query: "src/build" })
 try {
   assert.equal(hostCallReplay("mako:project-peer"), "never")
+  assert.match(await second.call("project_inbox"), /"messages":\[\]/)
+  assert.equal(listings, 0)
   await assert.rejects(methods.get(b.device)!.invoke("mako:project-peer", [{}, {}], "gateway:runtime:gateway:machine"))
   assert.match(await search(), /Builder/)
   assert.doesNotMatch(await search(), new RegExp(outside.thread))
@@ -104,6 +119,15 @@ try {
   rows[1].generation++
   assert.doesNotMatch(await search(), /Builder/)
   rows[1].generation--
+  second.state.paired = false
+  assert.doesNotMatch(await search(), /Builder/)
+  second.state.paired = true
+  beforeWrite = () => { second.state.grant.enrollment = randomUUID() }
+  assert.match(await first.call("project_send", message), /access/)
+  beforeWrite = undefined
+  second.state.grant.enrollment = initialRecipient
+  assert.equal(sends, 1)
+  sends = 0
   offline = true
   assert.doesNotMatch(await search(), /Builder/)
   offline = false

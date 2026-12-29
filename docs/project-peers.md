@@ -17,6 +17,27 @@ kind. The recipient can request a range with `thread_read({sources: [{...source,
 under its own grants. A missing or stale source remains unverified. The fixture checks the
 round trip of a synthetic pointer only. It has no transcript reader.
 
+## Desktop consent
+
+Open **Thread messaging** from a local project in the desktop app. Choose the sending and receiving
+Threads and allow that direction. To allow replies, add the opposite direction too. Opening a project,
+reading its memory, claiming a path or starting another Thread gives no one permission to send.
+The collapsed section makes no enrollment calls. Only an enrolled Thread gets the peer tools when
+its harness lists them. Calls require full access on the local Sessions. A harness that caches its tool list takes
+changes on the next message when safe to resume. A provider with background work, or one that
+cannot resume, takes them at its next launch. Revocation blocks calls immediately.
+
+For another desktop, first pair it in Settings and allow its Threads there. Select the same sender
+and recipient in the same direction on both desktops. Each list starts with the account's existing
+published placements and the local project roster. A different account, Session or generation
+cannot inherit an approval. A folder without a portable identity can still use local messaging.
+
+**Revoke all for this project** withdraws this desktop's consent immediately, including for open tool
+connections. It needs no remote listing or acknowledgment. The other desktop can remove its own
+permission independently. Re-enabling starts a fresh local mailbox. Old messages stay in the
+previous mailbox and cannot be read under the new approval. Move a Thread or change its Session
+by revoking the old grants and choosing the new placements on the affected desktops.
+
 ## Host interface
 
 Bind one MCP connection to one authenticated Thread. Supply `registerProjectPeers` with the mailbox
@@ -26,7 +47,9 @@ Thread ID, or nothing after revocation. Its `read(threadId)` takes the same snap
 contact against current permissions. The registrar checks the original grant before and after the
 asynchronous read. Discovery and sending check outgoing permission. Reading checks incoming
 permission. The mailbox separates mail, retry records and checkpoints by account, project and
-enrollment. A new enrollment must use a fresh generation shared by its participants.
+enrollment. Each host gives a new enrollment its own random generation. A directed grant matches by
+project and both exact placements. The signed send also carries the recipient generation returned
+by discovery, so an intervening revocation and reapproval cannot accept a delayed message.
 
 ## What a receipt means
 
@@ -48,7 +71,8 @@ enrollment. A new enrollment must use a fresh generation shared by its participa
 ## Backpressure and retention
 
 The mailbox accepts up to 1,024 unread messages for a recipient in one enrollment and
-32 distinct retry keys for a single progress entry. A sender should reuse its original key
+32 distinct retry keys for a single progress entry. Progress stops at 1,000 unread entries,
+4,072 sender receipts or 62 MiB. The remaining capacity is for evidence, blockers and resolutions. A sender should reuse its original key
 for a retry. A new send returns `full` if either limit would be exceeded or the resulting
 SQLite database, including indexes, would exceed 64 MiB. The last limit counts occupied pages across enrollments.
 A checkpoint frees unread capacity. It keeps replay history and may grow the database
@@ -79,22 +103,17 @@ keys. The recipient read 186, 471 and 1,000 entries in 23,809, 60,448 and 128,37
 including page metadata. Each subsequent empty page cost 76 bytes. These are serialized JSON bytes
 before MCP wrapping. The test also pages through 1,000 matches using the MCP client.
 
-A host owner can enroll one project through `HostConfig.project`. The owner supplies an account or
-an explicit local scope, a generation, an allowlist of Threads and directional contact checks.
-The host opens one mailbox for that profile and closes it on shutdown. Each call checks the active
-agent binding, full access, local placement, project membership and the current enrollment. API runs,
-machines and fixture desks receive no grant. Changing the enrollment generation separates old mail.
-Mail and retry receipts persist together on the recipient host. The standard desktop launcher
-supplies no grants. Each sender can use 4,096 distinct keys per enrollment on each host.
+The desktop stores grants under its own data root in `project-mail.json`. A revision guards edits
+against stale windows, including an approval arriving after revocation. The local desk method
+`mako:project-mail` is unavailable through the gateway and never replayed. The mailbox opens on
+demand and closes with the profile. API runs, machines and fixture hosts receive no grants.
+Each sender can use 4,096 distinct keys per enrollment on each host.
 When every message is unread, further keys return `full` and existing keys still settle.
 Direct mail observes the same byte limits and backpressure as local mail.
 
 ## Paired desktops
 
-To opt in, the trusted host owner on both desktops supplies the same portable project,
-account, enrollment generation and `project.peers.placements()` list. Pin each enrolled
-Thread to its device ID, Session ID and placement generation. Change the enrollment generation
-when changing those pins. The list grants no contact by itself. Both hosts must allow the
+The account list grants no contact by itself. Both hosts must allow the
 direction, have a full-access local Session and see both current placements on the account.
 Each sender signs the request for its target. Discovery asks the target before sharing its
 title and joins the answer to the existing claims. Neither a new project nor an unpublished
@@ -110,7 +129,12 @@ have no cross-device grant. Older hosts without this call cannot accept a delive
 Run `node_modules/.bin/tsx --tsconfig tsconfig.scripts.json scripts/test-project-peer-link.ts`
 for two isolated host method tables with simulated account placement and trust. The
 `mako:project-peer` method uses the existing host operation envelope. No new link frame
-is needed. An unknown method fails closed and its replay policy is `never`.
+is needed. The optional recipient generation is inside the existing signed JSON body.
+A peer unable to confirm it cannot receive a send. An unknown method fails closed and its replay policy is `never`.
+
+Run `node_modules/.bin/tsx --tsconfig tsconfig.scripts.json scripts/test-project-enrollment.ts`
+for stale approvals, independent desktops and multiple projects. The corresponding
+`scripts/test-project-mail-limits.ts` checks progress saturation and receipt retention.
 
 After the host build, run `PROJECT_PROOF_PORT=30000 node scripts/prove-project-host.mjs`
 with OpenCode available and six consecutive loopback ports reserved, replacing 30000 with the first.

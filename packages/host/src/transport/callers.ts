@@ -74,11 +74,12 @@ export function callerWords(caller: Caller, channel: string): string {
 /**
  * Session context and decisions about the account that owns local work stay on this computer's desk.
  */
-export const LOCAL_ONLY: ReadonlySet<string> = new Set(["mako:project-staging", "mako:saved-worktree", "mako:project-sync", "mako:project-hints", "mako:project-link", "mako:project-here", "mako:model-trace", "mako:review-sessions", "mako:confirm-sessions", "mako:reading-settings"])
+export const LOCAL_ONLY: ReadonlySet<string> = new Set(["mako:saved-worktree", "mako:project-sync", "mako:project-hints", "mako:project-link", "mako:project-here", "mako:project-mail", "mako:project-staging", "mako:model-trace", "mako:review-sessions", "mako:confirm-sessions", "mako:reading-settings"])
 
 /** Why `caller` may not make this call, or undefined to let it run. */
 export function callerRefusal(channel: string, caller: Caller, client: string): string | undefined {
   if (LOCAL_ONLY.has(channel) && caller.kind !== "desk") {
+    if (channel === "mako:project-mail") return "Only this computer’s desk can allow project messaging."
     if (channel === "mako:project-here") return "Only this computer’s desk can open a local copy of a project."
     if (channel !== "mako:model-trace") return "Only this computer’s desk can review local Sessions."
     return "What the model saw stays on the computer that runs the session: open this Thread in Mako there to read it."

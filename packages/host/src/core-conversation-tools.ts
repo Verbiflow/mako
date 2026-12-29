@@ -18,7 +18,8 @@ import type { HostEvent } from "./contracts/host-events-boot.js"
 import { declareThreadMethods, IssueLinks, ISSUE_WATCH_EVERY_MS, type ThreadStore } from "./threads/index.js"
 import type { Control } from "./control/index.js"
 import { ControlSessions, SimulatorTools } from "./control/load.js"
-import { projectPeerLink, ProjectPeers, registerProjectPeers, CloudArchives, CloudConversations, CloudReturns, SessionPublisher, registerThreadHistoryTools, threadHistoryTools, registerAgentTools, KeylessCalls, AgentAnswerSchema, callThreadOf, ThreadMoveAnswerSchema, registerThreadTools, type Conversations, placeLink, machineLand } from "./conversations/index.js"
+import { openProjectMail } from "./core-project-mail.js"
+import { CloudArchives, CloudConversations, CloudReturns, SessionPublisher, registerThreadHistoryTools, threadHistoryTools, registerAgentTools, KeylessCalls, AgentAnswerSchema, callThreadOf, ThreadMoveAnswerSchema, registerThreadTools, type Conversations, placeLink, machineLand } from "./conversations/index.js"
 import { startConversationMcp, McpProxy, type MakoTools } from "./tools/index.js"
 import { AccountLandLeases, declareDiffCommentMethods, GitHubRateLimitError, githubApi, githubIssueSource, LandLeases, machinePullRequestsAs, readIssue, registerIssueTools } from "./git/index.js"
 import { MachineArtifacts, machineArtifactPlaces, registerShowTool, TurnMedia } from "./media/index.js"
@@ -62,7 +63,7 @@ function openIssueLinks(store: ThreadStore, jobs: HostJobs, subscribed: JobDeman
 }
 
 /** What the Thread methods, workspace movers and conversations' tools read of the core. */
-interface ConversationToolsParts {
+export interface ConversationToolsParts {
   methods: HostMethods
   deviceInventory: boolean
   publicationOwner: () => string | undefined
@@ -296,38 +297,8 @@ export async function openConversationTools({ methods, deviceInventory, publicat
       return session ? { kind: "agent", session } : undefined
     },
   })
-  const project = !fixtureDesk && !cloudMachine ? config.project : undefined
-  const peers = project?.peers
-  const mailbox = peers && new ProjectPeers(join(environment.dataRoot, "project-mail.sqlite"))
-  if (mailbox) shell.stopping.register("project mail", () => mailbox.close())
-  function peerGrant(conversation: string, listing = false) {
-    if (!project || !peers || shell.stopping.signal.aborted ||
-        apiRunOfConversation(conversation) || late.archivedHere?.(conversation) ||
-        (!listing && sessionAccessTier(live.session(conversation)) !== "full")) return
-    const owner = publicationOwner()
-    if ("owner" in project.scope ? !owner || owner !== project.scope.owner : owner !== undefined) return
-    const store = threads.store
-    const placed = store?.journalPlacement(conversation)
-    if (!placed || !peers.includes(placed.thread)) return
-    if (peers.placements && peers.placements().find(p => p.thread === placed.thread)?.session !== placed.session) return
-    const execution = store?.execution(placed.session)
-    if (execution && execution.state !== "here") return
-    return { threadId: placed.thread, projectId: project.projectId, account: JSON.stringify([owner]), enrollment: peers.enrollment }
-  }
-  const read = (thread: string) => opened.projectCoordination.read(thread)
-  const canContact = (from: string, to: string) => !!peers && peers.includes(from) && peers.includes(to) && peers.canContact(from, to)
-  const link = projectPeerLink(methods, mailbox, peers?.placements && project && "owner" in project.scope && deviceTrust ? {
-    account: () => late.cloud?.projectAccount?.(),
-    trust: deviceTrust.trust,
-    placements: () => peers.placements?.() ?? [],
-    read, canContact,
-    local: pin => {
-      const row = sessions.inventory()?.find(item => item.session === pin.session && item.thread === pin.thread &&
-        item.generation === pin.generation && item.project?.identity === project.projectId && !item.move)
-      if (row && threads.store?.journalPlacement(row.conversation)?.session === pin.session) return peerGrant(row.conversation)
-      return undefined
-    },
-  } : undefined)
+  const projectMail = openProjectMail({ methods, environment, shell, deviceInventory, cloudMachine, deviceTrust,
+    publicationOwner, live, opened, late, threads, apiRunOfConversation })
   late.agentServers = await startConversationMcp(live, (bindingId, operation, signal, steps) => controlSessions.request(bindingId, operation, signal, steps), [
     ...workspaceMovers.agentTools,
     ...(issueLinks ? [(server, conversationId, conversation) => registerIssueTools(server, {
@@ -338,16 +309,7 @@ export async function openConversationTools({ methods, deviceInventory, publicat
       link: (thread, issue) => issueLinks.link(thread, issue),
       unlink: (thread, repository, number) => issueLinks.unlink(thread, repository, number),
     }, conversationId, conversation === undefined ? undefined : late.conversations?.agents?.toolRole(conversation))] satisfies MakoTools[] : []),
-    (server, authorized, conversation) => {
-      if (!mailbox || !peers || !conversation || (peers.placements && !link)) return
-      // Providers may list tools before the first turn. Only a call needs the active binding.
-      const grant = peerGrant(conversation, true)
-      if (!grant) return
-      registerProjectPeers(server, mailbox, {
-        caller: () => peerGrant(authorized()),
-        read, canContact, link,
-      }, grant)
-    },
+    projectMail.register,
     (server, conversationId) => registerThreadHistoryTools(server, history, conversationId),
     (server, conversationId) => registerShowTool(server, { media: turnMedia, cwd: (id) => live.session(id)?.cwd, thread: (id) => threads.store?.journalPlacement(id)?.thread }, conversationId),
     // A top-level Thread isn't listed agents_report, which it could never call (`ROLE_HIDES`).
@@ -397,7 +359,7 @@ export async function openConversationTools({ methods, deviceInventory, publicat
       }
       return sessionAccessTier(live.session(conversation)) === "full"
     })(),
-    peers && peerGrant(conversation, true),
+    projectMail.registration(conversation),
     simulatorTools.lists(simulatorDoor(authorized, conversation)),
   ]))
   return { mcpProxy, workspaceMovers, turnMedia, lifecycle, archiveInCloud, machineArtifacts }
