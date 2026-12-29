@@ -141,6 +141,16 @@ export class DoneRetirement {
     return mark
   }
 
+  /** This read cannot retire anything. Keep raw Git and filesystem diagnostics out of the reply. */
+  async #inspectCheckout(thread: ThreadId, mark: ThreadMarkEntry, phase: "preview" | "confirm") {
+    try {
+      return await this.#deps.inspect(thread, mark, phase)
+    } catch (error) {
+      if (error instanceof Protection) throw error
+      throw new Protection("Mako couldn’t check the checkout. Close apps using its files, check read access and refresh the preview.")
+    }
+  }
+
   async #recovery(thread: ThreadId, mark: ThreadMarkEntry) {
     try {
       const path = await this.#deps.recovery?.(thread)
@@ -156,7 +166,7 @@ export class DoneRetirement {
       const id = request(mark)
       const prior = await this.#read(join(this.#root, "checkout-" + thread)) ?? (id ? await this.#read(join(this.#root, id)) : undefined)
       if (prior?.state === "uncertain") return { ...row, reason: unknown, recovery: await this.#recovery(thread, mark) }
-      const item = await this.#deps.inspect(thread, mark, "preview")
+      const item = await this.#inspectCheckout(thread, mark, "preview")
       if (!item.proof || !isDeepStrictEqual(mark, this.#owner(thread))) throw new Protection("Ownership changed. Review again.")
       const generation = randomUUID()
       for (const [id, choice] of this.#choices) if (choice.expires <= Date.now()) this.#choices.delete(id)
@@ -183,7 +193,7 @@ export class DoneRetirement {
           if (Date.now() >= choice.expires || !isDeepStrictEqual(mark, this.#owner(thread))) throw new Protection(stale)
           return mark
         }
-        const item = await this.#deps.inspect(thread, check(), "confirm")
+        const item = await this.#inspectCheckout(thread, check(), "confirm")
         if (item.proof !== choice.proof) return refused(stale)
         const folder = await this.#claim("checkout-" + thread)
         if (!folder) throw new Error(unknown)

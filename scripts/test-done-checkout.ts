@@ -216,6 +216,27 @@ try {
     assert.ok(row.generation, row.reason)
     return row.generation
   }
+  const denied = await offer()
+  const lock = mock.method(worktrees, "verifyDone", async () => {
+    throw new Error("git hash-object: access denied " + join(path, "private"))
+  })
+  const refused = await confirm(denied)
+  assert.equal(refused.state, "kept")
+  assert.match(refused.reason, /read access.*refresh/)
+  assert.equal(JSON.stringify(refused).includes(path), false)
+  assert.equal((await review()).reason, refused.reason)
+  await assert.rejects(readFile(join(root, "done-retirement", "checkout-" + thread)), { code: "ENOENT" })
+  lock.mock.restore()
+  assert.match((await confirm(denied)).reason, /expired/)
+  const deniedGit = await offer()
+  const readFailure = mock.method(worktrees, "retirementRepository", async () => {
+    throw new Error("cannot read " + join(path, "private"))
+  })
+  const blockedGit = await confirm(deniedGit)
+  assert.equal(blockedGit.state, "kept")
+  assert.match(blockedGit.reason, /read access/)
+  assert.equal(JSON.stringify(blockedGit).includes(path), false)
+  readFailure.mock.restore()
   const away = await offer()
   online = false
   assert.match((await confirm(away)).reason, /offline/)
@@ -271,10 +292,11 @@ try {
     assert.equal(await readFile(join(hold, "0", "unique"), "utf8"), "only here")
     await mkdir(path)
     await writeFile(join(path, "new"), "do not overwrite")
-    throw new Error("Interrupted after the move")
+    throw new Error("Interrupted after the move " + join(path, "private"))
   }
   const uncertain = await confirm(interrupted)
   assert.equal(uncertain.state, "uncertain")
+  assert.equal(uncertain.reason.includes(path), false)
   assert.equal(uncertain.recovery, hold)
   assert.equal(await readFile(join(path, "new"), "utf8"), "do not overwrite")
   assert.equal(await readFile(join(hold, "0", "unique"), "utf8"), "only here")

@@ -999,7 +999,8 @@ the preview. Related Threads contribute safety checks only. The scratch limit st
 
 **Retire checkout** consumes a five-minute preview in the same local window. The host checks again,
 including a fetch, and compares the checkout identity, saved commits, receipts, owner generations,
-activity and allocation. A device-wide claim survives an interrupted removal. Unknown outcomes
+activity and allocation. A failed inspection before the claim keeps the checkout and asks the person to check access.
+A lost reply remains unconfirmed. A device-wide claim survives an interrupted removal. Unknown outcomes
 block another attempt. On the owning desktop, an interrupted checkout’s receipt and refreshed
 preview can show the recovery folder. The host checks the local restore record and the holding
 folder each time. A closed Fin with both a checkout registration and a matching restore record stays

@@ -179,7 +179,14 @@ export async function inspectDone(deps: Deps, thread: ThreadId, mark?: ThreadMar
   await guard(path, () => {})
   if (review) {
     const verdict = await deps.retention.reviewCheckout(path, review === "confirm")
-    if (verdict.class === "keep") throw new Protection(verdict.reason)
+    if (verdict.class === "keep") {
+      // Maintenance can also return raw Git errors. Only forward known, path-free explanations.
+      if (/^The (Thread finished|checkout changed) within [0-9]+ days\.$/.test(verdict.reason) ||
+        verdict.reason === "Ignored private files or folders keep this checkout." ||
+        verdict.reason === "Files outside the repositories keep this project checkout.")
+        throw new Protection(verdict.reason)
+      throw new Protection("Check for local changes and read access, close apps using this checkout and refresh the preview.")
+    }
   }
   const heads = await worktrees.verifyDone(path, rows)
   const allocatedBytes = await deps.allocated(path).catch(() => null)
