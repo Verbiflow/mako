@@ -123,12 +123,8 @@ test("saved Fins share the catalog search and keep the first Session until it le
   const first = { harness: child.provider, nativeId: "first", path: "/mock/first", title: child.title, threadId: child.child!.thread }
   const second = { ...first, nativeId: "second", path: "/mock/second" }
   let reads = 0
-  const threads = new Proxy([first, second], {
-    get(target, key, receiver) {
-      if (key === "0") reads++
-      return Reflect.get(target, key, receiver)
-    },
-  })
+  const threads = [first, second]
+  Object.defineProperty(threads, 0, { get() { reads++; return first } })
   try {
     threadsStore.set({ threads })
     assert.deepEqual(finOpening(state, child), { kind: "saved", ref: first })

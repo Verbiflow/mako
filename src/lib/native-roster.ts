@@ -22,7 +22,7 @@ export function reconcileRoster(
     const agent = next.agents[index]!
     const before = previous.agents[index]
     if (before === agent) continue
-    let kept = before
+    let kept: NativeAgent | undefined = before
     if (before?.bindingId !== agent.bindingId || before.nativeId !== agent.nativeId) {
       // A reorder or removal needs the index. A step in place needs neither keys nor a map.
       held ??= new Map(previous.agents.map(entry => [agentKey(entry), entry]))

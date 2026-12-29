@@ -34,13 +34,7 @@ export const OVERVIEW_SHOWN = 10
 export const OVERVIEW_WINDOWED = 100
 
 /** A roster's Fins by section. */
-interface Sections {
-  needs: readonly NativeAgent[]
-  working: readonly NativeAgent[]
-  waiting: readonly NativeAgent[]
-  failed: readonly NativeAgent[]
-  done: readonly NativeAgent[]
-}
+type Sections = { [Section in OverviewSection]: NativeAgent[] }
 
 const NONE: readonly NativeAgent[] = []
 const sectionsOf = new WeakMap<readonly NativeAgent[], Sections>()
@@ -59,7 +53,7 @@ function waitingRank(agent: NativeAgent): number {
 }
 
 function divided(children: readonly NativeAgent[]): Sections {
-  const groups: Record<OverviewSection, NativeAgent[]> = { needs: [], working: [], waiting: [], failed: [], done: [] }
+  const groups: Sections = { needs: [], working: [], waiting: [], failed: [], done: [] }
   for (const agent of children) groups[sectionOf(agent)].push(agent)
   // Stable sorts keep the roster's order among Fins that rank alike.
   groups.waiting.sort((left, right) => waitingRank(left) - waitingRank(right))
