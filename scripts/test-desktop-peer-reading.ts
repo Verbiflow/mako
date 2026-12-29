@@ -2886,6 +2886,64 @@ test("an older owner’s successful Settings reply is a transcript miss on eithe
   assert.equal(reads(), before + 1)
 })
 
+test("shown raster previews use the retained bytes after a miss and across windows", async t => {
+  const d = await pair(t, 1, { snapshot: true })
+  await d.filled()
+  const { media, root } = await d.output()
+  const id = d.row.conversation
+  const path = join(root, "comparison.png")
+  listLive(d.router.summaries())
+  const mako = { ...d.bridge, resolveFileUrl: (url: string) => url, unwatchFile: async () => {} }
+  Object.defineProperty(globalThis, "window", { configurable: true, value: { mako } })
+  t.after(() => {
+    Reflect.deleteProperty(globalThis, "window")
+    forgetTranscriptFiles()
+    unlistLive([id, d.sibling.conversation])
+  })
+  const workspace = () => d.calls.filter(channel => channel === "mako:peer-workspace").length
+  const initial = workspace()
+  const read = { liveId: id, path, purpose: "preview" as const }
+  assert.ok((await readTranscriptFile(read)).withheld)
+  const png = await sharp({ create: { width: 800, height: 600, channels: 3, background: "red" } }).png({ compressionLevel: 0 }).toBuffer()
+  await writeFile(path, png)
+  const kept = await media.show(path, { conversation: id })
+  await rm(path)
+  const before = d.state.bytes
+  const calls = () => d.calls.filter(channel => channel === "mako:read-live-file").length
+  const count = calls()
+  const start = performance.now()
+  const files = await Promise.all(Array.from({ length: 8 }, () => readTranscriptFile(read)))
+  assert.equal(calls() - count, 1)
+  const file = files[0]!
+  assert.equal(file.generatedSha256, kept.digest)
+  assert.ok(file.previewUrl && !file.previewUrl.startsWith("data:"))
+  assert.equal((await verifyFilePreview(file.previewUrl)).kind, "owned")
+  const renditions = new MediaRenditions({ folder: join(root, "renders"), helper: async () => undefined })
+  let fetched = 0
+  const owned = new OwnedFiles({ folder: join(root, "cache"), fetch: async (_, url, { range }) => {
+    fetched++
+    return readSignedFile(new Request(url, { headers: range ? { range } : {} }), renditions)
+  } })
+  const load = async () => {
+    const response = await readSignedFile(new Request(file.previewUrl!), renditions, owned)
+    assert.deepEqual(Buffer.from(await response.arrayBuffer()), png)
+  }
+  await Promise.all([load(), load()])
+  const cold = performance.now()
+  const requests = fetched
+  assert.ok(requests > 0)
+  for (let i = 0; i < 8; i++) assert.equal(await readTranscriptFile(read), file)
+  await load()
+  assert.equal(fetched, requests)
+  assert.equal(calls() - count, 1)
+  assert.ok(d.state.bytes - before < 4096)
+  assert.equal(workspace(), initial)
+  t.diagnostic(JSON.stringify({ coldMs: cold - start, warmMs: performance.now() - cold, requests, bytes: png.length, metadata: d.state.bytes - before }))
+  await writeFile(kept.file, Buffer.alloc(png.length))
+  assert.ok((await readTranscriptFile(read, { fresh: true })).withheld)
+  assert.ok((await readTranscriptFile(read)).withheld)
+})
+
 test("the viewer requests workspace access for a click, never an inline load or automatic refresh", async t => {
   const d = await pair(t, 1, { snapshot: true })
   await d.filled()
@@ -4544,12 +4602,15 @@ test("foreground output opens queue ahead of previews without running more than 
     const one = open(paths[0]!)
     const two = open(paths[1]!)
     const preview = open(join(root, "page.png"), "preview")
+    const waiting = Array.from({ length: 3 }, (_, i) => open(join(root, i + ".png"), "preview"))
+    await assert.rejects(open(join(root, "overflow.png"), "preview"), /reading several files/)
     const three = open(paths[2]!)
     assert.equal(checked.length, 2)
     release.resolve()
     const files = await Promise.all([one, two, three])
     assert.deepEqual(files.map(file => file?.contents), paths)
     assert.equal(await preview, undefined)
+    await Promise.all(waiting)
     assert.deepEqual(checked.slice(0, 3), paths)
   })
 })

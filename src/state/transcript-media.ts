@@ -134,7 +134,8 @@ export function forgetTranscriptFiles(): void {
  */
 export function readTranscriptFile(read: TranscriptFileRead, options: { fresh?: boolean } = {}): Promise<FileContents> {
   const key = keyOf(read)
-  if (!options.fresh) {
+  if (options.fresh) forget(key)
+  else {
     const held = heldTranscriptFile(read)
     if (held) return Promise.resolve(held)
     const pending = reading.get(key)
@@ -144,7 +145,7 @@ export function readTranscriptFile(read: TranscriptFileRead, options: { fresh?: 
   const asked = ask(read).then((file) => {
     // A read answered without its text (a fixture's picture) holds none.
     const text = (Object.hasOwn(file, "contents") ? file.contents.length : 0) + (file.artifactPreview?.kind === "html" ? file.artifactPreview.html.length : 0)
-    if (text <= TEXT_KEPT_CHARS && reading.get(key) === asked && key === keyOf(read)) keep(key, { file, at: Date.now(), revision, chars: text })
+    if (!file.withheld && text <= TEXT_KEPT_CHARS && reading.get(key) === asked && key === keyOf(read)) keep(key, { file, at: Date.now(), revision, chars: text })
     return file
   })
   reading.set(key, readBegins(read.liveId, asked))
