@@ -36,14 +36,17 @@ export const IntegrationChangeSchema = z.object({
   pull: z.number().int().positive().optional(),
 })
 
+const IntegrationRowSchema = IntegrationChangeSchema.extend({
+  status: z.enum(["queued", "landed", "failed", "interaction", "blocked"]),
+  commit: IntegrationCommitSchema.optional(),
+})
+
 export const IntegrationHistorySchema = z.object({
   attempts: z.array(z.object({
     batch: z.uuid(), base: IntegrationCommitSchema, ids: z.array(IntegrationKeySchema),
     candidate: IntegrationCommitSchema.optional(), result: z.enum(["pass", "fail", "conflict"]),
   })).default([]),
-  changes: z.array(IntegrationChangeSchema.extend({
-    status: z.enum(["queued", "landed", "failed", "interaction", "blocked"]), commit: IntegrationCommitSchema.optional(),
-  })),
+  changes: z.array(IntegrationRowSchema),
 })
 
 export const IntegrationActivitySchema = z.object({
@@ -52,7 +55,7 @@ export const IntegrationActivitySchema = z.object({
 })
 
 export const ProjectQueueSchema = IntegrationHistorySchema.extend({
-  changes: z.array(IntegrationHistorySchema.shape.changes.element.omit({ dependencies: true, core: true })),
+  changes: z.array(IntegrationRowSchema.omit({ dependencies: true, core: true })),
   destination: IntegrationKeySchema,
   revision: IntegrationCommitSchema,
   active: IntegrationActivitySchema.omit({ batch: true }).optional(),
