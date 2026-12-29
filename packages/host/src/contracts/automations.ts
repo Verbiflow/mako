@@ -282,6 +282,8 @@ export type AutomationDelivery = z.infer<typeof AutomationDeliverySchema>
 
 /** One automation as the project's file keeps it. */
 export const AutomationDefinitionSchema = z.object({
+  /** Each device owns its slots. Only the on/off switch travels. */
+  execution: z.literal("per-device").optional(),
   id: AutomationIdSchema,
   name: z.string().trim().min(1).max(120),
   /**
@@ -298,7 +300,10 @@ export const AutomationDefinitionSchema = z.object({
   limits: AutomationLimitsSchema.default({ overlap: "skip", timeoutMin: 60 }),
   notificationDelivery: AutomationDeliverySchema.optional(),
   result: AutomationResultSchema.default("report"),
-}).refine(({ address, to, start, thread, triggers, limits, gate }) => !address || (
+}).refine(({ execution, start, triggers, thread, to }) => !execution || (
+  start.place === "here" && awayOrderOf(start).every(step => step === "wait") && thread === "new" && to === "new" &&
+  triggers.every(trigger => trigger.kind === "schedule" || trigger.kind === "manual")
+), "Per-device schedules run here with no fallback, in a new Thread or by hand.").refine(({ address, to, start, thread, triggers, limits, gate }) => !address || (
   to === `apex:${address.apex}` && thread === "new" && start.place === "here" && awayOrderOf(start).every(step => step === "wait") &&
   ["ask", "plan", "chat", "deny"].includes(start.access) && !gate && limits.overlap === "skip" &&
   triggers.length > 0 && triggers.every(trigger => externalTrigger(address, trigger))
@@ -312,6 +317,7 @@ export type AutomationDefinition = z.infer<typeof AutomationDefinitionSchema>
 export const AUTOMATION_DEFINITION_GUIDE = [
   "id: lowercase letters, digits, . _ -, at most 80; name: up to 120 characters; prompt: {objective, doneWhen?: [..], boundaries?: [..], output?: what its report carries}",
   "start?: {harness?: claude|codex|cursor|grok|opencode|devin, model?, reasoning?, rule?: n, access = edits (plan|chat|ask|edits|auto|full|deny), place = here (here|cloud|device:<name>), whenAway = [devices, cloud, wait] for a create (an ordered list of devices|cloud|wait: where a run goes when its place is away; [wait] for one that reads this device's own history), workspace?: {base?, branch?, may hold {date} {time} {automation} {run}}}",
+  "execution? Set per-device to run a schedule on each device independently. Use here, queue, new and only manual or schedule triggers.",
   "thread = new (new|standing)",
   "to = new (new: a Thread of its own each run | apex:<handle>: that Apex owns it; standing, each run is a task in its Thread; new, a Fin of it | route: each run goes to the Apex that handles it, for events that vary)",
   "triggers = [{kind: manual}], up to 8: {kind: schedule, cron: five fields, timezone = UTC} | {kind: commit, branch?} | {kind: manual} | {kind: pull-checks} (checks failed on a pull request one of the person's Threads opened and that Thread is gone; theirs only, no runWhen) | {kind: github, event: release|push|pull_request|check_failed|issue_comment|issues|workflow_run, repo: owner/name} | {kind: slack, event: message|mention|reaction, channels?} | {kind: linear, event: issue_created|issue_updated|comment, team?} | {kind: sentry, event: issue_created|issue_regressed|alert, project?} | {kind: webhook, secret: its name, coalesce?: {windowS}}; all but manual and pull-checks take runWhen?: one sentence an event must meet, and the cloud's (github on) filters?: {field: value or [values]}",
@@ -696,7 +702,7 @@ export function beforeFingerprint(before: JsonValue | undefined): string | undef
 
 
 /** The parts of a definition a proposal's diff names, in the order a card shows them. */
-const AUTOMATION_DIFF_FIELDS = ["name", "prompt", "triggers", "start", "limits", "gate", "thread", "to", "address", "notificationDelivery", "result"] as const
+const AUTOMATION_DIFF_FIELDS = ["name", "prompt", "triggers", "start", "limits", "gate", "thread", "to", "address", "execution", "notificationDelivery", "result"] as const
 type AutomationDiffField = (typeof AUTOMATION_DIFF_FIELDS)[number]
 
 /** One part that changes, before and after; absent on a side that doesn't have it. */
