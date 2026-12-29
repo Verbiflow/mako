@@ -69,7 +69,7 @@ try {
   assert.ok(fresh.approve)
   assert.equal(fresh.allocatedBytes, verified.allocatedBytes)
   const [lost] = await Promise.all([fresh.approve(), fresh.approve()])
-  assert.match(lost, /unconfirmed/i)
+  assert.match(lost.line, /unconfirmed/i)
   assert.equal((await previewScratch(thread)).approve, undefined)
   scratch = { ...verified, generation: undefined, receipt: retired }
   assert.deepEqual(await previewScratch(thread), { line: retired.reason }, "a refresh resolves the lost reply")
@@ -79,7 +79,7 @@ try {
     scratch = { ...verified, generation: version, receipt: { ...retired, state: "kept", reason: verified.reason } }
     const offered = await previewScratch(thread)
     assert.ok(offered.approve)
-    const result = await offered.approve()
+    const { line: result } = await offered.approve()
     scratch = { ...verified, generation: undefined, receipt }
     const refreshed = await previewScratch(thread)
     assert.equal(refreshed.approve, undefined)

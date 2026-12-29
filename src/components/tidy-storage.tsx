@@ -24,8 +24,7 @@ function Choice({ thread, checkout }: { thread: string; checkout: boolean }) {
     if (!review?.approve) return
     setBusy(true)
     setReview({ line: checkout ? "Retiring the checkout…" : "Removing verified copies…" })
-    const result = await review.approve()
-    setReview(typeof result === "string" ? { line: result } : result)
+    setReview(await review.approve())
     setBusy(false)
   }
   return (

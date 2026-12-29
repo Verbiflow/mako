@@ -13,9 +13,9 @@ interface Result {
   recovery?: string
 }
 
-export interface StorageChoice<T = string | Result> extends Result {
+export interface StorageChoice extends Result {
   allocatedBytes?: number
-  approve?: () => Promise<T>
+  approve?: () => Promise<Result>
 }
 
 const changed = "The preview changed. Refresh to check again."
@@ -40,7 +40,7 @@ function localReview(thread: string) {
   return { mark, bridge, current }
 }
 
-export async function previewCheckout(thread: string): Promise<StorageChoice<Result>> {
+export async function previewCheckout(thread: string): Promise<StorageChoice> {
   if (!localScratchAvailable() || markPending(thread)) return { line: changed }
   const { bridge, current } = localReview(thread)
   try {
@@ -71,7 +71,7 @@ export async function previewCheckout(thread: string): Promise<StorageChoice<Res
   }
 }
 
-export async function previewScratch(thread: string): Promise<StorageChoice<string>> {
+export async function previewScratch(thread: string): Promise<StorageChoice> {
   if (!localScratchAvailable()) return { line: changed }
   const { mark, bridge, current } = localReview(thread)
   if (mark?.status !== "done" || mark.statusAt === null || !mark.by || markPending(thread)) return { line: changed }
@@ -89,13 +89,13 @@ export async function previewScratch(thread: string): Promise<StorageChoice<stri
       allocatedBytes,
       line: item.eligible ? "" : item.reason,
       async approve() {
-        if (!current()) return changed
-        if (attempted.has(generation)) return unknown
+        if (!current()) return { line: changed }
+        if (attempted.has(generation)) return { line: unknown }
         attempted.add(generation)
         try {
-          return outcome(await bridge.approveDoneScratch(thread, generation))
+          return { line: outcome(await bridge.approveDoneScratch(thread, generation)) }
         } catch {
-          return unknown
+          return { line: unknown }
         }
       },
     }
