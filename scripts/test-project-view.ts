@@ -26,3 +26,17 @@ test("opening a project supersedes a pending open and yields to every other page
   }
   assert.equal(standalonePage(inboxViewStore.get()), false)
 })
+
+test("a combined failure needs a passing retest of every member on the same base", async () => {
+  const { projectBatches } = await import("../src/lib/project-batches")
+  const base = "a".repeat(40)
+  const batch = "00000000-0000-4000-8000-000000000001"
+  const together = { base, batch, ids: ["a", "b"], result: "fail" as const }
+  const a = { base, batch, ids: ["a"], result: "pass" as const }
+  const b = { ...a, ids: ["b"] }
+  assert.equal(projectBatches([together, a, b])[0]?.interaction, true)
+  assert.equal(projectBatches([together, a, a])[0]?.interaction, false)
+  assert.equal(projectBatches([together, a, { ...b, base: "b".repeat(40) }])[0]?.interaction, false)
+  assert.equal(projectBatches([together, a, { ...b, result: "conflict" }])[0]?.interaction, false)
+  assert.equal(projectBatches([together, a, { ...b, batch: "another" }]).length, 2)
+})

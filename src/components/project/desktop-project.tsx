@@ -43,7 +43,7 @@ function Project({ project }: { project: ProjectPage }) {
     const previous = work.get(id)
     if (previous && priority[previous.status] >= priority[standing]) continue
     work.set(id, {
-      id, title: titleOf(id, "path" in row ? row.path : row.threadPath) ?? threadName("path" in row ? undefined : row.threadTitle, row, harnessLabel),
+      id, title: previous?.title ?? titleOf(id, "path" in row ? row.path : row.threadPath) ?? threadName("path" in row ? undefined : row.threadTitle, row, harnessLabel),
       where: "path" in row ? undefined : row.elsewhere,
       status: standing,
     })

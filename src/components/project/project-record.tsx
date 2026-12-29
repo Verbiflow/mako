@@ -1,3 +1,4 @@
+import { ProjectQueueView } from "./project-queue"
 import { useState } from "react"
 import { ChevronRightIcon, RefreshCwIcon } from "lucide-react"
 import { Action } from "@/components/ui/kit"
@@ -29,7 +30,9 @@ export function ProjectRecord({ read, onThread }: { read: ProjectReader; onThrea
   })).reverse() ?? []
   const findings = data?.evidence.filter(row => matches([row.source, row.summary, row.path, row.revision].join(" "))).reverse() ?? []
   const visible = expanded || term
-  return <section className="space-y-2 px-2 [overflow-wrap:anywhere]">
+  return <>
+    {data?.queue && <ProjectQueueView queue={data.queue} />}
+    <section className="space-y-2 px-2 [overflow-wrap:anywhere]">
     <div className="flex items-center gap-2">
       <h2 className="flex-1 font-semibold">Project memory</h2>
       <span role="status" className="text-label text-faint">{status === "reading" ? "Refreshing…" : status === "stale" ? data ? "Last known" : "Unavailable" : null}</span>
@@ -60,7 +63,8 @@ export function ProjectRecord({ read, onThread }: { read: ProjectReader; onThrea
         {!term && (decisions.length > 3 || findings.length > 2) && <Action aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>{expanded ? "Show fewer" : "Show all"}</Action>}
       </>}
     </>}
-  </section>
+    </section>
+  </>
 }
 
 export function ProjectRules({ read, onThread }: { read: RuleReader; onThread: (id: string) => void }) {
