@@ -823,7 +823,13 @@ export const ReportSchema = z.lazy(() => z.object({
    * to pass on (`text`) when it's the stopped or another device's sibling's. It wakes the Apex, who passes it on.
    * Host-owned.
    */
-  handoff: z.object({ to: z.string().max(200), child: ThreadIdSchema.optional(), text: z.string().max(16_000).optional() }).optional(),
+  handoff: z.object({
+    to: z.string().max(200),
+    child: ThreadIdSchema.optional(),
+    text: z.string().max(16_000).optional(),
+    deliver: z.literal("steer").optional(),
+    reply: z.literal("none").optional(),
+  }).optional(),
   /**
    * Progress that first names a wait only someone else ends: a pull request's review, or the person (`awaitedAnew`).
    * It wakes the Apex once, so a Fin saying "ready for your review" isn't left waiting on a review nobody was asked

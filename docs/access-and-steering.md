@@ -494,7 +494,12 @@ a plain Thread the keeper of a plan (`Apexes.keeperOf`).
 
 **Fin to Fin.** Fins of one lead write to each other by name on any device. Only the lead's device knows them all, so a
 Fin elsewhere sends its words up as a progress report that hands them on, and that device passes them to the sibling
-(`FinMessages.passPeerOn`) without waking the lead, or wakes it when it can't. A place that can't tell a peer's words from
+(`FinMessages.passPeerOn`) without waking the lead, or wakes it when it can't. The sender's request is the
+report ID. The lead derives the local request from `peer:<report ID>` or sends `peer:peer:<report ID>` as the
+next device's client key. Repeated notices don't dispatch again. The optional handoff fields carry only
+`deliver: steer` and `reply: none`. Older hosts strip unknown fields and keep their queue and completion defaults,
+so no version bump is needed. A queued relay receipt confirms neither steering nor silence.
+A place that can't tell a peer's words from
 the lead's (`AgentsCapabilities.peers`) is sent none. The message says who wrote it and that it instructs nobody; it
 closes none of the Fin's questions. If a peer's message starts a turn while a wait is armed, acknowledging the
 message leaves the wait in place. Only an explicit result from that turn finishes the work. Three new messages an hour go from one Fin to another; an answer to the other's
