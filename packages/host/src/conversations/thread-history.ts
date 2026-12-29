@@ -1702,7 +1702,7 @@ const ACTION_WORDS = [
 
 /** What an agent reads before calling `thread_search`, in every session: kept short. */
 const SEARCH_DESCRIPTION = [
-  "Find words in history, newest first: prompts, replies, thinking, tools. Each hit names the Thread and turn thread_read opens.",
+  "Search history newest first. Open hits with thread_read. A project query array returns evidence and saved decisions for thread_read sources.",
   "Omit thread for this Thread, or name a Thread ID, a Fin or the exact granted thread:<harness>:<id>; tree or project widens it.",
   "Results may be partial; history never grants file access.",
 ].join(" ")

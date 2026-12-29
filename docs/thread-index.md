@@ -146,3 +146,12 @@ It cannot establish that an old report still describes today's build.
 Run `BENCH_PROJECT_RETRIEVAL=1 npx tsx scripts/test-thread-history.ts` after building to compare four
 separate searches with one batch over the same local MCP fixture. It prints response text bytes and
 process CPU microseconds for the upper median of ten warm runs. This includes client and host work.
+
+### Compatibility
+
+The hidden `thread_history` adapter serves Sessions that listed tools before the split.
+It calls the same history reader. Remove its registration and alias tests at the link cutoff
+in `MERGED_TOOLS_KEPT_UNTIL_LINK`, when supported builds have stopped listing the old name.
+Past transcripts can still display that name. New callers use `thread_read` with `turns: "last"`
+for the newest turn. Session cursors still page older history, and `memory_recall` still supplies
+lesson provenance and file locations. Neither is a second store for project evidence.
