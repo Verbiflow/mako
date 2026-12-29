@@ -72,6 +72,7 @@ export function family(deps: Pick<Deps, "store" | "finished" | "archived">, thre
   const seen = new Set<string>()
   let root = thread
   while (edges.of(root)) {
+    if (seen.size >= limit) throw new Protection("Too many related Threads to verify together.")
     const parent = edges.of(root)!
     if (seen.has(root) || parent.remote || parent.placed) throw new Protection("A related Thread has an unknown owner.")
     seen.add(root)

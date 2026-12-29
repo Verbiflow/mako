@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto"
 import { join } from "node:path"
 import { z } from "zod"
 import { diskFiles } from "../base/physical-files.js"
@@ -22,7 +23,7 @@ export class Protection extends Error {}
 interface Deps {
   root: string
   current(thread: ThreadId): ThreadMarkEntry | undefined
-  scratch?: Deps["inspect"]
+  scratch?(thread: ThreadId, mark?: ThreadMarkEntry): Promise<Awaited<ReturnType<Deps["inspect"]>> & { generation: string; automatic: boolean }>
   inspect(thread: ThreadId, mark?: ThreadMarkEntry): Promise<{
     path: string
     allocatedBytes: number | null
@@ -41,6 +42,10 @@ async function available(path: string): Promise<number | null> {
 function request(mark?: ThreadMarkEntry): string | undefined {
   if (mark?.status !== "done" || mark.statusAt === null || mark.by !== "person") return
   return Request.safeParse(mark.doneRequest).data
+}
+
+function approval(mark: ThreadMarkEntry, generation: string) {
+  return createHash("sha256").update(JSON.stringify([mark.thread, mark.statusAt, mark.by, mark.doneRequest, generation])).digest("hex")
 }
 
 /** A device claims each request once across profiles. An incomplete claim is evidence, never permission to retry. */
@@ -85,8 +90,15 @@ export class DoneRetirement {
           if (id) row.scratch.receipt = await this.#read(join(this.#root, id), true)
           const item = await this.#deps.scratch(thread)
           row.scratch.allocatedBytes = item.allocatedBytes
-          row.scratch.eligible = true
-          row.scratch.reason = "Only verified benchmark fixtures can go. Other outputs stay."
+          row.scratch.eligible = item.automatic
+          row.scratch.reason = item.automatic ? "Only verified benchmark fixtures can go. Other outputs stay." : "Automatic scratch removal is off."
+          const mark = this.#deps.current(thread)
+          if (mark?.thread === thread && mark.status === "done" && mark.statusAt !== null) {
+            const generation = approval(mark, item.generation)
+            const claimed = await this.#read(join(this.#root, "fixtures-" + generation), true)
+            if (claimed) row.scratch.receipt = claimed
+            else row.scratch.generation = generation
+          }
         } catch (error) {
           if (error instanceof Protection) row.scratch.reason = error.message
         }
@@ -126,17 +138,43 @@ export class DoneRetirement {
       return current
     }
     check()
+    const folder = await this.#claim(id)
+    if (!folder) return
+    if (this.#deps.scratch) await this.#apply(thread, check, folder, this.#deps.scratch, true)
+    await this.#apply(thread, check, folder, this.#deps.inspect, false)
+  }
+
+  async #claim(id: string) {
     await mkdir(this.#root, { mode: 0o700 }).catch((error: NodeJS.ErrnoException) => {
       if (error.code !== "EEXIST") throw error
     })
-    if (await realpath(this.#root) !== this.#root) return
+    if (await realpath(this.#root) !== this.#root) throw new Protection("Cleanup records moved.")
     const folder = join(this.#root, id)
     if (await this.#read(folder)) return
-    check()
     await mkdir(folder, { mode: 0o700 })
-    if (await realpath(folder) !== folder) return
-    if (this.#deps.scratch) await this.#apply(thread, check, folder, this.#deps.scratch, true)
-    await this.#apply(thread, check, folder, this.#deps.inspect, false)
+    if (await realpath(folder) !== folder) throw new Protection("Cleanup records moved.")
+    return folder
+  }
+
+  /** A separate local choice for an already Done Thread. Never changes status or the automatic removal setting. */
+  approveScratch(thread: ThreadId, generation: string): Promise<DoneReceipt> {
+    const run = this.#tail.then(async () => {
+      const inspect = this.#deps.scratch
+      if (!inspect || this.#closed || !/^[a-f0-9]{64}$/.test(generation)) throw new Protection("Refresh the scratch preview.")
+      const item = await inspect(thread)
+      const check = () => {
+        const mark = this.#deps.current(thread)
+        if (this.#closed || mark?.thread !== thread || mark.status !== "done" || mark.statusAt === null ||
+          approval(mark, item.generation) !== generation) throw new Protection("The preview changed. Review the files again.")
+        return mark
+      }
+      check()
+      const folder = await this.#claim("fixtures-" + generation)
+      if (!folder) throw new Protection("This cleanup was already requested. Check the result before continuing.")
+      return this.#apply(thread, check, folder, async () => item, true)
+    })
+    this.#tail = run.then(() => {}, () => {})
+    return run
   }
 
   async #apply(thread: ThreadId, check: () => ThreadMarkEntry, folder: string, inspect: Deps["inspect"], scratch: boolean) {
@@ -163,5 +201,6 @@ export class DoneRetirement {
     receipt.at = Date.now()
     if (await realpath(folder) === folder)
       await writeFile(join(folder, scratch ? "scratch.json" : "result.json"), JSON.stringify(receipt), { mode: 0o600, flag: "wx", flush: true })
+    return receipt
   }
 }

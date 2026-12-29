@@ -152,6 +152,14 @@ a .keep file, unresolved activity or an unknown open-file reading stops removal.
 The scratch result in the preview is independent of the checkout. A fresh Done or
 approved review checks again. A previous Done gives no permission for a new attempt.
 
+For an already Done Thread, a local preview can also offer a separate one-time
+choice to remove just the verified fixtures, even with automatic cleanup off.
+`mako:done-scratch-approve` binds that choice to the exact mark, owner activity,
+retention settings, registered roots and file identities in the preview. It
+checks them again and claims the generation once before removing anything.
+This choice never changes a mark or retention setting. The call never replays
+after a disconnect.
+
 The index copy benchmark registers its synthetic input with the creating process,
 Thread, generation and both folder identities. If interrupted, the benchmark may
 leave copies behind. Mako reproduces the input and compares every byte in every

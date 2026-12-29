@@ -17,5 +17,5 @@ export interface DoneItem {
 
 export interface DonePreview extends DoneItem {
   thread: string
-  scratch?: DoneItem
+  scratch?: DoneItem & { generation?: string }
 }

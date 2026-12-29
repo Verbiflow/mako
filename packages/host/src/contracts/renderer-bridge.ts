@@ -48,7 +48,7 @@ import type { ThreadPurpose } from "./thread-purposes.js"
 import type { ThreadOrigin } from "./thread-origins.js"
 import type { ThreadSplit } from "./thread-splits.js"
 import type { ThreadMarkChange, ThreadMarkEntry } from "./thread-marks.js"
-import type { DonePreview } from "./done-preview.js"
+import type { DonePreview, DoneReceipt } from "./done-preview.js"
 import type { DoneBuildsPass, DoneBuildsReport } from "./done-builds.js"
 import type { ThreadTitleEntry } from "./thread-titles.js"
 import type { ProjectAppSetup } from "./project-app.js"
@@ -320,6 +320,7 @@ export function createMakoBridge(transport: BridgeTransport) {
     freeStorage: () => invokeTrustedHost<StorageReport>("mako:storage-free"),
     planStorage: () => invokeTrustedHost<StorageReport>("mako:storage-plan"),
     reclaimStorage: (consent: "now" | "approve", ids: string[]) => invokeTrustedHost<StorageReport>("mako:storage-reclaim", consent, ids),
+    approveDoneScratch: (thread: string, generation: string) => invokeTrustedHost<DoneReceipt>("mako:done-scratch-approve", thread, generation),
     previewDone: (threads: string[]) => invokeTrustedHost<DonePreview[]>("mako:done-preview", threads),
     doneBuilds: () => invokeTrustedHost<DoneBuildsReport>("mako:done-builds"),
     freeDoneBuilds: () => invokeTrustedHost<DoneBuildsPass>("mako:done-builds-free"),

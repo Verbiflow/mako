@@ -1,9 +1,10 @@
-import { randomUUID } from "node:crypto"
+import { createHash, randomUUID } from "node:crypto"
 import { dirname, join } from "node:path"
 import { isDeepStrictEqual } from "node:util"
 import { diskFiles } from "../base/physical-files.js"
 import { relativeInFolder } from "../base/real-folders.js"
 import type { ThreadId } from "../contracts/thread-identity.js"
+import { worktreeCheckout } from "../contracts/thread-worktrees.js"
 import type { ThreadMarkEntry } from "../contracts/thread-marks.js"
 import { family } from "./done-checkout.js"
 import { Protection } from "./done-retirement.js"
@@ -38,6 +39,7 @@ async function names(path: string) {
   return result.sort()
 }
 
+const MAX_BYTES = 128 * 1024 * 1024
 const changed = "The benchmark fixture changed or contains other files."
 
 async function verify(path: string, thread: ThreadId, generation: string, before: number, budget: { left: number }) {
@@ -74,7 +76,7 @@ async function verify(path: string, thread: ThreadId, generation: string, before
     if (name !== INDEX_NOTE && (Number(info.size) !== owner.bytes || !(await readFile(join(path, name))).equals(expected)))
       throw new Protection(changed)
     allocated += Number(info.blocks) * 512
-    files.push({ name, identity: fixtureIdentity(info), ctime: info.ctimeNs })
+    files.push({ name, identity: fixtureIdentity(info), ctime: String(info.ctimeNs) })
   }
   return { files, allocated, text }
 }
@@ -83,10 +85,15 @@ async function verify(path: string, thread: ThreadId, generation: string, before
 export async function inspectDoneScratch(deps: Deps, thread: ThreadId, mark?: ThreadMarkEntry) {
   const { scratch } = deps
   const before = mark?.statusAt ?? Infinity
+  const policy = await scratch.settings()
+  if (mark && policy.mode !== "remove") throw new Protection("Automatic scratch removal is off.")
   const checkRoot = async (id: ThreadId) => {
     const path = scratch.path(id)
     if (await exists(join(dirname(path), ".keep")) || await exists(join(path, ".keep")))
       throw new Protection("A .keep file protects this Thread.")
+    for (const row of deps.store.worktrees()) {
+      if (row.thread === id && await exists(join(worktreeCheckout(row), ".keep"))) throw new Protection("A .keep file protects this Thread.")
+    }
     if (!await exists(path)) return
     const record = await scratch.doneRoot(id)
     if (!record) throw new Protection("Legacy or unregistered scratch stays on this device.")
@@ -101,13 +108,13 @@ export async function inspectDoneScratch(deps: Deps, thread: ThreadId, mark?: Th
     (state.edge && (state.edge.closedAt ?? Infinity) > before))) throw new Protection("A related Thread is active or changed after Done.")
   const guard = async (id: ThreadId, path: string, target: string) => {
     const settings = await scratch.settings()
-    if (settings.mode !== "remove" || activity.some(state => settings.kept.includes(state.id)))
+    if (!isDeepStrictEqual(policy, settings) || activity.some(state => settings.kept.includes(state.id)))
       throw new Protection("Your scratch retention settings keep these files.")
     if ((await deps.openFiles(target)).some(file => relativeInFolder(path, file) !== undefined) || await deps.using(path, id))
       throw new Protection("A process or conversation has scratch open.")
     if (!isDeepStrictEqual(family(deps, thread, 32), activity)) throw new Protection("Scratch ownership changed.")
   }
-  const budget = { left: 128 * 1024 * 1024 }
+  const budget = { left: MAX_BYTES }
   const plans: Array<{
     id: ThreadId
     path: string
@@ -131,7 +138,9 @@ export async function inspectDoneScratch(deps: Deps, thread: ThreadId, mark?: Th
     }
   }
   if (!plans.length) throw new Protection("No verified temporary fixtures. Legacy files and other outputs stay.")
+  const generation = createHash("sha256").update(JSON.stringify({ activity, plans, policy })).digest("hex")
   return {
+    generation, automatic: policy.mode === "remove",
     path: plans[0]!.root, allocatedBytes,
     async retire(check: () => void) {
       let moved = false
@@ -140,12 +149,13 @@ export async function inspectDoneScratch(deps: Deps, thread: ThreadId, mark?: Th
           await scratch.withDoneLocks(id, async () => {
             const hold = join(root, ".scratch-retiring-" + randomUUID())
             const confirm = async (at: string) => {
-              if (!isDeepStrictEqual(evidence, await verify(at, id, generation, before, { left: 128 * 1024 * 1024 })))
+              if (!isDeepStrictEqual(evidence, await verify(at, id, generation, before, { left: MAX_BYTES })))
                 throw new Protection(changed)
               await guard(id, root, at)
               if (id !== thread) await checkRoot(thread)
               if (!isDeepStrictEqual(record, await checkRoot(id)) || await exists(at === path ? hold : path))
                 throw new Protection(changed)
+              if (!isDeepStrictEqual(family(deps, thread, 32), activity)) throw new Protection("Scratch ownership changed.")
               check()
             }
             await confirm(path)
@@ -156,8 +166,9 @@ export async function inspectDoneScratch(deps: Deps, thread: ThreadId, mark?: Th
             for (const file of evidence.files) {
               const target = join(hold, file.name)
               const now = await lstat(target, { bigint: true })
-              if (fixtureIdentity(now) !== file.identity || now.ctimeNs !== file.ctime || await realpath(target) !== target ||
+              if (fixtureIdentity(now) !== file.identity || String(now.ctimeNs) !== file.ctime || await realpath(target) !== target ||
                 await exists(join(hold, ".keep"))) throw new Protection(changed)
+              if (await exists(join(root, ".keep")) || await exists(join(dirname(root), ".keep"))) throw new Protection(changed)
               check()
               await unlink(target)
             }

@@ -1,4 +1,4 @@
-import type { DonePreview } from "../contracts/done-preview.js"
+import type { DonePreview, DoneReceipt } from "../contracts/done-preview.js"
 import { inspectDoneScratch } from "./done-scratch.js"
 import { inspectDone } from "./done-checkout.js"
 import { DoneRetirement } from "./done-retirement.js"
@@ -963,6 +963,10 @@ export function declareWorkspaceMethods(methods: MethodTable, { workspaces, move
     })
   )
   declareAutomationMethods(methods, automations)
+  methods.handle("mako:done-scratch-approve", async (thread: string, generation: string): Promise<DoneReceipt> => {
+    if (!workspaces.done) throw new Error("Scratch cleanup is unavailable on this device.")
+    return workspaces.done.approveScratch(ThreadIdSchema.parse(thread), generation)
+  })
   methods.handle("mako:done-preview", async (threads: string[]): Promise<DonePreview[]> => {
     if (!workspaces.done || threads.length > 50) throw new Error("Select up to 50 Threads on this device.")
     return workspaces.done.preview(threads.map(thread => ThreadIdSchema.parse(thread)))
