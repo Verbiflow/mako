@@ -1156,7 +1156,11 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
     projectIdentities,
     projectCoordination: new ProjectCoordinationStore(join(dataRoot, "project-coordination.sqlite"), {
       owner: () => {
-        if (!deps.machineNotices) return deps.publicationOwner?.()
+        if (!deps.machineNotices) {
+          const account = deps.publicationOwner?.()
+          if (!account && hostClient().startsWith(GATEWAY_CLIENT)) throw new Error("Reconnect this account.")
+          return account
+        }
         const machine = deps.machineNotices()?.machine
         if (!machine) throw new Error("Reconnect this machine to read its project.")
         return "machine:" + machine
