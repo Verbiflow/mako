@@ -243,6 +243,7 @@ export const HOST_CHANNELS = [
   "mako:done-builds",
   "mako:done-builds-free",
   "mako:done-preview",
+  "mako:done-scratch-approve",
   "mako:element-pick-cancel",
   "mako:element-pick-check",
   "mako:element-pick-freeze",

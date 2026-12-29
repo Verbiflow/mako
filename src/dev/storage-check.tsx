@@ -7,6 +7,8 @@ import { createRoot } from "react-dom/client"
 import { StorageSection } from "@/components/settings/storage-section"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import { installMockBridge } from "./mock-bridge"
+import { applyThreadMarks } from "@/state/thread-marks"
+import { threadsStore } from "@/state/thread-store"
 import "../index.css"
 
 const search = new URLSearchParams(location.search)
@@ -14,6 +16,30 @@ const search = new URLSearchParams(location.search)
 document.documentElement.classList.toggle("light", search.get("theme") !== "dark")
 
 installMockBridge()
+// ?scratch exercises the one-time choice with a mock bridge and no filesystem.
+if (search.has("scratch") && window.mako) {
+  const threads = ["Index copy timing", "Protected scratch", "Interrupted cleanup"].map((title, i) => ({
+    title, threadId: crypto.randomUUID(), path: `fixture-${i}`, nativeId: String(i), harness: "fixture",
+  }))
+  threadsStore.set({ threads })
+  applyThreadMarks(threads.map(({ threadId }) => ({ thread: threadId, status: "done", by: "pull", statusAt: 1, unreadAt: null })))
+  const generation = "a".repeat(64)
+  const held = { eligible: false, allocatedBytes: null, reason: "A .keep file protects this scratch." }
+  const retired = { state: "retired", reason: "Verified benchmark copies were removed.", at: 1, freeBefore: null, freeAfter: null } as const
+  let removed = false
+  window.mako.localWindow = !search.has("remote") || undefined
+  window.mako.previewDone = async ids => ids.map(thread => ({
+    thread, ...held,
+    scratch: thread === threads[0]?.threadId
+      ? removed ? { ...held, receipt: retired } : { ...held, generation, allocatedBytes: 24 * 1024 ** 2, reason: "Automatic scratch removal is off." }
+      : thread === threads[1]?.threadId ? held : { ...held, receipt: { ...retired, state: "uncertain", reason: "Removal is unconfirmed." } },
+  }))
+  window.mako.approveDoneScratch = async (thread, version) => {
+    if (removed || thread !== threads[0]?.threadId || generation !== version) throw new Error("Stale preview")
+    removed = true
+    return retired
+  }
+}
 const root = document.getElementById("root")
 if (root && search.has("free")) {
   const press = new MutationObserver(() => {
@@ -39,7 +65,7 @@ if (root)
   createRoot(root).render(
     <TooltipProvider>
       <div className="min-h-screen bg-background p-6 text-foreground">
-        <div className="w-[720px]" data-fixture-storage>
+        <div className={search.has("narrow") ? "max-w-[320px]" : "max-w-[720px]"} data-fixture-storage>
           <StorageSection />
         </div>
       </div>

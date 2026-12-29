@@ -3,6 +3,7 @@ import type { HostEvent } from "@mako/host/contracts/host-events-boot"
 import { decodeRuntimeEvent } from "@mako/host/contracts/runtime-value"
 
 type WindowBridge = MakoBridge & {
+  localWindow?: true
   onEncodedEvent?(listener: (payload: string) => void): () => void
 }
 

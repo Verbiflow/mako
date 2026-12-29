@@ -99,8 +99,8 @@ Each pass checks eligibility again and leaves anything needing approval alone.
 
 ### What happens when you choose Done
 
-Choosing Done on the desk or web sends a new request with the mark. Each device
-checks its own registered checkout as soon as it receives that request. A request
+Choosing Done on the desk or web sends a new request with the mark. The owning host
+checks its registered checkout and disposable fixtures when it receives the request. A request
 can also come from an approved review. An older client, an agent marking a Thread,
 a merged pull request or a closed issue sets status alone. No job scans old Done
 statuses for files to remove.
@@ -143,10 +143,53 @@ The receipt records available bytes before and after on the same volume. Other
 writes and shared blocks can affect both readings. Checkout allocation is an
 estimate and is unknown when the walk is incomplete or only lengths are available.
 
+### Disposable benchmark inputs on Done
+
+With scratch removal enabled, a fresh human Done also checks the Thread and its
+locally finished, closed Fins for disposable inputs. A direct request for a child
+cannot clear its parent or siblings. Preview mode (the default), a kept Thread,
+a .keep file, unresolved activity or an unknown open-file reading stops removal.
+The scratch result in the preview is independent of the checkout. A fresh Done or
+approved review checks again. A previous Done gives no permission for a new attempt.
+
+In the desktop app, open Settings → Maintenance → Review storage. Under
+**Benchmark copies in Done Threads**, choose a local Done Thread and select
+**Preview copies**. The preview shows the allocation of verified synthetic
+index copies for that Thread and its closed Fins. Free space may change by
+less. **Remove copies** applies only to that preview, even with automatic
+cleanup off. If the result is unconfirmed, **Refresh** reads it again without
+repeating the removal.
+`mako:done-scratch-approve` binds that choice to the exact mark, owner activity,
+retention settings, registered roots and file identities in the preview. It
+checks them again and claims the generation once before removing anything.
+Only a local window with an active stream may approve. Calls from a Session,
+the gateway or an unknown client cannot authorize removal. This choice never
+changes a mark or retention setting. The call never replays after a disconnect.
+Before removal, Mako atomically records which fixture claim belongs to the
+latest manual approval for that Thread and Done mark. Refresh follows that
+claim even after the fixture disappears. A missing result stays unconfirmed.
+A new fixture needs its own approval, and a new Done has its own history.
+
+Mako checks each related Session’s local generation, pending work, keeps and
+move receipts before each unlink. A change leaves the remainder for review.
+
+The index copy benchmark registers its synthetic input with the creating process,
+Thread, generation and both folder identities. If interrupted, the benchmark may
+leave copies behind. Mako reproduces the input and compares every byte in every
+copy before and after moving the fixture aside. It checks at most 32 Threads,
+128 names per folder, eight fixtures and 128 MiB of sample data per Thread family.
+An incomplete check keeps the files. Unregistered roots, test homes, builds,
+tool answers and legacy outputs stay outside this action.
+
+Mako locks scratch settings and the owner during removal. It unlinks individual
+verified files and removes only an empty fixture directory. A missing or torn
+`scratch.json` in a claimed request means an unconfirmed outcome. A remaining
+`.scratch-retiring-*` folder stays for inspection, including during regular retention.
+
 ### Build output of Done Threads
 
 Done organizes the rail. A person, an agent, a merge or a closed issue can set it.
-Done never clears scratch, installs or ignored build outputs. A package patch may
+A status alone never clears scratch, installs or ignored build outputs. A package patch may
 exist only in an ignored install. A tagged directory may contain work the next build
 cannot reproduce. Even after a rename a process can write through an open handle.
 

@@ -1,4 +1,5 @@
-import type { DonePreview } from "../contracts/done-preview.js"
+import { declareDoneMethods } from "./done-methods.js"
+import { inspectDoneScratch } from "./done-scratch.js"
 import { inspectDone } from "./done-checkout.js"
 import { DoneRetirement } from "./done-retirement.js"
 import type { ThreadMarkEntry } from "../contracts/thread-marks.js"
@@ -452,6 +453,16 @@ export function openWorkspaces(deps: WorkspacesDeps): Workspaces {
   const done = deps.where?.place === "local" && retention && store && shared && worktrees ? new DoneRetirement({
     root: shared,
     current: thread => deps.currentMark?.(thread),
+    scratch: async (thread, mark) => {
+      if (!scratch) throw new Error("Scratch is unavailable.")
+      return inspectDoneScratch({
+        store, scratch, worktrees, openFiles, archived: deps.archived,
+        finished: id => deps.finished?.(id),
+        settled: async () => deps.settleJournals?.(),
+        using: async (path, id) => Boolean((await usingCheckout(path, id)).length || (await deps.working(path)).length),
+        changed: id => footprints?.changed(id),
+      }, thread, mark)
+    },
     inspect: (thread, mark) => inspectDone({
       root: shared, store, worktrees, retention, openFiles,
       finished: id => deps.finished?.(id),
@@ -923,12 +934,13 @@ interface WorkspaceMethodsDeps {
   emit(event: HostEvent): void
   /** The machine the host runs on, which opens, reveals and picks what people ask for. */
   machine: MachineCapability
+  windowStream?: (client: string) => string | undefined
   /** A window saying whether it's on screen, for what's sent to it only to be painted; false when it has no stream here. */
   windowShown?: (client: string, shown: boolean) => boolean
 }
 
 /** The files people open, the editors and folders they reach for, worktrees, moves, apps and automations. */
-export function declareWorkspaceMethods(methods: MethodTable, { workspaces, movers, live, automations, withHost, session, emit, machine, windowShown }: WorkspaceMethodsDeps): WatchedFile {
+export function declareWorkspaceMethods(methods: MethodTable, { workspaces, movers, live, automations, withHost, session, emit, machine, windowStream, windowShown }: WorkspaceMethodsDeps): WatchedFile {
   declareSessionMethods(methods, session)
   const files = declareFileMethods(methods, { withHost, emit, machine })
   methods.handle("mako:pick-folder", (defaultPath?: string) => presentMachine(machine).chooseFolder("Choose a project folder", defaultPath))
@@ -956,10 +968,7 @@ export function declareWorkspaceMethods(methods: MethodTable, { workspaces, move
     })
   )
   declareAutomationMethods(methods, automations)
-  methods.handle("mako:done-preview", async (threads: string[]): Promise<DonePreview[]> => {
-    if (!workspaces.done || threads.length > 50) throw new Error("Select up to 50 Threads on this device.")
-    return workspaces.done.preview(threads.map(thread => ThreadIdSchema.parse(thread)))
-  })
+  declareDoneMethods(methods, workspaces.done, windowStream)
   declareWorktreeMethods(methods, workspaces.worktrees, { heads: listPullHeads, branches: listBranchPulls }, workspaces.retention, workspaces.saved)
   declareProjectSettingsMethods(methods, workspaces.projectSettings)
   declareThreadScratchMethods(methods, workspaces.scratch, workspaces.threadData)
