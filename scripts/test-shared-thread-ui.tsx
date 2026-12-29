@@ -423,10 +423,11 @@ console.log(
   "Selected native binding: one resolution, exact target and target settings survive interactive opening"
 )
 
-const { beginStart, launch } = await import("../src/state/acp-start")
+const { beginStart, checkStart, failStart, launch } = await import("../src/state/acp-start")
 const { RuntimeDisconnectedError } =
   await import("@mako/host/contracts/host-connection")
 const { randomUUID } = await import("node:crypto")
+const { pendingMessages } = await import("../src/state/message-outbox")
 const redirectedId = randomUUID()
 const submittedStarts: import("@mako/host/contracts/live-conversations").LiveStartOptions[] = []
 bridge.liveSnapshot = async () => null
@@ -452,13 +453,28 @@ bridge.liveContinue = async (
   targetSends.push({ binding, request: requestId, tuning })
   return { ...bound, session: { ...bound.session, id } }
 }
-const starting = beginStart(personNow(), {
+const startOptions = {
   harness: "codex",
   cwd: "/fixture",
   threadPath: ref.path,
+  deviceTuning: { model: "codex-model" },
   blocks: [],
   hiddenUserPrompt: null,
-})
+}
+const failed = beginStart(personNow(), startOptions)
+const orphan = acp.send(personNow(), "Keep this in the composer if startup fails")
+const goal = acp.goal({ kind: "pause" })
+const review = acp.review({ kind: "changes" })
+failStart(failed.key)
+assert.deepEqual(
+  await Promise.all([orphan, goal, review]),
+  [false, false, false],
+  "a failed start cannot fall back to a previous owner"
+)
+assert.equal(targetSends.length, 1)
+assert.equal(pendingMessages().length, 0)
+
+const starting = beginStart(personNow(), startOptions)
 assert.equal(
   await launch(starting, { resume: ref.nativeId }, "Racing first reply"),
   true
@@ -467,36 +483,34 @@ assert.ok(
   acpStore.get().conversations[starting.key]?.kind === "starting",
   "uncertain redirected starts remain staged"
 )
-const followup = acp.send(personNow(), "Reply queued during owner recovery")
-const deadline = Date.now() + 8_000
+const beforeRedirect = sent.length
+const replies = ["Reply queued during owner recovery", "Second queued reply"]
+const followups = replies.map(text => acp.send(personNow(), text))
+const queued = pendingMessages().filter(command => command.kind === "queued")
+assert.ok(queued.every(command => command.startId === starting.key))
+assert.deepEqual(queued.map(command => command.text), replies, "a live conversation sharing the draft path cannot take these replies")
 foundStart = true
-while (acpStore.get().conversations[starting.key]) {
-  assert.ok(
-    Date.now() < deadline,
-    "the original start receipt arrives after owner recovery"
-  )
-  await new Promise((resolve) => setTimeout(resolve, 10))
-}
-assert.equal(await followup, true)
+checkStart(starting.key)
+assert.deepEqual(await Promise.all(followups), [true, true])
 assert.equal(submittedStarts.length, 1, "an unknown start checks its receipt without dispatching again")
 assert.equal(acpStore.get().activeKey, redirectedId)
-assert.equal(
-  targetSends.at(-1)?.binding,
-  bindingId,
-  "redirected startup follow-up keeps the selected historical binding"
+assert.deepEqual(
+  sent.slice(beforeRedirect),
+  queued.map(command => ({ id: redirectedId, requestId: command.requestId, text: command.text })),
+  "each reply reaches the winning owner once, in order, with its original ID"
 )
-assert.equal(
-  sent.at(-1)?.id,
-  redirectedId,
-  "messages queued during redirected startup follow the winning owner"
+assert.deepEqual(
+  targetSends.slice(1),
+  queued.map(command => ({ binding: bindingId, request: command.requestId, tuning: command.tuning })),
+  "redirected startup follow-ups keep the selected historical binding and tuning"
 )
+assert.equal(pendingMessages().length, 0)
 console.log(
   "Redirected start: uncertain first delivery only checks its receipt; staged follow-up follows the winning owner"
 )
 
 const { sendTo, recoverPendingPrompts, restorePendingMessages } =
   await import("../src/state/acp-queue")
-const { pendingMessages } = await import("../src/state/message-outbox")
 acpStore.set({ activeKey: snapshot.session.id, conversations: {} })
 applyLiveSnapshot(snapshot)
 let attempt = 0
@@ -649,8 +663,6 @@ console.log(
 )
 
 const { settingsForSend } = await import("../src/state/composer-settings")
-const { removeAcpConversation, updateAcpConversation } =
-  await import("../src/state/acp-state")
 const { providers } = await import("../src/state/providers")
 await providers.load("codex", true, "/fixture")
 const racingStart = beginStart(personNow(), {
@@ -661,13 +673,18 @@ const racingStart = beginStart(personNow(), {
   hiddenUserPrompt: null,
 })
 const capturedSettings = await settingsForSend(racingStart.settingsTarget)
+const startReceived = Promise.withResolvers<void>()
+const startReply = Promise.withResolvers<typeof bound>()
+bridge.liveStart = () => {
+  startReceived.resolve()
+  return startReply.promise
+}
+const racingLaunch = launch(racingStart, { resume: ref.nativeId })
+await startReceived.promise
+// Release the real receipt just before send yields to read settings.
+startReply.resolve(bound)
 const settingsRace = acp.send(personNow(), "Follow-up during settings resolution")
-applyLiveSnapshot(bound, bindingId)
-updateAcpConversation(bound.session.id, (current) => ({
-  ...current,
-  draftKey: racingStart.draftKey,
-}))
-removeAcpConversation(racingStart.key)
+assert.equal(await racingLaunch, true)
 assert.equal(await settingsRace, true)
 assert.equal(targetSends.at(-1)?.binding, bindingId)
 assert.deepEqual(
@@ -737,6 +754,11 @@ if (peerResolved.kind === "queued")
 releaseStart(sameSnapshot)
 await startingPromise
 await queuedPromise
+assert.equal(
+  acpStore.get().conversations[sameStart.key]?.pendingPrompts?.find(prompt => prompt.id === peerResolved.requestId)?.bindingId,
+  sameStart.key,
+  "a peer-resolved follow-up keeps its binding while waiting for the receipt"
+)
 await recoverPendingPrompts([sameStart.key])
 assert.equal(
   sameCalls,
