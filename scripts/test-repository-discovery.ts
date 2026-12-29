@@ -24,6 +24,16 @@ try {
   try {
     const folder = join(root, "unrelated")
     await mkdir(folder)
+    const home = process.platform === "win32" ? "USERPROFILE" : "HOME"
+    const previous = process.env[home]
+    try {
+      process.env[home] = root
+      await new WorkspaceGit(counted, root).status()
+      assert.deepEqual(commands, [], "Home starts no Git process")
+    } finally {
+      if (previous === undefined) delete process.env[home]
+      else process.env[home] = previous
+    }
     const workspace = new WorkspaceGit(counted, folder)
     await Promise.all(Array.from({ length: 20 }, () => workspace.status()))
     assert.deepEqual(commands, [], "an ordinary folder needs no Git process")
