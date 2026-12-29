@@ -1,7 +1,8 @@
 import { realpathSync } from "node:fs"
 import { join, relative, sep } from "node:path"
 import { changedSince, commitFiles, defaultBranch, GitError, grep, listFiles, log, push, remote, within, type BinarySide, type Git, type Comparison, type LineCount, type Preview, type PreviewReader, type TreeComparison, type Repository, type RepositoryStatus, type StatusEntry } from "@mako/git"
-import { discoverRepositories, type RepositoryDiscovery } from "./repository-discovery.js"
+import { locateGitDir } from "../base/checkout-location.js"
+import { discoverRepositories, projectContainer, type RepositoryDiscovery } from "./repository-discovery.js"
 import { pathInside, worktreePathKey } from "../contracts/worktree-paths.js"
 import { QUIET_FOLDERS } from "../base/quiet-folders.js"
 import type { GitBinarySide, GitRemoteInput, GitRemoteResult, GitCommitEntry, GitCommitFile, GitDiff, GitFile, GitFileStatus, GitStatus, SearchOptions } from "../contracts/git-workspace-search.js"
@@ -151,6 +152,7 @@ export class WorkspaceGit {
     if (cwd === this.cwdValue) return
     this.cwdValue = cwd
     this.resolved = undefined
+    this.discovery = undefined
     this.version += 1
     this.selectedRoot = undefined
     this.repositoryRoots = []
@@ -274,9 +276,12 @@ export class WorkspaceGit {
 
   private async readStatus(): Promise<GitStatus> {
     const cwd = this.cwdValue
-    const repository = await this.git.openRepository(cwd)
+    // An ordinary folder can contain projects without itself being in one. Check the marker
+    // before spawning Git, including the pointer file of a linked checkout.
+    if (projectContainer(this.realCwd)) return { cwd, ahead: 0, behind: 0, files: [] }
+    const repository = this.git.knownRepository(cwd) ?? (await locateGitDir(this.realCwd) ? await this.git.openRepository(cwd) : null)
+    if (cwd !== this.cwdValue) return { cwd, ahead: 0, behind: 0, files: [] }
     if (repository) {
-      if (cwd !== this.cwdValue) return { cwd, ahead: 0, behind: 0, files: [] }
       this.selectedRoot = repository.root
       this.summaries = null
       this.watch(repository)

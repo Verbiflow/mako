@@ -270,12 +270,16 @@ export class AgentHost implements GitTab {
 
   /** `elsewhere`: the folder is a conversation's on another host, read and changed there. */
   async setCwd(cwd: string, elsewhere?: ElsewhereFolder): Promise<void> {
+    // Reopening the same watched folder keeps its current Git status and file index.
+    if (!elsewhere && !this.elsewhereFolder && this.workspaceWatcher && cwd === this.workspace) {
+      await Promise.all([this.workspaceWatcher.ready, this.gitDirWatch?.ready])
+      return
+    }
     this.gitPushGeneration += 1
     this.elsewhereFolder = elsewhere && watchGit(elsewhere)
     await this.setWorkspace(cwd)
     this.pushState()
-    // The window reads status when setCwd answers. A second call here would wake the same machine twice.
-    if (!elsewhere) void this.pushGit()
+    // The window reads status after the bind. An earlier push can arrive while the old folder still owns the window.
   }
 
   setName(name: string): void {
