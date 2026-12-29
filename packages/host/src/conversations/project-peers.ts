@@ -121,7 +121,7 @@ export class ProjectPeers {
     if (more) rows.pop()
     const page = rows.map(item => row.parse(item))
     const messages = page.filter(item => members.has(item.sender)).map(item => ({
-      from: item.sender, topic: item.topic, kind: item.kind, text: item.body,
+      id: item.id, from: item.sender, topic: item.topic, kind: item.kind, text: item.body,
     }))
     return { messages, cursor: page.at(-1)?.id ?? cursor, more }
   }

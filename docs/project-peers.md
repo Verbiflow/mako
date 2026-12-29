@@ -22,7 +22,7 @@ delegate work or grant access. Each Fin still owes its own parent the result. Sm
 - Consecutive identical progress for one sender, recipient and topic shares one entry. A changed
   report, blocker, resolution or evidence breaks the run. A resolution is only the sender's assertion.
 - Read `project_inbox` at a work boundary. Pass its cursor as `after` while `more` is true, even on an
-  empty page if access changed. The cursor belongs to one recipient in one project. After recording
+  empty page if access changed. Every message has a stable ID for deduplication across rereads. The cursor belongs to one recipient in one project. After recording
   relevant facts and open blockers, save the cursor with `project_checkpoint`. After compaction
   the default read resumes there. Use `after: "start"` to recover earlier mail. Reading alone never
   acknowledges anything.
@@ -30,7 +30,7 @@ delegate work or grant access. Each Fin still owes its own parent the result. Sm
 ## Measurements and limits
 
 In one local run, 186, 471 and 1,000 senders each submitted the same progress twice under distinct
-keys. The recipient read 186, 471 and 1,000 entries in 15,625, 39,724 and 84,371 bytes respectively,
+keys. The recipient read 186, 471 and 1,000 entries in 23,809, 60,448 and 128,371 bytes respectively,
 including page metadata. Each subsequent empty page cost 76 bytes. These are serialized JSON bytes
 before MCP wrapping. The test also pages through 1,000 matches using the MCP client.
 
