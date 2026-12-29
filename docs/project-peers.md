@@ -11,6 +11,12 @@ source and revision so the owner can verify the evidence with its own access. Bo
 different parents or no parent. The sender cannot steer, forward the person's words, answer a question,
 delegate work or grant access. Each Fin still owes its own parent the result. Small tasks stay solo.
 
+Where project retrieval is available, send the exact JSON serialization of a search hit’s
+`source` as the evidence text. It names the project, optional Thread, artifact, revision and
+kind. The recipient can request a range with `thread_read({sources: [{...source, start: 0, end: 120}]})`
+under its own grants. A missing or stale source remains unverified. The fixture checks the
+round trip of a synthetic pointer only. It has no transcript reader.
+
 ## Host interface
 
 Bind one MCP connection to one authenticated Thread. Supply `registerProjectPeers` with the mailbox

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict"
+import { randomUUID } from "node:crypto"
 import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -138,7 +139,8 @@ try {
   assert.equal(peers.read(renderer, "start").messages.length, 6)
   // The tester is still eligible but its old destination no longer is. No automatic reroute.
   const revoked = peerScope(grant, { projectId: "one", threads: threads.filter(t => t.threadId !== renderer.self), claims })
-  const pointer = { ...mail, kind: "evidence", clientKey: "case-17", text: "source=thread:tester turn=17 revision=abc123" } as const
+  const sourceRef = { project: "a".repeat(64), thread: randomUUID(), artifact: randomUUID(), revision: "b".repeat(64), kind: "evidence" }
+  const pointer = { ...mail, kind: "evidence", clientKey: "case-17", text: JSON.stringify(sourceRef) } as const
   assert.equal(peers.send(revoked, pointer), "access")
   assert.equal(peers.send(tester, pointer), "stored")
   peers.close()
@@ -150,6 +152,7 @@ try {
   assert.ok(evidence.id)
   assert.equal(evidence.from, tester.self)
   assert.equal(evidence.text, pointer.text)
+  assert.deepEqual(JSON.parse(evidence.text), sourceRef)
   assert.equal(peers.read(renderer).messages[0].id, evidence.id)
   assert.deepEqual(peers.read(other).messages, [])
   peers.checkpoint(renderer, evidence.id)
