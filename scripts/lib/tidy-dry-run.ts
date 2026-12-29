@@ -3,7 +3,7 @@ import { join, resolve } from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import { pathToFileURL } from "node:url"
 import { z } from "zod"
-import { localVerdict, quietEnough, quietHours, TIDY_EVIDENCE_BYTES as LIMIT, tidyEvidence } from "@mako/host/workspaces/tidy-finished-work"
+import { localVerdict, quietEnough, quietHours, TIDY_EVIDENCE_BYTES as LIMIT, tidyEvidence } from "@mako/host/workspaces/tidy-evidence"
 
 // Immutable SQLite skips WAL and its shared memory. Check the file on both sides
 // of the read so a checkpoint in progress cannot supply evidence.

@@ -9,9 +9,10 @@ import { goalTokens } from "../contracts/live-goals.js"
 import { fastModel, listPrice } from "../contracts/model-prices.js"
 import { costOf } from "../contracts/own-prices.js"
 import type { TokenCounts } from "../contracts/providers-acp.js"
+import { localVerdict, quietEnough, quietHours, tidyEvidence, type Evidence } from "./tidy-evidence.js"
+export { quietHours } from "./tidy-evidence.js"
 
 const HOUR = 3_600_000
-export const TIDY_EVIDENCE_BYTES = 7600
 const READ_LIMIT = 12
 const REVIEW_LIMIT = 4
 const Verdicts = z.lazy(() => z.object({ verdicts: z.array(z.enum(["answer", "verified", "keep"])).max(REVIEW_LIMIT) }).strict())
@@ -31,12 +32,6 @@ interface ReviewTarget {
   thread: string
   stamp: string
   activity: number
-}
-
-interface Evidence {
-  objective: string
-  latest: string
-  reply: string
 }
 
 interface ReviewModel {
@@ -92,22 +87,6 @@ export function tidyReviewer(sources: ReviewSources) {
   })
 }
 
-export function tidyEvidence(requests: readonly string[], answer?: string, goal?: string): Evidence | null {
-  const latest = requests.at(-1)
-  const reply = answer?.trim()
-  if (latest === undefined || !reply) return null
-  const objective = [goal, ...requests.slice(0, -1)].filter(Boolean).join("\n") || latest
-  return { objective, latest, reply }
-}
-
-export function quietEnough(activity: number, cutoff: number): boolean {
-  return activity > 0 && activity <= cutoff
-}
-
-export function quietHours(days: number): number {
-  return Math.min(72, Math.max(6, days * 8))
-}
-
 const Review = z.lazy(() => z.object({
   stamp: z.string(),
   result: z.union([z.literal("checked"), z.literal("waiting"), z.literal(0), z.literal(1), z.literal(2)]),
@@ -123,14 +102,6 @@ async function history(file: string) {
     return undefined
   })
   return History.parse(text === undefined ? { reviewed: [], calls: [] } : JSON.parse(text))
-}
-
-/** The same evidence boundary applies before any model call or local manual review. */
-export function localVerdict(evidence: Evidence | null) {
-  if (!evidence || !evidence.objective || !evidence.latest || !evidence.reply) return "incomplete"
-  if (/\b(?:waiting for (?:your|approval)|still blocked|could not verify|not yet complete|tests? failed)\b/i.test(evidence.reply)) return "blocked"
-  if (evidence.latest !== evidence.objective && /^(?:that fixed it|this is complete|everything works now|that answers my question)[.!]?$/i.test(evidence.latest)) return "confirmed"
-  return Buffer.byteLength(JSON.stringify(evidence)) <= TIDY_EVIDENCE_BYTES ? "uncertain" : "oversize"
 }
 
 function classify(reply: string, count: number) {
