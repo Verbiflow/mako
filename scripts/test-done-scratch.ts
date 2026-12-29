@@ -8,6 +8,10 @@ import { join } from "node:path"
 import { diskFiles } from "@mako/host/base/physical-files"
 import { FINISHED_CLOSE } from "@mako/host/contracts/agents"
 import type { ThreadId } from "@mako/host/contracts/thread-identity"
+import { HostMethods } from "@mako/host/transport/methods"
+import { unwatchedWork } from "@mako/host/base/event-loop"
+import { hostCallReplay } from "@mako/host/contracts/host-call-policy"
+import { declareDoneMethods } from "@mako/host/workspaces/done-methods"
 import { ThreadStore } from "@mako/host/threads/store"
 import { ThreadScratch } from "@mako/host/workspaces/thread-scratch"
 import { DoneRetirement, Protection } from "@mako/host/workspaces/done-retirement"
@@ -27,11 +31,12 @@ try {
     role: "worker", origin: "started", asked: { brief: { objective: "Test" } }, op: "start:work", startedBy: store.person(), createdAt: 1 })
   let active = false, held = false, interrupt = false
   const dirty = new Set<ThreadId>()
+  const worktrees = { root: join(root, "worktrees") }
   const make = () => new DoneRetirement({
     root, current: id => store.markEntry(id),
     inspect: async () => { throw new Protection("No checkout") },
     scratch: (id, mark) => inspectDoneScratch({
-      scratch, store, finished: () => active ? undefined : 1, settled: async () => {}, using: async () => false,
+      scratch, store, worktrees, finished: () => active ? undefined : 1, settled: async () => {}, using: async () => false,
       changed: owner => dirty.add(owner),
       openFiles: async path => {
         if (interrupt && path.includes(".scratch-retiring-")) throw new Error("lost inspection")
@@ -99,6 +104,16 @@ try {
   await remote.heard([remoteMark])
   assert.equal((await preview()).receipt, undefined, "remote requests never get a claim")
   await remote.close()
+  const receiptFolder = join(worktrees.root, "receipts")
+  await mkdir(receiptFolder, { recursive: true })
+  const conversation = store.threadConversations([child.thread]).get(child.thread)![0]![0]!
+  const receiptFile = join(receiptFolder, conversation + ".json")
+  await writeFile(receiptFile, JSON.stringify({ conversation, repoRoot: root, cwd: root, path: root, source: root,
+    state: "ready", base: "main", branch: "fixture", moving: { id: randomUUID() } }))
+  assert.match((await preview()).reason, /move needs review/)
+  await done.heard([approve()])
+  assert.ok((await readdir(c)).includes("index"))
+  await rm(receiptFile)
   const row = await preview()
   assert.ok(row.eligible, row.reason)
   assert.ok((row.allocatedBytes ?? 0) > 0)
@@ -115,16 +130,30 @@ try {
   store.markThread({ operationId: randomUUID(), thread, actor: store.person(), change: { status: "done" } })
   const manual = fixture(path, thread)
   await done.heard(store.doneRequests())
+  const methods = new HostMethods({ fixtureDesk: false, route: async () => ({ handled: false }), presentHistory: value => value,
+    breadcrumb: () => {}, declaring: async () => {}, work: unwatchedWork })
+  const desk = randomUUID()
+  declareDoneMethods(methods, done, client => client === desk ? "stream" : undefined)
+  const channel = "mako:done-scratch-approve"
+  assert.equal(hostCallReplay(channel), "never")
   const approved = (await preview()).generation
   assert.ok(approved)
+  const invoke = (client: string, socket?: { sessionProof?: string }) => methods.invoke(channel, [thread, approved], client, false, undefined, socket)
+  await assert.rejects(invoke(desk, { sessionProof: "fixture" }), /Only a window/)
+  await assert.rejects(invoke("agent", {}), /Only a window/)
+  await assert.rejects(invoke("unknown", {}), /Only a window/)
+  await assert.rejects(invoke(desk), /Only a window/)
+  await assert.rejects(invoke("gateway:web:fixture"))
+  await assert.rejects(invoke("gateway:desktop:fixture", {}))
+  assert.ok((await readdir(manual)).includes("index"))
   const execution = store.execution.bind(store)
   const moved = mock.method(store, "execution", (session: Parameters<ThreadStore["execution"]>[0]) => {
     const owner = execution(session)
     return owner && session === child.session ? { ...owner, generation: owner.generation + 1 } : owner
   })
-  await assert.rejects(done.approveScratch(thread, approved), /preview changed/)
+  await assert.rejects(invoke(desk, {}), /preview changed/)
   moved.mock.restore()
-  assert.equal((await done.approveScratch(thread, approved)).state, "retired")
+  assert.match((await invoke(desk, {})) ?? "", /"state":"retired"/)
   assert.equal((await scratch.settings()).mode, "preview")
   await assert.rejects(readdir(manual), { code: "ENOENT" })
   await assert.rejects(make().approveScratch(thread, approved))

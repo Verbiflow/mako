@@ -99,8 +99,8 @@ Each pass checks eligibility again and leaves anything needing approval alone.
 
 ### What happens when you choose Done
 
-Choosing Done on the desk or web sends a new request with the mark. Each device
-checks its registered checkout and disposable fixtures as soon as it receives that request. A request
+Choosing Done on the desk or web sends a new request with the mark. The owning host
+checks its registered checkout and disposable fixtures when it receives the request. A request
 can also come from an approved review. An older client, an agent marking a Thread,
 a merged pull request or a closed issue sets status alone. No job scans old Done
 statuses for files to remove.
@@ -157,8 +157,11 @@ choice to remove just the verified fixtures, even with automatic cleanup off.
 `mako:done-scratch-approve` binds that choice to the exact mark, owner activity,
 retention settings, registered roots and file identities in the preview. It
 checks them again and claims the generation once before removing anything.
-This choice never changes a mark or retention setting. The call never replays
-after a disconnect.
+Only a local window with an active stream may approve. Calls from a Session,
+the gateway or an unknown client cannot authorize removal. This choice never
+changes a mark or retention setting. The call never replays after a disconnect.
+Mako checks each related Session’s local generation, pending work, keeps and
+move receipts before each unlink. A change leaves the remainder for review.
 
 The index copy benchmark registers its synthetic input with the creating process,
 Thread, generation and both folder identities. If interrupted, the benchmark may

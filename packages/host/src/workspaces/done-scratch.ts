@@ -10,10 +10,12 @@ import { family } from "./done-checkout.js"
 import { Protection } from "./done-retirement.js"
 import { fixtureIdentity, INDEX_NOTE, INDEX_PREFIX, IndexOwner, indexSample } from "./index-fixture.js"
 import { recoveryFolder } from "./retirement-tree.js"
+import { ConversationIdSchema, ReceiptSchema } from "./worktree-receipts.js"
 import type { ThreadScratch } from "./thread-scratch.js"
 
 const { lstat, opendir, readFile, realpath, rename, rmdir } = diskFiles
 type Deps = Parameters<typeof family>[0] & {
+  worktrees: { root: string }
   scratch: ThreadScratch
   settled(): Promise<void>
   using(path: string, thread: ThreadId): Promise<boolean>
@@ -26,6 +28,27 @@ async function exists(path: string) {
     if (error.code !== "ENOENT") throw error
     return false
   })
+}
+
+/** A move can be between its intent and its new checkout, before the store shows a worktree. */
+async function moves(root: string, conversations: readonly string[]) {
+  const folder = join(root, "receipts")
+  const records = []
+  let remaining = 1024 * 1024
+  for (const key of conversations) {
+    const file = join(folder, ConversationIdSchema.parse(key) + ".json")
+    if (!await exists(file)) continue
+    const info = await lstat(file)
+    remaining -= info.size
+    if (!info.isFile() || remaining < 0 || info.nlink !== 1 || await realpath(file) !== file)
+      throw new Protection("A move receipt could not be verified.")
+    const text = await readFile(file, "utf8")
+    const receipt = ReceiptSchema.parse(JSON.parse(text))
+    if (receipt.conversation !== key || receipt.state !== "ready" || receipt.moving || receipt.unmoved !== undefined ||
+      receipt.moved || receipt.untold?.length) throw new Protection("A related checkout move needs review.")
+    records.push(createHash("sha256").update(text).digest("hex"))
+  }
+  return records
 }
 
 async function names(path: string) {
@@ -106,6 +129,9 @@ export async function inspectDoneScratch(deps: Deps, thread: ThreadId, mark?: Th
   const activity = family(deps, thread, 32)
   if (activity[0]?.id !== thread || activity.some(state => state.at === undefined || state.at > before ||
     (state.edge && (state.edge.closedAt ?? Infinity) > before))) throw new Protection("A related Thread is active or changed after Done.")
+  const conversations = activity.flatMap(state => state.sessions.flat())
+  if (conversations.length > 128) throw new Protection("Too many conversations to verify together.")
+  const receipts = await moves(deps.worktrees.root, conversations)
   const current = () => {
     if (!isDeepStrictEqual(family(deps, thread, 32), activity)) throw new Protection("Scratch ownership changed.")
   }
@@ -141,7 +167,7 @@ export async function inspectDoneScratch(deps: Deps, thread: ThreadId, mark?: Th
     }
   }
   if (!plans.length) throw new Protection("No verified temporary fixtures. Legacy files and other outputs stay.")
-  const generation = createHash("sha256").update(JSON.stringify({ activity, plans, policy, parentRecord })).digest("hex")
+  const generation = createHash("sha256").update(JSON.stringify({ activity, plans, policy, parentRecord, receipts })).digest("hex")
   return {
     generation, automatic: policy.mode === "remove",
     path: plans[0]!.root, allocatedBytes: Number.isSafeInteger(allocatedBytes) && allocatedBytes > 0 ? allocatedBytes : null,
@@ -152,6 +178,7 @@ export async function inspectDoneScratch(deps: Deps, thread: ThreadId, mark?: Th
           await scratch.withDoneLocks(id, async () => {
             const hold = join(root, ".scratch-retiring-" + randomUUID())
             const unchanged = async (at: string) => {
+              if (!isDeepStrictEqual(receipts, await moves(deps.worktrees.root, conversations))) throw new Protection(changed)
               const directory = await lstat(at, { bigint: true })
               if (!directory.isDirectory() || fixtureIdentity(directory) !== evidence.folder || await realpath(at) !== at)
                 throw new Protection(changed)
