@@ -5,6 +5,7 @@ import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promi
 import { mock } from "node:test"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { FINISHED_CLOSE } from "@mako/host/contracts/agents"
 import { Git } from "@mako/git"
 import { ThreadStore } from "@mako/host/threads/store"
 import { ThreadWorktreeService } from "@mako/host/workspaces/thread-worktrees"
@@ -31,13 +32,18 @@ try {
   const worktrees = new ThreadWorktreeService({ git, root: managed, threads: store })
   let active = false, held = false, undo = false
   let atHold: (() => Promise<void>) | undefined
+  let now = Date.now(), archived = false, online = true
   const retention = new WorktreeRetention({
     file: join(root, "worktree-retention.json"), root: managed, worktrees: () => store.worktrees(), finished: () => 1,
-    using: async () => [], openFiles: async () => [], repository: async () => assert.fail(), fetch: async () => assert.fail(), remove: async () => assert.fail(),
+    now: () => now, closedFinished: () => true,
+    using: async () => [], openFiles: async () => [], repository: (row, refresh) => worktrees.retirementRepository(row, refresh),
+    fetch: async () => {}, remove: async () => assert.fail(),
   })
   const done = new DoneRetirement({
     root, current: id => store.markEntry(id),
-    inspect: (id, mark) => inspectDone({
+    checkoutOwner: id => online ? store.markEntry(id) : undefined,
+    inspect: (id, mark, review) => inspectDone({
+      archived: () => archived,
       root, store, worktrees, retention,
       finished: () => active ? undefined : 1,
       settled: async () => {},
@@ -48,7 +54,7 @@ try {
         return held ? [join(folder, ".gitignore")] : []
       },
       allocated: async () => 4096,
-    }, id, mark),
+    }, id, mark, review),
   })
   const preview = async () => (await done.preview([thread]))[0]!
   const approve = () => store.markThread({ operationId: randomUUID(), thread, actor: store.person(), change: { status: "done" }, humanDone: true })
@@ -187,6 +193,75 @@ try {
   assert.equal(await readFile(join(path, "unique"), "utf8"), "only here")
   assert.equal(await git.succeeds(project, ["show-ref", "--verify", "--quiet", pin]), false)
   assert.equal(await readFile(join(path, ".gitignore"), "utf8"), "node_modules/\n")
+  // The restored checkout belongs to just one closed Fin. No Done request or scratch approval.
+  store.workStarted(thread)
+  const start = () => store.registerJournal({ conversationId: randomUUID(), createdAt: 1, harness: "fixture", bindings: [] }, { kind: "service", name: "migration" })
+  const parent = start()
+  const review = () => done.previewCheckout(thread, "desk")
+  const confirm = (generation: string) => done.approveCheckout(thread, "desk", generation)
+  assert.match((await review()).reason, /closed as finished/)
+  for (let i = 0; i < 40; i++) {
+    store.keepEdge({ child: i ? start().thread : thread, parent: parent.thread, parentSession: parent.session, name: "comparison-" + i,
+      role: "worker", origin: "started", asked: { brief: { objective: "Test" } }, op: randomUUID(), startedBy: store.person(),
+      createdAt: 1, closedAt: 2, closedReason: FINISHED_CLOSE })
+  }
+  assert.match((await review()).reason, /ancestor/i)
+  archived = true
+  assert.match((await review()).reason, /within/)
+  now += 30 * 86_400_000
+  const offer = async () => {
+    const row = await review()
+    assert.ok(row.generation, row.reason)
+    return row.generation
+  }
+  const away = await offer()
+  online = false
+  assert.match((await confirm(away)).reason, /offline/)
+  online = true
+  assert.equal((await confirm(away)).state, "kept")
+  const pending = await offer()
+  const follow = mock.method(store, "pendingActionThreads", () => new Map([[parent.thread, { custody: 1, reported: new Map<string, number>() }]]))
+  assert.match((await confirm(pending)).reason, /pending follow-up/)
+  follow.mock.restore()
+  const open = await offer()
+  held = true
+  assert.match((await confirm(open)).reason, /open/)
+  held = false
+  const resumed = await offer()
+  archived = false
+  assert.match((await confirm(resumed)).reason, /ancestor/i)
+  archived = true
+  const untracked = await offer()
+  await writeFile(join(path, "local"), "unsaved")
+  assert.equal((await confirm(untracked)).state, "kept")
+  assert.equal(await readFile(join(path, "local"), "utf8"), "unsaved")
+  await rm(join(path, "local"))
+  const edited = await offer()
+  await writeFile(join(path, "unique"), "late edit")
+  assert.equal((await confirm(edited)).state, "kept")
+  await writeFile(join(path, "unique"), "only here")
+  await mkdir(join(path, "node_modules"))
+  await writeFile(join(path, "node_modules", "private"), "ignored")
+  assert.equal((await review()).eligible, false)
+  await rm(join(path, "node_modules"), { recursive: true })
+  const earlier = await offer()
+  await git.output(path, ["commit", "--allow-empty", "-qm", "new head"])
+  assert.match((await confirm(earlier)).reason, /changed/)
+  const late = await offer()
+  atHold = async () => writeFile(keep, "protect")
+  assert.notEqual((await confirm(late)).state, "retired")
+  atHold = undefined
+  assert.equal(await readFile(join(path, "unique"), "utf8"), "only here")
+  await rm(keep)
+  const final = await offer()
+  assert.equal((await done.approveCheckout(thread, "another window", final)).state, "kept")
+  const [receipt, duplicate] = await Promise.all([confirm(final), confirm(final)])
+  assert.equal(receipt.state, "retired", receipt.reason)
+  assert.equal(duplicate.state, "kept")
+  assert.equal(store.markEntry(thread)?.status, null)
+  assert.equal(store.worktrees().length, 0)
+  assert.equal((await worktrees.restoreRetired(path))?.kind, "restored")
+  assert.equal(await readFile(join(path, "unique"), "utf8"), "only here")
   await done.close()
   retention.close()
   await worktrees.closeSummaries()

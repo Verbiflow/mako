@@ -161,6 +161,19 @@ export class WorktreeRetention {
     return { class: "approve", reason: "Clean, pushed and quiet; its Thread isn't archived, and a message makes it again." }
   }
 
+  /** A single checkout uses the same quiet period and Git checks as Maintenance. Only confirmation fetches. */
+  async reviewCheckout(path: string, confirm: boolean, fetches: FetchPass = new Map()) {
+    this.#checkOpen()
+    const settings = { ...(await this.settings()), mode: "checkout" as const }
+    const rows = this.#deps.worktrees()
+    const members = rows.filter(row => worktreeCheckout(row) === path)
+    if (!members.length) throw new Error("The checkout is no longer registered.")
+    const inspection: Inspection = confirm
+      ? { kind: "confirm", paths: await this.#deps.openFiles(path) }
+      : { kind: "preview", openFiles: this.#deps.openFiles }
+    return this.#verdict(await this.#inspect(path, members, rows, settings, fetches, true, inspection))
+  }
+
   /**
    * Removes the checkouts asked for, each inspected again with a fetch first, under the same lock as a pass. `now` takes
    * only what still reads `now`; `approve` also what only the person's choice was missing.
@@ -182,13 +195,7 @@ export class WorktreeRetention {
     try {
       for (const item of items) {
         try {
-          this.#checkOpen()
-          const settings = { ...(await this.settings()), mode: "checkout" as const }
-          const rows = this.#deps.worktrees()
-          const members = rows.filter((row) => worktreeCheckout(row) === item.path)
-          if (!members.length) throw new Error("The checkout is no longer registered.")
-          const row = await this.#inspect(item.path, members, rows, settings, fetches, true, { kind: "confirm", paths: await this.#deps.openFiles(item.path) })
-          const verdict = this.#verdict(row)
+          const verdict = await this.reviewCheckout(item.path, true, fetches)
           if (verdict.class === "keep" || (verdict.class === "approve" && consent === "now")) throw new Error(verdict.reason)
           // Kept on record whatever the class, so the next message makes it again.
           await this.#deps.remove(item.path, true, verdict.class === "approve")

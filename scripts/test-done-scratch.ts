@@ -135,6 +135,12 @@ try {
     breadcrumb: () => {}, declaring: async () => {}, work: unwatchedWork })
   const desk = randomUUID()
   declareDoneMethods(methods, done, client => client === desk ? "stream" : undefined)
+  for (const channel of ["mako:done-checkout-preview", "mako:done-checkout-approve"] as const) {
+    assert.equal(hostCallReplay(channel), "never")
+    const args = channel.endsWith("preview") ? [thread] : [thread, randomUUID()]
+    await assert.rejects(methods.invoke(channel, args, desk, false, undefined, { sessionProof: "fixture" }), /Only a window/)
+    await assert.rejects(methods.invoke(channel, args, "agent", false, undefined, {}), /Only a window/)
+  }
   const channel = "mako:done-scratch-approve"
   assert.equal(hostCallReplay(channel), "never")
   const approved = (await preview()).generation

@@ -160,6 +160,7 @@ export class TidyStorageReview {
     // The cursor carries no selection or permission. Losing it only repeats metadata checks.
     if (sources.position) await publishFile(sources.position, String(this.#offset), { mode: 0o600 }).catch(() => undefined)
     const attention = needsReview(threads) ? this.report?.attention : undefined
-    this.report = { at, threads, caches, attention, checked: this.#offset, total: ranked.length, remaining: rows.length - threads.length, pending: names.length - caches.length }
+    const checkouts = ranked.filter(item => item.closed && item.row.parts.worktree > 0).map(item => item.row.thread)
+    this.report = { at, threads, checkouts, caches, attention, checked: this.#offset, total: ranked.length, remaining: rows.length - threads.length, pending: names.length - caches.length }
   }
 }

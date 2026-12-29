@@ -3553,7 +3553,12 @@ export class CloudConversations {
 
   /** A listing can veto a request. Only the local store can confirm one synchronously. */
   retirementMark(thread: string, local?: ThreadMarkEntry, sessions?: readonly SessionId[]): ThreadMarkEntry | undefined {
-    if (!local || local.by !== "person") return
+    return local?.by === "person" ? this.checkoutOwner(thread, local, sessions) : undefined
+  }
+
+  /** Ownership alone never grants consent. A closed Fin can have no workflow status. */
+  checkoutOwner(thread: string, local?: ThreadMarkEntry, sessions?: readonly SessionId[]): ThreadMarkEntry | undefined {
+    if (!local) return
     const account = this.#options.account()
     const device = account?.currentDevice?.()
     const owner = this.#markOwners.get(thread)

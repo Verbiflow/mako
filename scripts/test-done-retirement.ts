@@ -15,10 +15,10 @@ try {
   let undo = false, fail = false
   const make = () => new DoneRetirement({
     root,
-    current: () => current,
+    current: () => current, checkoutOwner: () => current,
     inspect: async () => {
       inspected++
-      return { allocatedBytes: 123, path: root, retire: async (check) => {
+      return { proof: "fixture", allocatedBytes: 123, path: root, retire: async (check) => {
         if (undo) current = { ...current, status: null, doneRequest: undefined }
         check()
         retired++
@@ -51,12 +51,25 @@ try {
   await make().heard([current])
   assert.equal(retired, 2)
   assert.equal((await first.preview([thread]))[0]?.receipt?.state, "uncertain")
+  assert.equal((await first.previewCheckout(thread, "desk")).eligible, false, "an uncertain Done claim blocks manual review")
+  current = { thread, status: null, by: null, statusAt: null, unreadAt: null }
+  const item = await first.previewCheckout(thread, "desk")
+  assert.ok(item.generation)
+  const second = make()
+  const other = await second.previewCheckout(thread, "desk")
+  assert.ok(other.generation)
+  const lost = await first.approveCheckout(thread, "desk", item.generation)
+  assert.equal(lost.state, "uncertain")
+  await assert.rejects(second.approveCheckout(thread, "desk", other.generation))
+  assert.equal((await make().previewCheckout(thread, "desk")).eligible, false)
+  assert.equal(retired, 3, "a previous preview or a restart cannot retry an uncertain checkout")
   await rm(join(root, "done-retirement"), { recursive: true })
   await mkdir(join(root, "outside"))
   await symlink(join(root, "outside"), join(root, "done-retirement"), "junction")
+  current = { thread, status: "done", statusAt: 1, by: "person", unreadAt: null, doneRequest: randomUUID() }
   await first.heard([{ ...current, doneRequest: "../outside" }, current])
   assert.deepEqual(await readdir(join(root, "outside")), [])
-  assert.equal(retired, 2)
+  assert.equal(retired, 3)
 } finally {
   await rm(root, { recursive: true, force: true })
 }

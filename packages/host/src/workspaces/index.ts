@@ -233,6 +233,7 @@ interface WorkspacesDeps {
   inUse(path: string): Promise<string[]>
   /** Fail-closed terminal/provider reading for automatic retirement. */
   retirementUsers?(path: string, thread?: ThreadId): Promise<string[]>
+  checkoutOwner?(thread: ThreadId): ThreadMarkEntry | undefined
   currentMark?(thread: ThreadId): ThreadMarkEntry | undefined
   settleJournals?(): Promise<void>
   archived?(conversation: string): boolean | undefined
@@ -459,6 +460,7 @@ export function openWorkspaces(deps: WorkspacesDeps): Workspaces {
   }
   const done = deps.where?.place === "local" && retention && store && shared && worktrees ? new DoneRetirement({
     root: shared,
+    checkoutOwner: thread => deps.checkoutOwner?.(thread),
     current: thread => deps.currentMark?.(thread),
     scratch: async (thread, mark) => {
       if (!scratch) throw new Error("Scratch is unavailable.")
@@ -470,7 +472,7 @@ export function openWorkspaces(deps: WorkspacesDeps): Workspaces {
         changed,
       }, thread, mark)
     },
-    inspect: (thread, mark) => inspectDone({
+    inspect: (thread, mark, review) => inspectDone({
       root: shared, store, worktrees, retention, openFiles,
       finished: id => deps.finished?.(id),
       archived: deps.archived,
@@ -482,7 +484,7 @@ export function openWorkspaces(deps: WorkspacesDeps): Workspaces {
         const result = await walks.footprint({ worktree: path })
         return result.partial || result.lengths ? null : result.parts.worktree
       },
-    }, thread, mark),
+    }, thread, mark, review),
   }) : undefined
   if (!deps.readOnly && shared && store) {
     const owned = {

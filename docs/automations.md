@@ -481,7 +481,9 @@ Tidy uses the scheduler's approval, overlap and daily limits. The host reads eli
 gate, agent Thread or tool runs. A review can suggest Done and separately surface a verified set of local benchmark copies from an
 already Done family. Neither suggestion authorizes removal. Storage measurements and ownership stay
 on the device and out of the classification prompt. The Inbox can show an informational review of large families with held files, even when no
-Thread needs a status change and no files can go. Silent delivery keeps it on the automation page. See [storage](storage.md#tidy-storage-review).
+Thread needs a status change and no files can go. From that review or Maintenance a person can
+preview and retire one verified closed Fin’s checkout on its owning device. This separate choice
+doesn’t mark anything Done. Silent delivery keeps it on the automation page. See [storage](storage.md#tidy-storage-review).
 
 A Thread first qualifies after one third of the worktree retention period, between six hours and three days.
 The largest recently measured eligible family gets the first read. Review then alternates between the

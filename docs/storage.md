@@ -991,6 +991,19 @@ An active ancestor or a pending follow-up protects the group. A deep write may l
 ownership or that files can go. Missing, expired and invalidated readings wait for the next footprint
 pass. Settings can still inspect registered folders and historical Done Threads independently.
 
+The local review also lists closed Fins with cached worktree bytes, including IDs outside the 100
+detail rows. Choosing one and pressing **Preview checkout** runs Maintenance’s quiet-period and Git
+inspection on that checkout and Done’s ownership, family, recovery and file checks. An open ancestor,
+unfinished sibling, pending action, offline owner, keep, ignored file or uncommitted work can block
+the preview. Related Threads contribute safety checks only. The scratch limit still applies to scratch.
+
+**Retire checkout** consumes a five-minute preview in the same local window. The host checks again,
+including a fetch, and compares the checkout identity, saved commits, receipts, owner generations,
+activity and allocation. A device-wide claim survives an interrupted removal. Unknown outcomes
+block another attempt. A message can restore the checkout from the saved record and pinned commits.
+This action never changes status, scratch, shared caches or retention settings. Use the separate
+Tidy finished work suggestions to review Done decisions. No scheduled run requests checkout removal.
+
 Each pass measures at most one project in the build cache on the tree worker. It considers up to
 256 top-level entries and stops at 100,000 entries per project. A capped result is partial. The host
 reuses the reading for a day. Rust incremental folders beneath Cargo targets are part of the cache

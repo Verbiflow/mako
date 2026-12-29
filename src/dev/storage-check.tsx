@@ -19,7 +19,7 @@ document.documentElement.classList.toggle("light", search.get("theme") !== "dark
 installMockBridge()
 // ?scratch exercises the one-time choice with a mock bridge and no filesystem.
 if (search.has("scratch") && window.mako) {
-  const threads = ["Index copy timing", "Protected scratch", "Interrupted cleanup"].map((title, i) => ({
+  const threads = ["Index copy timing", "Protected scratch", search.has("large") ? "Finished comparison" : "Interrupted cleanup"].map((title, i) => ({
     title, threadId: crypto.randomUUID(), path: `fixture-${i}`, nativeId: String(i), harness: "fixture",
   }))
   threadsStore.set({ threads })
@@ -36,11 +36,11 @@ if (search.has("scratch") && window.mako) {
   const large = search.has("large")
   const tidy = {
     at, remaining: 0, pending: 0,
-    ...(large && { attention: { inbox: true }, checked: 24, total: 340 }),
+    ...(large && { checkouts: [ids[1]!, ids[2]!], attention: { inbox: true }, checked: 24, total: 340 }),
     choice: !large && search.has("inbox") ? { thread: ids[0]!, allocatedBytes: 24 * 1024 ** 2, inbox: true } : undefined,
     threads: threads.map(({ threadId, title }, i) => ({
-      thread: threadId, title, family: ids[i === 1 ? 0 : i]!, familyDone: !large,
-      ...(large && { familyMembers: i < 2 ? 300 : 40, closedFins: i < 2 ? 280 : 38, familyBytes: (i < 2 ? 120 : 32) * gib, closed: i === 1 }),
+      thread: threadId, title, family: ids[i === 1 || large ? 0 : i]!, familyDone: !large,
+      ...(large && { familyMembers: 300, closedFins: 280, familyBytes: 120 * gib, closed: i > 0 }),
       familyTitle: i < 2 ? threads[0]!.title : title, done: !large,
       hold: i === 1 ? "Protected by .keep." : large ? "Files changed or are missing. The previous size needs a new measurement." : undefined,
       parts: { scratch: (3 - i) * gib, data: gib / 2, worktree: gib }, measuredAt: at, bytes: (4.5 - i) * gib,
@@ -50,6 +50,15 @@ if (search.has("scratch") && window.mako) {
   window.mako.storage = async measure => ({ ...await storage(measure), tidy })
   const plan = window.mako.planStorage
   window.mako.planStorage = async () => ({ ...await plan(), tidy })
+  let retiredFin = false
+  window.mako.previewFinCheckout = async thread => thread !== ids[2] || retiredFin
+    ? { thread, ...held, reason: retiredFin ? "No managed checkout here." : "A .keep file protects this Thread." }
+    : { thread, eligible: true, generation, allocatedBytes: gib, reason: "The checkout matches its saved commits. A new message restores it." }
+  window.mako.approveFinCheckout = async (thread, version) => {
+    if (thread !== ids[2] || version !== generation || retiredFin) throw new Error("Preview changed")
+    retiredFin = true
+    return { ...retired, allocatedBytes: gib, reason: "The checkout was retired. Its commits and restore record remain." }
+  }
   window.mako.previewDone = async ids => ids.map(thread => ({
     thread, ...held,
     scratch: thread === threads[0]?.threadId

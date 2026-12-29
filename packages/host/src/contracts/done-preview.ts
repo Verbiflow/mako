@@ -16,6 +16,11 @@ export interface DoneItem {
   receipt?: DoneReceipt
 }
 
+export interface CheckoutPreview extends DoneItem {
+  thread: string
+  generation?: string
+}
+
 export interface DonePreview extends DoneItem {
   thread: string
   scratch?: DoneItem & { generation?: string }

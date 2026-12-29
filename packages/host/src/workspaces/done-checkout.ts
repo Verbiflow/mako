@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto"
 import { join } from "node:path"
 import { isDeepStrictEqual } from "node:util"
 import { diskFiles } from "../base/physical-files.js"
@@ -20,7 +21,7 @@ interface Deps {
   root: string
   store: Pick<ThreadStore, "worktrees" | "execution" | "thread" | "threadConversations" | "edges" | "hasPendingTurnWait" | "journalPlacement" | "queuedSpawns" | "pendingActionThreads">
   worktrees: Pick<ThreadWorktreeService, "root" | "verifyDone" | "remove">
-  retention: Pick<WorktreeRetention, "settings">
+  retention: Pick<WorktreeRetention, "settings" | "reviewCheckout">
   finished(thread: ThreadId): number | undefined
   archived?(conversation: string): boolean | undefined
   settled(): Promise<void>
@@ -110,8 +111,9 @@ export function family(deps: Pick<Deps, "store" | "finished" | "archived">, thre
   return states
 }
 
-export async function inspectDone(deps: Deps, thread: ThreadId, mark?: ThreadMarkEntry) {
+export async function inspectDone(deps: Deps, thread: ThreadId, mark?: ThreadMarkEntry, review?: "preview" | "confirm") {
   const { store, worktrees } = deps
+  if (review && !closedFinished(store.edges().of(thread))) throw new Protection("Only a Fin closed as finished can be reviewed here.")
   const members = () => store.worktrees().filter(row => row.thread === thread)
   const rows = members()
   const first = rows[0]
@@ -131,12 +133,14 @@ export async function inspectDone(deps: Deps, thread: ThreadId, mark?: ThreadMar
     if (settings.finishedFins === false || settings.kept.some(kept => inside(kept, path) || inside(path, kept)) ||
       (settings.mode !== "checkout" && await present(join(deps.root, "worktree-retention.json"))))
       throw new Protection("Your retention settings keep this checkout.")
+    return settings
   }
-  await policy()
+  const settings = await policy()
   family(deps, thread)
   await deps.settled()
   const activity = family(deps, thread)
   if (activity.some(state => state.at === undefined)) throw new Protection("A related Thread is active or its last turn is unconfirmed.")
+  if (review && !closedFinished(activity.find(state => state.id === thread)?.edge)) throw new Protection("The Fin reopened.")
   const approvedAt = mark?.statusAt
   if (mark?.by === "person" && approvedAt != null &&
     (rows.some(row => row.createdAt > approvedAt) || activity.some(state => (state.at ?? Infinity) > approvedAt)))
@@ -151,7 +155,8 @@ export async function inspectDone(deps: Deps, thread: ThreadId, mark?: ThreadMar
     if ((await deps.openFiles(location)).some(file => inside(location, file) || inside(path, file)) ||
       await deps.using(path, thread) || (location !== path && await deps.using(location, thread)))
       throw new Protection("An app, process or conversation has the checkout open.")
-    await policy()
+    const latest = await policy()
+    if (review && !isDeepStrictEqual(settings, latest)) throw new Protection("Your retention settings changed.")
     if (!isDeepStrictEqual(await receipts(deps, path, rows), ownership))
       throw new Protection("The checkout’s move receipts changed.")
     if (location !== path && await present(path)) throw new Protection("The original checkout path is back in use.")
@@ -159,10 +164,19 @@ export async function inspectDone(deps: Deps, thread: ThreadId, mark?: ThreadMar
     check()
   }
   await guard(path, () => {})
+  if (review) {
+    const verdict = await deps.retention.reviewCheckout(path, review === "confirm")
+    if (verdict.class === "keep") throw new Protection(verdict.reason)
+  }
   const heads = await worktrees.verifyDone(path, rows)
   const allocatedBytes = await deps.allocated(path).catch(() => null)
+  if (review) current()
+  const proof = review && createHash("sha256").update(JSON.stringify([
+    path, identity.dev.toString(), identity.ino.toString(), identity.birthtimeNs.toString(),
+    rows, ownership, activity, [...heads], mark, settings, allocatedBytes,
+  ])).digest("hex")
   return {
-    path, allocatedBytes,
+    path, allocatedBytes, proof,
     async retire(check: () => void) {
       const lock = join(deps.root, "worktree-retention.json.lock")
       await mkdir(lock, { mode: 0o700 }).catch(() => { throw new Protection("Another retirement holds this checkout.") })

@@ -80,7 +80,7 @@ try {
   const families = ids.slice(550, 553)
   const mixed = () => new TidyStorageReview({
     root: join(temp, "absent"), position: join(temp, "cursor"),
-    footprints: async () => footprints.slice(0, 532),
+    footprints: async () => footprints.slice(0, 532).map(row => ({ ...row, parts: { scratch: 0, data: 0, worktree: row.bytes } })),
     parent: id => {
       const index = ids.indexOf(id)
       return index >= 532 ? undefined : families[index < 173 ? 0 : index < 225 ? 1 : 2]
@@ -99,6 +99,10 @@ try {
   assert.deepEqual(new Set(large?.threads.map(row => row.familyMembers)), new Set([173, 52, 307]))
   assert.equal(large?.attention?.inbox, true)
   assert.equal(large?.choice, undefined)
+  assert.equal(large?.checkouts?.length, 531)
+  assert.equal(large?.checkouts?.includes(ids[1]!), false)
+  assert.ok(large?.checkouts?.includes(ids[531]!))
+  assert.equal(large?.threads.length, 100)
   assert.equal(seen.size, 12)
   for (let i = 1; i < 45; i++) await mixed().refresh()
   assert.equal(seen.size, 532, "fresh instances resume beyond the first hundred and visit every family")

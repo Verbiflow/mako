@@ -1,9 +1,10 @@
-import { createHash } from "node:crypto"
+import { isDeepStrictEqual } from "node:util"
+import { createHash, randomUUID } from "node:crypto"
 import { join } from "node:path"
 import { z } from "zod"
 import { writeFileAtomically } from "@mako/lazy/atomic-file"
 import { diskFiles } from "../base/physical-files.js"
-import type { DonePreview, DoneReceipt } from "../contracts/done-preview.js"
+import type { CheckoutPreview, DonePreview, DoneReceipt } from "../contracts/done-preview.js"
 import { ThreadIdSchema, type ThreadId } from "../contracts/thread-identity.js"
 import type { ThreadMarkEntry } from "../contracts/thread-marks.js"
 
@@ -27,7 +28,9 @@ interface Deps {
   root: string
   current(thread: ThreadId): ThreadMarkEntry | undefined
   scratch?(thread: ThreadId, mark?: ThreadMarkEntry): Promise<Awaited<ReturnType<Deps["inspect"]>> & { generation: string; automatic: boolean }>
-  inspect(thread: ThreadId, mark?: ThreadMarkEntry): Promise<{
+  checkoutOwner?(thread: ThreadId): ThreadMarkEntry | undefined
+  inspect(thread: ThreadId, mark?: ThreadMarkEntry, review?: "preview" | "confirm"): Promise<{
+    proof?: string
     path: string
     allocatedBytes: number | null
     retire(check: () => void): Promise<void>
@@ -55,6 +58,7 @@ function approval(mark: ThreadMarkEntry, generation: string) {
 export class DoneRetirement {
   readonly #deps: Deps
   readonly #root: string
+  readonly #choices = new Map<ThreadId, { stream: string; generation: string; proof: string; expires: number }>()
   #tail = Promise.resolve()
   #closed = false
 
@@ -126,6 +130,63 @@ export class DoneRetirement {
       }
     }
     return result
+  }
+
+  #owner(thread: ThreadId) {
+    const mark = this.#deps.checkoutOwner?.(thread)
+    if (this.#closed || mark?.thread !== thread) throw new Protection("The owner is offline or can’t confirm this checkout.")
+    if ((mark.status && mark.status !== "done") || mark.unreadAt !== null)
+      throw new Protection("This Fin has a work status or unread work. Review the Thread first.")
+    return mark
+  }
+
+  async previewCheckout(thread: ThreadId, stream: string): Promise<CheckoutPreview> {
+    this.#choices.delete(thread)
+    const row: CheckoutPreview = { thread, eligible: false, reason: unavailable, allocatedBytes: null }
+    try {
+      const mark = this.#owner(thread)
+      const id = request(mark)
+      const prior = await this.#read(join(this.#root, "checkout-" + thread)) ?? (id ? await this.#read(join(this.#root, id)) : undefined)
+      if (prior?.state === "uncertain") throw new Protection(unknown)
+      const item = await this.#deps.inspect(thread, mark, "preview")
+      if (!item.proof || !isDeepStrictEqual(mark, this.#owner(thread))) throw new Protection("Ownership changed. Review again.")
+      const generation = randomUUID()
+      for (const [id, choice] of this.#choices) if (choice.expires <= Date.now()) this.#choices.delete(id)
+      this.#choices.set(thread, { generation, stream, proof: item.proof, expires: Date.now() + 300_000 })
+      return { thread, generation, eligible: true, allocatedBytes: item.allocatedBytes,
+        reason: "The checkout matches its saved commits. A new message restores it." }
+    } catch (error) {
+      if (error instanceof Protection) row.reason = error.message
+      return row
+    }
+  }
+
+  /** Consume before waiting. A crash leaves a device-wide claim until the outcome is known. */
+  approveCheckout(thread: ThreadId, stream: string, generation: string): Promise<DoneReceipt> {
+    const choice = this.#choices.get(thread)
+    const refused = (reason: string): DoneReceipt => ({ state: "kept", reason, at: Date.now(), freeBefore: null, freeAfter: null })
+    const stale = "The preview changed or expired. Review this checkout again."
+    if (!choice || choice.stream !== stream || choice.generation !== generation) return Promise.resolve(refused(stale))
+    this.#choices.delete(thread)
+    const run = this.#tail.then(async () => {
+      const mark = this.#owner(thread)
+      const check = () => {
+        if (Date.now() >= choice.expires || !isDeepStrictEqual(mark, this.#owner(thread))) throw new Protection(stale)
+        return mark
+      }
+      const item = await this.#deps.inspect(thread, check(), "confirm")
+      if (item.proof !== choice.proof) return refused(stale)
+      const folder = await this.#claim("checkout-" + thread)
+      if (!folder) throw new Error(unknown)
+      const receipt = await this.#apply(thread, check, folder, async () => item, false)
+      if (receipt.state !== "uncertain") await diskFiles.rename(folder, join(this.#root, "checkout-result-" + generation))
+      return receipt
+    }).catch((error: unknown) => {
+      if (error instanceof Protection) return refused(error.message)
+      throw error
+    })
+    this.#tail = run.then(() => {}, () => {})
+    return run
   }
 
   #latestPath(mark: ThreadMarkEntry) {

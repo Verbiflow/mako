@@ -1529,6 +1529,8 @@ export function installMockBridge() {
         }
       })
     },
+    previewFinCheckout: async () => { throw new Error("No local checkout in this preview.") },
+    approveFinCheckout: async () => { throw new Error("No local checkout in this preview.") },
     approveDoneScratch: async () => { throw new Error("No disposable fixtures in this preview.") },
     doneBuilds: async () => doneBuildsReport,
     freeDoneBuilds: async () => ({ report: doneBuildsReport, freedBytes: 0 }),
