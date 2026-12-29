@@ -243,6 +243,12 @@ export function reviewChange(request: Omit<AutomationReview, "answer" | "anchor"
   })
 }
 
+async function writeSwitch(project: string, id: string, enabled: boolean, approve?: string) {
+  const reading = await getMako().setAutomationEnabled(project, id, enabled, approve)
+  applyAutomationsChanged(reading)
+  return reading
+}
+
 let loading: Promise<void> | null = null
 
 export const automations = {
@@ -330,6 +336,15 @@ export const automations = {
     return true
   },
 
+  async turnOff(view: AutomationView): Promise<boolean> {
+    try {
+      const reading = await writeSwitch(view.project, view.definition.id, false)
+      return reading.automations.some(each => each.definition.id === view.definition.id && !each.local.enabled)
+    } catch {
+      return false
+    }
+  },
+
   /**
    * On or off. Turning on one whose file isn't what the person approved (never approved, or changed since) shows them
    * what they'd approve first, unless they just read it on its page (`reviewed`); declined, it stays as it is.
@@ -342,7 +357,7 @@ export const automations = {
       approve = view.fingerprint
     }
     try {
-      applyAutomationsChanged(await getMako().setAutomationEnabled(project, id, enabled, approve))
+      await writeSwitch(project, id, enabled, approve)
     } catch (error) {
       toast.error(enabled ? "Couldn't turn it on" : "Couldn't turn it off", { description: failure(error instanceof Error ? error : String(error)) })
     }

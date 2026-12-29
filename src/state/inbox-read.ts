@@ -21,7 +21,13 @@ const inboxReadStore = createStore<{ entries: readonly ReadEntry[] }>({ entries:
 export const useInboxRead = createHook(inboxReadStore)
 
 export function noteRead(entry: Omit<ReadEntry, "readAt">, readAt = Date.now()): void {
-  inboxReadStore.set((state) => ({ entries: [{ ...entry, readAt }, ...state.entries.filter((each) => each.path !== entry.path)].slice(0, KEPT) }))
+  noteReads([entry], readAt)
+}
+
+export function noteReads(entries: readonly Omit<ReadEntry, "readAt">[], readAt = Date.now()) {
+  const recent = entries.slice(0, KEPT).map(entry => ({ ...entry, readAt }))
+  const paths = new Set(recent.map(entry => entry.path))
+  inboxReadStore.set(state => ({ entries: [...recent, ...state.entries.filter(each => !paths.has(each.path))].slice(0, KEPT) }))
 }
 
 export function forgetRead(path: string): void {

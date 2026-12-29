@@ -10,6 +10,7 @@ import { TRIGGER_ICONS } from "@/components/automations/trigger-icons"
 import { Action, Keys } from "@/components/ui/kit"
 import { ListPage, ListSearch, ListSection, ListToolbar, ViewChips, type ListView } from "@/components/ui/list"
 import { Skeleton } from "@/components/ui/skeleton"
+import { useListBulk } from "@/components/ui/use-list-bulk"
 import { useListKeys } from "@/components/ui/use-list-keys"
 import { automationFix } from "@/lib/automation-fix"
 import { everyWhileShown } from "@/lib/window-shown"
@@ -128,7 +129,6 @@ function AutomationsList() {
   const filter = useAutomationsView((state) => state.filter)
   const query = useAutomationsView((state) => state.query)
   const selected = useAutomationsView((state) => state.focused)
-  const checked = useAutomationsView((state) => state.checked)
   const templatesOpen = useAutomationsView((state) => state.templatesOpen)
   const now = useMinute()
   const list = useRef<HTMLDivElement>(null)
@@ -195,10 +195,21 @@ function AutomationsList() {
     run(parts.project, parts.id)
     return true
   }
-  const setEach = (enabled: boolean) => {
-    for (const key of checked) each(key, (project, id) => void automations.setEnabled(project, id, enabled))
-    automationsViewStore.set({ checked: [] })
-  }
+  const bulk = useListBulk(list, {
+    label: "Turn off",
+    scope: JSON.stringify([filter, query]),
+    run: async (rows, current) => {
+      const completed: string[] = []
+      for (const row of rows) {
+        const parts = splitKey(row.key)
+        if (!parts || !current(row)) continue
+        const view = automationView(automationsStore.get(), parts.project, parts.id)
+        if (!view?.local.enabled || view.fingerprint !== row.revision) continue
+        if (await automations.turnOff(view)) completed.push(row.key)
+      }
+      return completed
+    },
+  })
 
   useListKeys({
     root: list,
@@ -209,11 +220,6 @@ function AutomationsList() {
     onOpen: (key) => (key.startsWith("proposed:") ? review(key) : void each(key, (project, id) => showAutomation(personNow(), project, id))),
     search,
     views: { count: FILTERS.length + owners.length, pick: (index) => automationsViewStore.set({ filter: FILTERS[index]?.value ?? `apex:${owners[index - FILTERS.length]?.handle ?? ""}` }) },
-    onCheck: (key) => {
-      if (!splitKey(key)) return
-      const held = automationsViewStore.get().checked
-      automationsViewStore.set({ checked: held.includes(key) ? held.filter((each) => each !== key) : [...held, key] })
-    },
     onKey: (event, key, typing) => {
       if (typing) {
         if (event.key !== "Escape" || !(event.target instanceof HTMLInputElement) || !event.target.matches("[data-automations-search]")) return false
@@ -243,12 +249,13 @@ function AutomationsList() {
   ]
   const row = ({ view, proposals }: Entry) => {
     const key = rowKey(view.project, view.definition.id)
-    return <AutomationRow key={key} view={view} proposals={proposals} now={now} selected={selected === key} reviewing={reviewing === key} checked={checked.includes(key)} showProject={showProject} onSelect={select} onReview={review} />
+    return <AutomationRow key={key} view={view} proposals={proposals} now={now} selected={selected === key} reviewing={reviewing === key} showProject={showProject} onSelect={select} onReview={review} />
   }
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <ListPage
+        bulk={bulk}
         scrollRef={list}
         title="Automations"
         summary={<span data-automations-summary>{summary || "Nothing runs on its own yet"}</span>}
@@ -263,16 +270,7 @@ function AutomationsList() {
         toolbar={
           empty || !loaded ? undefined : (
             <ListToolbar>
-              {checked.length ? (
-                <div data-automations-checked={checked.length} className="flex min-w-0 items-center gap-1 text-label">
-                  <span className="px-2 font-medium text-foreground">{checked.length} selected</span>
-                  <Action size="sm" data-automations-bulk="on" onClick={() => setEach(true)}>Turn on</Action>
-                  <Action size="sm" data-automations-bulk="off" onClick={() => setEach(false)}>Turn off</Action>
-                  <Action size="sm" onClick={() => automationsViewStore.set({ checked: [] })}>Clear</Action>
-                </div>
-              ) : (
-                <ViewChips views={views} value={filter} onChange={(value) => automationsViewStore.set({ filter: value })} />
-              )}
+              <ViewChips views={views} value={filter} onChange={(value) => automationsViewStore.set({ filter: value })} />
               <ListSearch
                 ref={search}
                 data-automations-search
@@ -364,7 +362,7 @@ function FileNote({ reading }: { reading: AutomationProjectReading }) {
   const { file } = reading
   const path = `${reading.project}/.mako/automations.json`
   return (
-    <div data-automations-file={file.error ? "error" : "skipped"} className="flex min-h-10 min-w-0 items-center gap-2.5 px-2 py-2">
+    <div data-automations-file={file.error ? "error" : "skipped"} className="flex min-h-10 min-w-0 items-center gap-2.5 pr-2 pl-8.5 py-2">
       <span className="flex size-4 shrink-0 items-center justify-center text-negative">
         <FileWarningIcon aria-hidden className="size-3.5" />
       </span>
