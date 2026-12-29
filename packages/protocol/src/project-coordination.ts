@@ -29,12 +29,17 @@ export const ProjectStateSchema = z.strictObject({
 const commit = z.string().regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/)
 const queueId = z.string().min(1).max(200)
 export const ProjectQueueSchema = z.object({
+  destination: z.string().min(1).max(512),
   revision: commit,
+  attempts: z.array(z.object({
+    batch: z.uuid(), base: commit, ids: z.array(queueId), candidate: commit.optional(),
+    result: z.enum(["pass", "fail", "conflict"]),
+  })),
   changes: z.array(z.object({
     id: queueId, head: commit, status: z.enum(["queued", "landed", "failed", "interaction", "blocked"]),
     commit: commit.optional(), pull: z.number().int().positive().optional(),
   })),
-  turn: z.object({
+  active: z.object({
     phase: z.enum(["testing", "dispatch", "platform"]), base: commit, ids: z.array(queueId), candidate: commit.optional(),
   }).optional(),
 })

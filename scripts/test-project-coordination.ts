@@ -45,14 +45,18 @@ try {
   store.queue = async ({ projectId, owner }) => {
     if (owner !== "account-a" || projectId !== "github.com/example/app") return
     return {
-      revision: head,
+      revision: head, destination: "example/app/main",
+      attempts: [{ batch: randomUUID(), base: head, ids: ["patch"], candidate: head, result: "fail" }],
       changes: [{ id: "patch", head, status: "queued" }],
-      turn: { phase: "testing", base: head, ids: ["patch"] },
+      active: { phase: "testing", base: head, ids: ["patch"], owner: randomUUID() },
     }
   }
   const snapshot = await store.read(first)
   assert.equal(snapshot.threads.length, 4)
-  assert.equal(snapshot.queue?.turn?.phase, "testing")
+  assert.equal(snapshot.queue?.active?.phase, "testing")
+  assert.equal(snapshot.queue?.destination, "example/app/main")
+  assert.equal(snapshot.queue?.attempts[0]?.result, "fail")
+  assert.ok(snapshot.queue?.active && !("owner" in snapshot.queue.active))
   assert.equal((await store.read(other)).queue, undefined)
   assert.equal((await reopen().read(first)).queue, undefined)
   assert.equal((await store.read(peer)).threads.find(item => item.threadId === nested)?.parentThreadId, second)

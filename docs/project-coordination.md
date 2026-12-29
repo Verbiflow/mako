@@ -29,9 +29,11 @@ The record is bounded to 1,024 claims, 1,024 evidence items and 512 decisions.
 There is no automatic evidence eviction.
 
 An optional queue reader maps the host-derived account and project to a trusted queue.
-Its snapshot carries the queue journal revision, change results and current turn without
+Its snapshot carries the destination, queue journal revision, test attempts, change results and active turn without
 the dispatch owner or policy. It is read before a change and never written to the project
-database. An absent queue means no reader supplied a result. No destination is configured
+database. The reader supplies the enrolled destination and maps the journal's turn to
+`active`. It must read the authority directly to avoid calling project coordination recursively.
+An absent queue means no reader supplied a result. No destination is configured
 by default and neither desk call can submit or dispatch work.
 
 A host may install an account exchange for supported project keys. An unenrolled project
