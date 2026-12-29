@@ -131,6 +131,10 @@ async function checkWindow() {
   await click('[data-rail-top-row="automations"]')
   await until(`document.querySelector('[data-automations="list"] [data-automation-row]') !== null`, "the list")
   assert.equal(await evaluate(`Boolean(document.querySelector('[aria-label="Search settings"]'))`), false, "not Settings")
+  assert.equal(await evaluate(`document.querySelector(".agent-surface").getClientRects().length`), 0, "the entire Thread workbench is hidden")
+  assert.equal(await evaluate(`document.querySelector("[data-list-header]").getBoundingClientRect().left - document.querySelector("[data-rail]").getBoundingClientRect().right < 40`), true, "the list starts beside the rail")
+  const attention = await evaluate(`document.querySelectorAll('[data-automations-group="needs"] [data-list-row]').length`)
+  assert.equal(await text('[data-list-view="needs"] span'), String(attention), "the chip counts every decision")
   // Grouped by what each needs: Needs you (a proposal, a pause, a failure, a refused registration), Up next by its next
   // run, then what's off or paused; one line each, the project a cell of its own.
   const groups = await evaluate(`[...document.querySelectorAll('[data-automations-group]')].map((node) => ({ group: node.dataset.automationsGroup, rows: [...node.querySelectorAll('[data-automation-row]')].map((row) => row.dataset.automationRow.split('#')[1]) }))`)
@@ -224,6 +228,7 @@ async function checkWindow() {
     await until(`document.activeElement?.matches('[data-automation-row]')`, "focus back on a row")
     await press(key)
     await until(`document.querySelector('[data-list-view="${filter}"][aria-selected="true"]') !== null`, `${filter} by its key`)
+    if (filter === "needs") assert.equal(await evaluate(`document.querySelectorAll('[data-automations-group="needs"] [data-list-row]').length`), attention)
     await capture(`list-${filter}.png`)
   }
   assert.deepEqual(await evaluate(`[...document.querySelectorAll('[data-automation-row]')].map((node) => node.dataset.automationRow.split('#')[1]).sort()`), ["agent-friction", "broken-links", "flaky-tests", "loose-ends", "nightly-ci-triage", "token-rotation", "weekly-deps"], "Scheduled: those with a schedule")
