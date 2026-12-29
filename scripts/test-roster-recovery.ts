@@ -29,7 +29,7 @@ const window = rosterWindow()
 let state: WindowState
 const init = async (id: string, roster: NativeAgentRoster | undefined = r1, listed = true, revision = 1, epoch = "g1.roottest.a") => {
   thread += 1
-  state = await window.ask({ kind: "init", snapshot: snapshotOf(id, revision, roster, epoch), listed })
+  state = await window.ask({ kind: "init", snapshot: snapshotOf(id, revision, roster, epoch), listed, active: !listed })
 }
 const hear = async (batch: CompactLiveBatch) => { state = await window.ask({ kind: "batch", batch }) }
 const reply = async (snapshot: LiveSnapshot | null, fail = false) => {
@@ -54,15 +54,72 @@ try {
   await hear(next("seal", 3, r2, r3))
   assert.equal(state!.reads.length, 0, "an old duplicate asks for nothing")
 
-  await init("gap")
-  await hear(next("gap", 3, r2, r3))
-  assert.equal(state!.reads.length, 1, "a gap reads back through the same path")
-  await hear(next("gap", 4, r3, r4))
-  assert.equal(state!.reads.length, 1, "one hydration at a time")
-  await reply(snapshotOf("gap", 3, r3, "g1.roottest.a"))
-  assert.equal(state!.reads.length, 1, "the stream overtook that reply, so a fresh read is needed")
-  await reply(snapshotOf("gap", 4, r4, "g1.roottest.a"))
-  assert.deepEqual(state!.held?.roster, r4, "the fresh reply repairs the gap")
+  for (const listed of [true, false]) {
+    const id = listed ? "listed" : "open"
+    await init(id, r1, listed)
+    await hear(next(id, 3, r2, r3))
+    assert.equal(state!.reads.length, 1, "a gap reads back through the same path")
+    await hear(next(id, 4, r3, r4))
+    assert.equal(state!.reads.length, 1, "one hydration at a time")
+    await reply(snapshotOf(id, 3, r3, "g1.roottest.a"))
+    assert.equal(state!.reads.length, 0, "the buffered fourth revision completes the snapshot")
+    assert.equal(state!.held?.revision, 4)
+    assert.equal(state!.held?.hydrated, !listed)
+    assert.deepEqual(state!.held?.roster, r4, "replay restores all five Fins and the person's question")
+    assert.deepEqual(new Set(JSON.parse(state!.drawn).children), new Set(r4.agents), "the Thread shows the blocked Fin")
+    assert.ok(state!.rosterChanges > 0 && state!.rosterChanges <= 2, "at most one roster change per revision")
+    await hear(next(id, 4, r3, r4))
+    assert.equal(state!.rosterChanges, 0, "a duplicate leaves roster readers alone")
+    assert.equal(state!.reads.length, 0)
+    await hear(next(id, 5, r4, r3))
+    assert.deepEqual(state!.held?.roster, r3, "the next patch can remove the question")
+    assert.equal(state!.reads.length, 0)
+    await hear(next(id, 4, r3, r4))
+    assert.deepEqual(state!.held?.roster, r3, "an old patch cannot bring the question back")
+    assert.deepEqual(new Set(JSON.parse(state!.drawn).children), new Set(r3.agents))
+    assert.equal(state!.rosterChanges, 0)
+    assert.equal(state!.reads.length, 0)
+
+    const gap = `gap-${id}`
+    await init(gap, r1, listed)
+    await hear(next(gap, 3, r2, r3))
+    await hear(next(gap, 5, r3, r4))
+    assert.equal(state!.reads.length, 1)
+    await reply(snapshotOf(gap, 3, r3, "g1.roottest.a"))
+    assert.equal(state!.reads.length, 1, "missing revision four requires one fresh read")
+    assert.equal(state!.rosterChanges, 0, "an incomplete replay cannot publish an overtaken snapshot")
+    await reply(snapshotOf(gap, 5, r4, "g1.roottest.a"))
+    assert.deepEqual(state!.held?.roster, r4, "the fresh reply repairs the gap")
+    assert.equal(state!.held?.hydrated, !listed)
+    assert.equal(state!.reads.length, 0)
+  }
+
+  await init("bad-base")
+  await hear(next("bad-base", 3, r2, r3))
+  await hear(next("bad-base", 4, r3, r4))
+  await reply(snapshotOf("bad-base", 3, stale, "g1.roottest.a"))
+  assert.equal(state!.reads.length, 1, "even a contiguous patch needs a fresh read if its seal fails")
+  assert.deepEqual(state!.held?.roster, stale)
+  await reply(snapshotOf("bad-base", 4, r4, "g1.roottest.a"))
+  assert.deepEqual(state!.held?.roster, r4)
+  assert.equal(state!.reads.length, 0)
+
+  await init("reconnect", r1, false)
+  await hear(next("reconnect", 3, r2, r3))
+  state = await window.ask({ kind: "disconnect" })
+  assert.equal(state.held?.connection, "disconnected")
+  state = await window.ask({ kind: "reconnect" })
+  assert.equal(state.reads.length, 1, "the new connection waits for the old read")
+  await reply(snapshotOf("reconnect", 4, r4, "g1.roottest.a"))
+  assert.equal(state.rosterChanges, 0, "the old connection's question never reaches roster readers")
+  assert.equal(state.reads.length, 1, "the returning owner is read once")
+  await reply(snapshotOf("reconnect", 1, r2, "g2.roottest.b"))
+  assert.equal(state.held?.connection, "connected")
+  assert.deepEqual(state.held?.roster, r2)
+  assert.equal(state.reads.length, 0, "the old epoch's buffered change is gone")
+  await hear(next("reconnect", 2, r2, r4, "g2.roottest.b"))
+  assert.deepEqual(state.held?.roster, r4)
+  assert.equal(state.reads.length, 0)
 
   await init("shown", r1, false)
   await hear(next("shown", 3, r2, r3))
@@ -102,5 +159,5 @@ try {
     await reply(snapshotOf(id, 3, r3, "g1.roottest.a"))
     assert.deepEqual(state!.held?.roster, r3, "the next change recovers after an unavailable read")
   }
-  console.log("Roster recovery: seal, gap, buffered replay, shown and listed, restart, removal/relisting, absent roster, failed/null reads and duplicate batches; every write and read guarded")
+  console.log("Roster recovery: seal, gap, buffered replay, open and listed, reconnect, restart, removal/relisting, absent roster, failed/null reads and duplicate batches; every write and read guarded")
 } finally { window.close() }
