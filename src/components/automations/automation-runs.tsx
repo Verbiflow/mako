@@ -1,9 +1,13 @@
+import { OutputFiles } from "./output-files"
+import { accountOutputs } from "@/state/automation-outputs"
+import { outputHistory, type FileVersion } from "@/lib/automation-outputs"
+import { Action } from "@/components/ui/kit"
 import { RunResult } from "./run-result"
 import { previousResults, resultText } from "@/lib/automation-results"
 import { TidyResults } from "@/components/inbox/tidy-desk"
 import { memo, useEffect, useState } from "react"
 import { ChevronRightIcon, ExternalLinkIcon, GitPullRequestIcon, KeyRoundIcon } from "lucide-react"
-import { isUserAutomations, type AutomationDefinition, type AutomationRun } from "@mako/host/contracts/automations"
+import { isUserAutomations, type AutomationOutput, type AutomationDefinition, type AutomationRun } from "@mako/host/contracts/automations"
 import { LooseEndItems } from "@/components/automations/loose-end-items"
 import { WaitingRunActions } from "@/components/automations/automation-placement"
 import { placementWords } from "@/lib/automation-placement-words"
@@ -21,6 +25,18 @@ import { desktop } from "@/state/desktop"
  * a row fold into one line that opens to show each.
  */
 export function AutomationRuns({ project, id, harness, definition }: { project: string; id: string; harness?: string; definition?: Pick<AutomationDefinition, "start"> }) {
+  const [account, setAccount] = useState<AutomationOutput[]>([])
+  const [reading, setReading] = useState<"idle" | "loading" | "failed" | "loaded">("idle")
+  async function refresh() {
+    setReading("loading")
+    try {
+      setAccount(await accountOutputs(project, id))
+      setReading("loaded")
+    } catch {
+      setAccount([])
+      setReading("failed")
+    }
+  }
   const [resultsOnly, setResultsOnly] = useState(false)
   const runs = useAutomations((state) => state.runs[runsKey(project, id)])
   useEffect(() => {
@@ -28,17 +44,20 @@ export function AutomationRuns({ project, id, harness, definition }: { project: 
   }, [project, id])
   if (!runs) return <Skeleton className="h-24 w-full" />
   const tidy = isUserAutomations(project) && id === "tidy-finished-work"
-  if (tidy && !runs.length) return <TidyResults />
-  if (!runs.length)
-    return <p data-runs-empty className="py-3 text-ui text-faint">No runs recorded here yet.</p>
+  const { byRun, other } = outputHistory(runs, account)
   const previous = previousResults(runs)
-  const results = runs.filter(run => resultText(run))
-  const visible = resultsOnly ? results : runs
+  const results = runs.filter(run => resultText(run) || byRun.has(run.occurrence))
+  const visible = resultsOnly && results.length ? results : runs
   return (
     <>
       {tidy ? <TidyResults /> : null}
       <div className="flex flex-wrap items-center justify-between gap-1 text-label text-faint">
-        <span>Recent runs on this device, including synced account records</span>
+        <span>Recent local and synced runs ({runs.length})</span>
+        {!tidy && (
+          <Action tone="quiet" size="xs" data-read-outputs disabled={reading === "loading"} onClick={() => void refresh()}>
+            {reading === "loading" ? "Checking account…" : reading === "failed" ? "Retry account files" : reading === "loaded" ? "Refresh account files" : "Check account files"}
+          </Action>
+        )}
         {results.length > 0 && (
           <label className="flex cursor-pointer items-center gap-1.5 text-muted-foreground">
             <input type="checkbox" data-results-only checked={resultsOnly} onChange={event => setResultsOnly(event.target.checked)} />
@@ -46,10 +65,24 @@ export function AutomationRuns({ project, id, harness, definition }: { project: 
           </label>
         )}
       </div>
+      {!runs.length && !tidy && <p data-runs-empty className="text-ui text-faint">No runs recorded here yet.</p>}
+      {reading === "failed" && <p role="alert" className="text-label text-caution">Couldn’t check account files. Reconnect and try again.</p>}
+      {reading === "loaded" && <p role="status" className="text-label text-faint">{account.length ? "Recent private files in your account (" + account.length + ")" : "No files returned by this account"}</p>}
+      {other.length > 0 && (
+        <section className="flex flex-col gap-1 text-label">
+          <h3 className="font-medium">Account files without a run here</h3>
+          {other.map(([occurrence, files]) => (
+            <div key={occurrence}>
+              <span className="text-faint">{new Date(files[0]!.output.at).toLocaleString()}</span>
+              <OutputFiles files={files} />
+            </div>
+          ))}
+        </section>
+      )}
       <ol data-automation-runs={visible.length} className="-mx-2 flex flex-col">
         {foldSkips(visible).map((entry) => (
           <li key={entry.kind === "run" ? entry.run.occurrence : `skips:${entry.runs[0]!.occurrence}`}>
-            {entry.kind === "run" ? <RunRow previous={previous.get(entry.run)} run={entry.run} harness={harness} definition={definition} /> : <SkipFold entry={entry} harness={harness} />}
+            {entry.kind === "run" ? <RunRow files={byRun.get(entry.run.occurrence)} previous={previous.get(entry.run)} run={entry.run} harness={harness} definition={definition} /> : <SkipFold entry={entry} harness={harness} />}
           </li>
         ))}
       </ol>
@@ -81,7 +114,7 @@ function RequestStatus({ request }: { request: NonNullable<AutomationRun["extern
   )
 }
 
-const RunRow = memo(function RunRow({ run, previous, harness, definition }: { run: AutomationRun; previous?: AutomationRun; harness?: string; definition?: Pick<AutomationDefinition, "start"> }) {
+const RunRow = memo(function RunRow({ run, files, previous, harness, definition }: { files?: FileVersion[]; run: AutomationRun; previous?: AutomationRun; harness?: string; definition?: Pick<AutomationDefinition, "start"> }) {
   const [open, setOpen] = useState(false)
   const [review, setReview] = useState(false)
   const result = resultText(run)
@@ -131,6 +164,7 @@ const RunRow = memo(function RunRow({ run, previous, harness, definition }: { ru
           {placed ? <p data-run-placed className="text-label text-muted-foreground">{placed}</p> : null}
           {line && !review ? <p data-run-line className={cn("text-label leading-relaxed", status.tone === "negative" ? "text-negative/90" : status.tone === "caution" ? "text-caution" : "text-muted-foreground", !open && "line-clamp-2")}>{line}</p> : null}
           {review && <RunResult run={run} previous={previous} />}
+          <OutputFiles files={files} />
           {thread && run.report?.decision !== "silent" ? <LooseEndItems run={run} /> : null}
           <div className="flex min-w-0 flex-wrap items-center gap-1 pt-0.5">
             {result && (
