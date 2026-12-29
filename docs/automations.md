@@ -435,3 +435,20 @@ slot to another device. A machine host has no personal defaults.
 
 Tidy uses the scheduler's approval, overlap and daily limits. The host reads eligible Threads directly. No shell
 gate, agent Thread or tool runs. The only action a review can take is to propose Done for a person to review.
+
+A Thread first qualifies after one third of the worktree retention period, between six hours and three days.
+Review alternates between newly eligible work and the oldest backlog. A pass reads up to twelve local histories
+while agent work is idle. A direct confirmation can qualify without a model. Missing evidence, unfinished goals,
+unresolved requests and known blockers never qualify. Long or attachment-dependent requests are left alone.
+
+Ambiguous work can use the utility connection chosen for commit messages. Its list prices must be known and at
+most $1 input and $5 output per million tokens. One call compares up to four sets of requests and final replies,
+at most 8,000 bytes of evidence and 256 output tokens. Each device reserves at most four calls in a rolling day,
+including manual reviews and unsuccessful calls. Only fixed verdicts in the expected order and count can propose
+anything. Reports stay silent. The run keeps reported tokens and estimated cost when available.
+
+The local file `automations/tidy-finished-work.json` holds Thread activity stamps and recent call times.
+It contains no prompts or replies. The gate records stamps before a call, so a lost answer stays unresolved and
+is never replayed automatically. A changed stamp makes the Thread eligible again after another quiet period.
+A missing or expensive model defers uncertain cases without reloading their history each time. Run
+`npx tsx scripts/test-tidy-finished-work.ts` for a disposable evaluation with simulated prior reviews and a fake model.

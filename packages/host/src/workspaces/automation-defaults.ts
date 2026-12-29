@@ -194,6 +194,7 @@ export const TIDY_FINISHED_WORK: ShippedDefault = {
     id: "tidy-finished-work",
     name: "Tidy finished work",
     execution: "per-device",
+    notificationDelivery: "inbox",
     prompt: {
       objective: "Review quiet Threads on this device. Suggest Done only when the answer, verification or your confirmation covers the whole request.",
       boundaries: ["Read only. Never archive, delete or mark anything Done.", "Use a low-cost utility model for uncertain cases only."],

@@ -24,7 +24,6 @@ import { TOOL_REFUSALS_FILE } from "@mako/host/base/tool-refusals"
 import { readLooseEnds } from "@mako/host/workspaces/loose-ends"
 import { UserAutomations } from "@mako/host/workspaces/user-automations"
 import { AUTOMATION_TEMPLATES } from "@mako/host/workspaces/automation-templates"
-
 import { wantsCloud } from "@mako/host/workspaces/automation-cloud"
 
 const JsonSchema = z.lazy(() => z.json())
@@ -58,7 +57,7 @@ interface World {
   setGate(outcome: (project: string, command: string) => GateOutcome): void
 }
 
-function makeWorld(state: string, open: string[], options: { clock?: { now: number }; user?: UserAutomations } = {}): World {
+function makeWorld(state: string, open: string[], options: { clock?: { now: number }; user?: UserAutomations; review?: () => Promise<{ proposals: number }> } = {}): World {
   const clock = options.clock ?? { now: Date.parse("2026-12-07T06:00:00Z") }
   const starts: AutomationLaunch[] = []
   const threads = new Map<string, AutomationThreadReading>()
@@ -80,6 +79,7 @@ function makeWorld(state: string, open: string[], options: { clock?: { now: numb
   const askGate = new AgentAskGate(live)
   const automations = new Automations({
     store: new AutomationStore(state),
+    ...(options.review && { tidyFinishedWork: options.review }),
     scheduler: { start: () => () => {} },
     emit: () => {},
     openProjects: () => open,
@@ -355,7 +355,7 @@ await test("a fresh profile has Loose ends, Agent friction and Fix failing check
 await test("Tidy runs one local slot after days offline, even with a shared switch, and never launches a Thread", async () => {
   const folder = join(scratch, "tidy")
   const user = new UserAutomations(folder, { timezone: () => "UTC" })
-  const world = makeWorld(folder, [], { user })
+  const world = makeWorld(folder, [], { user, review: async () => ({ proposals: 2 }) })
   const id = "tidy-finished-work"
   const own = await world.automations.reading(USER_AUTOMATIONS)
   const tidy = own.automations.find(view => view.definition.id === id)
@@ -368,7 +368,9 @@ await test("Tidy runs one local slot after days offline, even with a shared swit
   await world.automations.tick(world.clock.now)
   const runs = world.automations.runs(USER_AUTOMATIONS, id)
   assert.equal(runs.length, 1)
-  assert.equal(runs[0]?.status, "gate-skipped")
+  assert.ok(runQuiet(runs[0]!))
+  assert.equal(runs[0]?.report?.outcome, "findings")
+  assert.equal(runs[0]?.cause.kind === "schedule" && runs[0].cause.catchUp, true)
   assert.equal(world.starts.length, 0)
   assert.equal(world.gates.length, 0)
 })

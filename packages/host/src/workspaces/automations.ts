@@ -177,6 +177,7 @@ export interface ThreadDraftSource {
 }
 
 export interface AutomationsDeps {
+  machineHost?: boolean
   store: AutomationStore
   scheduler: AutomationScheduler
   emit(event: HostEvent): void
@@ -1064,24 +1065,36 @@ export class Automations {
     return this.#record(claims.record(project, answer.held))
   }
 
+  /** A review never starts a Thread. Suggestions have their own Inbox so its run stays quiet. */
+  async #reviewFinishedWork(definition: AutomationDefinition, base: AutomationRun): Promise<AutomationRun> {
+    const startedAt = this.#now()
+    let review
+    try {
+      review = await this.#deps.tidyFinishedWork?.(startedAt)
+    } catch {
+      const why = "The review could not finish on this device."
+      const failed = await this.#record({ ...base, status: "failed", startedAt, endedAt: this.#now(), why })
+      await this.#failed(base.project, base.automation, why)
+      return failed
+    }
+    const endedAt = this.#now()
+    if (!review) return this.#record({ ...base, status: "gate-skipped", endedAt })
+    const report: AutomationRunReport = {
+      decision: "silent", outcome: review.proposals ? "findings" : "no-findings",
+      title: definition.name, summary: review.proposals === 1 ? "One suggestion to review." : `${review.proposals} suggestions to review.`, at: endedAt,
+    }
+    const store = this.#deps.store
+    const local = store.local(base.project, base.automation)
+    if (local.failures) store.setLocal(base.project, base.automation, { ...local, failures: 0 })
+    return this.#record({ ...base, status: "completed", startedAt, endedAt, report, ...(review.usage && { usage: review.usage }) })
+  }
+
   /** The gate, the condition, the record, then the Thread. */
   async #admit(project: string, definition: AutomationDefinition, base: AutomationRun, offer?: AutomationOffer): Promise<AutomationRun> {
     const store = this.#deps.store
     const id = definition.id
-    if (definition.execution === "per-device" && offer) return this.#passOver(offer, { ...base, status: "skipped", why: "Each device runs its own schedule." })
-    if (isUserAutomations(project) && id === TIDY_FINISHED_WORK.id) {
-      const startedAt = this.#now()
-      try {
-        const review = await this.#deps.tidyFinishedWork?.(startedAt)
-        const endedAt = this.#now()
-        if (!review) return this.#record({ ...base, status: "gate-skipped", endedAt })
-        const report = { decision: "silent" as const, outcome: review.proposals ? "findings" as const : "no-findings" as const,
-          title: definition.name, summary: `${review.proposals} suggestions to review.`, at: endedAt }
-        return this.#record({ ...base, status: "completed", startedAt, endedAt, report, ...(review.usage && { usage: review.usage }) })
-      } catch {
-        return this.#failedToStart(base, "The review could not finish on this device.")
-      }
-    }
+    if (definition.execution === "per-device" && (offer || this.#deps.machineHost)) return this.#passOver(offer, { ...base, status: "skipped", why: "Each device runs its own schedule." })
+    if (isUserAutomations(project) && id === TIDY_FINISHED_WORK.id) return this.#reviewFinishedWork(definition, base)
     let gate: AutomationRun["gate"]
     if (definition.gate) {
       const outcome = await this.#deps.runGate(project, definition.gate.command, definition.gate.timeoutS * 1000)
@@ -1671,6 +1684,7 @@ export class Automations {
         hostWarn("automations", "a cut-short run wasn't started again: its definition isn't the approved one now", { automation: run.automation, occurrence: run.occurrence })
         continue
       }
+      if (this.#deps.machineHost && definition.execution === "per-device") continue
       const standing = definition.thread === "standing"
       if (!standing && definition.to.startsWith("apex:")) continue
       if (standing && this.#deps.store.standing(run.project, run.automation, standingKey(run.project, run.automation)).prepared !== run.thread.request) continue

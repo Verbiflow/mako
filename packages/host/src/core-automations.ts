@@ -15,6 +15,7 @@ import { ThreadIdSchema } from "./contracts/thread-identity.js"
 import { hostLog, hostWarn } from "./base/host-log.js"
 import type { PullRequest } from "./contracts/git-workspace-search.js"
 import { WorkspaceClients, Automations, AutomationStore, AutomationCloud, planAutomationStart, reserveStanding, type AutomationStartPorts, AutomationNotStartedError, type AutomationLaunch, type AutomationsDeps, type AutomationThreadReading, UserAutomations, SHIPPED_GATES, FIX_CHECKS, PullChecks, PULL_CHECKS_EVERY_MS, threadNow, reportOf, pullRepository, readLooseEndsGate, readFriction, readMemoryTidy, automationUsageOf } from "./workspaces/index.js"
+import { reviewFinishedWork, sessionRetentionDays, type ReviewInput } from "./workspaces/index.js"
 import { chatsRoot } from "./base/chats.js"
 import { isUserAutomations, USER_AUTOMATIONS } from "./contracts/automations.js"
 import { threadToken } from "@mako/sessions/thread-references"
@@ -44,7 +45,18 @@ const CommandExitSchema = z.lazy(() => z.object({ code: z.number().int(), stdout
 const CommandKilledSchema = z.lazy(() => z.object({ killed: z.literal(true) }).loose())
 
 /** What automations, their cloud runs and pull requests' checks read of the core. */
+interface TidyTarget {
+  thread: string
+  activity: number
+  stamp: string
+  conversationId: string
+  cwd: string
+}
+
 interface AutomationsParts {
+  tidy?: Pick<ReviewInput<TidyTarget>, "candidates" | "suggest">
+  native: Conversations["native"]
+  runs: Conversations["runs"]
   config: HostConfig
   fixtureDesk: boolean
   automationsFolder: string
@@ -76,7 +88,7 @@ interface AutomationsParts {
  * here or in the cloud, the public API's run starts, the checks of the pull requests agents open, and the link that
  * registers them with the person's account.
  */
-export function openAutomations({ config, fixtureDesk, automationsFolder, automationStore, live, methods, late, environment, shell, emit, workspaceClients, workspaces, rulesRoot, threads, cloudConversations, providerHost, preferences, harnesses, finDefaults, apiRunOfConversation, telemetry, git, machineLink, accountProject }: AutomationsParts) {
+export function openAutomations({ tidy, native, runs, config, fixtureDesk, automationsFolder, automationStore, live, methods, late, environment, shell, emit, workspaceClients, workspaces, rulesRoot, threads, cloudConversations, providerHost, preferences, harnesses, finDefaults, apiRunOfConversation, telemetry, git, machineLink, accountProject }: AutomationsParts) {
   // Automations (`workspaces/automations.ts`): every open project's, and every one with an automation on, on one job.
   const pullRequiredChecks = new RequiredChecks()
   // Linked to the person's Mako account (`AutomationCloud`): only a person's own Mac registers, never a cloud machine's
@@ -89,7 +101,38 @@ export function openAutomations({ config, fixtureDesk, automationsFolder, automa
   const automationFolder = (project: string) => (isUserAutomations(project) ? join(chatsRoot(), "Automations") : project)
   const workspaceAutomations = new Automations({
     store: automationStore,
+    machineHost: config.machineAgentFd !== undefined,
     ...(userAutomations && { user: userAutomations }),
+    tidyFinishedWork: async now => {
+      if (!userAutomations || !tidy) return
+      return reviewFinishedWork({
+        ...tidy,
+        now,
+        file: join(automationsFolder, "tidy-finished-work.json"),
+        days: await sessionRetentionDays(workspaces.retention)(),
+        idle: () => !live.hasActiveWork() && !runs.lifecycleWork().length && !native.lifecycleWork().length,
+        evidence: async ({ conversationId }) => {
+          if (live.blocksArchive(conversationId) || live.pendingAsk(conversationId)) return undefined
+          if (!await live.readIn([conversationId], "review a quiet Thread")) return undefined
+          const held = live.held(conversationId)
+          if (!held || live.blocksArchive(conversationId) || live.pendingAsk(conversationId)) return undefined
+          if (held.goal && held.goal.status !== "complete") return null
+          const last = held.requests.at(-1)
+          if (!last || last.status !== "completed" || held.requests.some(request => request.status === "held" || request.status === "queued" || request.status === "uncertain")) return null
+          const asks = held.requests.filter(request => !request.actor || request.actor.kind === "person")
+          if (!asks.length || asks.some(request => request.attachments.length)) return null
+          const requests = asks.map(request => (request.displayText ?? request.text).trim())
+          const latest = requests.at(-1)!
+          const objective = [held.goal?.objective, ...requests.slice(0, -1)].filter(Boolean).join("\n") || latest
+          const reply = live.turnReply(conversationId, last.id)?.text.trim()
+          return reply ? { objective, latest, reply } : null
+        },
+        model: async onUsage => {
+          const choice = await late.utility?.resolve("commit", undefined, onUsage)
+          return choice?.kind === "ready" ? choice.model : undefined
+        },
+      })
+    },
     usageOf: (conversation, request) => automationUsageOf(live.held(conversation)?.requests ?? [], request),
     archive: async (conversation) => {
       await methods.invoke("mako:thread-archive", [{ id: randomUUID(), target: { kind: "live", id: conversation }, archived: true }])
