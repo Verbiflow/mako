@@ -38,6 +38,7 @@ interface During {
   is(entry: Entry): boolean
   /** The harness starts a turn of its own as it writes, and says what it wrote only once the read is done. */
   turn?: LiveUpdate[]
+  request?: "checkpoint" | "dispatch"
 }
 
 const output = (read: number) => `first line${Array.from({ length: read }, (_, line) => `\nline ${line + 2}`).join("")}`
@@ -154,6 +155,15 @@ async function read(during: During, reads: number): Promise<Read[]> {
             emit?.({ type: "live-session", session: session(binding!, "running", "run-own") })
             await waitFor(() => host.snapshot(id)!.revision > started.revision, "the harness's turn was not flushed during the read")
           }
+          if (during.request) {
+            const resident = host["records"].get(id)!
+            resident.snapshot = {
+              ...resident.snapshot,
+              requests: resident.snapshot.requests.map(request => during.request === "dispatch"
+                ? { ...request, status: "dispatching" }
+                : { ...request, snapshots: { before: { kind: "unavailable", reason: "before" }, after: { kind: "unavailable", reason: "after" } } }),
+            }
+          }
           if (!updates.length) return
           emit?.({ type: "live-updates", id: binding!, updates })
           await waitFor(() => host.snapshot(id)!.revision > started.revision, "the update was not flushed during the read")
@@ -166,6 +176,7 @@ async function read(during: During, reads: number): Promise<Read[]> {
           await waitFor(() => host.snapshot(id)!.revision > read.revision && host.snapshot(id)!.session.status === "ready", "the harness's turn did not end")
         }
         const snapshot = host.snapshot(id)!
+        if (during.request === "checkpoint") assert.deepEqual(snapshot.requests[0]?.snapshots?.after, { kind: "unavailable", reason: "after" })
         const call = snapshot.blocks.find((block) => block.type === "tool" && block.id === "watch")
         const seen = capturedThread(snapshot, 0, true).entries.find((entry) => entry.type === "tool" && entry.id === "watch")
         results.push({
@@ -185,6 +196,11 @@ async function read(during: During, reads: number): Promise<Read[]> {
   } finally {
     rmSync(root, { recursive: true, force: true })
   }
+}
+
+for (const request of ["dispatch", "checkpoint"] as const) {
+  const [result] = await read({ ...moreOutput, updates: () => [], request }, 1)
+  assert.equal(result!.landed, request === "checkpoint", "a checkpoint survives the merge, a dispatch fences it off")
 }
 
 const streamed = await read(moreOutput, 3)

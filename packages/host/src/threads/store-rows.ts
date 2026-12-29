@@ -24,7 +24,7 @@ export const ReportStampRowSchema = z.lazy(() => z.object({ seq: z.number(), cou
 export const AsksStampRowSchema = z.lazy(() => z.object({ reports: z.number(), reportCount: z.number(), answers: z.number(), answerCount: z.number(), asides: z.number() }))
 export const DeliveredAtRowSchema = z.lazy(() => z.object({ delivered_at: z.number().nullable() }))
 export const RefusedNoticeRowSchema = z.lazy(() => z.object({ report: z.string() }))
-export const PendingActionRowSchema = z.lazy(() => z.object({ child_thread: z.string(), owner: z.string().nullable() }))
+export const PendingActionRowSchema = z.lazy(() => z.object({ parent_thread: z.string(), child_thread: z.string(), owner: z.string().nullable() }))
 export const SessionDetailSchema = z.lazy(() => z.object({
   id: z.string(),
   origin: z.string(),

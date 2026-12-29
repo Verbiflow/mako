@@ -55,6 +55,12 @@ call streamed never landed (`scripts/test-record-merge-read-ends.ts`). Blocks
 may move only under the count the read began with: one a read covers past it,
 as the stale-base read below does, was never covered, so a frame that swapped
 it is a change.
+
+Saving a request's checkpoint during an ordinary record read or its write ahead
+keeps both the checkpoint and the merge. The merge reads no file snapshots.
+Every other request field must still match, including status and identity.
+Completion and recovery still require the original snapshot.
+
 A batch that withdraws blocks takes what the base and each binding cover down
 by the ones it withdrew under them (`withdrawnUnder`, from the indexes
 `deliverLiveUpdates` names): left where it was, the count hid the blocks that

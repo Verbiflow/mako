@@ -33,7 +33,7 @@ import { defaultCatalogIdentity, loadedCatalogCode, makoViews } from "@mako/sess
 export type { ThreadCatalog, ThreadFileHomes } from "./catalog.js"
 export type { ThreadLifecycle, LiveThreads, NativeQueue } from "./lifecycle.js"
 export { SessionMemory, SessionHeldError, type ConversationEndpoint, type ConversationRoute, type SessionFacts } from "./session-memory.js"
-export type { SessionPublication, JournalFacts, MoveBegan, QueuedSpawn, SourceRef, ThreadStore } from "./store.js"
+export type { PendingActionThreads, SessionPublication, JournalFacts, MoveBegan, QueuedSpawn, SourceRef, ThreadStore } from "./store.js"
 export type { ApexMessage, FinPull, KeptAnswer, KeptMark, KeptPullWake } from "./store-rows.js"
 export { PLACED_ACCOUNT_CHANGED, realNativePath, SharedMovePlaceError, uniqueName } from "./store.js"
 export { newPeerSends } from "./peer-sends.js"

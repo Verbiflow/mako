@@ -70,7 +70,7 @@ import { newPeerSends } from "./peer-sends.js"
 import { reviewForks, type ForkPair } from "./review-forks.js"
 import { JOURNAL_OWNERS_KEY, JOURNAL_OWNERS_VERSION, planOwners, type OwnerProof, type OwnersPlan } from "./journal-owners.js"
 import { ThreadHandles, type HandleFound } from "./thread-handles.js"
-import { ADD_SOURCE, API_RUN_TABLE, APEX_TABLES, changesChildNatives, CLAIM_NATIVE, EDGE_TABLES, ENVIRONMENT_TABLE, EXECUTION_TABLES, heldBy, ISSUE_TABLE, MARK_TABLE, PLACEMENT_LOG, PLACEMENT_LOG_KEEP, PURPOSE_TABLE, RETIRED_WORKTREE_TABLE, SCHEMA, TITLE_COLUMNS, TITLE_TABLES, WORKTREE_REPOSITORY_TABLE, WORKTREE_TABLE, writesExecutions, writesPublication } from "./store-tables.js"
+import { ADD_SOURCE, API_RUN_TABLE, APEX_TABLES, changesChildNatives, CLAIM_NATIVE, EDGE_TABLES, ENVIRONMENT_TABLE, EXECUTION_TABLES, heldBy, ISSUE_TABLE, MARK_TABLE, PLACEMENT_LOG, PLACEMENT_LOG_KEEP, PURPOSE_TABLE, RETIRED_WORKTREE_TABLE, SCHEMA, TITLE_COLUMNS, TITLE_TABLES, WORKTREE_REPOSITORY_TABLE, WORKTREE_TABLE, writesAnswersOrAsides, writesExecutions, writesPublication } from "./store-tables.js"
 import { MetaRowSchema, SessionRowSchema, LocatorRowSchema, LocatorPathRowSchema, AnsweredAskRowSchema, ReportStampRowSchema, AsksStampRowSchema, DeliveredAtRowSchema, RefusedNoticeRowSchema, PendingActionRowSchema, SessionDetailSchema, MembershipRowSchema, JournalHomeRowSchema, ThreadRowSchema, ThreadPlaceRowSchema, OperationRowSchema, PlacementSchema, CountSchema, ReminderCounts, ReportPositionSchema, FirstJournalSchema, VersionSchema, TotalChangesSchema, PlacementChangeRowSchema, ExecutionRowSchema, SessionExecutionRowSchema, ForkRowSchema, SeqRowSchema, JournalThreadRowSchema, SeqRecordRowSchema, ThreadConversationRowSchema, ThreadTitleRowSchema, GroupMemberRowSchema, groupMember, MovePhaseSchema, MoveRowSchema, MoveBeganSchema, MovedSchema, JournalRowSchema, NativeRowSchema, ChildNativeRowSchema, RetiredWorktreeSchema, WorktreeRowSchema, WorktreeRepositoryRowSchema, IssueRowSchema, linkHow, LooseRecordSchema, SplitOriginRowSchema, DerivedRowSchema, PlaceOriginRowSchema, PeerSendRowSchema, MarkRowSchema, PurposeRowSchema, TitleRowSchema, NAMED_THREADS, TITLE_ROW, UNNAMED, TITLE_SETTLED, TITLE_LEASE_MS, GeneratedTitleRowSchema, TitleChangeRowSchema, ColumnRowSchema, PurposeKindSchema, LegacyBackgroundAgentSchema, RecordRowSchema, LimitNoticeRowSchema, FinMoveRowSchema, ReportRowSchema, KeptAnswerSchema, keptAnswer, KeptPullWakeSchema, keptPullWake, FinPullSchema, ApexMessageSchema, ApexSentRowSchema, MailSentRowSchema, MAIL_SENT_KEPT_MS, MailOutRowSchema, apexMessage, keptTurnWait, QueuedSpawnRowSchema, EnvironmentRowSchema, EnvironmentTaken, environmentValues, type ExecutionRow, type KeptMark, type KeptSince, type MoveRow, type MovePhase, type ReleasedMove, type WorktreeRepository, type IssueRow, type TitleRow, type KeptAnswer, type KeptPullWake, type FinPull, type ApexMessage, type WaitingReport } from "./store-rows.js"
 
 /**
@@ -157,6 +157,8 @@ interface OperationContent {
 function operationDigest(kind: string, content: OperationContent, actor: Actor): string {
   return createHash("sha256").update(JSON.stringify({ kind, content, actor })).digest("hex")
 }
+
+export type PendingActionThreads = ReadonlyMap<string, { reported: ReadonlyMap<string, number>; custody: number }>
 
 /** A store whose `reads` is newer than this build: it's left as it is, and the error names the Mako that reads it. */
 export class ThreadStoreVersionError extends NewerStoreError {
@@ -582,6 +584,8 @@ export class ThreadStore {
   private readonly handlesKept = new ThreadHandles()
   private handlesPlace = 0
   private handlesRevision = -1
+  private readonly answerWrites = new Set<string>()
+  private answersTouched = false
   private readonly reportAsksSeen = new Map<string, readonly Report[]>()
   /** Each tree's notice as `limitNotice` last read it, until a commit: asked of every row of the tree, each a read of the file. */
   private readonly limitNoticesSeen = new Map<string, LimitNotice | null>()
@@ -1845,6 +1849,8 @@ export class ThreadStore {
       if (newest && ReportSchema.parse(JSON.parse(RecordRowSchema.parse(newest).record)).ownerGeneration > report.ownerGeneration) return { stale: true }
       this.sql("INSERT INTO thread_reports (id, child_thread, record, at, delivered_at) VALUES (?, ?, ?, ?, ?)")
         .run(report.id, report.child, JSON.stringify(report), report.at, null)
+      // Only this child can have new or superseded questions. Delivery marks never change what it asked.
+      this.reportAsksSeen.delete(report.child)
       if (report.followUp) {
         const edge = this.edges().of(report.child)
         if (!edge || edge.closedAt !== undefined || edge.placed || edge.remote || !report.action?.trim() || report.question?.trim() || (report.status !== "done" && report.status !== "failed") || report.implicit)
@@ -1944,17 +1950,29 @@ export class ThreadStore {
   }
 
   /**
-   * Every Thread a pending follow-up action names, as the Fin that reported it or as its owner now: one read for a
-   * reader that asks it of many Fins (`Agents.closeFinished`, `agents_list`).
+   * One read for the whole roster. A handoff still counts against the original parent and child. Its new
+   * owner also has custody, while a parent holding its own action only needs to know it has work open.
    */
-  pendingActionThreads(): ReadonlySet<string> {
+  pendingActionThreads(): PendingActionThreads {
     this.syncVersion()
-    const threads = new Set<string>()
+    const threads = new Map<string, { reported: Map<string, number>; custody: number }>()
+    const counts = (thread: string) => {
+      let entry = threads.get(thread)
+      if (!entry) {
+        entry = { reported: new Map(), custody: 0 }
+        threads.set(thread, entry)
+      }
+      return entry
+    }
     if (!this.sql("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'agent_report_actions'").get()) return threads
-    for (const row of this.sql("SELECT child_thread, json_extract(record, '$.owner') AS owner FROM agent_report_actions WHERE pending = 1").all()) {
-      const found = PendingActionRowSchema.parse(row)
-      threads.add(found.child_thread)
-      if (found.owner) threads.add(found.owner)
+    for (const row of this.sql("SELECT parent_thread, child_thread, json_extract(record, '$.owner') AS owner FROM agent_report_actions WHERE pending = 1").all()) {
+      const { parent_thread: parent, child_thread: child, owner } = PendingActionRowSchema.parse(row)
+      const { reported } = counts(child)
+      reported.set(parent, (reported.get(parent) ?? 0) + 1)
+      if (owner) {
+        const held = counts(owner)
+        if (owner !== parent) held.custody++
+      }
     }
     return threads
   }
@@ -1968,10 +1986,8 @@ export class ThreadStore {
   }
 
   /** Bounded indexed projection. Resolved cursor rows remain addressable; clocks never determine page order. */
-  reportActions(parent: string, children: readonly string[], after?: string): ReportActionsPage {
-    this.syncVersion()
-    if (!children.length || !this.sql("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'agent_report_actions'").get()) return { items: [], total: 0 }
-    return this.reportActionPage(`parent_thread = ? AND child_thread IN (${children.map(() => "?").join(",")})`, [parent, ...children], after)
+  reportActions(parent: string, child: string, after?: string): ReportActionsPage {
+    return this.reportActionPage("parent_thread = ? AND child_thread = ?", [parent, child], after)
   }
 
   /** Source Apex retains custody decisions even when source/receiver native work stops or is archived. */
@@ -5666,6 +5682,7 @@ export class ThreadStore {
       const held = heldBy(text)
       if (held === "edges" || held === "both") this.edgeWrites.add(text)
       if (held === "threads" || held === "both") this.threadWrites.add(text)
+      if (writesAnswersOrAsides(text)) this.answerWrites.add(text)
       if (writesExecutions(text)) this.executionWrites.add(text)
       if (writesPublication(text)) this.publicationWrites.add(text)
     }
@@ -5677,6 +5694,7 @@ export class ThreadStore {
       if (text !== CLAIM_NATIVE && text !== ADD_SOURCE && changesChildNatives(text)) this.nativeEpoch += 1
     }
     if (this.threadWrites.has(text)) this.threadsTouched = true
+    if (this.answerWrites.has(text)) this.answersTouched = true
     if (this.executionWrites.has(text)) this.executionsTouched = true
     return statement
   }
@@ -5762,11 +5780,16 @@ export class ThreadStore {
       this.threadsSeen.clear()
       this.threadsTouched = false
     }
-    this.reportAsksSeen.clear()
+    // A roster looks up even reports with no answer. Keep those misses through unrelated commits,
+    // but cap how many old report IDs a long run with no questions can leave behind.
+    if (external || this.answersTouched || this.answersSeen.size + this.asidesSeen.size > 8192) {
+      this.reportAsksSeen.clear()
+      this.answersSeen.clear()
+      this.asidesSeen.clear()
+      this.childAsidesSeen.clear()
+    }
+    this.answersTouched = false
     this.limitNoticesSeen.clear()
-    this.answersSeen.clear()
-    this.asidesSeen.clear()
-    this.childAsidesSeen.clear()
     this.forksSeen.clear()
     this.groupsSeen = undefined
     if (external) this.forgetWorktrees()

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict"
 import { DatabaseSync } from "node:sqlite"
+import { mock } from "node:test"
 import { randomUUID } from "node:crypto"
 import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
@@ -99,6 +100,18 @@ try {
   const handed = kept(await resolve(5, { disposition: { kind: "handoff", to: "b", request: sent.request }, clientKey: "handoff-c" }))
   assert.equal(handed.action.owner, fins[1]!.child, "accepted handoff names the next owner, not work completion")
   assert.ok(front().includes(` · owner ${handed.action.owner} · handoff`), "mixed custody keeps the owner beside the action")
+  const scans = mock.method(world.store, "pendingActionThreads")
+  const pages = mock.method(world.store, "reportActions")
+  const custody = mock.method(world.store, "reportCustody")
+  const siblings = await world.agents.list(caller(0), { scope: "shiver", ended: true })
+  assert.ok("shiver" in siblings)
+  assert.equal(scans.mock.callCount(), 1, "one pending action scan for all siblings")
+  const listed = await world.agents.list(apex.caller, { scope: "all" })
+  assert.ok("children" in listed)
+  assert.deepEqual(listed.children.map(row => [row.name, row.pendingActions, row.custodyActions]).sort(),
+    [["a", 4, undefined], ["b", 1, 1], ["c", 3, undefined]], "handoff leaves the source count and adds separate custody")
+  assert.equal(pages.mock.callCount() + custody.mock.callCount(), 0, "counts need no action pages")
+  mock.restoreAll()
   const beforeAnswers = (await all()).map(a => a.report).sort()
   const question = kept(await world.agents.report(caller(1), { clientKey: "person-question", status: "done", summary: "Person decides this distinct question.", question: "Choose this separate option?", decides: "person" }))
   kept(await world.agents.respond(apex.conversation, { fin: fins[1]!.child!, ask: question.id, answer: "Park", request: randomUUID() }))

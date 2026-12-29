@@ -7,7 +7,7 @@ import { childGroup } from "../contracts/children.js"
 import { roleRuleLines, type RoleRuleLines } from "../contracts/fin-tuning.js"
 import type { LiveRequest } from "../contracts/live-conversations.js"
 import { SessionIdSchema } from "../contracts/thread-identity.js"
-import type { ThreadStore } from "../threads/index.js"
+import type { PendingActionThreads, ThreadStore } from "../threads/index.js"
 import type { FinChanges } from "./fin-changes.js"
 import type { PullLandings } from "./pull-landings.js"
 import type { PullUpkeep } from "./pull-upkeep.js"
@@ -33,7 +33,7 @@ const NO_FIN_ROUTING = "The person has no rules now for where each Fin runs: any
 /** What `FrontDoor` asks of the parts of the engine built on it. */
 interface FrontDoorEngine {
   apexes(): Pick<Apexes, "standing" | "turnLines"> | undefined
-  frontDoorChild(edge: ThreadParent, facts?: boolean, acting?: ReadonlySet<string>): FrontDoorChild
+  frontDoorChild(edge: ThreadParent, facts: boolean, acting: PendingActionThreads): FrontDoorChild
 }
 
 /** What `FrontDoor` is built on. */
@@ -179,7 +179,7 @@ export class FrontDoor {
     // its history: a digest after a compaction otherwise reaches an Apex that no longer holds its Fins' picture.
     const roster = person || (forgot && open.length > 0)
     const acting = roster ? store.pendingActionThreads() : undefined
-    const door = roster ? frontDoorNote(open.map((edge) => this.engine.frontDoorChild(edge, false, acting)), now, person && includeGuidance, whole ? undefined : this.doorSaid.get(conversation)) : []
+    const door = acting ? frontDoorNote(open.map((edge) => this.engine.frontDoorChild(edge, false, acting)), now, person && includeGuidance, whole ? undefined : this.doorSaid.get(conversation)) : []
     // On the marks' own clock: every change this note read came before it.
     if (roster && open.length) this.doorSaid.set(conversation, this.changes.tick(now))
     // A deliberate Apex reads its plan and what needs the person at every turn's start, whoever's message starts it.

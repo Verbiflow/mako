@@ -611,6 +611,18 @@ Run `npx tsx --tsconfig tsconfig.scripts.json scripts/test-desktop-peer-reading.
 workspace packages. The test connects two desktop routers to a synthetic gateway, counts passive
 calls and reply bytes, restarts the reader while the owner is away, and measures foreground switches.
 
+### A watch that starts before publication
+
+A gateway watch can arrive while a Fin is pending. The owner keeps the subscription and checks
+publication before sending live events, app hints, call steps or replayed updates. A direct watcher
+resuming while publication is withdrawn gets a reread notice and no saved updates.
+
+For a missed batch the owner remembers only a history change notice with the latest revision and
+epoch. After publication the next batch carries that notice at its own revision. If the turn already
+ended, a session report or a reconnect with the gateway's last number can send the notice without
+waiting for another batch. This settles the gap once. A missed move step alone needs no history
+read. When the last watcher leaves, the owner forgets the gap.
+
 ### Why a window read a page again
 
 A window that reads another device's newest page says why, as `why` on the snapshot read (`LiveReadCause` in

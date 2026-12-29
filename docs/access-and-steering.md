@@ -824,6 +824,11 @@ that returned (`ReportActionMismatchError`, `test-report-custody.ts`). Only a cl
 disposition is refused as one. A `followUp` on a report that isn't done or failed, or without `action`, says which.
 Dispatch, handoff, deferral and a custodian's result all leave the action pending.
 
+The host counts pending actions once per roster, including a Fin's view of its siblings. It groups
+reports by the original parent and child, so a new parent never inherits the old parent's count.
+A handoff also counts toward the receiving Fin's custody. Only an explicit read needs that Fin's
+action page. Status reads the local Threads' conversations together in Session order to total spend.
+
 On a stale version or target, inspect `agents_read {child, report}` before deciding again. For a
 pending local action that Mako isn't landing, its source gets a settlement example in `next` with
 the current action version and exact target. Verify the work and supply evidence before resolving.
