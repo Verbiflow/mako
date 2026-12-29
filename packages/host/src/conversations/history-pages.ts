@@ -35,7 +35,7 @@ export interface HistorySession {
   local?: true
 }
 
-interface HistoryAccess {
+export interface HistoryAccess {
   account?: string
   device?: string
   hosted: boolean

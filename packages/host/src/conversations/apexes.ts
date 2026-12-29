@@ -2040,7 +2040,7 @@ export class Apexes {
     // Recall loads at its first call, not as the host starts.
     const { recallAnswer } = await import("../contracts/memory-recall.js")
     const sources = this.recallSources(own.conversation, input.scope)
-    if ("refused" in sources) return sources
+    if (sources.refused) return sources
     const { file, root, docs, memories } = sources
     const answer = recallAnswer(memories, input, (id) => this.titleOf(id))
     if ("refused" in answer) return answer
