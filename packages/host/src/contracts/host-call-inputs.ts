@@ -337,6 +337,10 @@ const sharedInput8 = () =>
           .string()
           .regex(/^[a-f0-9]{64}$/)
           .optional(),
+        pageDigest: z
+          .string()
+          .regex(/^[a-f0-9]{64}$/)
+          .optional(),
       })
     )
     .max(200)
