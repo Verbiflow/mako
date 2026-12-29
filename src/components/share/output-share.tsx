@@ -37,7 +37,7 @@ export function OutputShare({ output }: { output: AutomationOutput }) {
     }
   }
   return (
-    <section aria-label="Share file" className="flex w-full min-w-0 flex-col gap-2 rounded-lg border border-border bg-raised p-3">
+    <section aria-label="Share file" className="flex w-full min-w-0 flex-col gap-2 bg-raised p-3">
       <strong className="text-ui font-medium">{file} · v{revision} · {bytes.toLocaleString()} bytes</strong>
       {link ? (
         <span role="status">Link created for {link.audience.emails.join(", ")}. Stop it in Shared links.</span>
@@ -45,7 +45,7 @@ export function OutputShare({ output }: { output: AutomationOutput }) {
         <>
           <p>Only these signed-in readers can download this exact file. Check its contents before sharing. Later versions and the Thread stay private.</p>
           <label className="flex flex-col gap-1">Reader emails
-            <input className="min-w-0 rounded border border-border bg-shell px-2 py-1.5 text-ui" placeholder="Separate addresses with commas" value={people} disabled={busy || failed} onChange={event => setPeople(event.target.value)} />
+            <input className="min-w-0 bg-shell px-2 py-1.5 text-ui" placeholder="Separate addresses with commas" value={people} disabled={busy || failed} onChange={event => setPeople(event.target.value)} />
           </label>
           {people && !start && <span role="alert">Enter up to 50 valid email addresses.</span>}
         </>
