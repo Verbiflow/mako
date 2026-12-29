@@ -230,6 +230,7 @@ interface WorkspacesDeps {
   /** Fail-closed terminal/provider reading for automatic retirement. */
   retirementUsers?(path: string, thread?: ThreadId): Promise<string[]>
   currentMark?(thread: ThreadId): ThreadMarkEntry | undefined
+  confirmMark?(thread: ThreadId, request: string): Promise<(() => ThreadMarkEntry | undefined) | undefined>
   settledCopy?(thread: ThreadId): number | undefined
   settleJournals?(): Promise<void>
   archived?(conversation: string): boolean | undefined
@@ -452,6 +453,7 @@ export function openWorkspaces(deps: WorkspacesDeps): Workspaces {
   const done = deps.where?.place === "local" && retention && store && shared && worktrees ? new DoneRetirement({
     root: shared,
     current: thread => deps.currentMark?.(thread),
+    confirm: deps.confirmMark,
     inspect: (thread, mark) => inspectDone({
       root: shared, store, worktrees, retention, openFiles,
       finished: id => mark?.by === null && id === thread ? deps.settledCopy?.(id) : deps.finished?.(id),

@@ -153,7 +153,7 @@ export async function inspectDone(deps: Deps, thread: ThreadId, mark?: ThreadMar
   const allocatedBytes = await deps.allocated(path).catch(() => null)
   return {
     path, allocatedBytes,
-    async retire(check: () => void) {
+    async retire(check: () => void, renew?: () => Promise<void>) {
       const lock = join(deps.root, "worktree-retention.json.lock")
       await mkdir(lock, { mode: 0o700 }).catch(() => { throw new Protection("Another retirement holds this checkout.") })
       const claim = await lstat(lock)
@@ -164,7 +164,7 @@ export async function inspectDone(deps: Deps, thread: ThreadId, mark?: ThreadMar
         await guard(path, check)
         try {
           await worktrees.remove(first.path, "finished", undefined, hold => guard(hold, check), {
-            heads,
+            heads, renew,
             check: () => { current(); check() },
           })
         } finally {

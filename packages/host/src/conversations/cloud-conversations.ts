@@ -1,3 +1,4 @@
+import { activityStamp, doneProof } from "../base/done-proof.js"
 import { displayBinding } from "./copy-binding.js"
 import { SelectedCopies } from "./selected-copies.js"
 import type { MethodTable } from "../base/methods.js"
@@ -3551,8 +3552,39 @@ export class CloudConversations {
     return owner === undefined || (owner?.runsOn.kind === "device" && owner.runsOn.deviceId === this.#device)
   }
 
-  /** An old, moving, ambiguous or disconnected account view cannot authorize retirement. */
+  /** A listing can veto a request. Only the local store can confirm one synchronously. */
   retirementMark(thread: string, local?: ThreadMarkEntry, sessions?: readonly SessionId[]): ThreadMarkEntry | undefined {
+    if (!local || local.by !== "person") return
+    return this.#retirementCandidate(thread, local, sessions) === local ? local : undefined
+  }
+
+  /** Never use a retained listing as the owner's acknowledgement. A fresh controls read is required again
+   * immediately before removal. No proof on an older owner, or a changed link while it answers, keeps the copy. */
+  async confirmRetirement(thread: string, request: string, sessions: readonly SessionId[]): Promise<(() => ThreadMarkEntry | undefined) | undefined> {
+    const owner = this.#markOwners.get(thread)
+    const generation = this.#ownerCheck.generation()
+    const seq = this.#list.seq
+    const current = () => {
+      if (this.#ownerCheck.generation() !== generation || this.#list.seq !== seq || this.#markOwners.get(thread) !== owner) return
+      const mark = this.#retirementCandidate(thread, undefined, sessions)
+      return mark?.doneRequest === request ? mark : undefined
+    }
+    const mark = current()
+    if (!mark || mark.statusAt === null || !owner || owner.runsOn.kind !== "device") return
+    const stamps: string[] = []
+    for (const session of sessions) {
+      const row = this.#list.sessions().get(session)
+      if (!row || row.capture) return
+      stamps.push(session + ":" + row.generation, row.conversation + ":" + Date.parse(row.activityAt))
+    }
+    const expected = doneProof(thread, request, mark.statusAt, activityStamp(stamps))
+    const answer = await this.#callThread(thread, "mako:thread-controls", [{ kind: "live", id: owner.conversation }], {
+      runtime: "d-" + owner.runsOn.deviceId, conversationId: owner.conversation, passive: true,
+    })
+    if (LooseObjectSchema.safeParse(decodeRuntimeValue(answer)).data?.doneProof === expected && current()) return current
+  }
+
+  #retirementCandidate(thread: string, local?: ThreadMarkEntry, sessions?: readonly SessionId[]): ThreadMarkEntry | undefined {
     const account = this.#options.account()
     const device = account?.currentDevice?.()
     const owner = this.#markOwners.get(thread)

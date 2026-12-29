@@ -22,10 +22,11 @@ export class Protection extends Error {}
 interface Deps {
   root: string
   current(thread: ThreadId): ThreadMarkEntry | undefined
+  confirm?(thread: ThreadId, request: string): Promise<(() => ThreadMarkEntry | undefined) | undefined>
   inspect(thread: ThreadId, mark?: ThreadMarkEntry): Promise<{
     path: string
     allocatedBytes: number | null
-    retire(check: () => void): Promise<void>
+    retire(check: () => void, renew?: () => Promise<void>): Promise<void>
   }>
 }
 
@@ -65,7 +66,7 @@ export class DoneRetirement {
       if (!id || this.#closed) continue
       const parsed = ThreadIdSchema.safeParse(mark.thread)
       if (!parsed.success) continue
-      this.#tail = this.#tail.then(() => this.#run(parsed.data, id)).catch(() => {
+      this.#tail = this.#tail.then(() => this.#run(parsed.data, id, mark.by === null)).catch(() => {
         // A failed claim never authorizes a move. An unreadable answer stays uncertain.
       })
     }
@@ -104,14 +105,27 @@ export class DoneRetirement {
     return { state: "uncertain", reason: unknown, at: info.mtimeMs, freeBefore: null, freeAfter: null }
   }
 
-  async #run(thread: ThreadId, id: string): Promise<void> {
+  async #run(thread: ThreadId, id: string, remote: boolean): Promise<void> {
+    let confirmed: (() => ThreadMarkEntry | undefined) | undefined
     const check = () => {
-      const current = this.#deps.current(thread)
+      const current = remote ? confirmed?.() : this.#deps.current(thread)
       if (this.#closed || current?.thread !== thread || request(current) !== id)
         throw new Protection("The Done request changed or its owner is unavailable.")
       return current
     }
-    check()
+    const renew = async () => {
+      confirmed = undefined
+      try {
+        confirmed = await this.#deps.confirm?.(thread, id)
+      } catch {
+        throw new Protection("The owner couldn’t confirm this Done request.")
+      }
+      check()
+    }
+    if (remote) {
+      if (!this.#deps.confirm || await this.#read(join(this.#root, id))) return
+      await renew()
+    } else check()
     await mkdir(this.#root, { mode: 0o700 }).catch((error: NodeJS.ErrnoException) => {
       if (error.code !== "EEXIST") throw error
     })
@@ -132,7 +146,7 @@ export class DoneRetirement {
       receipt.freeBefore = await available(item.path)
       try {
         check()
-        await item.retire(check)
+        await item.retire(check, remote ? renew : undefined)
         receipt.state = "retired"
         receipt.reason = "The checkout was retired. Its commits and restore record remain."
       } catch (error) {

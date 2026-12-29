@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto"
+import { activityStamp, doneProof } from "../base/done-proof.js"
 import type { HostEvent } from "../contracts/host-events-boot.js"
 import type { LiveRequest, LiveSummary } from "../contracts/live-conversations.js"
 import { archivedByKeys, liveArchiveKeys } from "../contracts/thread-lifecycle.js"
@@ -24,6 +24,7 @@ export interface TidySources {
 }
 
 interface Owner extends TidyDecisions {
+  proof(conversation: string): string | undefined
   review(thread: ThreadId, review: TidyReview, operationId: string): ThreadMarkEntry
 }
 
@@ -70,11 +71,21 @@ export function tidyDecisions({ threads, live, native, emit, automationStore }: 
       }
     }
     if (ids.size || !latest) return
-    const stamp = createHash("sha256").update(stamps.sort().join("|")).digest("hex")
+    const stamp = activityStamp(stamps)
     return { thread, stamp, activity, conversationId: latest.session.id, cwd: latest.session.cwd }
   }
 
   return {
+    proof(conversation) {
+      const { store } = threads
+      if (!store?.writable || store.self.kind !== "device") return
+      const thread = store.journalPlacement(conversation)?.thread
+      const mark = thread && store.markEntry(thread)
+      if (!thread || !mark?.doneRequest || mark.by !== "person" || mark.status !== "done" || mark.statusAt === null) return
+      const current = candidate(store, thread)
+      if (!current || current.activity > mark.statusAt) return
+      return doneProof(thread, mark.doneRequest, mark.statusAt, current.stamp)
+    },
     candidates() {
       const { store } = threads
       if (!store?.writable || store.self.kind !== "device") return []

@@ -47,6 +47,7 @@ interface Checks {
   undo(): void
   verify(member: RetiredRepository, aside: string): Promise<void>
   beforeDelete?(hold: string): Promise<void>
+  renew?(): Promise<void>
   current(): boolean
   finish(): Promise<void>
 }
@@ -118,6 +119,11 @@ export async function removeRetiringCheckout(git: Git, record: RetiredWorktree, 
       if (current.folder !== admin.folder || current.identity !== admin.identity) throw new Error(interrupted)
     }
     for (const { aside, id, tree, admin } of moved) {
+      if (checks.renew) {
+        await checks.renew()
+        const current = await retirementAdmin(git, aside)
+        if (current.folder !== admin.folder || current.identity !== admin.identity) throw new Error(interrupted)
+      }
       if (await identity(aside) !== id || !await absent(path) || !checks.current()) throw new Error(interrupted)
       deleting = true
       await preserveRegistration(admin)

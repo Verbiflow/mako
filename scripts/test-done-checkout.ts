@@ -35,7 +35,14 @@ try {
     file: join(root, "worktree-retention.json"), root: managed, worktrees: () => store.worktrees(), finished: () => 1,
     using: async () => [], openFiles: async () => [], repository: async () => assert.fail(), fetch: async () => assert.fail(), remove: async () => assert.fail(),
   })
+  let revoked = false
+  let confirmations = 0
   const done = new DoneRetirement({
+    confirm: async id => {
+      confirmations++
+      const cached = store.markEntry(id)
+      return revoked ? undefined : () => cached
+    },
     root, current: id => store.markEntry(id),
     inspect: (id, mark) => inspectDone({
       root, store, worktrees, retention,
@@ -106,6 +113,13 @@ try {
   assert.equal(store.retiredWorktrees().length, 0)
   assert.equal(await readFile(join(path, ".gitignore"), "utf8"), "node_modules/\n")
   undo = false
+  atHold = async () => { revoked = true }
+  await done.heard([{ ...approve(), by: null }])
+  assert.equal(confirmations, 2, "the owner is asked again after the move")
+  assert.equal(store.worktrees().length, 1, "an Undo not yet listed by the account prevents deletion")
+  assert.equal(store.retiredWorktrees().length, 0)
+  assert.equal(await readFile(join(path, ".gitignore"), "utf8"), "node_modules/\n")
+  atHold = undefined
   const admin = await git.output(path, ["rev-parse", "--absolute-git-dir"])
   await git.output(project, ["config", "extensions.worktreeConfig", "true"])
   await git.output(path, ["config", "--worktree", "example.personal", "unique"])

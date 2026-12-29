@@ -110,7 +110,11 @@ or starting work clears it. Link version 46 carries the ID on Session listings.
 An older link omits it. At startup and after reconnecting, the host considers
 outstanding requests. A copy left on this computer after a move also needs the
 same idle owner, generation and request for every Session in a complete current
-listing. A missing or conflicting owner cannot trigger removal.
+listing. The listing alone cannot authorize retirement. The device asks the owner
+directly through Thread controls before inspection and again before removing each
+repository. The reply must match the exact request, Thread, status time, Session
+generations and conversation activity. A missing reply, including from an older
+owner, keeps the checkout. The final check cannot undo a removal already committed.
 
 A new request waives the scheduled quiet period for a checkout. A saved preview
 or packages-only setting, a keep, uncertain activity, open related work, live
