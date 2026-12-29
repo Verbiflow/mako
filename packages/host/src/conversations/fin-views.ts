@@ -25,6 +25,7 @@ import { AFTER_LIST, AFTER_READ, FINS_WAKE, unchangedNext } from "../contracts/p
 import { apexDescription, descriptionParts } from "../contracts/apexes.js"
 import type { AgentsDeps, OtherApexRef } from "./agent-deps.js"
 import { type Apex, parseQueued, placeOf } from "./queued-starts.js"
+import { finReceipt } from "./fin-receipts.js"
 import { settingsIn } from "./fin-requests.js"
 import { unknownFin } from "./fin-words.js"
 import type { FinIndex } from "./fin-index.js"
@@ -470,6 +471,24 @@ export class FinViews {
   async read(caller: AgentCaller, input: AgentsReadInput): Promise<AgentsReadResult> {
     const apex = this.callers.apexOf(caller)
     if ("refused" in apex) return apex
+    if (input.child.startsWith("send:")) {
+      if (apex.away || Object.keys(input).some(key => key !== "child"))
+        return { refused: "conflict", why: "Use only child send:<Fin ID>:<request> from the sending Session." }
+      const [, child, request, extra] = input.child.split(":")
+      const missing = { refused: "unavailable" as const, why: "No local receipt for this Session. Delivery is unknown. Do not resend." }
+      if (!child || !request || extra !== undefined) return missing
+      const own = this.callers.resolve(apex, child, false)
+      const edge = own ?? this.callers.siblingIn(apex, child)?.edge
+      if (!edge || edge.child !== child || edge.placed) return missing
+      const conversation = this.index.conversationOf(child)
+      if (!conversation) return missing
+      const snapshot = this.deps.live.held(conversation) ?? this.deps.live.snapshot(conversation)
+      if (!snapshot) return missing
+      const text = finReceipt(snapshot, apex.session, request, this.now(), own ? () => this.store()!.reportsOf(child) : undefined)
+      if (!text) return missing
+      // A peer gets no report, question, transcript, or details of the running step.
+      return { child, name: edge.name, state: snapshot.session.status === "running" ? { kind: "working" } : { kind: "idle" }, text }
+    }
     if (input.child.startsWith("start:")) {
       if (apex.away || Object.keys(input).some(key => key !== "child"))
         return { refused: "conflict", why: "Look up a start from its original Session using only child start:<clientKey>." }

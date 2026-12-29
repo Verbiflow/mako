@@ -41,6 +41,10 @@ function holding(names: readonly string[]): { holds?: string[] } {
   return names.length ? { holds: [...names] } : {}
 }
 
+function reportDestination(edge: ThreadParent, report: Report) {
+  return report.for === "person" ? (report.told ? "apex" : "person") : reportRoute(edge.asked, report.status, !quietProgress(report))
+}
+
 function waitingItem(item: WaitingOn): WaitingOn {
   if (item.kind === "other") return { kind: "other", text: item.text.slice(0, 200) }
   if (item.kind === "person") return { kind: "person", what: item.what.slice(0, 200) }
@@ -251,7 +255,7 @@ export class FinReports {
     if ("refused" in kept) return kept
     if (!kept.deduped && kept.report.status !== "progress") this.asideByReport(edge, kept.report)
     const waitEnded = kept.deduped ? undefined : this.engine.resultEndsWait(edge.child, kept.report)
-    return { id: kept.report.id, ...(kept.report.retainsQuestion && { questionRef: namedUuid(kept.report.id) }), ...(waitEnded && { waitEnded }), ...(kept.report.followUp && { followUp: this.store()!.reportAction(kept.report.id) }), ...(kept.deduped && { deduped: true as const }), delivered: quietProgress(kept.report) ? "none" : "notice", ...(kept.report.waitingOn?.length && { subscriptions: this.waitSubscriptions(edge, kept.report) }), ...(kept.report.supersedes?.length && { superseded: kept.report.supersedes }), ...(kept.report.outsideTouches?.length && { outsideTouches: kept.report.outsideTouches }) }
+    return { id: kept.report.id, ...(kept.report.retainsQuestion && { questionRef: namedUuid(kept.report.id) }), ...(waitEnded && { waitEnded }), ...(kept.report.followUp && { followUp: this.store()!.reportAction(kept.report.id) }), ...(kept.deduped && { deduped: true as const }), delivered: reportDestination(edge, kept.report) === "apex" ? "notice" : "none", ...(kept.report.waitingOn?.length && { subscriptions: this.waitSubscriptions(edge, kept.report) }), ...(kept.report.supersedes?.length && { superseded: kept.report.supersedes }), ...(kept.report.outsideTouches?.length && { outsideTouches: kept.report.outsideTouches }) }
   }
 
   /** Silent disposition of ordinary follow-through; native questions/approvals remain in answer(). */
@@ -293,7 +297,7 @@ export class FinReports {
         : edgeStopped(next) || (there && this.deps.archived?.(there)) ? `${next.name} is stopped or archived, so it can't take the work`
         : !request ? `request ${JSON.stringify(clipped(requestId, 80))} isn't a message ${next.name} holds: send it the work with agents_send first, and pass the ID that call returned as request`
         : sender?.thread !== apex.thread ? `that message to ${next.name} wasn't sent from this Thread`
-        : request.status !== "queued" && request.status !== "dispatching" && request.status !== "completed" ? `that message to ${next.name} is ${request.status}, not delivered: send it again`
+        : request.status !== "queued" && request.status !== "dispatching" && request.status !== "completed" ? `that message to ${next.name} has queue status ${request.status}. Check its delivery receipt before taking further action. Do not resend`
         : undefined
       if (unlinked || !next) return { refused: "conflict", why: `Dispatch/handoff hands this action to a ${FIN_WORD} with a message you sent it: ${unlinked}.` }
       disposition = { ...disposition, to: next.child }
@@ -442,7 +446,7 @@ export class FinReports {
   /** What a report is to its Apex: a notice, or nothing, and heard, when its route sends it elsewhere. */
   noticeFor(edge: ThreadParent, report: Report, wake?: string): Notice | undefined {
     const store = this.store()!
-    const route = report.for === "person" ? (report.told ? "apex" : "person") : reportRoute(edge.asked, report.status, !quietProgress(report))
+    const route = reportDestination(edge, report)
     if (route !== "apex") {
       store.markReportsDelivered([report.id], this.now())
       hostLog("agents", "report kept", { op: edge.op, report: report.id, status: report.status, to: route, wake: edge.asked.wake ?? "decisions" })

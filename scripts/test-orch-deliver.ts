@@ -38,7 +38,7 @@ async function until(what: string, done: () => boolean, timeoutMs = 10_000): Pro
   }
 }
 
-/** `call`, which must answer without the held steer's answer: a hang guard thirty times the 5 s it waits for one. */
+/** `call`, which must answer without the held steer's answer: a hang guard independent of the harness's answer. */
 async function beforeAnswered<T>(call: Promise<T>): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined
   const never = new Promise<never>((_, reject) => {
@@ -406,12 +406,20 @@ async function cursorHoldsASteer(): Promise<void> {
   const { world, apex, fin, work, release, prompts, steers } = await team("cursor", "claude", ["cursor"], { steering: { cursor: { lands: "interrupt", answersOnEnd: true, hears: CURSOR, holds: true } } })
   try {
     await work()
-    // The call gives up on the harness's answer after 5 s at most; Cursor here answers only when the test says.
+    // The live driver owns the steer while this call waits only for its answer.
     const { result, waits } = await ranOut(() => beforeAnswered(world.agents.send(apex.caller, { to: "cursor", text: "Drop the retry loop.", deliver: "steer", clientKey: "c1" })))
     const held = sent(result)
-    assert.ok(waits.every((ms) => ms <= 5_000), `the longest wait for Cursor's answer is 5 s: ${waits.filter((ms) => ms >= 1_000).join(", ")} ms`)
-    assert.equal(held.delivery, "steer")
-    assert.equal(held.hears, "Cursor holds it until what cursor is running now returns, then cursor hears it; if its turn ends first, it goes as its next message.")
+    assert.ok(waits.every((ms) => ms <= 2_000), `the longest wait for Cursor's answer is 2 s: ${waits.filter((ms) => ms >= 1_000).join(", ")} ms`)
+    assert.equal(held.delivery, "queued")
+    assert.equal(held.continuity, "pending")
+    assert.match(held.hears, /Steer pending/)
+    const receipt = async (message: AgentsSent) => {
+      const read = await world.agents.read(apex.caller, { child: `send:${message.child}:${message.request}` })
+      assert.ok("text" in read, JSON.stringify(read))
+      assert.ok(!read.text.includes("retry loop"))
+      return read.text
+    }
+    assert.match(await receipt(held), /"steer":"pending"/)
     const second = sent(await world.agents.send(apex.caller, { to: "cursor", text: "And the second retry.", deliver: "steer", clientKey: "c2" }))
     assert.equal(second.delivery, "queued", "one steer at a time: the next waits for the turn's end")
     assert.match(second.hears, /^cursor hears it when its current turn ends, as its next message: it couldn't go into its running turn/)
@@ -422,13 +430,88 @@ async function cursorHoldsASteer(): Promise<void> {
     assert.ok(after.startsWith("Drop the retry loop.") && after.indexOf("Drop the retry loop.") < after.indexOf("And the second retry."), `both, in order, as its next turn: ${after}`)
     assert.equal(prompts(fin.cursor!).filter((text) => text.includes("Drop the retry loop.")).length, 1, "once")
     assert.equal(steers(fin.cursor!).length, 0)
+    assert.match(await receipt(held), /"fallback":"queue"/)
+    assert.match(await receipt(second), /"folded":true/)
+    const repeat = sent(await world.agents.send(apex.caller, { to: "cursor", text: "Drop the retry loop.", deliver: "steer", clientKey: "c1" }))
+    assert.equal(repeat.delivery, "turn")
+    assert.equal(repeat.deduped, true)
     await work()
     const taken = sent(await world.agents.send(apex.caller, { to: "cursor", text: "Skip the flaky test.", deliver: "steer", clientKey: "c3" }))
-    assert.equal(taken.delivery, "steer")
+    assert.equal(taken.continuity, "pending")
     assert.ok(world.answerSteer(fin.cursor!, { kind: "accepted" }))
     await until("Cursor takes it", () => steers(fin.cursor!).includes("Skip the flaky test."))
     await release()
+    assert.match(await receipt(taken), /"provider":"accepted"/)
     assert.ok(!prompts(fin.cursor!).includes("Skip the flaky test."), "a steer it took never goes again")
+  } finally {
+    await world.close()
+  }
+}
+
+/** A late refusal after completion releases the same row ahead of the sibling's later work. */
+async function peerRefusalAfterCompletion(): Promise<void> {
+  const { world, apex, fin, work, release, prompts } = await team("peer-race", "codex", ["claude", "cursor"], { steering: { cursor: { lands: "step", answersOnEnd: true, holds: true } } })
+  try {
+    await work()
+    const caller = world.caller(fin.claude!)
+    const first = sent(await world.agents.send(caller, { to: "cursor", text: "Wrong target.", deliver: "steer", clientKey: "peer-a" }))
+    assert.equal(first.continuity, "pending")
+    const next = sent(await world.agents.send(caller, { to: "cursor", text: "Later work.", clientKey: "peer-b" }))
+    const child = `send:${first.child}:${first.request}`
+    assert.ok("refused" in await world.agents.read(apex.caller, { child }))
+    assert.ok("refused" in await world.agents.redirect(apex.conversation, { from: "cursor", to: "claude", request: first.request }))
+    assert.ok("refused" in await world.agents.read(caller, { child, view: "transcript" }))
+    const queued = await world.agents.read(caller, { child: `send:${next.child}:${next.request}` })
+    assert.ok("text" in queued && queued.text.includes("queueAgeMs"), JSON.stringify(queued))
+    const released = release()
+    await until("the steered turn to finish", () => world.live.session(fin.cursor!)?.status === "ready")
+    assert.ok(!prompts(fin.cursor!).some(text => text.includes("Later work.")))
+    assert.ok(world.answerSteer(fin.cursor!, { kind: "not-accepted", reason: "Ended." }))
+    await released
+    const after = await world.agents.read(caller, { child })
+    assert.ok("text" in after && after.text.includes('"fallback":"queue"') && after.text.includes("dispatchedAt"), JSON.stringify(after))
+    const all = prompts(fin.cursor!).join("\n")
+    assert.equal(all.split("Wrong target.").length, 2)
+    assert.ok(all.indexOf("Wrong target.") < all.indexOf("Later work."))
+  } finally {
+    await world.close()
+  }
+}
+
+/** An interrupted steer without a guaranteed answer stays unknown across a same-key retry. */
+async function unknownSteerStaysUnknown(): Promise<void> {
+  const { world, apex, fin, work, prompts } = await team("peer-unknown", "codex", ["claude"], {
+    steering: { claude: { lands: "step", holds: true } },
+    cancelling: id => world.endWith(id, { lastStop: "cancelled" }),
+  })
+  try {
+    await work()
+    const input = { to: "claude", text: "Use staging.", deliver: "steer" as const, clientKey: "held" }
+    const first = sent(await world.agents.send(apex.caller, input))
+    await world.live.cancel(fin.claude!)
+    await until("uncertain receipt", () => world.live.snapshot(fin.claude!)?.control?.actions?.at(-1)?.state.kind === "uncertain")
+    assert.ok(world.answerSteer(fin.claude!, { kind: "not-accepted", reason: "Too late." }))
+    const again = sent(await world.agents.send(apex.caller, input))
+    assert.equal(again.continuity, "uncertain")
+    assert.equal(again.request, first.request)
+    const receipt = await world.agents.read(apex.caller, { child: `send:${first.child}:${first.request}` })
+    assert.ok("text" in receipt && receipt.text.includes('"provider":"unknown"'), JSON.stringify(receipt))
+    assert.ok(!prompts(fin.claude!).includes(input.text))
+  } finally {
+    await world.close()
+  }
+}
+
+/** A result kept under wake never has no lead notice. */
+async function quietReportReceipt(): Promise<void> {
+  const world = new AgentsWorld({ root: join(root, "quiet-report"), script: async () => "Done." })
+  try {
+    const apex = await world.apex("codex")
+    const started = await world.agents.start(apex.caller, { wake: "never", harness: "claude", brief: { objective: "Review" }, name: "review", clientKey: "review", cwd: world.root })
+    assert.ok(!("refused" in started) && started.conversation)
+    await world.settle()
+    const report = await world.agents.report(world.caller(started.conversation), { status: "done", summary: "Review done.", clientKey: "done" })
+    assert.ok("delivered" in report && report.delivered === "none", JSON.stringify(report))
   } finally {
     await world.close()
   }
@@ -526,6 +609,8 @@ async function notificationDoesNotReportCompletion(): Promise<void> {
     assert.equal(world.agents.roster(apex.conversation).find((entry) => entry.child?.name === "worker")?.child?.state?.kind, "idle", "notification completion does not complete the waiting task")
     await world.restart()
     assert.equal(world.live.snapshot(fin)?.requests.find((request) => request.id === notice.request)?.notification, true, "notification intent survives restart")
+    const saved = await world.agents.read(apex.caller, { child: `send:${notice.child}:${notice.request}` })
+    assert.ok("text" in saved && saved.text.includes("none requested"), JSON.stringify(saved))
     sent(await world.agents.send(apex.caller, { to: "worker", text: "Notify during restart.", reply: "none", clientKey: "restart-notice" }))
     await until("the notification's turn", () => world.live.session(fin)?.status === "running")
     holdNotice = false
@@ -629,6 +714,7 @@ async function siblingsMessageDirectly(): Promise<void> {
     assert.ok(!world.prompts.some((prompt) => prompt.conversation === apex.conversation && prompt.text.includes("Coordinate this change")), "the Apex isn't woken to pass it on")
     const fourth = await world.agents.send(caller, { to: "cursor", text: "Once more.", clientKey: "fourth" })
     assert.ok("refused" in fourth && fourth.refused === "rate-limited", "three an hour to one sibling, as to another Thread")
+    assert.match(fourth.why, /handoff.*steer/)
     const unknown = await world.agents.send(caller, { to: "missing", text: "No target", clientKey: "missing" })
     assert.ok("refused" in unknown && !unknown.why.includes("sibling"), "unknown targets are not guessed to be siblings")
   } finally {
@@ -637,7 +723,7 @@ async function siblingsMessageDirectly(): Promise<void> {
 }
 
 try {
-  await runCases([siblingsMessageDirectly, notificationDoesNotReportCompletion, notificationsAcrossApexes, oldQueuedKeepsNewerInstructions, aRowCountsItsTurn, idleTakesATurn, queueByDefault, goingOnIsNoEnd, queuedJoinOneTurn, apexMessagesNeverFold, theInboxCarrier, foldUndoneOnStop, foldAfterTurnInProgress, steerAsATurnBegins, steerAcrossHarnesses, refusedSteerQueues, cursorHoldsASteer, interruptGoesFirst, forwardTakesTheChoice], (name) => console.log(`ok ${name}`))
+  await runCases([unknownSteerStaysUnknown, quietReportReceipt, peerRefusalAfterCompletion, siblingsMessageDirectly, notificationDoesNotReportCompletion, notificationsAcrossApexes, oldQueuedKeepsNewerInstructions, aRowCountsItsTurn, idleTakesATurn, queueByDefault, goingOnIsNoEnd, queuedJoinOneTurn, apexMessagesNeverFold, theInboxCarrier, foldUndoneOnStop, foldAfterTurnInProgress, steerAsATurnBegins, steerAcrossHarnesses, refusedSteerQueues, cursorHoldsASteer, interruptGoesFirst, forwardTakesTheChoice], (name) => console.log(`ok ${name}`))
 } finally {
   rmSync(root, { recursive: true, force: true })
 }
