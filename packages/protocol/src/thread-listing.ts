@@ -1,9 +1,23 @@
 import { z } from "zod"
 import { ThreadIdSchema } from "./ids.js"
 import { ContinueRepositorySchema, ListedContinueSchema } from "./continue-rows.js"
-import { APEX_DESCRIPTION_VERSION, APEX_LISTED_VERSION, ASKING_VERSION, CONTINUE_VERSION, DISPLAY_REVISION_VERSION, FINS_VERSION, FIN_STATES_VERSION, FORKS_VERSION, MOVES_VERSION, NATIVE_SESSIONS_VERSION, NUMBERED_LIVE_VERSION, PROJECT_IDENTITY_VERSION, PROMPTED_VERSION, RAIL_VERSION, SESSION_ORDER_VERSION, THREAD_MARKS_VERSION, WAITING_FOR_VERSION } from "./version.js"
+import { TIDY_VERSION, APEX_DESCRIPTION_VERSION, APEX_LISTED_VERSION, ASKING_VERSION, CONTINUE_VERSION, DISPLAY_REVISION_VERSION, FINS_VERSION, FIN_STATES_VERSION, FORKS_VERSION, MOVES_VERSION, NATIVE_SESSIONS_VERSION, NUMBERED_LIVE_VERSION, PROJECT_IDENTITY_VERSION, PROMPTED_VERSION, RAIL_VERSION, SESSION_ORDER_VERSION, THREAD_MARKS_VERSION, WAITING_FOR_VERSION } from "./version.js"
 import { WaitingMessageSchema } from "./waiting.js"
 import { WaitingForSchema } from "./attention.js"
+
+/** Only a fixed explanation travels. No transcript excerpt, model output or local path leaves the owner. */
+export const TIDY_REASONS = [
+  "The requested answer was delivered.",
+  "The requested change was verified.",
+  "The person confirmed the work is complete.",
+] as const
+export const TidyProposalSchema = z.object({
+  thread: ThreadIdSchema,
+  id: z.string().uuid(),
+  activity: z.number().int().nonnegative(),
+  createdAt: z.number().int().nonnegative(),
+  reason: z.enum(TIDY_REASONS),
+}).strict()
 
 /**
  * An account's Threads as every device lists them: one row per Session, keyed by Mako's own Session and Thread IDs,
@@ -345,6 +359,7 @@ export const ReportedSessionSchema = z
      * Where its Thread's work stands, as the person marked it on its owner (`backlog`, `in-progress`, `in-review`,
      * `done`; a merged pull request marks `done` too), and since when, ms (link version 29 on). Absent: no status.
      */
+    tidy: TidyProposalSchema.optional(),
     workStatus: ListedWorkStatusSchema.optional(),
     workStatusAt: z.number().int().nonnegative().optional(),
     /** The person marked its Thread to read again (link version 29 on); opening it on any device reads it. */
@@ -510,6 +525,12 @@ function finStateOf19(state: ListedFinState): ListedFinState {
  * and the rest go without their native IDs.
  */
 export function rowsForLink(given: readonly ReportedSession[], version: number): ReportedSession[] {
+  if (version >= TIDY_VERSION) return [...given]
+  given = given.map(row => {
+    if (!row.tidy) return row
+    const { tidy: _tidy, ...older } = row
+    return older
+  })
   if (version >= PROJECT_IDENTITY_VERSION) return [...given]
   // Before version 43 a gateway knows no project identity: the row goes filed by its folder alone.
   const rows = given.map((row) => {
@@ -683,6 +704,7 @@ export function sameListed(left: ListedSession | undefined, right: ListedSession
     left.repository?.url === right.repository?.url &&
     left.repository?.branch === right.repository?.branch &&
     left.forkOf === right.forkOf &&
+    left.tidy?.id === right.tidy?.id &&
     left.workStatus === right.workStatus &&
     left.workStatusAt === right.workStatusAt &&
     left.markedUnread === right.markedUnread &&
