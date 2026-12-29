@@ -8199,3 +8199,62 @@ test("a list failing one way and then another says each", async () => {
     stopKeeping()
   }
 })
+
+test("retirement waits for a complete owner listing on each link and rejects stale copies", async () => {
+  const { account } = await cloudMachine()
+  const current = randomUUID()
+  const other = DeviceIdSchema.parse(randomUUID())
+  const thread = ThreadIdSchema.parse(randomUUID())
+  const session = SessionIdSchema.parse(randomUUID())
+  const now = new Date().toISOString()
+  const row: ListedSession = {
+    thread, session, conversation: randomUUID(), harness: "codex", generation: 2, state: "idle",
+    runsOn: { kind: "device", deviceId: other }, createdAt: now, activityAt: now, listedAt: now,
+    workStatus: "done", doneRequest: randomUUID(), workStatusAt: Date.now(),
+  }
+  const store = new ThreadStore(join(testScratch("tidy-owner-"), "threads.sqlite"))
+  after(() => store.close())
+  store.execution = () => ({ state: "elsewhere", generation: 2, owner: { kind: "device", device: other } })
+  let say: ((message: AccountListNotice) => void) | undefined
+  let heard = true
+  let member = true
+  let fail = false
+  let seq = 0
+  let sessions = [row]
+  const { router } = conversations({
+    ...account, deviceId: async () => current,
+    currentDevice: () => ({ account: "account", device: current, origin: "https://example.com", revision: 1 }),
+    accountHeard: () => heard,
+    devices: async () => ({ current, devices: (member ? [current, other] : [current]).map(id => ({ id, name: "Desktop", kind: "desktop" })) }),
+    sessionListings: async () => {
+      if (fail) throw new Error("Unavailable")
+      return { sessions, seq: ++seq }
+    },
+    onThreadListings: listener => { say = listener; return () => {} },
+  }, join(scratch, current, "conversations.json"), undefined, undefined, undefined, { threads: () => store })
+  const mark = () => router.retirementMark(thread, undefined, [session])
+  await router.start()
+  await router.relist()
+  assert.equal(mark()?.doneRequest, row.doneRequest)
+  heard = false
+  assert.equal(mark(), undefined)
+  heard = true
+  sessions = []
+  say!("linked")
+  assert.equal(mark(), undefined, "the old link cannot authorize work before the new snapshot")
+  await router.relist()
+  assert.equal(mark(), undefined)
+  sessions = [row, { ...row, session: randomUUID(), conversation: randomUUID(), state: "working" }]
+  await router.relist()
+  assert.equal(mark(), undefined, "an additional unverified Session vetoes retirement")
+  sessions = [row]
+  member = false
+  await router.relist()
+  assert.equal(mark(), undefined)
+  member = true
+  await router.relist()
+  assert.equal(mark()?.doneRequest, row.doneRequest)
+  fail = true
+  await router.relist()
+  assert.equal(mark(), undefined)
+})

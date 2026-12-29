@@ -754,6 +754,7 @@ export class CloudConversations {
   #stalled = false
   #repairThrough = 0
   #completeListing = false
+  readonly #retirementDevices = new Set<string>()
   #recent?: RecentProjects
   #awaitingRoster = true
   // A stream can overtake the roster read. Remember only the last uninterrupted
@@ -1115,6 +1116,7 @@ export class CloudConversations {
   }
 
   revoked(device: string): void {
+    this.#retirementDevices.delete(device)
     if (this.#closed) return
     this.#routeChanged("d-" + device, { via: "gateway", why: "removed", failures: 0 })
   }
@@ -1988,6 +1990,7 @@ export class CloudConversations {
 
   /** A reconnect can leave the list unchanged. Check once on the new link after reconciling its owners. */
   #gatewayBack(why: "linked" | "wake"): void {
+    this.#retirementDevices.clear()
     this.#writes.back()
     this.#suspendProjects()
     for (const peer of this.#peers.values()) if (!peer.direct) {
@@ -3554,13 +3557,26 @@ export class CloudConversations {
     const device = account?.currentDevice?.()
     const owner = this.#markOwners.get(thread)
     if (this.#closed || this.#repairThrough || owner === null) return
-    if (!device) return owner === undefined ? local : undefined
-    if (!this.#list.known || device.account !== this.#accountId || device.device !== this.#device) return
-    if (this.#useLocalMarks(owner)) return local
-    if (!owner || owner.runsOn.kind !== "device" || !owner.doneRequest || account?.accountHeard?.() !== true ||
-        !sessions?.length || this.#list.quietSince(owner.runsOn.deviceId) || !this.#completeListing) return
-    // Only a known handoff of every Session can let a later device speak for a checkout here.
     const store = this.#options.threads?.()
+    if (!sessions?.length || !store) return
+    const here = () => sessions.every(session => {
+      const execution = store.execution(session)
+      return execution?.state === "here" && (owner !== undefined || execution.generation === 1)
+    }) ? local : undefined
+    if (!device) return owner === undefined && !this.#accountId ? here() : undefined
+    if (!this.#list.known || device.account !== this.#accountId || device.device !== this.#device ||
+        !this.#completeListing || this.#ownerCheck.waiting() !== undefined || account?.accountHeard?.() !== true ||
+        !this.#retirementDevices.has(device.device)) return
+    if (this.#useLocalMarks(owner)) return here()
+    if (!owner || owner.runsOn.kind !== "device" || !owner.doneRequest ||
+        !this.#retirementDevices.has(owner.runsOn.deviceId) || this.#list.quietSince(owner.runsOn.deviceId)) return
+    // A newly listed Session or a capped owner could hide additional work outside the local handoff.
+    let count = 0
+    const known = new Set<string>(sessions)
+    for (const row of this.#list.sessions().values()) {
+      if (row.runsOn.kind === "device" && row.runsOn.deviceId === owner.runsOn.deviceId && ++count >= LISTED_PER_OWNER) return
+      if (row.thread === thread && !known.has(row.session)) return
+    }
     for (const session of sessions) {
       const execution = store?.execution(session)
       const row = this.#list.sessions().get(session)
@@ -4649,6 +4665,7 @@ export class CloudConversations {
       // refuses as off after that gets its own word at the device's next link.
       const linked = event.type === "device-quiet" && event.since === null && seq !== undefined && heard.seq > seq ? event.deviceId : undefined
       const away = !!linked && this.#list.quiet().some((quiet) => quiet.deviceId === linked)
+      if (away && linked) this.#retirementDevices.delete(linked)
       if (this.#list.heard(heard)) {
         if (event.type === "device-quiet") {
           const peer = this.#peers.get("d-" + event.deviceId)
@@ -4675,7 +4692,10 @@ export class CloudConversations {
       // the account relaying a change shows its service answering.
       else if (!this.#list.known && !this.#listFailure) void this.#readList()
       if (this.#listFailure) this.#cure("word")
-      if (linked) this.#deviceLinked(linked, away)
+      if (linked) {
+        this.#deviceLinked(linked, away)
+        if (away && this.replayDone) void this.#readList()
+      }
     })
     // A read that failed after a gap or a new link left what it was for undone (the gap repaired, the owner check
     // answered), and the stream may say nothing more for hours. The link's heartbeat answering and the cloud answering
@@ -4820,7 +4840,6 @@ export class CloudConversations {
             })
             if (changed || firstList || this.#reading) this.#reconcile()
             else this.#archivedNow()
-            if (firstList || failed || this.#completeListing) this.replayDone?.()
             for (const peer of this.#peers.values()) for (const entry of peer.off?.readers ?? []) {
               const session = entry.summary?.sessionId
               if (session && (previous.has(session) || this.#list.allWaiting().has(session) || this.#waitingReplies.has(entry))) {
@@ -4831,6 +4850,11 @@ export class CloudConversations {
             this.#takeWaiting()
             if (deviceId) this.#sendKept(accountId, deviceId)
             this.#ownerCheck.read(generation, this.#heldQuiet())
+            this.#retirementDevices.clear()
+            if (this.#completeListing && devices && !this.#ownerCheck.behind(generation)) {
+              for (const device of devices.devices) this.#retirementDevices.add(device.id)
+              this.replayDone?.()
+            }
             if (devices && devices.current === deviceId) {
               this.#reading?.reconnect()
               if (this.#awaitingRoster && roster) {
@@ -4845,6 +4869,7 @@ export class CloudConversations {
               if (peer.off && !peer.direct) void this.#checkOwner(runtime, peer)
             }
           } catch (error) {
+            this.#retirementDevices.clear()
             // Its reads already went again where a kept connection closed under them. What can cure how it failed
             // decides when it's read again (`#cure`), never a timer. The sync area says it's failing meanwhile, a line
             // each time how it fails changes. A sign-out or switch under it is no failure: the account's change reads
