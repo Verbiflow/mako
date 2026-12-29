@@ -562,6 +562,12 @@ has the component read them off one mutable object, which the React Compiler
 cannot memoize, so lint reports every component calling it. Only the
 transcript's timeline still calls it, for `directDomUpdates`.
 
+When a native record moves, `acp.bindThreads` follows it only after its old path leaves the catalog.
+A single record update rules out unrelated Sessions before looking up paths. On a relist the first
+Session that needs a replacement builds one lookup by harness and native id for the rest. The first
+record still wins when several stores share an id. Only a possible move needs the set of paths other
+live Sessions already claim. `scripts/test-thread-moves.ts` counts reads in both cases.
+
 Native JSONL files can contain multi-gigabyte tool output. Readers must cap one
 record before retaining it, skip into a tail from the next newline, and collect
 bounded chunks before one final concatenation. Never carry `Buffer.concat`

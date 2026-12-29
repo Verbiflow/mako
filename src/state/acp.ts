@@ -1,3 +1,4 @@
+import { refsByPath } from "@/state/thread-store"
 import { stopLive, stopTask } from "./live-stop"
 import { answerLiveApproval } from "./live-approvals"
 import { inboxView } from "@/state/inbox-view"
@@ -99,7 +100,6 @@ export {
   acpStore,
   activeAcp,
   activeLiveAcp,
-  liveAcpConversations,
   liveAcpForThread,
   useAcp,
 }
@@ -182,6 +182,21 @@ function activateNow(key: string, conversation: AcpConversation, refresh: boolea
     run: null,
   })
   return true
+}
+
+/** A relist can name several stores for one native Session. Keep the first, as a search in list order would. */
+function firstRecords(refs: readonly ThreadRef[]) {
+  const records = new Map<string, Map<string, ThreadRef>>()
+  for (const ref of refs) {
+    const { harness, nativeId } = ref
+    let byId = records.get(harness)
+    if (!byId) {
+      byId = new Map()
+      records.set(harness, byId)
+    }
+    if (!byId.has(nativeId)) byId.set(nativeId, ref)
+  }
+  return records
 }
 
 export const acp = {
@@ -307,28 +322,24 @@ export const acp = {
           ref.bytes !== active.base.ref.bytes || ref.updatedAt !== active.base.ref.updatedAt))
         void hydrateLive(active.key, false, false, false, "native-changed")
     }
-    const claimedPaths = new Set(
-      liveAcpConversations(state)
-        .map((conversation) => conversation.threadPath)
-        .filter((path): path is string => Boolean(path))
-    )
-    const listed = new Set(threadsStore.get().threads.map((ref) => ref.path))
+    const catalog = threadsStore.get().threads
+    const single = refs.length === 1 ? refs[0] : undefined
+    let claimedPaths: Set<string> | undefined
+    let incoming: Map<string, Map<string, ThreadRef>> | undefined
     for (const conversation of Object.values(state.conversations)) {
-      // A bound conversation follows its record when the record moves (Claude
-      // Code entering a worktree), never to another store under the same id.
-      // A peer's native paths and IDs belong to its own catalog, even if one matches here.
-      if (
-        conversation.kind !== "live" || conversation.elsewhere ||
-        (conversation.threadPath && listed.has(conversation.threadPath)) ||
-        !conversation.session.nativeId
-      )
-        continue
-      const ref = refs.find(
-        (candidate) =>
-          candidate.harness === conversation.session.harness &&
-          candidate.nativeId === conversation.session.nativeId
-      )
-      if (!ref || ref.path === conversation.threadPath || claimedPaths.has(ref.path)) continue
+      // A peer's native paths and IDs belong to its own catalog.
+      if (conversation.kind !== "live" || conversation.elsewhere) continue
+      const { harness, nativeId } = conversation.session
+      if (!nativeId) continue
+      // Most updates name one record. Rule out unrelated Sessions before reading the catalog.
+      if (single && (single.harness !== harness || single.nativeId !== nativeId || single.path === conversation.threadPath)) continue
+      // Never jump to another store under the same id while the original is listed.
+      if (conversation.threadPath && refsByPath(catalog).has(conversation.threadPath)) continue
+      if (!single) incoming ??= firstRecords(refs)
+      const ref = single ?? incoming?.get(harness)?.get(nativeId)
+      if (!ref || ref.path === conversation.threadPath) continue
+      claimedPaths ??= new Set(liveAcpConversations(state).map(other => other.threadPath).filter((path): path is string => Boolean(path)))
+      if (claimedPaths.has(ref.path)) continue
       claimedPaths.add(ref.path)
       void readLive(conversation.key, () => getMako().liveBind(conversation.key, ref.path))
         .catch((error) => toast.error(String(error)))

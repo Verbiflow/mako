@@ -167,7 +167,9 @@ assert.equal(binds.mock.callCount(), bindsBefore, "a conversation bound to a lis
 acpStore.set({ activeKey: null, conversations: {} })
 for (let i = 0; i < 24; i++) {
   const session = { ...cursorLive.session, id: `missing-${i}`, nativeId: `missing-${i}` }
-  applyLiveSnapshot({ ...cursorLive, session, threadPath: `/old/${i}` })
+  const snapshot = { ...cursorLive, session, threadPath: `/old/${i}` }
+  liveSnapshots.set(session.id, snapshot)
+  applyLiveSnapshot(snapshot)
 }
 let paths = 0
 let identities = 0
@@ -184,5 +186,19 @@ identities = 0
 acp.bindThreads(catalog)
 assert.ok(identities <= 2 * catalog.length, `relist read ${identities} native ids for ${catalog.length} records`)
 assert.equal(binds.mock.callCount(), bindsBefore, "unrelated records never rebind")
+
+// The first record within the same harness wins. A second Session cannot claim it in the same pass.
+const first = { harness: "cursor", nativeId: "missing-0", path: "/first" }
+const choices = [
+  { ...first, harness: "claude", path: "/other-harness" },
+  first,
+  { ...first, path: "/second" },
+  { ...first, nativeId: "missing-1" },
+  { ...first, nativeId: "missing-2", path: "/old/3" },
+]
+threadsStore.set({ threads: choices })
+acp.bindThreads(choices)
+await tick()
+assert.deepEqual(binds.mock.calls.slice(bindsBefore).map(call => call.arguments), [["missing-0", first.path]])
 
 console.log("Thread moves: the open view, tab, title, pin, transcript tab and a live conversation's binding follow a moved record in either event order; relists and sibling stores move nothing")
