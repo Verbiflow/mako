@@ -5177,13 +5177,14 @@ export class CloudConversations {
       if (!row || (!row.workStatus && !row.markedUnread) ||
           this.#entries.get(this.#views.id(row))?.summary?.sessionId !== row.session) continue
       listedMarks.set(thread, {
+        ...(row.workStatus === "done" && row.doneRequest && { doneRequest: row.doneRequest }),
         thread, by: null, status: row.workStatus ?? null, statusAt: row.workStatusAt ?? null, unreadAt: row.markedUnread ? 0 : null,
       })
     }
     const marks: ThreadMarkEntry[] = []
     for (const [thread, mark] of listedMarks) {
       const old = this.#listedMarks.get(thread)
-      if (old?.status !== mark.status || old.statusAt !== mark.statusAt || old.unreadAt !== mark.unreadAt) marks.push(mark)
+      if (old?.status !== mark.status || old.doneRequest !== mark.doneRequest || old.statusAt !== mark.statusAt || old.unreadAt !== mark.unreadAt) marks.push(mark)
     }
     // On withdrawal or return the store may already have a new mark, or a cancelled move may
     // have restored the old one. Resolve it just as a fresh window would, only for changed owners.

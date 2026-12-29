@@ -1,6 +1,7 @@
 import { z } from "zod"
 import type { MethodTable } from "../base/methods.js"
 import type { HostEvent } from "../contracts/host-events-boot.js"
+import { GATEWAY_CLIENT, hostClient, hostSocketCall, personalDevice } from "../base/host-client.js"
 import { ThreadMarkChangeSchema, type ThreadMarkChange, type ThreadMarkEntry } from "../contracts/thread-marks.js"
 import { isMakoNote, ThreadIdSchema } from "../contracts/thread-identity.js"
 import type { LiveRequest } from "../contracts/live-conversations.js"
@@ -24,6 +25,7 @@ export function declareThreadMarkMethods(methods: MethodTable, input: { store: T
       thread: ThreadIdSchema.parse(thread),
       change: ThreadMarkChangeSchema.parse(change),
       actor: store.person(),
+      humanDone: change.humanDone === true && !hostSocketCall()?.sessionProof && (!hostClient().startsWith(GATEWAY_CLIENT) || personalDevice()),
     })
     emit({ type: "thread-marks", marks: [entry] })
     return entry

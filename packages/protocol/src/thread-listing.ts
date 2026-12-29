@@ -1,7 +1,7 @@
 import { z } from "zod"
 import { ThreadIdSchema } from "./ids.js"
 import { ContinueRepositorySchema, ListedContinueSchema } from "./continue-rows.js"
-import { APEX_DESCRIPTION_VERSION, APEX_LISTED_VERSION, ASKING_VERSION, CONTINUE_VERSION, DISPLAY_REVISION_VERSION, FINS_VERSION, FIN_STATES_VERSION, FORKS_VERSION, MOVES_VERSION, NATIVE_SESSIONS_VERSION, NUMBERED_LIVE_VERSION, PROJECT_IDENTITY_VERSION, PROMPTED_VERSION, RAIL_VERSION, SESSION_ORDER_VERSION, THREAD_MARKS_VERSION, WAITING_FOR_VERSION } from "./version.js"
+import { TIDY_VERSION, APEX_DESCRIPTION_VERSION, APEX_LISTED_VERSION, ASKING_VERSION, CONTINUE_VERSION, DISPLAY_REVISION_VERSION, FINS_VERSION, FIN_STATES_VERSION, FORKS_VERSION, MOVES_VERSION, NATIVE_SESSIONS_VERSION, NUMBERED_LIVE_VERSION, PROJECT_IDENTITY_VERSION, PROMPTED_VERSION, RAIL_VERSION, SESSION_ORDER_VERSION, THREAD_MARKS_VERSION, WAITING_FOR_VERSION } from "./version.js"
 import { WaitingMessageSchema } from "./waiting.js"
 import { WaitingForSchema } from "./attention.js"
 
@@ -345,6 +345,7 @@ export const ReportedSessionSchema = z
      * Where its Thread's work stands, as the person marked it on its owner (`backlog`, `in-progress`, `in-review`,
      * `done`; a merged pull request marks `done` too), and since when, ms (link version 29 on). Absent: no status.
      */
+    doneRequest: z.uuidv4().optional(),
     workStatus: ListedWorkStatusSchema.optional(),
     workStatusAt: z.number().int().nonnegative().optional(),
     /** The person marked its Thread to read again (link version 29 on); opening it on any device reads it. */
@@ -509,8 +510,10 @@ function finStateOf19(state: ListedFinState): ListedFinState {
  * whole; from 42, without its project's identity; from 31, a listed Apex without the rest of its description; before 6 a gateway knows neither `capture` nor `nativeId`, so a Session Mako hasn't opened isn't listed there
  * and the rest go without their native IDs.
  */
-export function rowsForLink(given: readonly ReportedSession[], version: number): ReportedSession[] {
-  if (version >= PROJECT_IDENTITY_VERSION) return [...given]
+export function rowsForLink(current: readonly ReportedSession[], version: number): ReportedSession[] {
+  if (version >= TIDY_VERSION) return [...current]
+  const given = current.map(({ doneRequest: _request, ...older }) => older)
+  if (version >= PROJECT_IDENTITY_VERSION) return given
   // Before version 43 a gateway knows no project identity: the row goes filed by its folder alone.
   const rows = given.map((row) => {
     if (row.project?.identity === undefined) return row
@@ -683,6 +686,7 @@ export function sameListed(left: ListedSession | undefined, right: ListedSession
     left.repository?.url === right.repository?.url &&
     left.repository?.branch === right.repository?.branch &&
     left.forkOf === right.forkOf &&
+    left.doneRequest === right.doneRequest &&
     left.workStatus === right.workStatus &&
     left.workStatusAt === right.workStatusAt &&
     left.markedUnread === right.markedUnread &&

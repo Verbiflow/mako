@@ -26,6 +26,8 @@ export interface ThreadMarkEntry {
   status: WorkStatus | null
   /** When the status was set, ms. */
   statusAt: number | null
+  /** Issued on the owning host for a new, explicit human Done. */
+  doneRequest?: string
   /** Who set it: the person, a merged pull request (`pull`), or its linked issues closing (`issue`). */
   by: "person" | "pull" | "issue" | null
   /** When the person marked it to read again; null once it's read. */
@@ -34,7 +36,7 @@ export interface ThreadMarkEntry {
 
 /** A change to a Thread's marks: `status` (null clears it) and `unread`, each only when given. */
 export const ThreadMarkChangeSchema = z.lazy(() => z
-  .object({ status: WorkStatusSchema.nullable().optional(), unread: z.boolean().optional() })
+  .object({ status: WorkStatusSchema.nullable().optional(), unread: z.boolean().optional(), humanDone: z.literal(true).optional() })
   .strict()
   .refine((change) => change.status !== undefined || change.unread !== undefined, "A mark change changes something"))
 export type ThreadMarkChange = z.infer<typeof ThreadMarkChangeSchema>
@@ -52,6 +54,6 @@ export function markOwner(held: ListedSession | null | undefined, row: ListedSes
   if (held === null || row.move || row.state === "moving" || (held && !sameRunsOn(held.runsOn, row.runsOn))) return null
   if (!held || row.listedAt > held.listedAt) return row
   if (held.listedAt > row.listedAt) return held
-  if (held.workStatus !== row.workStatus || held.markedUnread !== row.markedUnread) return null
+  if (held.doneRequest !== row.doneRequest || held.workStatus !== row.workStatus || held.markedUnread !== row.markedUnread) return null
   return row.session < held.session ? row : held
 }

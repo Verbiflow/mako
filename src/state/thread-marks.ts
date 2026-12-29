@@ -107,7 +107,7 @@ export async function writeMarks(threads: readonly string[], change: ThreadMarkC
     pending.set(thread, held)
     return held
   })
-  const results = await Promise.allSettled(ids.map((thread) => getMako().markThread(crypto.randomUUID(), thread, change)))
+  const results = await Promise.allSettled(ids.map((thread) => getMako().markThread(crypto.randomUUID(), thread, change.status === "done" ? { ...change, humanDone: true } : change)))
   const failed: PromiseRejectedResult[] = []
   const settled: ThreadMarkEntry[] = []
   for (const [index, result] of results.entries()) {

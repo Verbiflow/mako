@@ -440,6 +440,7 @@ export function ownedSessions(sources: ReportSources, quiet?: (rows: ReportedSes
     const entry = marks?.get(thread)
     if (entry?.status) {
       row.workStatus = entry.status
+      if (entry.doneRequest) row.doneRequest = entry.doneRequest
       if (entry.statusAt !== null) row.workStatusAt = entry.statusAt
     }
     if (entry?.unreadAt != null) row.markedUnread = true
@@ -670,7 +671,7 @@ function sameShown(left: ReportedSession, right: ReportedSession, json: (value: 
   // A row no report reworked is the one the link holds: nothing of it is compared, and its Fins aren't written out.
   if (left === right) return true
   return left.session === right.session && left.thread === right.thread && left.threadTitle === right.threadTitle && left.conversation === right.conversation &&
-    left.workStatus === right.workStatus && left.workStatusAt === right.workStatusAt && left.markedUnread === right.markedUnread &&
+    left.doneRequest === right.doneRequest && left.workStatus === right.workStatus && left.workStatusAt === right.workStatusAt && left.markedUnread === right.markedUnread &&
     left.harness === right.harness && left.title === right.title && left.state === right.state && left.waitingOn === right.waitingOn && left.waitingFor === right.waitingFor &&
     left.folder === right.folder && left.createdAt === right.createdAt && left.generation === right.generation &&
     left.nativeId === right.nativeId && left.capture?.path === right.capture?.path && left.background === right.background &&
