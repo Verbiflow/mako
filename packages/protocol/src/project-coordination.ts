@@ -36,6 +36,11 @@ export type ProjectClaim = ProjectState["claims"][number]
 export type ProjectEvidence = ProjectState["evidence"][number]
 export type ProjectDecision = ProjectState["decisions"][number]
 
+/** One advisory claim must protect a checkout on a case-insensitive device too. */
+function claimPrefix(path: string) {
+  return path.toUpperCase().normalize("NFC") + "/"
+}
+
 /** The host supplies the acting Thread. A decision can cite only immutable evidence in this project. */
 export function applyProjectChange(state: ProjectState, threadId: string, change: ProjectChange, now: number): ProjectState {
   const input = ProjectChangeSchema.parse(change)
@@ -43,12 +48,16 @@ export function applyProjectChange(state: ProjectState, threadId: string, change
   const row = { id: input.id, ownerThreadId: threadId, updatedAt: now }
   const next = { ...state, version: state.version + 1 }
   switch (input.kind) {
-    case "claim":
-      if (state.claims.some(item => item.id === input.id || item.path === input.path ||
-          item.path.startsWith(input.path + "/") || input.path.startsWith(item.path + "/")))
-        throw new Error("Already claimed. Check the owner before editing.")
+    case "claim": {
+      const requested = claimPrefix(input.path)
+      for (const item of state.claims) {
+        const held = claimPrefix(item.path)
+        if (item.id === input.id || held.startsWith(requested) || requested.startsWith(held))
+          throw new Error("Already claimed. Check the owner before editing.")
+      }
       next.claims = [...state.claims, { ...row, path: input.path }]
       break
+    }
     case "release":
       if (!state.claims.some(item => item.id === input.id && item.ownerThreadId === threadId))
         throw new Error("Only the owner can release this claim.")
