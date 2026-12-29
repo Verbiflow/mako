@@ -43,7 +43,7 @@ function binding(coordination: ProjectCoordinationStore, queue: IntegrationQueue
 }
 
 export async function openProjectQueues(config: HostConfig, git: Git, coordination: ProjectCoordinationStore, stopping: HostStopping,
-  placement: (owner: string | undefined, conversation: string, thread: string) => (string | number | undefined)[] | undefined) {
+  enrollment: () => string | undefined, placement: (owner: string | undefined, conversation: string, thread: string) => (string | number | undefined)[] | undefined) {
   const { signal } = stopping
   const project = config.project
   if (project?.integration) {
@@ -63,15 +63,16 @@ export async function openProjectQueues(config: HostConfig, git: Git, coordinati
   const nonce = randomUUID()
   const digest = (values: unknown[]) => createHash("sha256").update(JSON.stringify(values)).digest("hex")
   const local = async (threadId: string) => {
+    const account = enrollment()
     const { owner, folder, sessionId, projectId, permits } = await coordination.localProject(threadId)
     const pin = () => {
       signal.throwIfAborted()
       const here = placement(owner, sessionId, threadId)
-      if (!here || !permits()) throw new Error("Open a local full-access Thread in this project.")
+      if (!here || account !== enrollment() || !permits()) throw new Error("Open a local full-access Thread in this project.")
       return digest([owner, folder, projectId, threadId, here])
     }
     const held = pin()
-    return { owner, projectId, folder, pin: held, validate() {
+    return { account, owner, projectId, folder, pin: held, validate() {
       if (held !== pin()) throw new Error("Reopen the project on this desktop.")
     } }
   }
@@ -125,12 +126,12 @@ export async function openProjectQueues(config: HostConfig, git: Git, coordinati
     if (!hostSocketCall() || hostSocketCall()?.sessionProof || hostClient().startsWith(GATEWAY_CLIENT))
       throw new Error("Manage local staging from this desktop.")
     const { threadId, action } = request
-    const { owner, projectId, folder, pin, validate } = await local(threadId)
+    const { account, owner, projectId, folder, pin, validate } = await local(threadId)
     const scope = owner ? { owner } : { localOnly: true }
     let authority = authorities.find(({ grant }) => grant.projectId === projectId &&
       ("owner" in grant.scope ? grant.scope.owner === owner : !owner))
     if (authority && !authority.grant.pin) return null
-    const context = () => digest([nonce, hostClient(), pin, authority?.grant.base, authority?.disabled, config.projectResults?.policy])
+    const context = () => digest([nonce, hostClient(), account, pin, authority?.grant.base, authority?.disabled, config.projectResults?.policy])
     if (action !== "inspect" && request.context !== context()) throw new Error("Refresh local staging first.")
     if (action === "enable") {
       if (authority) throw new Error("This project already has a destination.")

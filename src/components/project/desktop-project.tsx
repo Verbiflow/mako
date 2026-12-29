@@ -1,4 +1,5 @@
 import { useCloudAccount } from "@/state/cloud-account"
+import { canManageStaging } from "@/state/project-coordination"
 import { ProjectStaging } from "./project-staging"
 import { ProjectRules } from "./project-record"
 import { threadName } from "@mako/host/contracts/thread-names"
@@ -57,7 +58,7 @@ function Project({ project }: { project: ProjectPage }) {
     }}
     onNew={() => void actions.newConversationIn(inboxView.beginOpen(), project.cwd, project.remote ? "remote" : "rail")}
   >
-    {!project.remote && anchor && <ProjectStaging key={account ?? "local"} threads={[...work.values()].filter(row => !row.where)} />}
+    {!project.remote && anchor && canManageStaging() && <ProjectStaging key={account ?? "local"} threads={[...work.values()].filter(row => !row.where)} />}
     {!project.remote && <ProjectRules key={account} folder={project.cwd} onThread={open} />}
   </ProjectView>
 }

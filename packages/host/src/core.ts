@@ -364,7 +364,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     account: () => late.cloud?.projectAccount?.(),
     machine: machineLink,
   })
-  if (deviceInventory && !cloudMachine) queues = await openProjectQueues(config, git, opened.projectCoordination, shell.stopping, (owner, conversation, thread) => {
+  if (deviceInventory && !cloudMachine) queues = await openProjectQueues(config, git, opened.projectCoordination, shell.stopping, enrollment, (owner, conversation, thread) => {
     const signed = late.cloud?.projectAccount?.()
     if (owner ? signed?.owner !== owner || !signed.current() : signed || late.cloud?.accountId?.()) return
     if (apiRunOfConversation(conversation) || sessionAccessTier(opened.live.session(conversation)) !== "full") return

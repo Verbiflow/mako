@@ -1486,6 +1486,7 @@ export function installMockBridge() {
   }
 
   window.mako = {
+    ...(scene === "rail" && { localWindow: true }),
     ...mockApexes(emit),
     ...mockBelonging(),
     boot: async () => {
