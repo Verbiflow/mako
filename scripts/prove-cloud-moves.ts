@@ -1480,41 +1480,45 @@ async function takeProof(taken: string, project: string): Promise<Proved> {
 }
 
 /**
- * A Thread whose commit holds `Readme` beside `README` (made with Git's index, as no disk here holds both), moved: the
- * machine's checkout has both, and the way back writes nothing here that would lose one of them.
+ * A Thread that commits `Readme` beside `README` in the cloud, a clash its checkout here never had: the way back is
+ * refused and writes nothing here that would lose one of them. The twin goes with the move staged by Git's index, as
+ * no disk here holds both, and leaves this index once the Thread is away, so only the cloud's commit has both.
  */
 async function twinNamesProof(harness: string, project: string): Promise<Proved> {
   const { steps, timed } = stepper("twins")
   const id = randomUUID()
   const token = `twin-proof-${randomUUID().slice(0, 8)}`
   let folder = ""
+  let twin = ""
   let before = ""
-  if (!(await timed("a commit with Readme and README", async () => {
+  if (!(await timed("Readme staged beside README", async () => {
     folder = await startWriting(harness, project, id, "twin-proof.txt", token, [])
     const names = (await git(folder, "ls-files")).split("\n")
     const upper = names.find((name) => name.toLowerCase() === "readme")
     if (!upper) throw new Error("the project has no README to set a twin beside")
-    const twin = upper === "Readme" ? "README" : "Readme"
+    twin = upper === "Readme" ? "README" : "Readme"
     const blob = execFileSync("git", ["-C", folder, "hash-object", "-w", "--stdin"], { input: `${token}\n`, encoding: "utf8" }).trim()
     await git(folder, "update-index", "--add", "--cacheinfo", `100644,${blob},${twin}`)
-    await git(folder, "-c", "user.name=Mako proof", "-c", "user.email=proof@mako.local", "commit", "-q", "-m", `twin names ${token}`)
-    before = `${await git(folder, "rev-parse", "HEAD")} ${await git(folder, "status", "--porcelain")}`
-    return `${upper} and ${twin} in HEAD; here: ${await git(folder, "status", "--short") || "clean"}`
+    return `${twin} staged beside ${upper}; here: ${await git(folder, "status", "--short") || "clean"}`
   }))) return { steps, conversation: id }
   if (!(await timed("moved", async () => {
     const outcome = OutcomeSchema.parse(await call("mako:thread-move", [id, randomUUID()]))
     if (outcome.kind !== "moved") throw new Error(`${outcome.kind}: ${outcome.reason}`)
-    return outcome.cloudThread
+    await git(folder, "rm", "-q", "--cached", "--", twin)
+    before = `${await git(folder, "rev-parse", "HEAD")} ${await git(folder, "status", "--porcelain")}`
+    return `${outcome.cloudThread}; ${twin} left this index`
   }))) return { steps, conversation: id }
   await call("mako:boot", [])
   await call("mako:set-cwd", [folder, id])
-  await timed("both names there", async () => {
-    const status = GitStatusSchema.parse(await call("mako:git-status", []))
+  const committed = await timed("committed with both names there", async () => {
+    await call("mako:git-commit", [`twin names ${token}`])
     const [head] = GitLogSchema.parse(await call("mako:git-log", [3]))
-    return `HEAD "${head?.subject ?? "none"}"; changes: ${status.files.map((file) => `${file.staged ? "staged " : ""}${file.status} ${file.path}`).join(", ") || "none"}`
+    if (head?.subject !== `twin names ${token}`) throw new Error(`its head is "${head?.subject ?? "none"}"`)
+    const status = GitStatusSchema.parse(await call("mako:git-status", []))
+    return `HEAD "${head.subject}"; changes: ${status.files.map((file) => `${file.staged ? "staged " : ""}${file.status} ${file.path}`).join(", ") || "none"}`
   })
   await call("mako:set-cwd", [folder])
-  await timed("the way back writes nothing", async () => {
+  if (committed) await timed("the way back refused, nothing written", async () => {
     const outcome = AnyReturnSchema.parse(await call("mako:thread-return", [id, randomUUID()]))
     const after = `${await git(folder, "rev-parse", "HEAD")} ${await git(folder, "status", "--porcelain")}`
     if (after !== before) throw new Error(`${outcome.kind}: the worktree here changed (${after.slice(0, 200)}); ${JSON.stringify(outcome).slice(0, 300)}`)
@@ -1764,7 +1768,9 @@ async function scriptedOpenCode(cwd: string, reply: (heard: string) => ScriptedR
   const model = given ?? await scriptedStandIn(reply)
   await writeFile(join(cwd, "opencode.json"), `${JSON.stringify(openCodeStandIn(model.base, "mako-moves-proof"), null, 2)}\n`)
   await git(cwd, "add", "opencode.json")
-  await git(cwd, "-c", "user.name=Mako proof", "-c", "user.email=proof@mako.invalid", "commit", "-q", "-m", "OpenCode answered by the proof's scripted model")
+  // A model on a fixed port (`--scripted-port`) writes the file an earlier run committed: there's nothing new to commit.
+  if (await git(cwd, "diff", "--cached", "--name-only", "--", "opencode.json"))
+    await git(cwd, "-c", "user.name=Mako proof", "-c", "user.email=proof@mako.invalid", "commit", "-q", "-m", "OpenCode answered by the proof's scripted model")
   // Asked again while OpenCode offers nothing: a host just started may not have read it yet (on Windows its first
   // `--version` alone can take most of the host's eight seconds).
   let offered: string[] = []
@@ -1803,7 +1809,9 @@ function moveScript(heard: string): ScriptedReply | undefined {
   if (command) return steps([shell(command[1]!)], "FINISHED")
   const exact = /reply with exactly this line and nothing else: (\S+)/.exec(prompt)
   if (exact) return { text: exact[1]! }
-  if (/MEMORY: followed by the exact line you wrote into (\S+)/.test(prompt)) return { text: `MEMORY: ${/move-proof-[0-9a-f]{8}/.exec(heard)?.[0] ?? "nothing"}` }
+  // Each proof file's line is its name and eight hex digits: move-proof.txt holds move-proof-1a2b3c4d.
+  const recalled = /MEMORY: followed by the exact line you wrote into ([\w-]+)\.txt/.exec(prompt)?.[1]
+  if (recalled) return { text: `MEMORY: ${new RegExp(`${recalled}-[0-9a-f]{8}`).exec(heard)?.[0] ?? "nothing"}` }
   if (/MEMORY: followed by the exact line you replied with first/.test(prompt)) {
     const first = body.messages.find((message) => message.role === "assistant" && message.content.some((block) => block.type === "text" && block.text))
     return { text: `MEMORY: ${first?.content.find((block) => block.type === "text" && block.text)?.text ?? "nothing"}` }
