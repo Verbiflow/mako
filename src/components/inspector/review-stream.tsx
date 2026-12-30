@@ -26,7 +26,7 @@ import { anyUnsure, fileRoot, recordedTurnChanges, type Unsure } from "@/lib/tur
 import { undoneWords } from "@/lib/turn-undone"
 import { formatTime } from "@/lib/format"
 import { noteKey } from "@/lib/turn-writers"
-import { diffQueue, fingerprint, type Loaded, type ReviewRead, type Writers } from "@/lib/review-diffs"
+import { diffQueue, type Loaded, type ReviewRead, type Writers } from "@/lib/review-diffs"
 import { cn } from "@/lib/utils"
 import type { GitCommitEntry, GitDiff, GitFile } from "@/lib/types"
 import { acp, activeLiveAcp, useAcp } from "@/state/acp"
@@ -128,7 +128,7 @@ class BuiltItems {
 /** A file's item in the stream and what it was built from. */
 interface BuiltItem {
   item: CodeViewDiffItem<undefined>
-  entry: Entry | undefined
+  loaded: Loaded | undefined
   open: boolean
   viewed: boolean
   notes: string
@@ -170,13 +170,6 @@ function diffLines(fileDiff: FileDiffMetadata): { lineNumber: number; side: "add
 }
 
 const rangeKey = (id: string, range: SelectedLineRange) => `${id}\n${range.start}:${range.side ?? ""}-${range.end}:${range.endSide ?? ""}`
-
-function sameLoaded(left: Loaded, right: Loaded): boolean {
-  if (left.kind === "diff" && right.kind === "diff") return left.signature === right.signature && left.limited === right.limited
-  if (left.kind === "unavailable" && right.kind === "unavailable") return left.reason === right.reason
-  if (left.kind === "binary" && right.kind === "binary") return binarySizes(left.diff) === binarySizes(right.diff) && left.diff.after?.image === right.diff.after?.image
-  return left.kind === right.kind
-}
 
 /**
  * Every changed file in one scroll, the Review layout of Changes, for the
@@ -663,11 +656,7 @@ function ReviewFiles({ files: changed, workspace, staged, scope, picker, bar, lo
     // A mark made during the first read belongs to the first body that actually reaches this review.
     if (read.loaded.kind === "diff" && viewedStore.get().marks[viewedKey(workspace, path)] === UNREAD)
       setViewed(workspace, path, read.loaded.signature)
-    setEntries((previous) => {
-      const current = previous.get(path)
-      const loaded = current && sameLoaded(current.loaded, read.loaded) ? current.loaded : read.loaded
-      return new Map(previous).set(path, { ...read, loaded })
-    })
+    setEntries((previous) => new Map(previous).set(path, read))
   }))
   // Change the source before any header asks again, even if its first read has yet to return.
   useLayoutEffect(() => queue.use(revision, load, writers), [revision, load, writers, queue])
@@ -784,14 +773,13 @@ function ReviewFiles({ files: changed, workspace, staged, scope, picker, bar, lo
         notes = [...seen].join(",")
       }
       const held = built.held(file.path)
-      if (held && held.entry === entry && held.open === open && held.viewed === viewed && held.notes === notes && held.status === file.status && held.insertions === file.insertions && held.deletions === file.deletions) {
+      if (held && held.loaded === entry?.loaded && held.open === open && held.viewed === viewed && held.notes === notes && held.status === file.status && held.insertions === file.insertions && held.deletions === file.deletions) {
         kept.set(file.path, held)
         return held.item
       }
       const loaded = entry?.loaded
-      // The stream redraws an item only when its version moves; this one moves
-      // with anything its header or body shows.
-      const version = fingerprint(`${loaded?.kind === "diff" ? loaded.signature : loaded?.kind ?? ""}|${collapsed}|${notes}|${file.status}|${file.insertions}|${file.deletions}|${open}|${viewed}`)
+      // A fresh revision alone keeps the item. A new parse always redraws it.
+      const version = (held?.item.version ?? 0) + 1
       const item: CodeViewDiffItem<undefined> = {
         id: file.path,
         type: "diff",
@@ -800,7 +788,7 @@ function ReviewFiles({ files: changed, workspace, staged, scope, picker, bar, lo
         annotations,
         version,
       }
-      kept.set(file.path, { item, entry, open, viewed, notes, status: file.status, insertions: file.insertions, deletions: file.deletions })
+      kept.set(file.path, { item, loaded, open, viewed, notes, status: file.status, insertions: file.insertions, deletions: file.deletions })
       return item
     })
     built.keep(kept)

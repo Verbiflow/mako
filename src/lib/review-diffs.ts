@@ -8,7 +8,7 @@ export type Loaded =
   | { kind: "binary"; diff: GitDiff }
   | { kind: "unavailable"; reason: string }
 
-export function fingerprint(text: string, seed = 2166136261): number {
+function fingerprint(text: string, seed = 2166136261): number {
   let hash = seed
   for (let index = 0; index < text.length; index += 1) {
     hash ^= text.charCodeAt(index)
@@ -17,22 +17,37 @@ export function fingerprint(text: string, seed = 2166136261): number {
   return hash >>> 0
 }
 
+// The signature persists Viewed marks. The renderer needs a distinct key even for
+// different names or bodies that happen to share a signature.
+let nextParse = 0
+
+// Snapshot the strings, so reusing or mutating a response object cannot change
+// the inputs associated with a previous parse. Leave room for names beside a 128 KiB patch.
+function parseInputs(diff: GitDiff): (string | undefined)[] | undefined {
+  if (diff.binary || diff.preview?.kind === "unavailable") return
+  const inputs = diff.preview
+    ? ["patch", diff.path, diff.preview.contents, String(diff.preview.limited), diff.preview.url]
+    : ["files", diff.path, diff.oldFile?.name, diff.oldFile?.contents, diff.newFile?.name, diff.newFile?.contents]
+  if (inputs.reduce((size, value) => size + (value?.length ?? 0), 0) <= 132 * 1024) return inputs
+}
+
 function toLoaded(diff: GitDiff): Loaded {
   if (diff.binary) return { kind: "binary", diff }
   if (diff.preview?.kind === "unavailable") return { kind: "unavailable", reason: diff.preview.reason }
   if (diff.preview?.kind === "patch") {
     const fileDiff = getSingularPatch(diff.preview.contents)
     const signature = `p${diff.preview.contents.length}:${fingerprint(diff.preview.contents)}`
-    fileDiff.cacheKey = `${diff.path}:${signature}`
+    fileDiff.cacheKey = `review:${++nextParse}`
     return { kind: "diff", fileDiff, signature, lines: lineCount(fileDiff), limited: diff.preview.limited }
   }
   if (!diff.oldFile && !diff.newFile) return { kind: "unavailable", reason: "No text content to compare." }
   const before = diff.oldFile?.contents
   const after = diff.newFile?.contents
   const signature = `f${before?.length ?? -1}:${after?.length ?? -1}:${fingerprint(after ?? "", fingerprint(before ?? ""))}`
+  const key = `review:${++nextParse}`
   const fileDiff = parseDiffFromFile(
-    diff.oldFile ? { ...diff.oldFile, cacheKey: `${diff.path}:${signature}:before` } : null,
-    diff.newFile ? { ...diff.newFile, cacheKey: `${diff.path}:${signature}:after` } : null,
+    diff.oldFile ? { ...diff.oldFile, cacheKey: `${key}:before` } : null,
+    diff.newFile ? { ...diff.newFile, cacheKey: `${key}:after` } : null,
   )
   return { kind: "diff", fileDiff, signature, lines: lineCount(fileDiff), limited: false }
 }
@@ -61,6 +76,8 @@ interface Source {
 export function diffQueue(publish: (path: string, read: ReviewRead) => void) {
   const wanted = new Set<string>()
   const reading = new Map<string, symbol>()
+  // One recent parse per path in this review. Never answer a read from this map.
+  const recent = new Map<string, { inputs: (string | undefined)[]; loaded: Loaded }>()
   let source: Source | undefined
 
   // Bound both reads together. An optional lookup may fail but must never replace a readable body.
@@ -70,9 +87,17 @@ export function diffQueue(publish: (path: string, read: ReviewRead) => void) {
     try {
       const diff = await load(path)
       if (source?.revision !== revision) return
-      loaded = toLoaded(diff)
+      const inputs = parseInputs(diff)
+      const previous = recent.get(path)
+      recent.delete(path)
+      loaded = previous && inputs?.every((value, index) => previous.inputs[index] === value) ? previous.loaded : toLoaded(diff)
+      if (loaded.kind === "diff" && inputs && path === diff.path) {
+        if (recent.size >= 16) recent.delete(recent.keys().next().value!)
+        recent.set(path, { inputs, loaded })
+      }
     } catch (error) {
       if (source?.revision !== revision) return
+      recent.delete(path)
       loaded = { kind: "unavailable", reason: error instanceof Error && error.message || "The diff could not be read." }
     }
     publish(path, { revision, loaded })
@@ -112,6 +137,7 @@ export function diffQueue(publish: (path: string, read: ReviewRead) => void) {
       wanted.delete(path)
     },
     close() {
+      recent.clear()
       source = undefined
       wanted.clear()
     },
