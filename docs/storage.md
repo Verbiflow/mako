@@ -234,6 +234,34 @@ can go `now`; off, a root that could go is offered as needing their OK instead (
 `workspaces/thread-scratch.ts`). A profile that never saved these settings is off, older ones included; one the person
 saved keeps their choice. Settings › Storage shows the size and reason for review. It never approves a scratch path.
 
+For registered scratch and Fin data, Maintenance binds the choice to the registration generation,
+last use, names, file identities, change times and contents. A worker reads the files for review.
+The host repeats that check under the settings and ownership locks. A changed or incomplete review
+leaves the root in place. A review covers up to 32,768 entries per root to fit the shared
+worker. Automatic retirement can check 500,000 entries. Each check covers up to 4 GiB of file
+contents per root, counting each hard link. Automatic passes check bytes only for linked files.
+
+A linked file can go only when every name is accounted for inside that root. Removing one name
+changes the file's change time. Mako keeps the file open across each unlink and accepts the new
+time only after checking that exactly one name went and the bytes and identity still match.
+An unverified link, a recovery folder or a `.keep` in the tree or at its parent holds the root.
+Mako checks the tree before recording intent and again after the move. Removal is not atomic.
+If a check fails after intent, the record stays for review and Mako never resumes that removal.
+
+**Keep all** stops automatic checkout removal for every Thread, including archived Threads,
+open and finished Fins and personal work. It also stops the hourly checkpoint job before
+capture and upload. Changing the quiet period alone leaves this choice alone. The separate
+keep flag wins even if a save stopped before it could update the mode. Both retirement
+paths check the current settings again with the checkout set aside. A change to Keep all
+at that check puts it back. Once deletion starts, the existing restore record applies.
+An earlier preview cannot approve a checkout under Keep all. A fresh manual review can
+still approve a clean checkout unless the person kept its path.
+
+Maintenance counts each checkout once, including under disk pressure. Its ordinary Git
+inspection determines the action. A checkpoint probe cannot override a blocker or turn
+a manual review into automatic removal. The hourly job can separately save a quiet
+checkout with uncommitted work when Keep all is off and the checkpoint verifies.
+
 The worktree plan checks the quiet days before asking Git. A recent Thread, checkout or file
 can already explain why a checkout stays. Installed packages keep a checkout.
 On Unix the plan shares one open-file list when needed. Windows [checks each tree separately](windows.md#storage-retirement). Each removal checks open files again,
@@ -961,6 +989,63 @@ npm run bench:host-load -- --scale tiny-person --working 3 --account \
 
 It leaves one JSON file a thread, with bytes by file, by kind (`file`, `copy`, SQLite's `log` and `checkpoint`) and by
 call site. The bench itself says what the host and its session reader wrote in all, and `--max-writes-mb` fails past it.
+
+## Tidy storage review
+
+Tidy finished work and Maintenance use the same local readings. The scheduled pass groups the
+footprint index by Thread and Fin ancestry, even when only Fins have files. It shows up to 100
+members, keeping representatives from the largest 50 families visible. A local cursor in
+`tidy-storage-position` advances through twelve members per pass and survives restarts. The order
+can change as new estimates arrive. Each pass checks the roots and largest direct children of
+those members against saved stamps. Missing or changed readings queue for remeasurement.
+A family with at least 1 GiB cached and closed Fins or over 32 measured members can surface
+for review even without a Done mark. The 32-member scratch verification limit still applies.
+An active ancestor or a pending follow-up protects the group. A deep write may leave a stamp unchanged. Estimates never prove
+ownership or that files can go. Missing, expired and invalidated readings wait for the next footprint
+pass. Settings can still inspect registered folders and historical Done Threads independently.
+
+The local review lists project copies for closed Fins, including those outside the 100 detail rows.
+Search by Fin, parent Thread or project. Sizes come from the last measurement. **Check files** runs Maintenance’s quiet-period and Git
+inspection on that checkout and Done’s ownership, family, recovery and file checks. An open ancestor,
+unfinished sibling, pending action, offline owner, keep, ignored file or uncommitted work can block
+the preview. Related Threads contribute safety checks only. The scratch limit still applies to scratch.
+
+**Remove local copy** consumes a five-minute preview in the same local window. The host checks again,
+including a fetch, and compares the checkout identity, saved commits, receipts, owner generations,
+activity and allocation. A failed inspection before the claim keeps the checkout and asks the person to check access.
+A lost reply remains unconfirmed. A device-wide claim survives an interrupted removal. Unknown outcomes
+block another attempt. On the owning desktop, an interrupted checkout’s receipt and refreshed
+preview can show the recovery folder. The host checks the local restore record and the holding
+folder each time. A closed Fin with both a checkout registration and a matching restore record stays
+in the list even if the move erased its measured footprint. A missing or redirected folder gives no location. The path stays out of the
+stored receipt and shared Done previews. After successful retirement, a message can restore the checkout from the saved record and pinned commits.
+This action never changes status, scratch, shared caches or retention settings. Use the separate
+Tidy finished work suggestions to review Done decisions. No scheduled run requests checkout removal.
+
+Each pass measures at most one project in the build cache on the tree worker. It considers up to
+256 top-level entries and stops at 100,000 entries per project. A capped result is partial. The host
+reuses the reading for a day. Rust incremental folders beneath Cargo targets are part of the cache
+total. Launch bindings count distinct known consumers since startup. An idle or offline checkout can
+still depend on the cache, so even an unassigned cache stays. Windows reports file lengths.
+Shared blocks and links across separate walks can count more than once. These are overlapping views
+of the same storage. Do not add the Maintenance inventory to the Tidy estimates.
+
+The scheduled review checks one historical Done family at a time for verified index benchmark
+copies, rotating among the listed families. The person must preview the current copies and confirm
+removal on this device. That choice never marks work Done or changes retention settings. It uses the
+existing single-use generation check and the same ownership, contents, use and late-write checks
+as Maintenance. A family relationship grants no permission. Undo can reopen a Thread and cannot
+restore deleted files. Receipts distinguish reviewed allocation, the removal outcome and observed
+volume free space. Other writers can affect both readings.
+
+Maintenance matches Rewind scopes to unique registered checkouts for display only. Ambiguous
+scopes stay grouped by project. Its separate checkpoint selection still checks settlement and budget.
+The new local report and receipt fields are optional. Older desks can ignore them and no link,
+daemon or public API operation changes.
+
+After building the workspace, `npx tsx scripts/tidy-storage-dry-run.ts USER_ROOT` reads the immutable
+Threads checkpoint and cached footprint index. It prints the twenty largest families without titles,
+paths or IDs. It excludes uncheckpointed database changes and does no live verification or removal.
 
 ## Safety
 

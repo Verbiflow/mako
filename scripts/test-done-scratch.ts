@@ -135,6 +135,12 @@ try {
     breadcrumb: () => {}, declaring: async () => {}, work: unwatchedWork })
   const desk = randomUUID()
   declareDoneMethods(methods, done, client => client === desk ? "stream" : undefined)
+  for (const channel of ["mako:done-checkout-preview", "mako:done-checkout-approve"] as const) {
+    assert.equal(hostCallReplay(channel), "never")
+    const args = channel.endsWith("preview") ? [thread] : [thread, randomUUID()]
+    await assert.rejects(methods.invoke(channel, args, desk, false, undefined, { sessionProof: "fixture" }), /Only a window/)
+    await assert.rejects(methods.invoke(channel, args, "agent", false, undefined, {}), /Only a window/)
+  }
   const channel = "mako:done-scratch-approve"
   assert.equal(hostCallReplay(channel), "never")
   const approved = (await preview()).generation
@@ -146,6 +152,10 @@ try {
   await assert.rejects(invoke(desk), /Only a window/)
   await assert.rejects(invoke("gateway:web:fixture"))
   await assert.rejects(invoke("gateway:desktop:fixture", {}))
+  assert.ok((await readdir(manual)).includes("index"))
+  const blocked = mock.method(store, "pendingActionThreads", () => new Map([[thread, { custody: 1, reported: new Map<string, number>() }]]))
+  await assert.rejects(invoke(desk, {}), /pending follow-up/)
+  blocked.mock.restore()
   assert.ok((await readdir(manual)).includes("index"))
   const execution = store.execution.bind(store)
   const moved = mock.method(store, "execution", (session: Parameters<ThreadStore["execution"]>[0]) => {
@@ -160,6 +170,10 @@ try {
   const restarted = async () => (await make().preview([thread]))[0]!.scratch!
   assert.equal((await preview()).receipt?.state, "retired", "manual success replaces automatic keep after the files disappear")
   assert.equal((await restarted()).receipt?.state, "retired", "refresh after a lost reply reads the manual claim")
+  const original = (await make().preview([thread]))[0]?.cleanup
+  assert.ok(original?.state === "claimed")
+  assert.equal(original.request, automatic.doneRequest)
+  assert.equal(original.scratch?.state, "kept", "a separate manual approval cannot replace the original Done outcome")
   await assert.rejects(make().approveScratch(thread, approved))
   const distinct = { ...automatic, doneRequest: randomUUID() }
   const sameTime = make(() => distinct)

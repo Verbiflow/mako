@@ -1,6 +1,7 @@
 import assert from "node:assert/strict"
 import { randomUUID } from "node:crypto"
-import { mkdtempSync, rmSync } from "node:fs"
+import { mkdtempSync, realpathSync, rmSync } from "node:fs"
+import { DoneRetirement } from "@mako/host/workspaces/done-retirement"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { unwatchedWork } from "@mako/host/base/event-loop"
@@ -102,8 +103,19 @@ try {
   at += 86_400_001
   const approved = suggest()
   const op = randomUUID()
-  const methods = new HostMethods({ fixtureDesk: false, route: async () => ({ handled: false }), presentHistory: value => value, breadcrumb: () => {}, declaring: async () => {}, work: unwatchedWork })
-  declareThreadMarkMethods(methods, { store, emit: () => {}, review: decisions.review })
+  let removals = 0
+  const cleanup = new DoneRetirement({
+    root: realpathSync(root), current: id => store.markEntry(id),
+    inspect: async () => ({ path: root, allocatedBytes: 1, retire: async check => { check(); removals++ } }),
+  })
+  function ownerMethods() {
+    const owner = new HostMethods({ fixtureDesk: false, route: async () => ({ handled: false }), presentHistory: value => value, breadcrumb: () => {}, declaring: async () => {}, work: unwatchedWork })
+    declareThreadMarkMethods(owner, { store, review: decisions.review, emit: event => {
+      if (event.type === "thread-marks") void cleanup.heard(event.marks)
+    } })
+    return owner
+  }
+  const methods = ownerMethods()
   const click = [op, thread, { review: { id: approved.id, action: "approve" } }]
   await assert.rejects(methods.invoke("mako:thread-mark", click, "gateway:runtime:machine"))
   assert.deepEqual(store.doneRequests(), [])
@@ -113,6 +125,8 @@ try {
   assert.equal(done.status, "done")
   assert.equal(done.by, "person")
   assert.ok(done.doneRequest)
+  await cleanup.heard([])
+  assert.equal(removals, 1, "approval triggers eligible cleanup without another action")
   store.close()
   store = new ThreadStore(path, { now })
   assert.deepEqual(store.doneRequests(), [done])
@@ -133,13 +147,33 @@ try {
     summary.threadId = placed.thread
     summary.sessionId = placed.session
     if (outcome === "keep") decisions.review(placed.thread, { id: suggest().id, action: "keep" }, randomUUID())
-    else for (const status of ["done", null] as const)
-      store.markThread({ thread: placed.thread, operationId: randomUUID(), actor: store.person(), change: { status } })
+    else {
+      const pending = suggest()
+      const owner = ownerMethods()
+      const manual = [randomUUID(), placed.thread, { status: "done", humanDone: true }]
+      await owner.invoke("mako:thread-mark", manual, "gateway:desktop:peer")
+      const marked = store.markEntry(placed.thread)
+      assert.ok(marked?.doneRequest)
+      assert.equal(marked.status, "done")
+      assert.equal(marked.tidy, undefined)
+      await cleanup.heard([])
+      assert.equal(removals, 2, "manual Done triggers eligible cleanup too")
+      store.close()
+      store = new ThreadStore(path, { now })
+      assert.deepEqual(store.doneRequests(), [marked])
+      await cleanup.heard(store.doneRequests())
+      assert.equal(removals, 2)
+      assert.throws(() => decisions.review(placed.thread, { id: pending.id, action: "approve" }, randomUUID()))
+      store.markThread({ thread: placed.thread, operationId: randomUUID(), actor: store.person(), change: { status: null } })
+      assert.deepEqual(store.doneRequests(), [])
+      assert.throws(() => decisions.review(placed.thread, { id: pending.id, action: "approve" }, randomUUID()))
+    }
     activity++
     store.close()
     store = new ThreadStore(path, { now })
     assert.deepEqual(decisions.candidates(), [])
   }
+  await cleanup.close()
 } finally {
   store.close()
   rmSync(root, { recursive: true, force: true })

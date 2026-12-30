@@ -66,8 +66,11 @@ export function openCoreWorkspaces({ keptServers, git, preferences, config, prob
     subscribed: shell.subscribed,
     emit,
     inUse: async (path) => conversationsIn(path, (status) => status !== "closed"),
-    currentMark: thread => late.cloudConversations
-      ? late.cloudConversations.retirementMark(thread, store?.markEntry(thread), store?.thread(thread)?.sessions)
+    checkoutOwner: thread => late.cloudConversations
+      ? late.cloudConversations.checkoutOwner(thread, store?.markEntry(thread), store?.thread(thread)?.sessions)
+      : store?.markEntry(thread),
+    currentMark: (thread, held) => late.cloudConversations
+      ? late.cloudConversations.retirementMark(thread, store?.markEntry(thread), store?.thread(thread)?.sessions, held)
       : store?.markEntry(thread),
     settleJournals: async () => late.conversations?.settleJournals(),
     finished: (thread) => late.conversations?.finishedThreadAt(thread),

@@ -86,7 +86,7 @@ async function backgroundPass() {
     root: worktrees, scratch, account: () => account,
     worktrees: () => { registries++; return rows },
     settings: async () => ({ days: 7, kept: [], finishedFins: true }),
-    closedFinished: () => false, leadsOpenFins: () => false,
+    leadsOpenFins: () => false,
     quietAt: thread => { quiet++; return hot ? now : age.get(thread) },
     title: () => { labels++; return "Fixture" },
     openFiles: async () => {
@@ -132,7 +132,7 @@ async function repeatedBlockers() {
   const cold = new ColdWorktrees({
     root: area, scratch: join(root, "retry-scratch"), now: () => now,
     worktrees: () => rows, settings: async () => ({ days: 7, kept: [] }),
-    closedFinished: () => false, leadsOpenFins: () => false, quietAt: () => 1,
+    leadsOpenFins: () => false, quietAt: () => 1,
     title: () => undefined, using: async () => [], account: () => account,
     openFiles: async () => { scans++; return [] },
     capture: async row => {
@@ -185,17 +185,19 @@ async function projectCheckout() {
     const service = new ThreadWorktreeService({ git, root: join(root, "group-mako"), threads: world.store })
     const account = new FakeAccount()
     service.followColdCheckpoints((hash, file) => account.read(hash, file))
-    let captures = 0, replaced = false
+    let captures = 0, replaced = false, keep = false, keepAtDelete = false
     const cold = new ColdWorktrees({
       root: checkouts, scratch: join(root, "group-scratch"), account: () => account,
       worktrees: () => world.store.worktrees().map(row => replaced ? { ...row, createdAt: row.createdAt + 1 } : row),
-      settings: async () => ({ days: 7, kept: [], finishedFins: true }),
-      closedFinished: () => false, leadsOpenFins: () => false, quietAt: () => Date.now() - 10 * DAY,
+      settings: async () => ({ days: 7, kept: [], finishedFins: !keep }),
+      leadsOpenFins: () => false, quietAt: () => Date.now() - 10 * DAY,
       title: () => "Project", openFiles: async () => [], using: async () => [],
       capture: (row, folder) => { captures++; return service.coldCapture(row, folder) },
-      retire: async (path, checkpoints) => {
+      retire: async (path, checkpoints, check) => {
         const member = world.store.worktrees().find(row => worktreeCheckout(row) === path)!
-        await service.remove(member.path, "finished", checkpoints)
+        await service.remove(member.path, "finished", checkpoints, async () => {
+          if (keepAtDelete) keep = true
+        }, { checkPolicy: check })
       },
     })
 
@@ -209,6 +211,9 @@ async function projectCheckout() {
       assert.equal(captures, 0)
       assert.equal(account.sent, 0)
     }
+    keep = true
+    await kept()
+    keep = false
     await writeFile(settingsFile, "only here")
     await kept()
     assert.equal(await readFile(settingsFile, "utf8"), "only here")
@@ -274,6 +279,10 @@ async function projectCheckout() {
     assert.equal(await readFile(notes, "utf8"), "late")
     assert.deepEqual(world.store.retiredWorktrees(), [])
 
+    account.afterSend = async () => { keep = true }
+    assert.equal(await cold.run(), 0)
+    assert.equal(account.sent, 2, "Keep all during the first upload prevents the second")
+    keep = false
     const during = async (change: () => Promise<void>, upload = 2) => {
       const before = account.sent
       account.afterSend = async () => { if (account.sent === before + upload) await change() }
@@ -328,6 +337,14 @@ async function projectCheckout() {
     assert.equal(await git.output(app, ["rev-parse", "--show-toplevel"]), app, "with each repository back in place")
     assert.deepEqual(world.store.retiredWorktrees(), [])
     await writeFile(marker, lead)
+    keepAtDelete = true
+    assert.equal(await cold.run(), 0)
+    assert.ok(keep, "the setting changed after Git moved the repositories aside")
+    assert.equal(await readFile(tracked, "utf8"), "unstaged again")
+    assert.equal(await git.output(app, ["show", ":readme.md"]), "new stage")
+    assert.deepEqual(world.store.retiredWorktrees(), [])
+    keepAtDelete = false
+    keep = false
     assert.equal(await cold.run(), 1, "Mako's marker goes with the checkout whichever checkout it names")
     assert.equal(existsSync(checkout), false)
     assert.equal((await service.restoreRetired(checkout))?.kind, "restored")
@@ -355,7 +372,7 @@ async function waitsOutliveRestarts() {
   const host = () => new ColdWorktrees({
     root: area, scratch: join(root, "restart-scratch"), now: () => now, retries,
     worktrees: () => rows, settings: async () => ({ days: 7, kept: [] }),
-    closedFinished: () => false, leadsOpenFins: () => false, quietAt: () => 1,
+    leadsOpenFins: () => false, quietAt: () => 1,
     title: () => undefined, using: async () => [], account: () => account, openFiles: async () => [],
     capture: async () => {
       attempts++
@@ -424,14 +441,14 @@ try {
     let quietAt: number | undefined = Date.now() - 10 * DAY, open: string[] = [], fins = false
     const kept: string[] = []
     const settings = { days: 7, kept, finishedFins: true }
-    let keepDuringUpload = false
+    let keepDuringCapture = false
     const cold = new ColdWorktrees({
-      root: join(root, "worktrees"), worktrees: () => world.store.worktrees(), closedFinished: () => true,
+      root: join(root, "worktrees"), worktrees: () => world.store.worktrees(),
       settings: async () => ({ ...settings, kept: [...settings.kept] }),
       quietAt: () => quietAt, leadsOpenFins: () => fins, title: () => "Cold work",
       using: async () => [], openFiles: async () => open, account: () => account,
       capture: (row, folder) => {
-        if (keepDuringUpload) settings.kept.push(worktree)
+        if (keepDuringCapture) settings.kept.push(worktree)
         return service.coldCapture(row, folder)
       },
       retire: async (path, checkpoints) => { await service.remove(path, "finished", checkpoints) },
@@ -470,11 +487,13 @@ try {
     settings.finishedFins = false
     assert.equal((await item())?.class, "keep", "keeping finished Fins protects their checkouts")
     settings.finishedFins = true
-    keepDuringUpload = true
+    const sent = account.sent
+    keepDuringCapture = true
     assert.equal(await cold.run(), 0)
-    assert.equal(existsSync(worktree), true, "a keep during upload wins over its earlier preview")
+    assert.equal(account.sent, sent, "a keep during capture prevents upload")
+    assert.equal(existsSync(worktree), true, "a keep during capture wins over its earlier preview")
     assert.equal((await item())?.class, "keep")
-    keepDuringUpload = false
+    keepDuringCapture = false
     settings.kept.length = 0
 
     // The four oldest checkouts fail every capture. Later work must still get a turn.
@@ -485,7 +504,7 @@ try {
     const attempts: string[] = []
     let looks = 0, clock = Date.now()
     const rounds = new ColdWorktrees({
-      root: join(root, "worktrees"), now: () => clock, worktrees: () => rows, settings: async () => settings, closedFinished: () => false,
+      root: join(root, "worktrees"), now: () => clock, worktrees: () => rows, settings: async () => settings,
       quietAt: () => quietAt, leadsOpenFins: () => false, title: () => undefined,
       using: async () => [], openFiles: async () => { looks += 1; return [] }, account: () => account,
       capture: async (row) => { attempts.push(row.path); throw new Error("Too large") },

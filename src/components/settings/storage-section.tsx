@@ -8,6 +8,9 @@ import { Shimmer } from "@/components/ui/shimmer"
 import { formatBytes, formatRelative } from "@/lib/format"
 import { desktop } from "@/state/desktop"
 import { freeStorage, planStorage, readStorage, reclaimStorage, setStorageBudget, storageReads } from "@/state/storage"
+import { TidyDesk } from "@/components/inbox/tidy-desk"
+import { useTidyProposals } from "@/state/tidy"
+import { TidyStorageList } from "@/components/tidy-storage"
 import { StorageReview, ReclaimHistory } from "./storage-reclaim"
 import { LocalRetention, StorageRetention } from "./storage-retention"
 import type { SyncStatus } from "@mako/host/contracts/sync-status"
@@ -81,6 +84,8 @@ function collectionLine(collection: StorageCollection, parts: readonly StoragePa
  * exactly what goes), the Threads and projects holding most, each folder's size, and how long each store keeps things.
  */
 export function StorageSection() {
+  const proposals = useTidyProposals()
+  const [reviewing, setReviewing] = useState(false)
   const [report, setReport] = useState<StorageReport | null>(null)
   const [submitting, setSubmitting] = useState(false)
   const [failure, setFailure] = useState<Mend | null>(null)
@@ -224,6 +229,8 @@ export function StorageSection() {
             Look again
           </Action>
         </div>
+        {reviewing || (report?.tidy && proposals.length) ? <TidyDesk proposals={proposals} onOpenChange={setReviewing} /> : null}
+        {report?.tidy ? <TidyStorageList key={report.tidy.at} report={report.tidy} /> : null}
         {report?.plan ? <StorageReview plan={report.plan} busy={submitting || report.reclaiming || report.planning} onRemove={remove} /> : null}
         {report ? <ReclaimHistory reclaims={report.reclaims} /> : null}
       </section>

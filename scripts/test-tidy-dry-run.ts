@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { randomUUID } from "node:crypto"
-import { mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, symlinkSync, unlinkSync } from "node:fs"
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, unlinkSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
@@ -8,7 +8,7 @@ import { LiveJournal } from "@mako/host/conversations/live-journal"
 import { PrincipalIdSchema } from "@mako/host/contracts/thread-identity"
 import { ThreadStore } from "@mako/host/threads/store"
 import { auditSnapshot } from "./performance-audit-fixtures"
-import { dryRun } from "./lib/tidy-dry-run"
+import { checkpoint, dryRun } from "./lib/tidy-dry-run"
 
 const root = mkdtempSync(join(tmpdir(), "tidy-review-"))
 const folder = join(root, "conversations")
@@ -16,6 +16,17 @@ const review = () => dryRun(root, root, Date.now() + 7 * 86_400_000)
 try {
   assert.throws(review)
   assert.deepEqual(readdirSync(root), [])
+  const path = join(realpathSync(root), "probe.sqlite")
+  const writer = new DatabaseSync(path)
+  try {
+    writer.exec("PRAGMA journal_mode=WAL; CREATE TABLE probe(value); PRAGMA wal_checkpoint(TRUNCATE); INSERT INTO probe VALUES(1)")
+    const contents = () => ["", "-wal", "-shm"].map(suffix => readFileSync(path + suffix))
+    const initial = contents()
+    assert.equal(checkpoint(path, db => db.prepare("SELECT * FROM probe").all().length), 0, "immutable URI skips the uncheckpointed row")
+    assert.deepEqual(contents(), initial, "the main file, WAL and shared memory are unchanged")
+  } finally {
+    writer.close()
+  }
   mkdirSync(folder)
   const id = randomUUID()
   const requestId = randomUUID()

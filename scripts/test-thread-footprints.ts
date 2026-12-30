@@ -405,6 +405,7 @@ test("reconcile missing, emptied and shrunk roots after restart and drop an unre
   await removeScratch(missing)
   await removeScratch(join(empty, "out"))
   await truncate(join(smaller, "out"), 5704 * 1024)
+  for (const thread of [missingId, emptyId, smallerId]) assert.equal(await make().current(thread), false)
   roots.delete(unregistered)
   await make().pass()
   const rows = new Map((await make().list()).map((entry) => [entry.thread, entry]))

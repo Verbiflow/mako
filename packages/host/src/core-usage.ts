@@ -1,4 +1,5 @@
 import { machineUsagePath } from "@mako/protocol/account-usage"
+import { worktreeCheckout } from "./contracts/thread-worktrees.js"
 import { closedFinished } from "./contracts/agents.js"
 import { join } from "node:path"
 import { readPower } from "./base/power.js"
@@ -195,6 +196,7 @@ export function openUsage({ providerHost, finDefaults, environment, late, shell,
     (threadArchived(store, late.archivedHere, thread) || closedFinished(store.edges().of(thread)) || late.conversations?.finishedThreadAt(thread) !== undefined)
   const storage = new MakoStorage({
     roots: storageRoots,
+    tidy: workspaces.tidyStorage,
     collectors: () => [...harnesses.host.storage.list(), ...makoCollectors],
     context: {
       hotDays,
@@ -211,7 +213,15 @@ export function openUsage({ providerHost, finDefaults, environment, late, shell,
       .filter((reclaimer) => reclaimer !== null && reclaimer !== undefined),
     relationships: () => {
       const edges = store?.edges()
+      const checkouts = new Map<string, string | undefined>()
+      for (const row of store?.worktrees() ?? []) {
+        for (const path of [row.path, worktreeCheckout(row)]) {
+          const shared = checkouts.has(path) && checkouts.get(path) !== row.thread
+          checkouts.set(path, shared ? undefined : row.thread)
+        }
+      }
       return {
+        checkout: path => checkouts.get(path),
         parent: thread => edges?.of(thread)?.parent,
         title: thread => {
           const id = ThreadIdSchema.safeParse(thread)

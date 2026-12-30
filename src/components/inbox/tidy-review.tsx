@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from "react"
 import { CheckIcon, ChevronDownIcon, ShieldIcon } from "lucide-react"
 import type { TidyProposal } from "@mako/host/contracts/tidy"
-import type { DonePreview } from "@mako/host/contracts/done-preview"
+import type { DonePreview, DoneReceipt } from "@mako/host/contracts/done-preview"
 import { Popover } from "radix-ui"
+import type { TidyStorage } from "@mako/host/contracts/storage"
+import { TidyStorageList } from "@/components/tidy-storage"
 import { AutomationReview } from "./automation-review"
 import { Action } from "@/components/ui/kit"
 import { whenAgo } from "@/lib/automation-words"
@@ -27,10 +29,11 @@ const alternatives = [
 ] as const
 
 type Result = Awaited<ReturnType<typeof reviewTidy>>
-type Item = Pick<DonePreview, "eligible" | "reason" | "allocatedBytes" | "receipt">
-type Preview = ReadonlyMap<string, DonePreview & { scratch?: Item }>
+type Item = Pick<DonePreview, "eligible" | "reason" | "allocatedBytes">
+type Preview = ReadonlyMap<string, DonePreview>
 interface Props {
   rows: ReviewRow[]
+  storage?: TidyStorage
   decide: typeof reviewTidy
   preview?: (threads: string[], after?: number) => Promise<Preview>
   onOpenChange?: (open: boolean) => void
@@ -38,7 +41,7 @@ interface Props {
 
 export function TidyReview({ onOpenChange, ...props }: Props) {
   return (
-    <AutomationReview kind="tidy" title="Tidy finished work" count={props.rows.length} onOpenChange={onOpenChange}>
+    <AutomationReview kind="tidy" title="Tidy finished work" count={props.rows.length + Number(!!(props.storage?.choice || props.storage?.attention))} onOpenChange={onOpenChange}>
       <Review {...props} />
     </AutomationReview>
   )
@@ -56,7 +59,7 @@ function walk(event: KeyboardEvent<HTMLDivElement>) {
   event.preventDefault()
 }
 
-function Review({ rows, decide, preview }: Props) {
+function Review({ rows, decide, preview, storage }: Props) {
   const [shown, setShown] = useState(rows)
   const [picked, setPicked] = useState(() => new Set(rows.filter(row => !row.blocked).map(row => row.id)))
   const anchor = useRef<string | undefined>(undefined)
@@ -112,8 +115,20 @@ function Review({ rows, decide, preview }: Props) {
     setReading(undefined)
     setRevision(value => value + 1)
   }}>Refresh</Action>
+  // The last approval clears the live rows before its reply arrives. Keep the receipt in view.
+  if (!shown.length && !result) return storage ? (
+    <div className="min-h-0 overflow-y-auto overscroll-contain px-5 pt-3">
+      <TidyStorageList report={storage} />
+    </div>
+  ) : null
   return (
     <>
+      {storage && !result ? (
+        <details className="mx-5 mb-2 max-h-64 shrink-0 overflow-y-auto overscroll-contain text-label">
+          <summary className="cursor-pointer pb-2 font-medium">Review local files</summary>
+          <TidyStorageList report={storage} />
+        </details>
+      ) : null}
       {result ? (
         <Outcome {...result} failed={shown.filter(row => result.reply.unconfirmedIds.has(row.id))} review={unresolved.length ? reviewUnconfirmed : undefined} data={data} refresh={preview && hasLocal ? refresh : null} />
       ) : (
@@ -195,25 +210,43 @@ function ItemPreview({ label, item }: { label: string; item: Item }) {
   return <p>{label} · {item.reason} {item.allocatedBytes != null ? `${formatBytes(item.allocatedBytes)} allocated.` : null}</p>
 }
 
-function CleanupResult({ label, item, at }: { label: string; item?: Item; at: number }) {
-  const receipt = item?.receipt && item.receipt.at >= at ? item.receipt : undefined
+function CleanupResult({ detail, request }: { detail?: DonePreview; request?: string }) {
+  const cleanup = detail?.cleanup
+  if (!cleanup || cleanup.request !== request)
+    return <p>Cleanup unconfirmed. Check the current Thread status on the owning device.</p>
+  if (cleanup.state !== "claimed") {
+    const label = { held: "On hold", deferred: "Deferred", uncertain: "Unconfirmed" }[cleanup.state]
+    return <p>{label} · {cleanup.reason}</p>
+  }
   return (
     <>
-      <p>{label} · {receipt?.reason ?? "Waiting for cleanup results"}</p>
-      {receipt?.freeBefore != null && receipt.freeAfter != null ? (
+      <Receipt name="Worktree" receipt={cleanup.checkout} />
+      {cleanup.scratch ? <Receipt name="Scratch" receipt={cleanup.scratch} /> : null}
+    </>
+  )
+}
+
+function Receipt({ name, receipt }: { name: string; receipt: DoneReceipt }) {
+  const label = { kept: "Kept", retired: "Removed", uncertain: "Unconfirmed" }
+  return (
+    <>
+      <p>{name} · {label[receipt.state]} · {receipt.reason}
+        {name === "Worktree" && receipt.state === "kept" ? " Review the worktree in Maintenance. This request won’t run again." : null}
+      </p>
+      {receipt.allocatedBytes != null ? <p>Reviewed allocation · {formatBytes(receipt.allocatedBytes)}</p> : null}
+      {receipt.freeBefore != null && receipt.freeAfter != null ? (
         <p>Volume free space · {formatBytes(receipt.freeBefore)} → {formatBytes(receipt.freeAfter)}</p>
       ) : null}
     </>
   )
 }
 
-function Outcome({ action, reply, selected, at, data, refresh, failed, review }: {
+function Outcome({ action, reply, selected, data, refresh, failed, review }: {
   failed: ReviewRow[]
   review?: () => void
   action: Decision
   reply: Result
   selected: ReviewRow[]
-  at: number
   data?: Preview | null
   refresh: React.ReactNode
 }) {
@@ -226,20 +259,24 @@ function Outcome({ action, reply, selected, at, data, refresh, failed, review }:
   return (
     <div className="space-y-3 px-5 py-4 text-label text-muted-foreground">
       <p ref={summaryRef} tabIndex={-1} role="status" className="text-ui text-foreground outline-none">{undo ?? `${confirmed} Thread${confirmed === 1 ? "" : "s"} ${summary}`}</p>
-      {cleanup ? <p>{undo ? "Last cleanup check" : "Only the owner checks files for removal. Undo can stop pending cleanup, but it can’t restore removed files."}</p> : null}
+      {cleanup ? <p>{undo ? "Last cleanup check" : <>
+        {refresh ? "Refresh checks results without repeating cleanup. " : null}
+        Undo can stop pending cleanup, but it can’t restore files.
+      </>}</p> : null}
       {cleanup ? selected.map(row => {
         const detail = data?.get(row.thread)
         return (
-          <div key={row.id}>
+          <div key={row.id} className="wrap-anywhere">
             <p className="truncate font-medium text-foreground">{row.title} · {refresh || row.ownerElsewhere ? "This device" : row.device}</p>
             {row.ownerElsewhere ? (
               <p>Worktrees and scratch files stay here. Check cleanup on {row.device}.</p>
-            ) : refresh ? <CleanupResult label="Worktree" item={detail} at={at} /> : <p>Check cleanup on the owning device.</p>}
-            {!row.ownerElsewhere && detail?.scratch ? <CleanupResult label="Scratch" item={detail.scratch} at={at} /> : null}
+            ) : !refresh ? <p>Check cleanup on the owning device.</p>
+              : data === undefined ? <p>Checking cleanup results…</p>
+              : data ? <CleanupResult detail={detail} request={reply.requests?.get(row.thread)} /> : null}
           </div>
         )
       }) : null}
-      {cleanup && data === null ? <p>Couldn’t read cleanup results.</p> : null}
+      {cleanup && data === null ? <p>Couldn’t read cleanup results. Check the owning device and refresh.</p> : null}
       {unconfirmed ? (
         <div className="space-y-1">
           <p className="text-attention">{unconfirmed} {unconfirmed === 1 ? "decision" : "decisions"} unconfirmed by the owner</p>

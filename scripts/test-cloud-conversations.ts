@@ -8303,7 +8303,17 @@ test("retirement waits for a complete owner listing on each link and rejects sta
   router.replayDone = undefined
   assert.equal(retirements, 0, "even a fresh owner click cannot authorize the second device")
   const local = { thread, status: "done" as const, by: "person" as const, statusAt: Date.now(), doneRequest: randomUUID(), unreadAt: null }
-  const localMark = () => router.retirementMark(thread, local, [session])
+  let reason = ""
+  const localMark = () => {
+    reason = ""
+    return router.retirementMark(thread, local, [session], (mark, why) => {
+      assert.equal(mark.doneRequest, local.doneRequest)
+      reason = why
+    })
+  }
+  const unmarked = { thread, status: null, by: null, statusAt: null, unreadAt: null }
+  const checkoutOwner = () => router.checkoutOwner(thread, unmarked, [session])
+  assert.equal(checkoutOwner(), undefined, "a remote owner cannot grant local review")
   const here = { kind: "device" as const, deviceId: current }
   let generation = 1
   store.execution = () => ({ state: "here", generation, owner: { kind: "device", device: DeviceIdSchema.parse(current) } })
@@ -8315,14 +8325,40 @@ test("retirement waits for a complete owner listing on each link and rejects sta
   assert.equal(localMark(), undefined, "a working Session outside the local store still counts")
   sessions = [{ ...row, runsOn: here }]
   await router.relist()
+  assert.equal(checkoutOwner(), unmarked)
+  assert.equal(router.retirementMark(thread, unmarked, [session]), undefined)
   assert.equal(localMark()?.doneRequest, local.doneRequest, "the current local owner can act on a new click")
+  const ended = { thread: randomUUID(), name: "fixture", harness: "codex", state: { kind: "ended", outcome: "done" }, startedAt: now } as const
+  sessions = [{ ...row, runsOn: here, fins: [ended] }]
+  await router.relist()
+  assert.equal(localMark(), undefined)
+  assert.match(reason, /ended Fins/)
+  sessions = [{ ...row, runsOn: here, fins: Array.from({ length: 100 }, () => ({ ...ended, thread: randomUUID() })) }]
+  await router.relist()
+  assert.equal(localMark(), undefined)
+  assert.match(reason, /limit of 100/)
+  sessions = [{ ...row, runsOn: here }, ...Array.from({ length: 1999 }, () => ({
+    ...row, runsOn: here, thread: randomUUID(), session: randomUUID(), conversation: randomUUID(),
+  }))]
+  await router.relist()
+  assert.equal(localMark(), undefined)
+  assert.match(reason, /2000 Sessions/)
+  sessions.pop()
+  await router.relist()
+  assert.equal(localMark()?.doneRequest, local.doneRequest)
+  heard = false
+  assert.equal(localMark(), undefined)
+  assert.match(reason, /unavailable/)
+  heard = true
   sessions = []
   generation = 2
   await router.relist()
+  assert.equal(checkoutOwner(), undefined)
   assert.equal(localMark(), undefined, "a missing transferred owner cannot act")
   generation = 1
   assert.equal(localMark()?.doneRequest, local.doneRequest, "a genuine local-only Thread remains eligible")
   fail = true
   await router.relist()
   assert.equal(localMark(), undefined)
+  assert.equal(checkoutOwner(), undefined)
 })

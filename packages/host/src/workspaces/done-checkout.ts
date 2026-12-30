@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto"
 import { join } from "node:path"
 import { isDeepStrictEqual } from "node:util"
 import { diskFiles } from "../base/physical-files.js"
@@ -11,16 +12,16 @@ import { Protection } from "./done-retirement.js"
 import type { WorktreeRetention } from "./worktree-retention.js"
 import type { ThreadWorktreeService } from "./thread-worktrees.js"
 import { threadDataAncestorsClosed } from "./thread-scratch.js"
-import { retirementPending } from "./cold-removal.js"
+import { coldHolding, retirementPending } from "./cold-removal.js"
 import { ConversationIdSchema, membersOf, ReceiptSchema } from "./worktree-receipts.js"
 
 const { lstat, mkdir, readFile, readdir, realpath, rmdir } = diskFiles
 
 interface Deps {
   root: string
-  store: Pick<ThreadStore, "worktrees" | "execution" | "thread" | "threadConversations" | "edges" | "hasPendingTurnWait" | "journalPlacement" | "queuedSpawns">
+  store: Pick<ThreadStore, "worktrees" | "execution" | "thread" | "threadConversations" | "edges" | "hasPendingTurnWait" | "journalPlacement" | "queuedSpawns" | "pendingActionThreads">
   worktrees: Pick<ThreadWorktreeService, "root" | "verifyDone" | "remove">
-  retention: Pick<WorktreeRetention, "settings">
+  retention: Pick<WorktreeRetention, "settings" | "reviewCheckout">
   finished(thread: ThreadId): number | undefined
   archived?(conversation: string): boolean | undefined
   settled(): Promise<void>
@@ -79,14 +80,20 @@ export function family(deps: Pick<Deps, "store" | "finished" | "archived">, thre
     root = parent.parent
   }
   seen.clear()
+  const actions = store.pendingActionThreads()
   const pending = [root]
   const states = []
   while (pending.length) {
     const id = pending.pop()!
     const edge = edges.of(id)
+    if (actions.has(id)) throw new Protection("A related Thread has a pending follow-up.")
     const related = store.thread(id)
-    if (seen.has(id) || related?.id !== id || edge?.placed || edge?.remote || (id !== thread && id !== root && !closedFinished(edge)))
-      throw new Protection("A related Fin is open, moved or missing.")
+    if (seen.has(id) || related?.id !== id || edge?.placed || edge?.remote)
+      throw new Protection("A related Fin moved or is missing. Check its owner.")
+    if (id !== thread && id !== root && !closedFinished(edge))
+      throw new Protection(edge?.closedAt === undefined
+        ? "A related Fin is open. Review its work before closing it."
+        : "A related Fin wasn’t marked finished when it closed. Check its work before continuing.")
     seen.add(id)
     const owners = related.sessions.map(session => store.execution(session))
     if (!owners.length || owners.some(owner => owner?.state !== "here"))
@@ -108,8 +115,22 @@ export function family(deps: Pick<Deps, "store" | "finished" | "archived">, thre
   return states
 }
 
-export async function inspectDone(deps: Deps, thread: ThreadId, mark?: ThreadMarkEntry) {
+/** Only the local restore record can name the hold. A missing or redirected folder proves nothing. */
+export async function checkoutRecovery(store: Pick<ThreadStore, "retiredWorktrees">, root: string, thread: ThreadId) {
+  const records = store.retiredWorktrees().filter(row => row.thread === thread)
+  const [record] = records
+  if (!record || records.length !== 1 || !strictlyInside(root, record.path)) return
+  const hold = coldHolding(record.path)
+  if (!strictlyInside(root, hold) || await realpath(hold) !== hold || !(await lstat(hold)).isDirectory()) return
+  const entries = await readdir(hold, { withFileTypes: true })
+  const count = record.repositories?.length ?? 1
+  if (!entries.some(entry => entry.isDirectory() && /^(0|[1-9]\d*)$/.test(entry.name) && Number(entry.name) < count)) return
+  return hold
+}
+
+export async function inspectDone(deps: Deps, thread: ThreadId, mark?: ThreadMarkEntry, review?: "preview" | "confirm") {
   const { store, worktrees } = deps
+  if (review && !closedFinished(store.edges().of(thread))) throw new Protection("Only a Fin closed as finished can be reviewed here.")
   const members = () => store.worktrees().filter(row => row.thread === thread)
   const rows = members()
   const first = rows[0]
@@ -129,12 +150,14 @@ export async function inspectDone(deps: Deps, thread: ThreadId, mark?: ThreadMar
     if (settings.finishedFins === false || settings.kept.some(kept => inside(kept, path) || inside(path, kept)) ||
       (settings.mode !== "checkout" && await present(join(deps.root, "worktree-retention.json"))))
       throw new Protection("Your retention settings keep this checkout.")
+    return settings
   }
-  await policy()
+  const settings = await policy()
   family(deps, thread)
   await deps.settled()
   const activity = family(deps, thread)
   if (activity.some(state => state.at === undefined)) throw new Protection("A related Thread is active or its last turn is unconfirmed.")
+  if (review && !closedFinished(activity.find(state => state.id === thread)?.edge)) throw new Protection("The Fin reopened.")
   const approvedAt = mark?.statusAt
   if (mark?.by === "person" && approvedAt != null &&
     (rows.some(row => row.createdAt > approvedAt) || activity.some(state => (state.at ?? Infinity) > approvedAt)))
@@ -149,7 +172,8 @@ export async function inspectDone(deps: Deps, thread: ThreadId, mark?: ThreadMar
     if ((await deps.openFiles(location)).some(file => inside(location, file) || inside(path, file)) ||
       await deps.using(path, thread) || (location !== path && await deps.using(location, thread)))
       throw new Protection("An app, process or conversation has the checkout open.")
-    await policy()
+    const latest = await policy()
+    if (review && !isDeepStrictEqual(settings, latest)) throw new Protection("Your retention settings changed.")
     if (!isDeepStrictEqual(await receipts(deps, path, rows), ownership))
       throw new Protection("The checkout’s move receipts changed.")
     if (location !== path && await present(path)) throw new Protection("The original checkout path is back in use.")
@@ -157,10 +181,26 @@ export async function inspectDone(deps: Deps, thread: ThreadId, mark?: ThreadMar
     check()
   }
   await guard(path, () => {})
+  if (review) {
+    const verdict = await deps.retention.reviewCheckout(path, review === "confirm")
+    if (verdict.class === "keep") {
+      // Maintenance can also return raw Git errors. Only forward known, path-free explanations.
+      if (/^The (Thread finished|checkout changed) within [0-9]+ days\.$/.test(verdict.reason) ||
+        verdict.reason === "Ignored private files or folders keep this checkout." ||
+        verdict.reason === "Files outside the repositories keep this project checkout.")
+        throw new Protection(verdict.reason)
+      throw new Protection("Check for local changes and read access, close apps using this checkout and refresh the preview.")
+    }
+  }
   const heads = await worktrees.verifyDone(path, rows)
   const allocatedBytes = await deps.allocated(path).catch(() => null)
+  if (review) current()
+  const proof = review && createHash("sha256").update(JSON.stringify([
+    path, identity.dev.toString(), identity.ino.toString(), identity.birthtimeNs.toString(),
+    rows, ownership, activity, [...heads], mark, settings, allocatedBytes,
+  ])).digest("hex")
   return {
-    path, allocatedBytes,
+    path, allocatedBytes, proof,
     async retire(check: () => void) {
       const lock = join(deps.root, "worktree-retention.json.lock")
       await mkdir(lock, { mode: 0o700 }).catch(() => { throw new Protection("Another retirement holds this checkout.") })

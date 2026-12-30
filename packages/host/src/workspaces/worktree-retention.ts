@@ -28,6 +28,17 @@ export const WorktreeRetentionSettingsSchema = z.lazy(() => z.object({
   days: z.number().int().min(0).max(3650),
   kept: z.array(z.string().min(1)).max(10_000),
 }).strict())
+
+/** A project goes whole. Keeping a member also protects the checkout around it. */
+export function explicitlyKept(settings: Pick<WorktreeRetentionSettings, "kept">, path: string): boolean {
+  return settings.kept.some(kept => relativeInFolder(kept, path) !== undefined || relativeInFolder(path, kept) !== undefined)
+}
+
+// A queued approval from before Keep all cannot approve a new manual review.
+function checkoutId(path: string, settings: WorktreeRetentionSettings): string {
+  return settings.finishedFins === false ? `worktrees:review:${path}` : `worktrees:${path}`
+}
+
 const DEFAULT_WORKTREE_RETENTION: WorktreeRetentionSettings = { mode: "preview", days: 7, kept: [] }
 
 /** The reader supplies defaults for missing files. Never substitute a shorter period on a read failure. */
@@ -73,7 +84,7 @@ interface Deps {
    * retirement now. `person`: the person chose this checkout's removal, in Settings › Maintenance or its removal setting,
    * so its Thread needn't be a finished Fin or archived.
    */
-  remove(path: string, finished: boolean, person?: boolean): Promise<void>
+  remove(path: string, finished: boolean, person: boolean | undefined, check: () => Promise<void>): Promise<void>
   /** Where a checkout's files are walked: the host's one walk worker, or one of this store's own. */
   walks?: TreeWalks
   now?(): number
@@ -128,6 +139,18 @@ export class WorktreeRetention {
     return `${this.#deps.file.replace(/\.json$/, "")}-fins.json`
   }
 
+  // A pass can spend minutes fetching and inspecting files. Check again with the
+  // checkout set aside, after those checks and before committing to removal.
+  #guard(path: string, thread: ThreadId, settings: WorktreeRetentionSettings, finished: boolean) {
+    return async () => {
+      const current = await this.settings()
+      this.#checkOpen()
+      if (current.mode !== settings.mode || current.days !== settings.days || current.finishedFins !== settings.finishedFins ||
+        explicitlyKept(current, path) || (finished && !this.#finished(current, thread)))
+        throw new Error("The checkout's retirement conditions changed; it was kept.")
+    }
+  }
+
   /** Whether this pass retires a checkout for its Thread being a Fin closed as finished, or archived. */
   #finished(settings: WorktreeRetentionSettings, thread: ThreadId): boolean {
     return settings.finishedFins !== false && (this.#deps.closedFinished?.(thread) === true || this.#deps.archived?.(thread) === true)
@@ -140,25 +163,39 @@ export class WorktreeRetention {
    */
   async items(): Promise<ReclaimItem[]> {
     const settings = await this.settings()
-    const report = await this.#preview({ ...settings, mode: "checkout" }, new Map(), "preview")
+    const report = await this.#preview(settings, new Map(), "preview")
     const rows = this.#deps.worktrees()
     return report.checkouts.map((row) => {
       const member = rows.find((candidate) => candidate.path === row.path) ?? rows.find((candidate) => worktreeCheckout(candidate) === row.path)
-      const verdict = this.#verdict(row)
+      const verdict = this.#verdict(row, settings)
       return {
-        id: `worktrees:${row.path}`, store: "worktrees", path: row.path, label: this.#deps.title?.(row.thread) ?? row.branch ?? row.path.slice(row.path.lastIndexOf(sep) + 1),
+        id: checkoutId(row.path, settings), store: "worktrees", path: row.path, label: this.#deps.title?.(row.thread) ?? row.branch ?? row.path.slice(row.path.lastIndexOf(sep) + 1),
         thread: row.thread, project: member?.project.slice(member.project.lastIndexOf(sep) + 1), bytes: null,
         ...(member?.createdAt !== undefined && { usedAt: this.#deps.finished(row.thread) ?? member.createdAt }), ...verdict,
       }
     })
   }
 
-  #verdict(row: WorktreeRetirement): Pick<ReclaimItem, "class" | "reason"> {
+  #verdict(row: WorktreeRetirement, settings: WorktreeRetentionSettings): Pick<ReclaimItem, "class" | "reason"> {
     const blocked = row.skip ?? row.checkoutSkip
     if (blocked) return { class: "keep", reason: blocked }
     if (row.localOnly) return { class: "approve", reason: localWords("Clean and quiet, with commits only on this Mac: Mako keeps them on a ref of its own, and a message makes the worktree again.") }
+    if (settings.finishedFins === false) return { class: "approve", reason: "Keep all is on. Only your approval can remove this clean, quiet checkout." }
     if (row.finished) return { class: "now", reason: "Clean, pushed and quiet; its Thread finished or is archived, and a message makes it again." }
     return { class: "approve", reason: "Clean, pushed and quiet; its Thread isn't archived, and a message makes it again." }
+  }
+
+  /** A single checkout uses the same quiet period and Git checks as Maintenance. Only confirmation fetches. */
+  async reviewCheckout(path: string, confirm: boolean, fetches: FetchPass = new Map()) {
+    this.#checkOpen()
+    const settings = { ...(await this.settings()), mode: "checkout" as const }
+    const rows = this.#deps.worktrees()
+    const members = rows.filter(row => worktreeCheckout(row) === path)
+    if (!members.length) throw new Error("The checkout is no longer registered.")
+    const inspection: Inspection = confirm
+      ? { kind: "confirm", paths: await this.#deps.openFiles(path) }
+      : { kind: "preview", openFiles: this.#deps.openFiles }
+    return this.#verdict(await this.#inspect(path, members, rows, settings, fetches, true, inspection), settings)
   }
 
   /**
@@ -183,15 +220,19 @@ export class WorktreeRetention {
       for (const item of items) {
         try {
           this.#checkOpen()
-          const settings = { ...(await this.settings()), mode: "checkout" as const }
+          const settings = await this.settings()
+          if (item.id !== checkoutId(item.path, settings)) throw new Error("Retention settings changed. Review this checkout again.")
           const rows = this.#deps.worktrees()
           const members = rows.filter((row) => worktreeCheckout(row) === item.path)
           if (!members.length) throw new Error("The checkout is no longer registered.")
+          if (members[0]?.thread !== item.thread) throw new Error("The checkout's ownership changed.")
           const row = await this.#inspect(item.path, members, rows, settings, fetches, true, { kind: "confirm", paths: await this.#deps.openFiles(item.path) })
-          const verdict = this.#verdict(row)
-          if (verdict.class === "keep" || (verdict.class === "approve" && consent === "now")) throw new Error(verdict.reason)
+          const verdict = this.#verdict(row, settings)
+          if (verdict.class === "keep" || (verdict.class === "approve" && (consent === "now" || item.class !== "approve"))) throw new Error(verdict.reason)
           // Kept on record whatever the class, so the next message makes it again.
-          await this.#deps.remove(item.path, true, verdict.class === "approve")
+          const check = this.#guard(item.path, row.thread, settings, !!row.finished)
+          await check()
+          await this.#deps.remove(item.path, true, verdict.class === "approve", check)
           outcome.set(item.id, true)
         } catch (error) { outcome.set(item.id, error instanceof Error ? error.message : "Retirement could not finish; the checkout was kept.") }
       }
@@ -274,9 +315,8 @@ export class WorktreeRetention {
   async #run(): Promise<WorktreeRetentionReport> {
     const settings = await this.settings()
     const empty: WorktreeRetentionReport = { settings, everyMs: WORKTREE_RETENTION_MS, minimumPassMs: MIN_RETIREMENT_PASS_MS, repositoryFetches: 0, at: this.#now(), checkouts: [] }
-    // In preview only finished Fins' checkouts go: with none, or with that turned off, the pass reads nothing.
-    const fins = this.#deps.worktrees().some((row) => this.#finished(settings, row.thread))
-    if ((settings.mode === "preview" && !fins) || this.#closed) return empty
+    if (settings.finishedFins === false || this.#closed) return empty
+    if (settings.mode === "preview" && !this.#deps.worktrees().some(row => this.#finished(settings, row.thread))) return empty
     if (this.#lastStart !== undefined && this.#now() - this.#lastStart < MIN_RETIREMENT_PASS_MS) return this.#last ?? empty
     this.#lastStart = this.#now()
     const fetches: FetchPass = new Map()
@@ -302,7 +342,7 @@ export class WorktreeRetention {
         const members = rows.filter(row => worktreeCheckout(row) === planned.path)
         const open = await this.#deps.openFiles(planned.path)
         const row = members.length ? await this.#inspect(planned.path, members, rows, settings, fetches, true, { kind: "confirm", paths: open }) : undefined
-        if (settings.mode !== report.settings.mode || settings.finishedFins !== report.settings.finishedFins || !row || row.skip || row.finished !== planned.finished || JSON.stringify(row.owners) !== JSON.stringify(planned.owners))
+        if (settings.days !== report.settings.days || settings.mode !== report.settings.mode || settings.finishedFins !== report.settings.finishedFins || !row || row.skip || row.finished !== planned.finished || JSON.stringify(row.owners) !== JSON.stringify(planned.owners))
           throw new Error("The checkout's retirement conditions changed; it was kept.")
         return row
       }
@@ -312,8 +352,9 @@ export class WorktreeRetention {
           const row = await current()
           if (row.checkoutSkip || JSON.stringify(row.heads) !== JSON.stringify(planned.heads)) throw new Error(row.checkoutSkip ?? "The repository changed during inspection.")
           // Kept on record whatever the mode, a checkout of several repositories whole, so a message to it makes it again.
-          if (report.settings.mode === "checkout" && !planned.finished) await this.#deps.remove(planned.path, true, true)
-          else await this.#deps.remove(planned.path, true)
+          const check = this.#guard(planned.path, row.thread, report.settings, !!row.finished)
+          await check()
+          await this.#deps.remove(planned.path, true, planned.finished ? undefined : true, check)
         }
       } catch (error) {
         planned.skip = error instanceof Error ? error.message : "Retirement could not finish; the checkout was kept."
@@ -344,7 +385,7 @@ export class WorktreeRetention {
     const judged = checkout || finished
     try {
       if (!strictlyInside(this.#deps.root, path) || await realpath(path) !== path) throw new Error("The checkout is outside its owned root or uses a link.")
-      if (settings.kept.some(kept => relativeInFolder(kept, path) !== undefined)) throw new Error("Explicitly kept.")
+      if (explicitlyKept(settings, path)) throw new Error("Explicitly kept.")
       if (rows.some(row => row.thread !== first.thread && (relativeInFolder(path, row.path) !== undefined || relativeInFolder(worktreeCheckout(row), path) !== undefined))) throw new Error("Shared with another Thread.")
       const finishedAt = this.#deps.finished(first.thread)
       if (finishedAt === undefined) throw new Error("The Thread is not finished, or its state is unknown.")

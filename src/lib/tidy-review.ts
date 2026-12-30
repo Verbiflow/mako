@@ -3,6 +3,7 @@ import type { TidyProposal, TidyReview } from "@mako/host/contracts/tidy"
 
 export type TidyAction = Exclude<TidyReview["action"], "undo">
 export interface TidyResult {
+  requests?: ReadonlyMap<string, string>
   confirmed: number
   unconfirmed: number
   unconfirmedIds: ReadonlySet<string>
