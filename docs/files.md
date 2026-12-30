@@ -329,8 +329,15 @@ A matching folder comes before its descendants on a tie. Changing the query, wor
 owner retires the previous request. Reopening the menu makes a fresh request even after failure.
 Older local hosts use the Files view's compatibility index. Peer reads never fall back to listing the workspace.
 
-Two or more characters of a harness name, model name or alias can also show up to five
-**Models · Mention only** rows. Selecting one inserts plain text like `model:example/family%2Fsmall`.
-Each ID is encoded separately so a slash within an ID remains unambiguous. The reference
-survives copying and editing without a catalog lookup. It leaves the runner, account and
-recipient unchanged. Only the **Send to** groups address a Fin or Apex.
+Choose **Add to message → Mention a model or harness** on desktop, or **@** on web.
+Type `@model:` to browse both, `@harness:` for harnesses alone, or `@` and two characters
+of a name, ID or alias for up to eight suggestions. Harness names are references even
+when the harness is offline. Model suggestions use ready catalogs already known here,
+so a web Thread can list fewer models than a new Thread on the same device.
+
+The chip names the harness and, for a model, its display name. Copying, saving and
+sending keep the exact text, such as `harness:example` or `model:example/family%2Fsmall`.
+Each ID is encoded separately. Unknown references and code stay literal. Use the
+responder picker to change who replies. Mentioning leaves the recipient, runner,
+account and access alone. Desktop **Send to** rows require a click or arrow selection
+before confirmation.

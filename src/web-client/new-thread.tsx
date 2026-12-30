@@ -452,7 +452,7 @@ export function StartForm({ onStarted, adding: target, startIn, desk = false }: 
           </button>
         </div>
       ) : null}
-      <Composer ref={composer} autoFocus placeholder="Ask anything" tools={how} status={where} sendable={ready} onSend={(text, attachments, _id, files) => begin(text, attachments, files, false)} filesGo={filesGo} sendLabel="Start" desk={desk} draftKey={newDraftKey(client.account.id, adding ? `add:${adding.row.thread}` : "thread")} />
+      <Composer offered={offered} ref={composer} autoFocus placeholder="Ask anything" tools={how} status={where} sendable={ready} onSend={(text, attachments, _id, files) => begin(text, attachments, files, false)} filesGo={filesGo} sendLabel="Start" desk={desk} draftKey={newDraftKey(client.account.id, adding ? `add:${adding.row.thread}` : "thread")} />
       <PlaceSheet anchor={chip} open={picking === "place"} onDismiss={() => setPicking(undefined)} all={all} chosen={chosenPlace} now={placesAt} onPick={choose} />
       <ProjectSheet anchor={chip} open={picking === "project"} onDismiss={() => setPicking(undefined)} place={place} all={all} live={list.phase === "live"} locations={locations} resolving={Boolean(lookup && answer?.lookup !== lookup)} retry={lookup && answer?.lookup === lookup && !answer.trees ? () => setRetry((count) => count + 1) : undefined} hosted={hosted} chosen={project} onPick={choose} />
       <AccessSheet

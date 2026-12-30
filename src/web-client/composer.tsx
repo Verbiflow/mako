@@ -1,3 +1,5 @@
+import { useModelReferences } from "./model-references"
+import type { OfferedHarness } from "./start"
 import { dismissSuggestion, usePromptSuggestion } from "@/state/prompt-suggestion"
 import { SuggestionKey } from "@/components/composer/suggestion-key"
 import { useCallback, useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type Ref } from "react"
@@ -90,6 +92,7 @@ export interface EditingQueued {
  */
 export function Composer({
   placeholder,
+  offered,
   onSend,
   running = false,
   onStop,
@@ -121,6 +124,7 @@ export function Composer({
   ref,
 }: {
   placeholder: string
+  offered?: readonly OfferedHarness[]
   onSend: Sends
   running?: boolean
   onStop?: () => void
@@ -196,6 +200,7 @@ export function Composer({
   // Whether the field has focus, for what folds away while the keyboard is up (`foldStatus`).
   const [focused, setFocused] = useState(false)
   const input = useRef<HTMLTextAreaElement>(null)
+  const references = useModelReferences(input, text, setText, offered)
   const files = useRef<HTMLInputElement>(null)
   const steerByDefault = usePrefs((prefs) => prefs.steerOnEnter)
 
@@ -204,7 +209,7 @@ export function Composer({
     if (!node) return
     node.style.height = "auto"
     node.style.height = `${Math.min(node.scrollHeight, MAX_HEIGHT)}px`
-  }, [text])
+  }, [references.field.value])
   // More than fits inside a message starts on its way as it's picked, so Send has little left to wait for.
   const apart = attached.length > 0 && (holdsFiles || sentApart(attached.map((each) => each.id)))
   const filesKey = attached.map((each) => each.id).join(" ")
@@ -223,7 +228,7 @@ export function Composer({
   useEffect(() => (draftKey ? takesBack(draftKey, (words) => setText((current) => [current, words].filter((each) => each.trim()).join("\n\n"))) : undefined), [draftKey])
   // While a queued message is edited, its words are kept under the edit's own key and the field's draft stays as it was.
   const emptyDraft = useDraft(editing ? editing.draftKey : draftKey, text)
-  const history = useFieldHistory(input, (editing ? editing.draftKey : draftKey) ?? "web-composer", text, setText)
+  const history = useFieldHistory(input, (editing ? editing.draftKey : draftKey) ?? "web-composer", text, setText, references.view)
 
   // A queued message to edit: its words take the field, and what was being written (words, files, the caret's place)
   // waits aside until it's done, then comes back as it was.
@@ -558,53 +563,58 @@ export function Composer({
           {header}
           {attachments}
           {markup}
-          <textarea
-            ref={input}
-            value={text}
-            onChange={(event) => {
-              // Typing anything puts the suggestion aside: it doesn't come back when the words go.
-              if (suggested && event.target.value) dismissSuggestion(suggested.conversation, suggested.after)
-              setText(event.target.value)
-              if (event.target.value.trim()) onWrite?.()
-            }}
-            rows={1}
-            enterKeyHint={desk ? undefined : "send"}
-            autoFocus={autoFocus}
-            disabled={disabled}
-            placeholder={dictation.listening ? "Listening…" : (suggested?.text ?? placeholder)}
-            aria-label="Message"
-            className="web-composer-input"
-            onSelect={noteCaret}
-            onFocus={() => setFocused(true)}
-            onBlur={() => setFocused(false)}
-            onKeyDown={(event) => {
-              if (history.onKeyDown(event)) return
-              // A hardware keyboard sends with ⌘↩, as on a Mac; ↩ alone is a new line, as phones expect. On the desk, ↩ sends
-              // and ⇧↩ is the new line, as the desktop's composer does.
-              const sends = desk ? !event.shiftKey && !event.nativeEvent.isComposing : event.metaKey || event.ctrlKey
-              if (event.key === "Enter" && sends) {
-                event.preventDefault()
-                void send()
-              }
-              // Tab takes the suggestion into the field, to send or change; Escape puts it aside for this turn.
-              if (suggested && event.key === "Tab" && !event.shiftKey && !event.metaKey && !event.ctrlKey && !event.altKey) {
-                event.preventDefault()
-                takeSuggestion()
-              }
-              if (suggested && event.key === "Escape") {
-                event.preventDefault()
-                dismissSuggestion(suggested.conversation, suggested.after)
-              }
-              if (event.key === "Escape" && editing) {
-                event.preventDefault()
-                editing.cancel()
-              }
-            }}
-          />
+          {references.menu.menu}
+          <div className="relative">
+            {references.paint}
+            <textarea
+              ref={input}
+              {...references.field}
+              onChange={(event) => {
+                // Typing anything puts the suggestion aside: it doesn't come back when the words go.
+                if (suggested && event.target.value) dismissSuggestion(suggested.conversation, suggested.after)
+                if (references.composing) references.compose(event.target.value)
+                else if (!references.edit(event.target) && event.target.value.trim()) onWrite?.()
+              }}
+              rows={1}
+              enterKeyHint={desk ? undefined : "send"}
+              autoFocus={autoFocus}
+              disabled={disabled}
+              placeholder={dictation.listening ? "Listening…" : (suggested?.text ?? placeholder)}
+              aria-label="Message"
+              className="web-composer-input"
+              onSelect={event => { references.select(event.currentTarget); noteCaret() }}
+              onFocus={() => setFocused(true)}
+              onBlur={() => { setFocused(false); references.close() }}
+              onKeyDown={(event) => {
+                if (references.menu.keyDown(event) || history.onKeyDown(event)) return
+                // A hardware keyboard sends with ⌘↩, as on a Mac; ↩ alone is a new line, as phones expect. On the desk, ↩ sends
+                // and ⇧↩ is the new line, as the desktop's composer does.
+                const sends = desk ? !event.shiftKey && !event.nativeEvent.isComposing : event.metaKey || event.ctrlKey
+                if (event.key === "Enter" && sends) {
+                  event.preventDefault()
+                  void send()
+                }
+                // Tab takes the suggestion into the field, to send or change; Escape puts it aside for this turn.
+                if (suggested && event.key === "Tab" && !event.shiftKey && !event.metaKey && !event.ctrlKey && !event.altKey) {
+                  event.preventDefault()
+                  takeSuggestion()
+                }
+                if (suggested && event.key === "Escape") {
+                  event.preventDefault()
+                  dismissSuggestion(suggested.conversation, suggested.after)
+                }
+                if (event.key === "Escape" && editing) {
+                  event.preventDefault()
+                  editing.cancel()
+                }
+              }}
+            />
+          </div>
           <div className={cn(COMPOSER_CONTROLS, "web-composer-bar")} data-composer-controls>
             {recording ?? (
               <>
                 {addButton}
+                {!disabled && references.button}
                 {/* Not the desktop's scrolling row: its one chip truncates instead, and its touch reaches past it. */}
                 <div className="web-composer-tools">{tools}</div>
                 {suggested ? <SuggestionKey onTake={takeSuggestion} words={desk ? undefined : "Use"} className="web-suggestion-key static" /> : null}
