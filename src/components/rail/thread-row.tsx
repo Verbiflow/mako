@@ -26,6 +26,7 @@ import { ApexAsks } from "@/components/rail/apex-asks"
 import {
   foldedThreadState,
   foldRowHarness,
+  railRowLit,
   sameFoldedThreadState,
   sessionStateText,
   type FoldedThread,
@@ -62,7 +63,6 @@ import { acpForThread, activeAcp } from "@/state/acp"
 import { useRailAcp } from "@/state/acp-state"
 import { keptSessionText } from "@/lib/kept-session"
 import { sameThreadStatus, threadStatus, threads, useThreads, type ThreadStatus } from "@/state/threads"
-import type { ThreadsState } from "@/state/thread-state"
 import { threadLiveKey } from "@/state/thread-status"
 
 /** The detach control for an attached background tab; lives in the row's hover pill. */
@@ -190,11 +190,6 @@ function foldRowTarget(row: FoldRow): ThreadTarget {
   return row.kind === "native" ? nativeThreadTarget(row.ref) : { kind: "live", id: row.key }
 }
 
-/** The Thread the viewer shows or is opening, by its path. */
-function shownPath(state: ThreadsState): string | undefined {
-  return state.opening?.ref.path ?? state.viewing?.ref.path
-}
-
 export const ThreadRow = memo(function ThreadRow({
   threadRef: ref,
   folded,
@@ -286,14 +281,6 @@ export const ThreadRow = memo(function ThreadRow({
   // Its handle is its Thread's own (`threadHandle`), worked out here; the row never draws it: it's in the tip and the menu.
   const handle = handleOfThread(thread, project ?? ref.cwd)
   const active = useSession((state) => state.meta?.sessionFile === ref.path)
-  // Each row reads whether it's the one shown, never which one is: a row that read the shown path drew again for every
-  // switch, all of them, each with its menus and tips (about 2,000 components a click in `npm run audit:desk`).
-  const viewing = useThreads((state) => Boolean(shownPath(state)))
-  const viewingThis = useThreads((state) => {
-    const path = shownPath(state)
-    if (!path) return false
-    return folded ? folded.members.some((member) => member.kind === "native" && member.ref.path === path) : path === ref.path
-  })
   const liveFocus = useRailAcp((state) => {
     const current = activeAcp(state)
     if (current?.elsewhere) return "other"
@@ -314,17 +301,8 @@ export const ThreadRow = memo(function ThreadRow({
   // Opening on press, not release, lights the row a click's length sooner.
   const openedOnPress = useRef(false)
 
-  // One selection at a time: while a thread is open in the viewer, IT is
-  // the selection — the native tab keeps its state but not its highlight,
-  // because two lit rows read as a broken click. A folded row is lit by
-  // any of its Sessions, and by its new tab.
-  const lit = draftOpen || (folded
-    ? viewing
-      ? viewingThis
-      : foldedLive
-    : viewing
-      ? viewingThis
-      : selectedLive || (liveFocus === "none" ? active : liveFocus === "this"))
+  const onScreen = folded ? foldedLive : selectedLive || (liveFocus === "none" ? active : liveFocus === "this")
+  const lit = useThreads(state => railRowLit(state, draftOpen, onScreen, folded, ref.path))
   const title = named ?? threadName(undefined, ref, harnessLabel)
   // A folded row wears the agent of the Session its status comes from; any other row, its own.
   const markHarness = foldState
