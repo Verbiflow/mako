@@ -5,6 +5,7 @@ import type { Tool } from "@modelcontextprotocol/sdk/types.js"
 import type { AgentToolRole } from "@mako/host/contracts/agent-tools"
 import { SimulatorTools } from "@mako/host/control/simulators/mcp"
 import { registerAgentTools } from "@mako/host/conversations/agent-tools"
+import { registerDesktopPeers } from "@mako/host/conversations/project-peers"
 import { registerThreadHistoryTools } from "@mako/host/conversations/thread-history"
 import { registerThreadTools } from "@mako/host/conversations/thread-move-tool"
 import { registerPullRequestTools } from "@mako/host/git/pull-request-tools"
@@ -16,7 +17,7 @@ import { registerEnvironmentTools } from "@mako/host/workspaces/environment-tool
 import { registerVariableTools } from "@mako/host/workspaces/project-variables"
 import { registerWorkspaceTools } from "@mako/host/workspaces/tools"
 
-interface ListingOptions { fullAccess?: boolean; inRun?: boolean; simulators?: boolean; beforeTurn?: boolean }
+interface ListingOptions { mail?: boolean; fullAccess?: boolean; inRun?: boolean; simulators?: boolean; beforeTurn?: boolean }
 
 /** Every registrar the host hands the `mako` server, each over a stub that throws if a tool is called, for a Thread of `role`. */
 export function makoRegistrars(role: AgentToolRole | undefined, options: ListingOptions = {}): MakoTools[] {
@@ -36,6 +37,7 @@ export function makoRegistrars(role: AgentToolRole | undefined, options: Listing
     (server, conversationId) => registerVariableTools(server, stub, conversationId),
     (server) => registerAgentTools(server, stub, role),
     (server) => registerThreadTools(server, stub, role, options.inRun),
+    ...(options.mail ? [(server) => registerDesktopPeers(server, never, never)] satisfies MakoTools[] : []),
     // Before a turn, with no Session granted, the simulator registrar lists its tools and defers consent to the call.
     ...(options.simulators ? [(server) => simulators.register(server, { invoke: never, caller: never })] satisfies MakoTools[] : []),
   ]

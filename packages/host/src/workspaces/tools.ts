@@ -2,6 +2,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { realpath } from "node:fs/promises"
 import { basename, dirname, isAbsolute, relative } from "node:path"
 import { z } from "zod"
+import { toolListInput } from "./tool-list-input.js"
 import { locateCheckout } from "../base/checkout-location.js"
 import { checkoutStatuses, discoverRepositories, projectRepositories, type ReachableRepository, type RepositoryPlace } from "../git/index.js"
 import type { ThreadCheckout, ThreadWorktreeService, WorktreeWanted } from "./thread-worktrees.js"
@@ -667,9 +668,9 @@ export function registerWorkspaceTools(server: McpServer, tools: WorkspaceTools,
     {
       description: "Bring files from main into this worktree. Choose one per call. Use entries for ignored paths or selected changes from worktree_status afterMove, stayed: true for all mightBeThisThread changes, or putBack for files moved by mistake. Inspect notAttributed files before selecting any in entries. Omit all three for the recipe's carry.",
       inputSchema: z.object({
-        entries: z.array(z.object({ path: checkoutPattern, link: z.boolean().optional().describe("true: share it with the main checkout; copied by default.") }).strict()).max(20).optional().describe("Ignored paths or patterns, or exact paths of changes the move left. Bring only changes you verified belong to this Thread."),
+        entries: toolListInput(z.array(z.object({ path: checkoutPattern, link: z.boolean().optional().describe("true: share it with the main checkout; copied by default.") }).strict()).max(20)).optional().describe("Ignored paths or patterns, or exact paths of changes the move left. Bring only changes you verified belong to this Thread."),
         stayed: z.literal(true).optional().describe("Bring all mightBeThisThread changes together. Inspect notAttributed paths before selecting any in a separate entries call."),
-        putBack: z.array(z.string().min(1).max(1_000)).min(1).max(1_000).optional().describe("After a move: files it took that aren't this Thread's, to return."),
+        putBack: toolListInput(z.array(z.string().min(1).max(1_000)).min(1).max(1_000)).optional().describe("After a move: files it took that aren't this Thread's, to return."),
       }).strict(),
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },

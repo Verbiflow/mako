@@ -83,10 +83,21 @@ first `js` answer carries under 1,300 (986 today).
 `npm run test:tool-budget` measures each role and checks the UTF-8 bytes
 counted by `fitTools`: each role's lean listing with `mako-computer` and
 room for `more_tools` and `call_tool` within 85% of agy's budget, so 15% is
-the person's (`OWN_SHARE`; 18.5–22.9% left, 2026-12-23), and with a run's
-simulators too within the whole of it (7.7–12.2% left). Those last two appear only when a
-launch has servers that did not fit. The host validates calls against the
-same schemas for both listings.
+the person's (`OWN_SHARE`). With project mail, simulators and `automation_run`
+all available, the listing must still fit the whole budget. Only launches
+with servers that did not fit need the overflow tools. The host validates
+calls against the same schemas for both listings.
+
+`port_holder` takes one port or a list of 1–10 ports in `port`. It validates
+the entire list first and checks each port in order, including duplicates.
+`app_status` with `probe: true` returns diagnostics alone unless `recipe` or
+`versions` is also true. Then it reads status first and probes second.
+These are separate observations. Both tools stop on the first failure and
+label the failed read. Revocation discards earlier results.
+
+When every item in `worktree_bring` entries or putBack, or an app process
+list, has the same type error, the refusal gives one range of zero-based
+indices. Single, mixed and nested issues keep their individual paths.
 
 ## MCP
 
