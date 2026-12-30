@@ -16,7 +16,7 @@ import type { FinChanges, ChangeFacts } from "./fin-changes.js"
 import { readWithArtifacts, reportedArtifacts } from "./report-artifacts.js"
 import { selectReports } from "./select-reports.js"
 import { finTranscript } from "./fin-transcript.js"
-import { firstParagraph } from "./agent-wakes.js"
+import { firstParagraph, summaryInWake } from "./agent-wakes.js"
 import { noteLine } from "./agent-tool-compact.js"
 import type { ApexMessages } from "./apex-messages.js"
 import { placeName } from "./agent-places.js"
@@ -622,6 +622,11 @@ export class FinViews {
       ...(selected ? [] : [reports.length ? local : "No report has reached this device."]),
     ].join("\n") : unconfirmed && !reports.length ? "No report has reached this device." : away ? `${away}\n${local}` : local
     const bounded = readWithArtifacts(text, unconfirmed && !reports.length ? [] : artifacts ?? [], limit, input.view === "transcript" && !away ? "end" : "start")
+    if (report && !unconfirmed && !apex.away && apex.conversation && !saved) {
+      const wake = lastRequest(this.deps.live.held(apex.conversation)?.requests, request => request.status === "dispatching")?.digest
+      const summary = wake && summaryInWake(wake.notices, edge.child, report)
+      if (summary) hostLog("agents", "wake report read", { summary, exact: input.report !== undefined, questions: asks.length, actions: actions.items.length })
+    }
     const atWork = state.kind === "working" || state.kind === "starting" || state.kind === "queued"
     const followUp = selected?.followUp ? store.reportAction(selected.id) : undefined
     let next: string | undefined

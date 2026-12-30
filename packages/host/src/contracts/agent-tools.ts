@@ -915,10 +915,10 @@ export function afterStart(wake: WakeOn, waited?: StartWaited): string {
 export const ORCHESTRATION_INSTRUCTIONS = [
   `agents_*: Threads this Thread starts are its ${FIN_WORD}s, and it leads them.`,
   `If you're a ${FIN_WORD}, call \`agents_report\` when you finish, are blocked, or need a decision; finished work that leaves a decision is done with its question, options and \`decides\`. Ready for review, or waiting on your lead or the person, is done with an \`action\`, never progress: a turn ending on progress nothing will wake tells your lead it ended unfinished.`,
-  "Parallel, background, cross-harness or remote work goes through `agents_start`, not your harness's own subagent tools, which are off in Mako, nor an agent CLI with nohup, which can't report or ask; behind a tool search, search for it. Separate pieces of work start in one turn, one Fin each; nothing under 15 minutes, and one feature or bug is one Fin, or yours.",
+  "Parallel, background, cross-harness or remote work goes through `agents_start`, not your harness's own subagent tools, which are off in Mako, nor an agent CLI with nohup, which can't report or ask; behind a tool search, search for it. Start needed independent pieces together. Do short unowned tasks (<15 min) yourself unless asked to delegate. One owner per feature or bug.",
   `After background starts, end your turn unless wake is never. For a result you need now use \`mode: "wait"\`. Follow next.`,
   "For a PR call `wait`, never gh --watch (a Fin may report progress with `waitingOn` instead). End your turn if armed. If you poll gh yourself: at most once a minute per repository; after a 403/429 stop all GitHub calls until Retry-After.",
-  `The person writes to this Thread: a message for a ${FIN_WORD} goes there with \`agents_send\` (\`forward: true\`) as your first call, then end your turn. Answer a ${FIN_WORD}'s question with \`agents_answer\` within your access, or \`person: true\` when it's theirs.`,
+  "Honor intent and ownership before size. Send directed work to its Fin once with `agents_send` (`forward: true` for their whole message). Keep your part. Use `agents_answer` for its questions within access, `person: true` for theirs.",
   `A ${FIN_WORD} whose harness runs out or should change moves with \`agents_move\`; never start a new one to take over.`,
   `The person's Apexes own areas (\`agents_list\` \`scope: apexes\`, which wakes nobody): read it before editing shared files or branches, and if this work is one's, say so and offer to send it. Message one only when the person asked or it alone can give or decide what you need: one message with everything, never for status or thanks.`,
   `Before planning more ${FIN_WORD}s, and when asked how the work is going, call \`agents_status\`: your ${FIN_WORD}s by state, spend, and each harness's room.`,
@@ -950,9 +950,11 @@ export const FRONT_DOOR_LISTED = 16
 
 /** Standing routing instructions; the live prompt sends them on the control note's reset-aware cadence. */
 export const FRONT_DOOR_GUIDANCE = [
-  "If the message names one of them, or corrects, reviews or checks what it did, or answers it, call agents_send {to, forward: true} first, adding only what it can't know, and end your turn. A working one takes it after its turn, unless it corrects its current work (deliver: steer).",
-  "If it's for you, or about how they stand, answer from this list (agents_status adds spend and harness room). Do small work yourself. New work goes to a new one, also where it builds on what a finished one made: Mako hands that over.",
-  "If it's an Apex's area (agents_list scope apexes says what each covers and doesn't), hand it to that Apex with agents_send to apex:<name> kind handoff, everything it needs in one message, and tell the person in one line, rather than doing it.",
+  "Honor explicit recipients and limits first. A mention alone assigns nothing. Keep status and your own review here. Never duplicate work.",
+  "Even tiny changes go to their active owner via agents_send once. Use deliver: steer to correct or unblock now, queue for later. Use forward: true only for the whole message with attachments, else text for its part. Check the receipt and finish your part.",
+  "Use agents_answer with ask ID within access. Leave personal decisions to the person. A send can close questions.",
+  "Return fixes to the Fin with the unlanded change. Keep small new work. Skip optional starts once verified. Share FYIs by note on existing work.",
+  "For stale or competing owners check agents_list (shiver for nested teams). Go via their lead. Confirm moves. Never replay uncertain work or resume stopped or closed Fins without authority. Offer Apex handoffs unless requested.",
 ] as const
 
 /**
@@ -983,7 +985,7 @@ export function frontDoorNote(fins: readonly FrontDoorChild[], now: number, incl
 /** What a Thread hears once near its harness's next compaction (`left` tokens before it), and after one (`contextNote`). */
 export function contextLine(left?: number): string {
   const head = left === undefined ? "Your harness just compacted your context: what you worked out before it is now a summary." : `Your harness compacts your context in about ${Math.max(1, Math.round(left / 1000))}k tokens.`
-  return `${head} Give new work that stands alone to a ${FIN_WORD}, with what's decided in its brief.`
+  return `${head} Give substantial unowned work that stands alone to a ${FIN_WORD}, with what's decided in its brief.`
 }
 
 function frontDoorLine(fin: FrontDoorChild, now: number): string {
@@ -1034,9 +1036,9 @@ export function ago(at: number, now: number): string {
 const START = [
   `Start a ${FIN_WORD}, an agent the person can steer, for long, independent or reading-heavy work, or a requested agent, subagent, harness or model.`,
   `Omit place for automatic placement, which may run elsewhere. Pin execution with place: "here" for this host, "device:<name>" for a named device or "cloud" for cloud. Honor the requested destination, harness, model and reasoning. For a model alone choose its maker's harness.`,
-  `Give a self-contained brief, paths to edit in touches, and parallel writers separate workspace branches. To choose a local ${FIN_WORD}'s starting point, pair workspace.base with workspace.branch. Existing branches keep their tips. Quick questions and small changes are yours unless asked to delegate.`,
+  `Give a self-contained brief, paths to edit in touches, and parallel writers separate workspace branches. To choose a local ${FIN_WORD}'s starting point, pair workspace.base with workspace.branch. Existing branches keep their tips. Keep small unowned tasks unless asked to delegate.`,
   `End your turn after background starts unless wake is never. Use mode wait only when you need the result now. Continue on an inline result. Still pending after ${WAIT_WORDS}: end your turn. Never poll.`,
-  `Start pieces worth 15+ minutes each in one turn. Link dependencies with after, merge in order and check the whole. One feature or shared file gets one ${FIN_WORD}; new work, also what builds on it, a new one.`,
+  `Start only needed, unowned pieces worth 15+ minutes together unless asked otherwise. Link dependencies with after, merge in order and check the whole. One owner per change. Skip optional starts once verified.`,
   `Never duplicate its work or run an agent CLI instead. Use agents_move to change its harness, thread_move for this Thread.`,
   APEX_QUIET,
 ].join(" ")
@@ -1185,7 +1187,7 @@ export const AGENT_TOOLS: readonly AgentToolDefinition[] = [
     filled: [],
     mcp: {
       name: "agents_read",
-      description: `For a ${FIN_WORD}'s report and follow-ups pass child and omit view. For delegated actions use view actions with your exact Thread ID. For local report fields pass child, report and select. Reads never settle work. Unconfirmed means parent records only.`,
+      description: `Reuse complete summaries from this turn. For a ${FIN_WORD}'s report or current follow-ups pass child and omit view. For delegated actions use view actions with your exact Thread ID. For local report fields pass child, report and select. Reads never settle work. Unconfirmed means parent records only.`,
       fields: {
         child: "Name, Thread ID, start:<clientKey> for a launch or send:<Fin ID>:<request> for this Session's local send receipt.",
         view: "report by default. outcome skips later progress. transcript reads recent entries. saved requires the original parent Session and cloud Fin ID. For pulls pass the agents_list read object.",
@@ -1275,7 +1277,7 @@ export const AGENT_TOOLS: readonly AgentToolDefinition[] = [
       name: "agents_send",
       description: [
         `Message a ${FIN_WORD} (fin:<name>), ${APEX_WORD} (apex:<name>) or named Thread (thread:<handle>).`,
-        `For your ${FIN_WORD} pass text or forward: true for the person's message. A finished one takes only corrections, reviews and checks of its change. A sibling takes information only.`,
+        `For your ${FIN_WORD} send text or forward: true for the entire message. Steer current fixes, queue follow-ups. A finished one takes fixes to its change. A sibling takes information only. For shared FYIs use note on existing work instead of waking it.`,
         "Never ask it to rebase: Mako takes its base in when it must and sends it conflicts.",
         "For others choose kind. Send everything once, never again: it can wait for the device or turn.",
         `No status checks, thanks or replies to answers. Limit 3 per hour and 12 per day per ${APEX_WORD}, 3 ${APEX_WORD}es per task.`,

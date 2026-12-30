@@ -267,7 +267,16 @@ try {
   assert.deepEqual(newPeerSends([{ mine: true, at: 1 }, { mine: false, at: 2 }, { mine: false, at: 3 }, { mine: true, at: 4 }], 0), { recent: [1], answers: false }, "an answer opens nothing to answer")
   assert.deepEqual(newPeerSends([{ mine: true, at: 1 }, { mine: true, at: 5 }, { mine: false, at: 6 }, { mine: false, at: 7 }, { mine: false, at: 8 }], 5), { recent: [5], answers: true })
   const tell = (from: string, to: string, key: string) => world.agents.send(world.caller(from), { to: `fin:${to}`, text: `Message ${key}.`, clientKey: key })
-  for (const key of ["p1", "p2", "p3"]) assert.ok(!("refused" in await tell(first.conversation, "fourth", key)))
+  const beforePeer = heard(fourth.conversation).length
+  notes.add(thread, [{ ...note("The icon palette changed again", "everyone", "lead"), at: Date.now() }, { ...note("Unrelated gateway rollout", "learned", "fin:second"), at: Date.now() }])
+  assert.equal(heard(fourth.conversation).length, beforePeer)
+  for (const key of ["p1", "p2", "p3"]) {
+    assert.ok(!("refused" in await tell(first.conversation, "fourth", key)))
+    await heardTimes(fourth.conversation, beforePeer + Number(key.slice(1)))
+    const prompt = heard(fourth.conversation).at(-1)!
+    assert.equal(prompt.includes("The icon palette changed again"), key === "p1")
+    assert.doesNotMatch(prompt, /Unrelated gateway rollout/)
+  }
   const limited = await tell(first.conversation, "fourth", "p4")
   assert.ok("refused" in limited && limited.refused === "rate-limited", JSON.stringify(limited))
   for (const key of ["q1", "q2", "q3", "q4"]) assert.ok(!("refused" in await tell(fourth.conversation, "first", key)), "three answers, then one of its own")
