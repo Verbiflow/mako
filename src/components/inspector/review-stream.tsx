@@ -21,6 +21,7 @@ import { SearchSelect } from "@/components/ui/search-select"
 import { DIFF_THEME } from "@/lib/diff-theme"
 import { HighlightPool } from "@/lib/highlight-pool"
 import { binarySizes } from "@/lib/git-binary"
+import { reviewFolders } from "@/lib/review-folders"
 import { foldTestFiles } from "@/lib/test-files"
 import { anyUnsure, fileRoot, recordedTurnChanges, type Unsure } from "@/lib/turn-changes"
 import { undoneWords } from "@/lib/turn-undone"
@@ -646,7 +647,8 @@ function ReviewFiles({ files: changed, workspace, staged, scope, picker, bar, lo
   const scrollTop = useRef(0)
   const [entries, setEntries] = useState(() => new Map<string, Entry>())
   const [opened, setOpened] = useState(() => new Map<string, boolean>())
-  const { byPath, revision } = useMemo(() => ({
+  const { byPath, folders, revision } = useMemo(() => ({
+    folders: reviewFolders(files),
     byPath: new Map(files.map((file) => [file.path, file])),
     revision: Symbol(),
   }), [files])
@@ -1058,6 +1060,7 @@ function ReviewFiles({ files: changed, workspace, staged, scope, picker, bar, lo
               const entry = entries.get(item.id)
               return (
                 <FileHeader
+                  context={folders.get(item.id)}
                   file={file}
                   entry={entry}
                   open={isOpen(file, entry)}
@@ -1141,8 +1144,9 @@ function ReviewFiles({ files: changed, workspace, staged, scope, picker, bar, lo
  * One file's header. The stream mounts headers only for files in its window,
  * so a header asks for its own diff while it is mounted and the diff is due.
  */
-function FileHeader({ file, entry, match, open, viewed, root, queue, revision, onWriters, load, base, discardable, only = false, unsure, away = false, onToggle, onViewed }: {
+function FileHeader({ file, context, entry, match, open, viewed, root, queue, revision, onWriters, load, base, discardable, only = false, unsure, away = false, onToggle, onViewed }: {
   file: GitFile
+  context?: string
   match: ReactNode
   entry: Entry | undefined
   open: boolean
@@ -1173,8 +1177,10 @@ function FileHeader({ file, entry, match, open, viewed, root, queue, revision, o
     return () => queue.drop(file.path)
   }, [due, file.path, queue, revision])
   const slash = file.path.lastIndexOf("/")
-  const folder = slash > 0 ? file.path.slice(0, slash) : ""
+  const folder = context ?? file.path.slice(0, Math.max(0, slash))
   const name = file.path.slice(slash + 1)
+  const dot = name.lastIndexOf(".")
+  const split = dot > 0 ? dot : name.length
   const loaded = entry?.loaded
   const lines = loaded?.kind === "diff" ? loaded.lines : changedLines(file)
   const center = away ? undefined : () => void viewer.openDiff(personNow(), file.path, async () => ({ diffs: [await load(file.path)], base, root }))
@@ -1194,7 +1200,7 @@ function FileHeader({ file, entry, match, open, viewed, root, queue, revision, o
               ? "Shortened"
               : null
   return (
-    <div data-review-file={file.path} className="flex h-8 items-center gap-1 bg-surface pr-3 pl-2 text-label select-none">
+    <div data-review-file={file.path} className="@container/file flex h-8 items-center gap-1 bg-surface pr-3 pl-2 text-label select-none">
       <button
         type="button"
         aria-expanded={loaded?.kind === "binary" ? undefined : open}
@@ -1204,15 +1210,18 @@ function FileHeader({ file, entry, match, open, viewed, root, queue, revision, o
         className="pressable flex h-full min-w-0 flex-1 items-center gap-1.5 text-left"
       >
         <ChevronRightIcon className={cn("size-3 shrink-0 text-faint transition-transform duration-150 ease-[var(--ease-out)] motion-reduce:transition-none", open && "rotate-90")} />
-        <FileIcon path={file.path} className="ml-0.5 size-3.5 shrink-0 text-faint/80" />
-        <span className="flex min-w-0 items-baseline gap-1.5">
-          <span data-review-name className={cn("max-w-full shrink-0 truncate text-row", file.status === "deleted" ? "text-faint line-through decoration-faint/60" : viewed ? "text-muted-foreground" : "text-foreground")}>{name}</span>
-          {folder ? <span className="min-w-0 truncate text-faint [direction:rtl]"><bdi dir="ltr">{folder}</bdi></span> : null}
+        <FileIcon path={file.path} className="ml-0.5 hidden size-3.5 shrink-0 text-faint/80 @min-[400px]/file:block" />
+        <span className="flex min-w-0 flex-1 items-baseline gap-1.5 overflow-hidden">
+          <span data-review-name className={cn("flex min-w-0 text-row", !context && "max-w-full shrink-0", file.status === "deleted" ? "text-faint line-through decoration-faint/60" : viewed ? "text-muted-foreground" : "text-foreground")}>
+            <span className="truncate">{name.slice(0, split)}</span>
+            <span className="max-w-full shrink-0 truncate">{name.slice(split)}</span>
+          </span>
+          {folder ? <span className={cn("truncate text-faint", context ? "max-w-[55%] shrink-0" : "hidden min-w-0 [direction:rtl] @min-[480px]/file:block")}><bdi dir="ltr">{folder}</bdi></span> : null}
         </span>
         {loaded?.kind === "binary" ? <ImageThumbs diff={loaded.diff} /> : null}
-        {note ? <span className="max-w-[45%] truncate text-faint" title={loaded?.kind === "unavailable" ? loaded.reason : undefined}>{note}</span> : null}
+        {note ? <span className="max-w-[30%] truncate text-faint" title={loaded?.kind === "unavailable" ? loaded.reason : undefined}>{note}</span> : null}
         <span className="ml-auto flex shrink-0 items-center gap-2">
-          <LineCounts insertions={file.insertions} deletions={file.deletions} />
+          <span className="hidden @min-[420px]/file:contents"><LineCounts insertions={file.insertions} deletions={file.deletions} /></span>
           {unsure !== undefined ? <UnsureCount unsure={unsure && unsure.added + unsure.removed ? { lines: unsure.added + unsure.removed, files: 0 } : { lines: 0, files: 1 }} /> : null}
           <StatusLetter status={file.status} />
         </span>
@@ -1233,9 +1242,10 @@ function FileHeader({ file, entry, match, open, viewed, root, queue, revision, o
           ) : null}
         </span>
       ) : null}
-      <label className={cn("pressable ml-1 flex h-6 shrink-0 cursor-pointer items-center gap-1.5 px-1.5 transition-colors duration-100 hover:bg-fill-hover", viewed ? "text-muted-foreground" : "text-faint hover:text-foreground")}>
+      <label title="Viewed" className={cn("pressable ml-1 flex h-6 shrink-0 cursor-pointer items-center gap-1.5 px-1.5 transition-colors duration-100 hover:bg-fill-hover", viewed ? "text-muted-foreground" : "text-faint hover:text-foreground")}>
         <input
           type="checkbox"
+          aria-label={`Viewed ${file.path}`}
           checked={viewed}
           onChange={(event) => onViewed(file.path, event.target.checked)}
           className="peer sr-only"
@@ -1246,7 +1256,7 @@ function FileHeader({ file, entry, match, open, viewed, root, queue, revision, o
         )}>
           {viewed ? <CheckIcon className="size-2.5 text-background" strokeWidth={3} /> : null}
         </span>
-        Viewed
+        <span className="hidden @min-[480px]/file:inline">Viewed</span>
       </label>
       <Menu modal={false}>
         <MenuTrigger asChild>
