@@ -854,6 +854,10 @@ A report read says whether the rendered text is `complete` and returns the store
 The default 24,000 characters fit a full 16,000-character summary plus its heading.
 A transcript or saved record still defaults to 8,000 characters.
 
+An ordinary local `agents_read {child, report}` looks up the original report by ID and includes
+its artifacts alongside the Fin’s current questions and actions. A cold question cache can
+still read the history. Paging questions uses the stored order, even after a question closes.
+
 For an exact local field, use `agents_read` with `child`, `report` and
 `select: {field: "summary", start: -100}` for the last 100 UTF-16 units.
 A positive start is zero-based. `maxChars` bounds each window (2–2,048, default 256).
