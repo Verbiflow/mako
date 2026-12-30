@@ -736,7 +736,12 @@ For a correction or an answer that unblocks the current turn, a lead or sibling 
 Routine follow-ups use `deliver: "queue"` (the default). Neither choice issues a stop.
 Only the lead can explicitly request `interrupt`. A sibling provides information only.
 Use `reply: "none"` for an FYI. It can still start a turn, but completing that notification
-alone creates no result or wake. Use ordinary progress for news the lead can read later.
+alone creates no result or wake. A queued or steered FYI from the lead keeps unanswered
+questions and their escalation deadlines, including across restart. Forwarding the person's
+words or interrupting still gives direction. Older receiving hosts may close questions on
+any lead message. Use `agents_answer` with the exact `ask` for a decision, a regular send
+for direction and `supersedes` to withdraw an old question during an FYI turn.
+Use ordinary progress for news the lead can read later.
 For a question that needs an answer, a lead uses `expects: "answer"`. The Fin can link a
 progress report with `answers: [request]`.
 
@@ -1028,7 +1033,7 @@ these settles it, and each is the host's, so every surface follows the same reco
     acting by message instead of `agents_answer` is the usual case. An `agents_send` names the questions it closes in
     its receipt (`closes`) and in a line the Fin reads with it, so a Fin whose question still holds asks again. An Apex's
     message closes only what reached it, a message written before a question leaves that one open, and another
-    agent's message (a sibling's) closes nothing.
+    agent's message (a sibling's) closes nothing. A lead FYI without forwarding or interruption also closes nothing.
   - `reported`: the Fin's own newer result or question from a later turn (`asideByReport`). Questions asked in one
     turn all stay, so a burst asks each of them; progress settles nothing.
   - `stopped`, `archived` (`end`), `moved` (`agents_move`): its work there ended or went elsewhere.
@@ -1040,7 +1045,7 @@ questions, so one set aside never reaches the person later. A set-aside question
 rail, the Inbox and notifications at once, since they read `openReportAsks` and `childState` (`journal.aside`). It
 stays in the Fin's history: the roster entry carries the person's ones (`child.asides`, the newest three), the Shiver
 card draws each as a quiet line under the Fin's row ("Asked: … · went on without an answer"), and an answer given
-there, or `agents_answer` with its exact `ask`, reaches the Fin as a message and is kept as its answer.
+there, or `agents_answer` with its exact `ask`, reaches the Fin as a message and is kept as its answer unless the Fin has since withdrawn that question with `supersedes`.
 `repairAsides` is idempotent: what it sets aside is no longer open, and a question nothing went past is left as it
 was. On 2026-12-10 a Fin's "Which long-term home should the previews runner have?" stayed in Needs you for two hours
 after the person told its Apex, which passed the choice on with `agents_send`: a message closed nothing then.
