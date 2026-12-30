@@ -1623,12 +1623,13 @@ async function offMidTurnProof(harness: string, project: string): Promise<Proved
   for (const deadline = Date.now() + 45 * 60_000; !(await lstat(go).then(() => true, () => false)); await new Promise((resolve) => setTimeout(resolve, 2_000)))
     if (Date.now() > deadline) throw new Error(`nothing said the Thread was continued elsewhere within 45 minutes (${go})`)
   const joined = await timed("back on, joined it in the cloud", async () => {
+    const before = (await logLines()).length
     spawned = await startHost!()
-    const shot = await eventually(300_000, async () => {
-      const current = await snapshot(id).catch(() => undefined)
-      return current?.elsewhere ? current : undefined
-    })
-    return `it reads as ${shot.elsewhere}; ${shot.requests.map((request) => `${request.id === held ? "held turn" : request.continues ? `continued (${request.continues.reason})` : "turn"} ${request.status}`).join(", ")}`
+    // The host asks the account whose the Sessions it held are, and gives up here the one continued in the cloud.
+    const given = await eventually(300_000, async () => (await logLines()).slice(before - 1)
+      .find((line) => /a Thread continued in the cloud while this Mac was off was given up here.*outcome=released/.test(line)))
+    const shot = await snapshot(id).then((current) => `it reads as ${current.elsewhere ?? "here"}; ${current.requests.map((request) => `${request.id === held ? "held turn" : request.continues ? `continued (${request.continues.reason})` : "turn"} ${request.status}`).join(", ")}`, (error: Error) => `its snapshot: ${error.message.slice(0, 200)}`)
+    return `${given.match(/elapsedMs=\d+/)?.[0] ?? "given up here"}; ${shot}`
   })
   if (!joined) return { steps, conversation: id }
   await timed("brought home", async () => {
