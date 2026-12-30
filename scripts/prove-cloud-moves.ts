@@ -210,6 +210,12 @@ const { values } = parseArgs({
      */
     "stand-in": { type: "boolean", default: false },
     /**
+     * With `--spawn-host`: a desktop window on its host once it's signed in, for whoever records the proof, and with
+     * `--carried` a pause while the Thread is in the cloud (`--pause <seconds>`, or until the data root's `continue` file).
+     */
+    desk: { type: "boolean", default: false },
+    pause: { type: "string" },
+    /**
      * A Thread of this harness moved to the cloud and left there, for another device to take (`--take`): prints `LEFT
      * <conversation> <token>`, the token being the line its first turn wrote.
      */
@@ -260,6 +266,8 @@ const run = promisify(execFile)
 
 /** `--stand-in`'s scripted model, started with the host it answers for. */
 let movesStandIn: ScriptedStandIn | undefined
+/** `--desk`'s window: the desktop app on the run's own host, its home and data root. */
+let deskCommand: { executable: string; env: NodeJS.ProcessEnv } | undefined
 // A host of its own, when asked: screenless, so its sign-in opens nothing on this Mac, sharing sign-ins as access alone,
 // held up by this run's lease (a profile host stops once nothing holds it) and stopped when the run ends. It runs in a
 // scratch home in its data root, kept with it, so a Thread left in the cloud comes back into the same harness stores.
@@ -294,6 +302,7 @@ if (values["spawn-host"]) {
   // Windows keeps the host's pipe under its home's local application data: this process reads it from the same place.
   if (process.platform === "win32") Object.assign(process.env, { APPDATA: env.APPDATA, LOCALAPPDATA: env.LOCALAPPDATA })
   const command = hostCommand({ executable: electron, args: [process.cwd()], env: { ...env, ...values.private && privateGit(), ...harnessBuilds, MAKO_DATA_ROOT: dataRoot, MAKO_WEB_SOCKET: socket(), MAKO_CLOUD_URL: values.cloud, MAKO_SCREENLESS: "1" } })
+  if (values.desk) deskCommand = { executable: electron, env: { ...env, ...harnessBuilds, MAKO_DATA_ROOT: dataRoot, MAKO_WEB_SOCKET: socket(), MAKO_CLOUD_URL: values.cloud } }
   // What it says before its own log opens (a refusal, a crash) goes beside that log, as a host `ensureRuntime` starts.
   await mkdir(join(dataRoot, "logs"), { recursive: true })
   const output = openSync(join(dataRoot, "logs", "host-output.log"), "a")
@@ -338,6 +347,12 @@ for (const deadline = Date.now() + 10 * 60_000; !(account.state.status === "sign
   account = AccountSchema.parse(await call("mako:cloud-account", []))
 }
 console.log("signed in with the cloud")
+if (deskCommand) {
+  // The window attaches to the host already running at the data root, as the app does, and goes as the run ends.
+  const desk = spawn(deskCommand.executable, [process.cwd()], { env: deskCommand.env, stdio: "ignore" })
+  process.once("exit", () => desk.kill())
+  console.log(`a desktop window on this run's host (pid ${desk.pid ?? "unknown"})`)
+}
 /**
  * Git in a Thread's worktree, waiting out another Git process's lock as Git asks: a harness runs `git status` as its
  * turn ends, which takes the index's lock for a moment.
@@ -1374,14 +1389,13 @@ async function carriedProof(harness: string, project: string): Promise<Proved> {
     await call("mako:set-cwd", [folder])
   }
 
-  if (!(await timed("moved, .env in its checkout there", async () => {
+  if (!(await timed("moved", async () => {
     const there = await moveThere()
     if (there.contents === envLine(dummies[0]!)) return "the machine's checkout has the .env the person allowed, read there"
-    // Withheld from a read from here: the machine's Git, which has no rule ignoring it (this Mac's is its own), lists it.
-    const status = GitStatusSchema.parse(await call("mako:git-status", []))
-    const listed = status.files.find((file) => file.path === ".env")
-    if (!there.withheld || !listed) throw new Error(`the machine's .env reads ${there.contents.length} characters${there.withheld ? ` (withheld: ${there.withheld})` : ""} and its Git ${listed ? `lists it ${listed.status}` : "doesn't list it"}`)
-    return `.env is in the machine's checkout (its Git lists it ${listed.status}); its contents are withheld from this computer: ${there.withheld}`
+    // The machine links a carried file in from the account's store and keeps it out of Git, and a read from another
+    // computer is withheld: its app, which reads it there, is what shows it landed.
+    if (!there.withheld) throw new Error(`the machine's .env reads ${there.contents.length} other characters`)
+    return `its .env is withheld from this computer (${there.withheld}); the app there reads it`
   }))) return proved()
   // The way back is asked whatever the app did, so the Thread comes home.
   const appRan = await timed("its app there reads .env", async () => {
@@ -1390,6 +1404,8 @@ async function carriedProof(harness: string, project: string): Promise<Proved> {
     if (line !== `carry-proof sha256 ${valueHash(dummies[0]!)}`) throw new Error(`the app read another value: ${line}`)
     return line
   })
+
+  if (values.pause) await pauseInCloud(Number(values.pause))
 
   if (!(await timed("back, .env unchanged", async () => {
     await back()
@@ -1419,6 +1435,16 @@ async function carriedProof(harness: string, project: string): Promise<Proved> {
     return problems.join("; ").slice(0, 240)
   })
   return proved()
+}
+
+/** Waits while a Thread is in the cloud, for a recording: `seconds` at most, or until the data root's `continue` file. */
+async function pauseInCloud(seconds: number): Promise<void> {
+  const go = join(dataRoot, "continue")
+  console.log(`PAUSED in the cloud for up to ${seconds} s: create ${go} to go on`)
+  for (const deadline = Date.now() + seconds * 1_000; Date.now() < deadline; await new Promise((resolve) => setTimeout(resolve, 1_000))) {
+    if (await lstat(go).then(() => true, () => false)) break
+  }
+  console.log("going on")
 }
 
 /** A Thread started in a worktree of `project`, its first turn writing `file` with `token`, settled: its folder. */
