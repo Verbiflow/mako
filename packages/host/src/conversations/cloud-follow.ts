@@ -116,6 +116,20 @@ export class CloudFollow {
     return state && plan && hereOf(plan, path)
   }
 
+  /**
+   * Where `folder`, of the checkout here, is on `cloudThread`'s machine; undefined for a Thread no move took there from
+   * here, or a folder outside its checkout.
+   */
+  async there(cloudThread: string, folder: string): Promise<string | undefined> {
+    const plan = await this.#forward(cloudThread)
+    if (!plan) return undefined
+    try {
+      return thereOf(plan, folder)
+    } catch {
+      return undefined
+    }
+  }
+
   /** Every cloud Thread whose following the person's edit stopped. */
   async stoppedThreads(): Promise<FollowState[]> {
     const states: FollowState[] = []

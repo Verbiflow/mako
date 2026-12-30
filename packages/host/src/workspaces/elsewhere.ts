@@ -59,7 +59,31 @@ const ELSEWHERE_APP_CALLS: ReadonlySet<string> = new Set([
 
 /** Whether a window whose folder is `folder`, elsewhere, has this call answered there. */
 export function answeredElsewhere(channel: string, args: readonly unknown[], folder: string): boolean {
-  return ELSEWHERE_CALLS.has(channel) || (ELSEWHERE_APP_CALLS.has(channel) && args[0] === folder) || boardOf(channel, args, folder)
+  return ELSEWHERE_CALLS.has(channel) || namesFolder(channel, args, folder)
+}
+
+/** Whether this call answered elsewhere names the window's `folder`, which its machine may have at another path. */
+export function namesFolder(channel: string, args: readonly unknown[], folder: string): boolean {
+  return appCall(channel, args, folder) || boardOf(channel, args, folder)
+}
+
+/** A call to `folder`'s app or its checkout's refresh, which names the folder first. */
+function appCall(channel: string, args: readonly unknown[], folder: string): boolean {
+  return ELSEWHERE_APP_CALLS.has(channel) && args[0] === folder
+}
+
+/**
+ * `args` of a call answered elsewhere (`answeredElsewhere`) with the window's `folder` named as the machine has it,
+ * `there`: a Thread moved from Windows has its checkout at another path on its machine, which knows nothing of `C:\`.
+ */
+export function argsThere(channel: string, args: readonly unknown[], folder: string, there: string): readonly unknown[] {
+  if (there === folder) return args
+  if (appCall(channel, args, folder)) return [there, ...args.slice(1)]
+  if (boardOf(channel, args, folder)) {
+    const [request, ...rest] = BoardArgsSchema.parse(args)
+    return [{ ...request, folders: [there] }, ...rest]
+  }
+  return args
 }
 
 /** The Pull requests tab's board of that folder alone, which its machine reads from its clone's repository. */
