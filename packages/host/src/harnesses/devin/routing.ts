@@ -7,6 +7,7 @@ import type { NativeSpawnTools } from "../../contracts/native-routing.js"
  */
 export const DEVIN_SPAWNS: NativeSpawnTools = {
   start: `mcp_call_tool with server_name "${MAKO_THREAD_SERVER}" and tool_name "agents_start"`,
+  computer: ["computer"],
   tools: { run_subagent: () => ({}) },
 }
 

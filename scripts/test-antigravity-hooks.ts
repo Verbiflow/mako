@@ -138,7 +138,7 @@ function stop(extra: RunFields = {}) {
   const routedCall = (name: string, args: JsonObject) => namedHookAnswer(call(name, args), routed)
   for (const args of [{ CronExpression: "* * * * *" }, { IsDaemon: true, DurationSeconds: 60 }, { MaxIterations: 2 }])
     assert.match(Deny.parse(await routedCall("schedule", { Prompt: "check", ...args })).reason, /mcp_mako_automation/)
-  assert.equal(await routedCall("schedule", { Prompt: "check", DurationSeconds: 5, IsDaemon: false }), undefined)
+  assert.match(Deny.parse(await routedCall("schedule", { Prompt: "check", DurationSeconds: 5, IsDaemon: false })).reason, /wait/)
   for (const action of ["status", "models", "model", "kill", "title"])
     assert.equal(await routedCall("swarm", { action }), undefined)
   for (const name of ["manage_task", "manage_subagents", "define_subagent", "update_steps", "ask_question", "read_file", "search_web", "mcp_mako_automation"])

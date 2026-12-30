@@ -165,6 +165,9 @@ const DEVIN_SHELL = "exec"
 /** What the hook before a tool matches on a launch that holds no writes: the shell, and the tools that start an agent, each refused (`DEVIN_SPAWNS`). */
 export const DEVIN_ROUTED_MATCHER = `^(${[DEVIN_SHELL, ...Object.keys(DEVIN_SPAWNS.tools)].join("|")})$`
 
+// Devin only delivers guidance after a tool returns. Its computer tool stays usable if Control cannot do the work.
+const DEVIN_POST_MATCHER = `^(${[DEVIN_SHELL, ...DEVIN_SPAWNS.computer ?? []].join("|")})$`
+
 const quote = (text: string) => `'${text.replaceAll("'", "'\\''")}'`
 
 /**
@@ -187,7 +190,7 @@ function withDevinGate(hooks: z.infer<typeof DevinSettings>[string] | undefined,
     const seconds = event === "pre" ? BUILD_HOOK_SECONDS : 8
     const url = event === "pre" ? buildWaitUrl(`${gate.url}/pre`) : `${gate.url}/post`
     return {
-      matcher: event === "post" ? `^${DEVIN_SHELL}$` : holdsWrites ? DEVIN_WRITE_MATCHER : DEVIN_ROUTED_MATCHER,
+      matcher: event === "post" ? DEVIN_POST_MATCHER : holdsWrites ? DEVIN_WRITE_MATCHER : DEVIN_ROUTED_MATCHER,
       hooks: [{ type: "command", command: `curl -s -m ${seconds} -X POST --data-binary @- -H ${quote(`Authorization: ${gate.authorization}`)} ${quote(url)}`, timeout: seconds + 2 }],
     }
   }

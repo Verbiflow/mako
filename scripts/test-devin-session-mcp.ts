@@ -13,7 +13,8 @@ import { join } from "node:path"
 import { z } from "zod"
 import { NativeStores } from "@mako/sessions/read-only-sqlite"
 import { createDevinAcpSource } from "@mako/host/harnesses/devin/acp"
-import { hookMayWrite } from "@mako/host/harnesses/call-gate"
+import { DEVIN_SPAWNS } from "@mako/host/harnesses/devin/routing"
+import { callGateAnswer, hookMayWrite } from "@mako/host/harnesses/call-gate"
 import { devinPersonCodeRuns } from "@mako/host/harnesses/devin/person-code"
 import { DEVIN_ROUTED_MATCHER, DEVIN_WRITE_MATCHER, DEVIN_WRITING_TOOLS, devinHoldsWrites, devinToolReads, prepareDevinMcp } from "@mako/host/harnesses/devin/session-mcp"
 import { readdirSync, readFileSync } from "node:fs"
@@ -134,10 +135,14 @@ try {
       }
     }
     const plain = await hooksOf(false)
-    assert.deepEqual([plain.PreToolUse!.at(-1)!.matcher, plain.PostToolUse!.at(-1)!.matcher], [DEVIN_ROUTED_MATCHER, "^exec$"])
+    assert.deepEqual([plain.PreToolUse!.at(-1)!.matcher, plain.PostToolUse!.at(-1)!.matcher], [DEVIN_ROUTED_MATCHER, "^(exec|computer)$"])
     assert.equal(DEVIN_ROUTED_MATCHER, "^(exec|run_subagent)$", "its spawn tool reaches the gate, which refuses it")
+    const after = (tool_name: string, computer: boolean) => callGateAnswer("post", { tool_name }, { computer }, "fixture", undefined, DEVIN_SPAWNS)
+    assert.deepEqual(after("computer", false), {})
+    assert.deepEqual(after("webfetch", true), {})
+    assert.match(JSON.stringify(after("computer", true)), /mako-computer/)
     const held = await hooksOf(true)
-    assert.deepEqual([held.PreToolUse!.at(-1)!.matcher, held.PostToolUse!.at(-1)!.matcher], [DEVIN_WRITE_MATCHER, "^exec$"], "a launch that holds writes asks before every tool that may write")
+    assert.deepEqual([held.PreToolUse!.at(-1)!.matcher, held.PostToolUse!.at(-1)!.matcher], [DEVIN_WRITE_MATCHER, "^(exec|computer)$"], "a launch that holds writes asks before every tool that may write")
     assert.match(held.PreToolUse!.at(-1)!.hooks[0]!.command, /curl -s -m 200 .*\/c\/calls\/pre\?wait=180000'$/, "the hook before a call outlasts a build's wait for its slot")
     // The hook runs for what may write and never for a read, which would pay for its process on every call.
     const hooked = new RegExp(DEVIN_WRITE_MATCHER)
