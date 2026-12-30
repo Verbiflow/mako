@@ -906,6 +906,8 @@ const inputs = {
               to: z.string(),
               child: z.string().optional(),
               text: z.string().optional(),
+              deliver: z.literal("steer").optional(),
+              reply: z.literal("none").optional(),
             })
             .optional(),
           awaits: z.literal(true).optional(),
@@ -1277,6 +1279,24 @@ const inputs = {
     z.tuple([
       sharedInput1(),
       z.object({
+        select: z
+          .object({
+            field: z
+              .union([
+                z.literal("action"),
+                z.literal("summary"),
+                z.literal("status"),
+                z.literal("question"),
+                z.literal("note"),
+              ])
+              .optional(),
+            find: z.string().optional(),
+            start: z.number().optional(),
+            also: z
+              .array(z.object({ child: z.string(), report: z.string() }))
+              .optional(),
+          })
+          .optional(),
         child: z.string(),
         view: z
           .union([
@@ -1391,8 +1411,8 @@ const inputs = {
         text: z.string().optional(),
         deliver: z
           .union([
-            z.literal("queue"),
             z.literal("steer"),
+            z.literal("queue"),
             z.literal("interrupt"),
           ])
           .optional(),
@@ -1585,15 +1605,6 @@ const inputs = {
   "mako:agents-switch-account": () =>
     z.tuple([z.string(), z.string(), z.string()]),
   "mako:agents-thread-spend": () => z.tuple([z.string()]),
-  "mako:agents-wait": () =>
-    z.tuple([
-      sharedInput1(),
-      z.object({
-        children: z.array(z.string()).optional(),
-        timeoutMs: z.number().optional(),
-        after: z.number().optional(),
-      }),
-    ]),
   "mako:agents-wait-until": () =>
     z.tuple([
       z.string(),
@@ -2111,7 +2122,7 @@ const inputs = {
           task: z.string().optional(),
           text: z.string(),
           by: z.number().optional(),
-          deliver: z.union([z.literal("queue"), z.literal("steer")]).optional(),
+          deliver: z.union([z.literal("steer"), z.literal("queue")]).optional(),
           why: z.string().optional(),
         }),
         account: z.string(),
@@ -2231,8 +2242,6 @@ const inputs = {
   "mako:api-keys": () => z.tuple([]),
   "mako:api-run-continue": () => z.tuple([z.json()]),
   "mako:api-run-start": () => z.tuple([z.json()]),
-  "mako:appearance-get": () =>
-    z.tuple([sharedInput1(), z.object({ tokens: z.boolean().optional() })]),
   "mako:appearance-set": () =>
     z.tuple([
       sharedInput1(),
@@ -5346,6 +5355,43 @@ const inputs = {
       z.object({ id: z.string(), repository: z.string(), into: z.string() }),
     ]),
   "mako:project-clone-cancel": () => z.tuple([z.string()]),
+  "mako:project-coordinate": () =>
+    z.tuple([
+      z.object({
+        change: z.union([
+          z.object({
+            kind: z.literal("claim"),
+            path: z.string(),
+            id: z.string(),
+            expectedVersion: z.number(),
+          }),
+          z.object({
+            kind: z.literal("release"),
+            id: z.string(),
+            expectedVersion: z.number(),
+          }),
+          z.object({
+            summary: z.string(),
+            source: z.string(),
+            revision: z.string(),
+            kind: z.literal("evidence"),
+            id: z.string(),
+            expectedVersion: z.number(),
+            path: z.string().optional(),
+          }),
+          z.object({
+            summary: z.string(),
+            evidenceIds: z.array(z.string()),
+            kind: z.literal("decide"),
+            id: z.string(),
+            expectedVersion: z.number(),
+          }),
+        ]),
+        threadId: z.string(),
+      }),
+    ]),
+  "mako:project-coordination": () =>
+    z.tuple([z.object({ threadId: z.string() })]),
   "mako:project-create": () =>
     z.tuple([z.object({ path: z.string(), git: z.boolean() })]),
   "mako:project-here": () =>
@@ -5372,6 +5418,23 @@ const inputs = {
   "mako:project-identities": () => z.tuple([z.array(z.string())]),
   "mako:project-image": () => z.tuple([z.string()]),
   "mako:project-link": () => z.tuple([sharedInput10(), z.string()]),
+  "mako:project-mail": () =>
+    z.tuple([
+      z.union([
+        z.intersection(
+          z.object({ threadId: z.string() }),
+          z.object({ action: z.literal("read") })
+        ),
+        z.intersection(
+          z.object({ threadId: z.string() }),
+          z.object({
+            action: z.union([z.literal("enable"), z.literal("revoke")]),
+            revision: z.string(),
+          })
+        ),
+      ]),
+    ]),
+  "mako:project-peer": () => z.tuple([z.json(), z.json()]),
   "mako:project-settings": () => z.tuple([z.string()]),
   "mako:project-settings-save": () =>
     z.tuple([
@@ -5384,6 +5447,23 @@ const inputs = {
       z
         .union([z.literal("paired"), z.literal("candidate"), z.literal("sync")])
         .optional(),
+    ]),
+  "mako:project-staging": () =>
+    z.tuple([
+      z.union([
+        z.object({ threadId: z.string(), action: z.literal("inspect") }),
+        z.object({
+          threadId: z.string(),
+          action: z.union([z.literal("enable"), z.literal("submit")]),
+          context: z.string(),
+          commit: z.string(),
+        }),
+        z.object({
+          threadId: z.string(),
+          action: z.union([z.literal("resume"), z.literal("disable")]),
+          context: z.string(),
+        }),
+      ]),
     ]),
   "mako:project-sync": () =>
     z.tuple([
@@ -6359,8 +6439,8 @@ const inputs = {
       z.object({
         action: z
           .union([
-            z.literal("list"),
             z.literal("start"),
+            z.literal("list"),
             z.literal("cancel"),
             z.literal("hold"),
           ])
@@ -6630,7 +6710,6 @@ const domains = /* @__PURE__ */ new Map<HostChannel, HostMethodDomain>([
   ["mako:agents-stop", "conversations"],
   ["mako:agents-switch-account", "conversations"],
   ["mako:agents-thread-spend", "conversations"],
-  ["mako:agents-wait", "conversations"],
   ["mako:agents-wait-until", "conversations"],
   ["mako:apex-act", "conversations"],
   ["mako:apex-belongs", "conversations"],
@@ -6668,7 +6747,6 @@ const domains = /* @__PURE__ */ new Map<HostChannel, HostMethodDomain>([
   ["mako:api-keys", "usage"],
   ["mako:api-run-continue", "conversations"],
   ["mako:api-run-start", "conversations"],
-  ["mako:appearance-get", "conversations"],
   ["mako:appearance-set", "conversations"],
   ["mako:appshot-capture", "control"],
   ["mako:appshot-front", "control"],
@@ -7076,15 +7154,20 @@ const domains = /* @__PURE__ */ new Map<HostChannel, HostMethodDomain>([
   ["mako:project-board", "git"],
   ["mako:project-clone", "workspaces"],
   ["mako:project-clone-cancel", "workspaces"],
+  ["mako:project-coordinate", "conversations"],
+  ["mako:project-coordination", "conversations"],
   ["mako:project-create", "workspaces"],
   ["mako:project-here", "conversations"],
   ["mako:project-hints", "conversations"],
   ["mako:project-identities", "conversations"],
   ["mako:project-image", "git"],
   ["mako:project-link", "conversations"],
+  ["mako:project-mail", "conversations"],
+  ["mako:project-peer", "conversations"],
   ["mako:project-settings", "workspaces"],
   ["mako:project-settings-save", "workspaces"],
   ["mako:project-source", "conversations"],
+  ["mako:project-staging", "conversations"],
   ["mako:project-sync", "conversations"],
   ["mako:project-variables", "workspaces"],
   ["mako:project-variables-here", "workspaces"],

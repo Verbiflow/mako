@@ -195,6 +195,8 @@ details; this is what a Windows Thread can do.
 - **Moved.** Every call of a move names the machine's folders: the operation, the carry and the file history in it.
   A Session in a subfolder opens in that subfolder there, spelled as the disk spells it, since Windows opens `SRC`
   for `src` and the machine doesn't. Files outside the Thread's folder stay on the PC, and the move names them.
+  While it's there, a window's calls that name its folder (its app, its checkout's refresh, its Pull requests
+  board) go with the machine's folder, from the move's plan (`argsThere`, `CloudFollow.there`).
 - **Continued while the PC is off.** A going-away's note and a cloud checkpoint name the machine's folder and the
   PC's (`project`, `projectFrom`), and each Session's folder there, so the account can go on with the Thread at the
   machine's folder. They go only to an account that says it continues from them; to any other the Thread waits for

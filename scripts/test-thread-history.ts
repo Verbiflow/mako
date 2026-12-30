@@ -29,7 +29,7 @@ import { LiveAssets } from "@mako/host/conversations/live-assets"
 import { fixtureResume, noCapabilities } from "./fixtures/driver-capabilities.ts"
 import { removeScratch } from "./lib/remove-scratch.mjs"
 
-// `thread_history` on the `mako` server, called the way an agent calls it:
+// `thread_search` and `thread_read` on the `mako` server, called the way an agent calls it:
 // over HTTP with the grant its binding was minted, while its turn runs. One
 // Thread holds a conversation that switched harness (two bindings, one
 // history) and a fork of it in a second tab; its first prompt references a
@@ -367,8 +367,11 @@ async function main() {
   const reader = new LiveHistoryReader()
   // What the Thread index answers a project's search with, once the test sets it.
   let indexHits: ThreadIndexHit[] | undefined
+  const decision = { id: randomUUID(), scope: "folder" as const, kind: "decision" as const, saidBy: "person" as const,
+    topic: "Release", lesson: "Use Tuesday", quote: "Tuesday", confirmedAt: started, savedAt: started, supersededBy: "" }
   const tools = threadHistoryTools({
     project: {
+      memories: () => [decision],
       local: (id, input) => reader.read(id, input, async () => live.loaded(id) ? live.windowSnapshot(id) : null, () => live.coldView(id, { releasing: true })),
       lastMoved: () => undefined,
       origin: () => undefined,
@@ -396,8 +399,6 @@ async function main() {
     action === "search" ? { name: "thread_search", arguments: args }
       : { name: "thread_read", arguments: action === "export" ? { ...args, export: true } : action === "turns" && args.turns ? { ...args, index: true } : args }
   const call = async (args: ThreadHistoryInput) => Result.parse(await agent.callTool(asCalled(args)))
-  // `thread_history`, which they split from, as a session that listed it before the split calls it.
-  const legacy = async (args: ThreadHistoryInput) => Result.parse(await agent.callTool({ name: "thread_history", arguments: { ...args } }))
   const text = async (args: ThreadHistoryInput) => {
     const result = await call(args)
     assert.ok(!result.isError, `${JSON.stringify(args)} answers: ${result.content[0]?.text}`)
@@ -454,7 +455,6 @@ async function main() {
     assert.match(one, /context \[1\] conversation ref="thread:test-alpha:native-d"/)
     assert.match(one, /\[1\.1\] thinking\n {2}text: Look for the inherited marker/)
     const latest = await text({ action: "read", turns: "last" })
-    assert.equal((await legacy({ action: "read" })).content[0]!.text, latest, "turns last reads what thread_history's read without turns did")
     assert.match(latest, /^## Turn 4 · session 1 · test-beta[^\n]*\n\[4\.0\] prompt\nCheck what we did before$/, "this session's newest turn by default, while it runs")
     const forked = await text({ action: "read", turns: "2:2" })
     assert.match(forked, /^## Turn 2 · session 2 · test-alpha[^\n]*\n\[2:2\.0\] prompt\nTry a hand-written parser instead\n\[2:2\.1\] reply\nWrote a recursive-descent parser\.$/)
@@ -652,8 +652,8 @@ async function main() {
     assert.ok(elsewhere.isError && /isn't in this Thread's tree, its project/.test(elsewhere.content[0]!.text), "another project's Thread isn't readable")
     const archived = await call({ action: "read", thread: threadOf(idZ) })
     assert.ok(archived.isError, "an archived Thread isn't readable by the project's door")
-    const readAll = await legacy({ action: "read", thread: "project" })
-    assert.ok(readAll.isError && /thread: "project" is for thread_search/.test(readAll.content[0]!.text))
+    const readAll = await call({ action: "read", thread: "project", turns: "last" })
+    assert.ok(readAll.isError && /sessions and thread project can't go with turns/.test(readAll.content[0]!.text))
 
     const listing = await text({ action: "list", thread: "project" })
     assert.match(listing, /Worktree fix/)
@@ -665,6 +665,45 @@ async function main() {
     assert.ok((await call({ action: "batch", thread: "project", sessions: [{ session: placed(idZ)!.sessionId! }] })).isError)
     assert.ok((await call({ action: "list", thread: "project", since: "yesterday" })).isError)
     assert.ok((await call({ action: "batch", thread: "project", sessions: [...selected, ...selected, ...selected] })).isError)
+    // A pointer alone survives a fresh request. Never resolve it against a different project or decision.
+    const find = async () => Result.parse(await agent.callTool({ name: "thread_search", arguments: { thread: "project", query: ["Friday", "Tuesday"] } })).content[0]!.text
+    const found = await find()
+    assert.match(found, /ship on Friday/)
+    assert.match(found, /"widened":true/)
+    assert.match(found, /Use Tuesday/)
+    assert.ok(!found.includes(CWD))
+    const hit = z.object({ source: z.record(z.string(), z.string()) })
+    const [evidence, kept] = z.object({ results: z.array(z.object({ hits: z.array(hit) })) }).parse(JSON.parse(found)).results.map(row => row.hits[0]!.source)
+    const reopen = async (source: Record<string, string>) => Result.parse(await agent.callTool({ name: "thread_read",
+      arguments: { sources: [{ ...source, start: 0, end: 6 }] } })).content[0]!.text
+    assert.match(await reopen(evidence!), /ZEPHYR/)
+    assert.match(await reopen({ ...evidence, project: "0".repeat(64) }), /denied/)
+    assert.match(await reopen({ ...evidence, revision: "0".repeat(64) }), /stale/)
+    decision.lesson = "Use Thursday"
+    assert.match(await reopen(kept!), /stale/)
+    decision.lesson = "Use Tuesday"
+    decision.supersededBy = randomUUID()
+    assert.match(await reopen(kept!), /superseded/)
+    assert.doesNotMatch(await find(), /Use Thursday/)
+    if (process.env.BENCH_PROJECT_RETRIEVAL) {
+      const queries = ["Friday", "worktree", "parser", "tokenizer"]
+      for (const batch of [false, true]) {
+        const runs = []
+        for (let run = 0; run < 11; run++) {
+          const before = process.cpuUsage()
+          let bytes = 0
+          for (const query of batch ? [queries] : queries) {
+            const response = Result.parse(await agent.callTool({ name: "thread_search", arguments: { thread: "project", query } }))
+            assert.ok(!response.isError)
+            bytes += Buffer.byteLength(response.content[0]!.text)
+          }
+          const cpu = process.cpuUsage(before)
+          if (run) runs.push({ bytes, cpuUs: cpu.user + cpu.system })
+        }
+        runs.sort((a, b) => a.cpuUs - b.cpuUs)
+        console.log("project retrieval", { calls: batch ? 1 : queries.length, ...runs[5] })
+      }
+    }
     await checkProjectHistory(live.snapshot(idA)!, threads, catalog)
 
     // A grant whose binding isn't running a turn reads nothing.
@@ -695,8 +734,8 @@ async function main() {
     const fewHits = await text({ action: "search", query: "test", limit: 1 })
     assert.match(fewHits, /; 1–1 shown\. More: offset=1\./, "search with limit shows that many hits")
     assert.ok(!(await call({ action: "search", thread: "tree", query: "parser", limit: 40 })).isError, "a tree search takes limit too")
-    const listOnly = await legacy({ action: "search", query: "parser", since: "2026-10-01T00:00:00Z" })
-    assert.ok(listOnly.isError && listOnly.content[0]!.text.startsWith("since is for thread_read with thread project, which pages Sessions by date."), "a list-only field is named")
+    const listOnly = await call({ action: "search", query: "parser", since: "2026-10-01T00:00:00Z" })
+    assert.ok(listOnly.isError && listOnly.content[0]!.text.includes("since"), "a list-only field is named")
     // "2.1-2" is entries 1–2 of turn 2, as agents write it, not turn 2.1 back to turn 2.
     const entrySpan = await text({ action: "read", turns: "2.1-2" })
     assert.match(entrySpan, /\[2\.1\] tool Bash[\s\S]*\[2\.2\] reply\nAll 1,999 tests pass\./)
@@ -706,7 +745,7 @@ async function main() {
     // A field a reply hasn't (/input) reads the text it has, saying so, instead of refusing.
     const reply = await text({ action: "payload", ref: "2.2/input" })
     assert.match(reply, /^2\.2 is a reply, with no input; its text follows\. It has text\.\n\[2\.2\/text\] reply · [^\n]*\nAll 1,999 tests pass\.$/)
-    // thread_read picks one action by what it names, and refuses two at once by name; thread_history answers as before.
+    // thread_read picks one action by what it names, and refuses two at once by name.
     const clash = await agent.callTool({ name: "thread_read", arguments: { turns: "2", ref: "2.1/output" } })
     assert.match(JSON.stringify(clash), /ref can't go with turns: call thread_read once for each/)
     const projectTurns = await agent.callTool({ name: "thread_read", arguments: { thread: "project", turns: "1" } })
@@ -716,9 +755,7 @@ async function main() {
     const loose = await agent.callTool({ name: "thread_read", arguments: { offset: 4 } })
     assert.match(JSON.stringify(loose), /offset pages a ref/)
     assert.match(await text({ action: "list", thread: " project " }), /Worktree fix/, "thread project lists Sessions, spaced or not")
-    for (const args of [{ action: "turns" }, { action: "read", turns: "2" }, { action: "search", query: "needle-at-the-end" }, { action: "payload", ref: "2.1/output" }] as const)
-      assert.deepEqual(await legacy(args), await call(args), `thread_history ${args.action} answers as its split tool does`)
-    console.log("PASS: thread_search and thread_read over the mako server, and thread_history as their alias: turns, read, search, payload, references, scoping, a switched harness, a fork, paging")
+    console.log("PASS: thread_search and thread_read over the mako server: turns, read, search, payload, references, scoping, a switched harness, a fork, paging")
   } finally {
     await agent.close()
     servers.close()

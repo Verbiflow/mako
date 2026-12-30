@@ -7,10 +7,10 @@ import { heardPop } from "./back"
  * of its own under a finger and the Usage section at a desk), the Inbox, or a new Thread over one.
  */
 export type WebRoute = ScreenRoute | { kind: "new"; over?: ScreenRoute }
-export type ScreenRoute = { kind: "list" } | { kind: "thread"; thread: string; session?: string } | { kind: "settings"; section?: "usage" } | { kind: "inbox" } | { kind: "setup"; project: string }
+export type ScreenRoute = { kind: "list" } | { kind: "thread"; thread: string; session?: string } | { kind: "settings"; section?: "usage" } | { kind: "inbox" } | { kind: "project"; anchor: string } | { kind: "setup"; project: string }
 
 /** What a new Thread's sheet was opened over, kept in the history entry: a reload opens it over the list. */
-const OverSchema = z.object({ over: z.discriminatedUnion("kind", [z.object({ kind: z.literal("list") }), z.object({ kind: z.literal("thread"), thread: z.string(), session: z.string().optional() }), z.object({ kind: z.literal("settings"), section: z.literal("usage").optional() }), z.object({ kind: z.literal("inbox") }), z.object({ kind: z.literal("setup"), project: z.string() })]) })
+const OverSchema = z.object({ over: z.discriminatedUnion("kind", [z.object({ kind: z.literal("list") }), z.object({ kind: z.literal("thread"), thread: z.string(), session: z.string().optional() }), z.object({ kind: z.literal("settings"), section: z.literal("usage").optional() }), z.object({ kind: z.literal("inbox") }), z.object({ kind: z.literal("project"), anchor: z.string() }), z.object({ kind: z.literal("setup"), project: z.string() })]) })
 /** How many of the app's own steps lie behind a history entry: Back goes back only while there's one. */
 const DepthSchema = z.object({ depth: z.number().int().nonnegative() })
 
@@ -33,6 +33,7 @@ export function parseRoute(pathname: string, search: string, base: string): WebR
   }
   if (first === "settings") return second === "usage" ? { kind: "settings", section: "usage" } : { kind: "settings" }
   if (first === "inbox") return { kind: "inbox" }
+  if (first === "project" && second) return { kind: "project", anchor: second }
   if (first === "setup" && second) return { kind: "setup", project: second }
   return { kind: "list" }
 }
@@ -49,6 +50,8 @@ export function routeHref(route: WebRoute, base: string): string {
       return route.section ? `${base}settings/${route.section}` : `${base}settings`
     case "inbox":
       return `${base}inbox`
+    case "project":
+      return `${base}project/${encodeURIComponent(route.anchor)}`
     case "setup":
       return `${base}setup/${encodeURIComponent(route.project)}`
   }

@@ -1,4 +1,6 @@
 import { z } from "zod"
+import { PLACES, placeNamed } from "./places.js"
+import { NATURAL_THEMES } from "./natural-palettes.js"
 
 /**
  * Mako's look as data: a theme is a small set of colour tokens for each of the two modes, laid over the tokens
@@ -152,6 +154,7 @@ export const LOOKS = [
   { name: "Honey", theme: "Honey", background: "engraving", sidebar: "glass" },
   { name: "Fern", theme: "Fern", background: "fjord", sidebar: "glass" },
   { name: "Orchid", theme: "Orchid", background: "isles", sidebar: "glass" },
+  ...["True Black", ...PLACES.map((place) => place.name)].map((name) => ({ name, theme: name, background: "still" as const, sidebar: "glass" as const })),
 ] as const satisfies readonly { name: string; theme: string; background: BackgroundId; sidebar: SidebarLook }[]
 export type Look = (typeof LOOKS)[number]
 
@@ -162,11 +165,16 @@ export function lookNamed(name: string): Look | undefined {
 }
 
 /** A choice of palette and background, as the person or an agent made it. */
+export const ART_STYLES = ["cinematic", "painted", "woodblock"] as const
+export type ArtStyle = (typeof ART_STYLES)[number]
+
 const choiceFields = () => ({
   theme: z.string().min(1).max(40),
   custom: ThemeSchema.optional(),
   background: BackgroundSchema.optional(),
   sidebar: SidebarSchema.optional(),
+  style: z.enum(ART_STYLES).optional(),
+  motion: z.boolean().optional(),
 })
 const ChoiceSchema = z.lazy(() => z.object(choiceFields()).strict())
 
@@ -217,6 +225,24 @@ export const PALETTE_SEEDS = {
   Orchid: { neutralHue: 324, neutralChroma: 0.034, neutralChromaLight: 0.017, accentHue: 348, accentChroma: 0.15 },
 } as const satisfies Record<string, PaletteSeeds>
 
+function waterfrontTheme({ name, night, day, glow, ink }: (typeof PLACES)[number]): Theme {
+  return {
+    name,
+    dark: {
+      background: color(0.18, 0.055, night), surface: color(0.235, 0.065, night),
+      raised: color(0.309, 0.079, night), popover: color(0.261, 0.063, night),
+      text: color(0.98, 0.012, day), muted: color(0.84, 0.039, day),
+      faint: color(0.73, 0.042, day), accent: color(0.81, 0.146, glow),
+    },
+    light: {
+      background: color(0.926, 0.031, day), surface: color(0.978, 0.016, day),
+      raised: color(0.914, 0.042, day), popover: color(0.989, 0.01, day),
+      text: color(0.205, 0.065, night), muted: color(0.355, 0.067, night),
+      faint: color(0.491, 0.057, night), accent: color(0.46, 0.175, ink),
+    },
+  }
+}
+
 export const BUILT_IN_THEMES: readonly Theme[] = [
   {
     name: MAKO_THEME,
@@ -229,6 +255,8 @@ export const BUILT_IN_THEMES: readonly Theme[] = [
       text: "oklch(0.205 0.002 40)", muted: "oklch(0.44 0.002 45)", faint: "oklch(0.59 0.002 45)", accent: "oklch(0.5 0.09 248)",
     },
   },
+  ...NATURAL_THEMES.filter((theme) => theme.name === "True Black"),
+  ...PLACES.map(waterfrontTheme),
   ...Object.entries(PALETTE_SEEDS).map(([name, seeds]) => seededTheme(name, seeds)),
 ]
 
@@ -244,11 +272,20 @@ export function appearanceTheme(appearance: Appearance | undefined): Theme | und
   // A palette saved before a built-in took its name still owns its colours.
   if (appearance.custom) return appearance.custom
   const builtIn = builtInTheme(appearance.theme)
+  if (artStyle(appearance) && builtIn?.name !== MAKO_THEME) return NATURAL_THEMES.find((theme) => theme.name === builtIn?.name) ?? builtIn
   return builtIn?.name === MAKO_THEME ? undefined : builtIn
 }
 
+/** A saved background always wins. Older choices continue to wear their original palette and engraving. */
+export function artStyle(appearance: Appearance | null | undefined): ArtStyle | undefined {
+  if (!appearance || appearance.background) return undefined
+  const name = appearanceName(appearance)
+  if (!appearance.custom && (placeNamed(name) || name === "True Black")) return appearance.style ?? "cinematic"
+  return appearance.style
+}
+
 /** The palette's name as the picker and an agent read it: Mako's when nothing is chosen. */
-export function appearanceName(appearance: Appearance | undefined): string {
+export function appearanceName(appearance: Appearance | null | undefined): string {
   return appearance ? (appearance.custom?.name ?? builtInTheme(appearance.theme)?.name ?? MAKO_THEME) : MAKO_THEME
 }
 

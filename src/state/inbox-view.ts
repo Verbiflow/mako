@@ -2,12 +2,18 @@ import { claimOpen, moveIntent, type Origin } from "@/state/screen-origin"
 import { createHook, createStore } from "@/state/store"
 
 /**
- * What covers the conversation: the Inbox, Automations or Pull requests, each independent of its background readings.
+ * What covers the conversation: the Inbox, Automations, a project or Pull requests, each independent of its background readings.
  * One at a time; whatever leaves the Inbox for a Thread (a row, a notification, a new Thread) leaves the others too.
  */
-export const inboxViewStore = createStore<{ open: boolean; automations: boolean; pulls: boolean }>({ open: false, automations: false, pulls: false })
+export interface ProjectPage {
+  cwd: string
+  name: string
+  remote?: string
+}
+
+export const inboxViewStore = createStore<{ open: boolean; automations: boolean; pulls: boolean; project?: ProjectPage }>({ open: false, automations: false, pulls: false })
 export function standalonePage(state: ReturnType<typeof inboxViewStore.get>): boolean {
-  return state.open || state.automations || state.pulls
+  return state.open || state.automations || state.pulls || !!state.project
 }
 
 export const useInboxView = createHook(inboxViewStore)
@@ -26,21 +32,25 @@ function pendingOpen(): Origin {
  */
 function leaveFor(by: Origin): boolean {
   if (!by.mine()) return false
-  inboxViewStore.set({ open: false, automations: false, pulls: false })
+  inboxViewStore.set({ project: undefined, open: false, automations: false, pulls: false })
   return true
 }
 
 /** Leave at input time; a delayed completion lands as this origin, and drops its open once it isn't theirs. */
 function beginOpen(): Origin {
   const by = pendingOpen()
-  inboxViewStore.set({ open: false, automations: false, pulls: false })
+  inboxViewStore.set({ project: undefined, open: false, automations: false, pulls: false })
   return by
 }
 
 export const inboxView = {
+  project: (project: ProjectPage) => {
+    moveIntent()
+    inboxViewStore.set({ project, open: false, automations: false, pulls: false })
+  },
   open: () => {
     moveIntent()
-    inboxViewStore.set({ open: true, automations: false, pulls: false })
+    inboxViewStore.set({ project: undefined, open: true, automations: false, pulls: false })
   },
   close: () => {
     beginOpen()
@@ -50,7 +60,7 @@ export const inboxView = {
   pendingOpen,
   toggle: () => {
     moveIntent()
-    inboxViewStore.set({ open: !inboxViewStore.get().open, automations: false, pulls: false })
+    inboxViewStore.set({ project: undefined, open: !inboxViewStore.get().open, automations: false, pulls: false })
   },
 }
 
@@ -58,7 +68,7 @@ export const inboxView = {
 export const automationsPane = {
   open: () => {
     moveIntent()
-    inboxViewStore.set({ open: false, automations: true, pulls: false })
+    inboxViewStore.set({ project: undefined, open: false, automations: true, pulls: false })
   },
   close: () => {
     moveIntent()
@@ -77,7 +87,7 @@ export const useInboxList = createHook(inboxListStore)
 export const pullsPane = {
   open: () => {
     moveIntent()
-    inboxViewStore.set({ open: false, automations: false, pulls: true })
+    inboxViewStore.set({ project: undefined, open: false, automations: false, pulls: true })
   },
   close: () => {
     moveIntent()

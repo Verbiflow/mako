@@ -3,9 +3,10 @@ import { machineCall, NOT_THE_PERSON } from "../base/host-client.js"
 import type { MethodTable } from "../base/methods.js"
 import type { AgentCaller } from "../contracts/agents.js"
 import type { JsonValue } from "../contracts/json.js"
-import { appearanceBackground, appearanceName, appearanceSidebar, BACKGROUNDS, LOOKS, lookNamed, SIDEBARS, builtInTheme, BUILT_IN_THEMES, MAKO_THEME, PaletteSeedsSchema, SAVED_THEMES_MAX, seededTheme, ThemeModeSchema, ThemeNameSchema, themeProblems, type Appearance, type Theme } from "../contracts/appearance.js"
+import { placeNamed } from "../contracts/places.js"
+import { artStyle, appearanceTheme, appearanceBackground, appearanceName, appearanceSidebar, BACKGROUNDS, LOOKS, lookNamed, SIDEBARS, builtInTheme, BUILT_IN_THEMES, MAKO_THEME, PaletteSeedsSchema, SAVED_THEMES_MAX, seededTheme, ThemeModeSchema, ThemeNameSchema, themeProblems, type Appearance, type Theme } from "../contracts/appearance.js"
 import { readPreference } from "../contracts/preferences.js"
-import type { AppearanceGetInput, AppearanceResult, AppearanceSetInput } from "../contracts/thread-tools.js"
+import type { AppearanceResult, AppearanceSetInput } from "../contracts/thread-tools.js"
 
 interface AppearanceToolDeps {
   /** The conversation a Session's agent runs in here. */
@@ -24,7 +25,7 @@ const CustomSchema = z.lazy(() => z.union([
 ]))
 
 /**
- * `appearance_get` and `appearance_set`: an agent reads and changes the person's palette as Settings does, through the
+ * `appearance_set`: an agent reads and changes the person's palette as Settings does, through the
  * same preference (`appearance`), so the change is live in every window and on every device at once. It's an ordinary
  * edit, stamped as the person's would be, so their next choice in Settings replaces it; it carries the Thread that made
  * it and what it replaced, which the person's Undo puts back. It needs no ask: nothing is lost, and Undo is one click.
@@ -36,8 +37,7 @@ export class AppearanceTool {
     this.#deps = deps
   }
 
-  async get(caller: AgentCaller, input: AppearanceGetInput): Promise<AppearanceResult> {
-    const own = caller.kind === "agent" ? this.#deps.conversationOf(caller.session) : undefined
+  async #read(own: string | undefined, tokens?: boolean): Promise<AppearanceResult> {
     const values = await this.#values()
     const appearance = readPreference("appearance", values.appearance)
     const saved = readPreference("appearance.saved", values["appearance.saved"]) ?? []
@@ -46,15 +46,15 @@ export class AppearanceTool {
       outcome: "read",
       mode: readPreference("theme", values.theme) ?? "system",
       theme: current.name,
-      background: appearanceBackground(appearance),
+      background: artStyle(appearance) ?? appearanceBackground(appearance),
       sidebar: appearanceSidebar(appearance),
       looks: LOOKS.map((look) => look.name),
       backgrounds: BACKGROUNDS.map((background) => background.id),
       ...(appearance?.by && { setBy: appearance.by.thread === own ? "this Thread" : appearance.by.title || "a Thread" }),
-      tokens: tokensOf(current),
+      tokens: tokensOf(appearanceTheme(appearance) ?? current),
       themes: [
-        ...BUILT_IN_THEMES.map((theme) => ({ name: theme.name, ...(input.tokens && { tokens: tokensOf(theme) }) })),
-        ...saved.map((theme) => ({ name: theme.name, saved: true as const, ...(input.tokens && { tokens: tokensOf(theme) }) })),
+        ...BUILT_IN_THEMES.map((theme) => ({ name: theme.name, ...(tokens && { tokens: tokensOf(theme) }) })),
+        ...saved.map((theme) => ({ name: theme.name, saved: true as const, ...(tokens && { tokens: tokensOf(theme) }) })),
       ],
     }
   }
@@ -62,16 +62,16 @@ export class AppearanceTool {
   async set(caller: AgentCaller, input: AppearanceSetInput): Promise<AppearanceResult> {
     const own = caller.kind === "agent" ? this.#deps.conversationOf(caller.session) : undefined
     if (caller.kind === "agent" && !own) return { refused: "no-thread", why: "No conversation here has that Session. Call it from a Thread's mako tools." }
+    if (input.theme === undefined && input.custom === undefined && input.background === undefined && input.sidebar === undefined && input.look === undefined)
+      return input.save ? { refused: "invalid", why: "save keeps your own palette: pass it in custom." } : this.#read(own, input.tokens)
     const values = await this.#values()
     const appearance = readPreference("appearance", values.appearance)
     const saved = readPreference("appearance.saved", values["appearance.saved"]) ?? []
-    // Naming nothing to change reads the look in effect, as `appearance_get` did: the one tool both reads and sets it.
-    if (input.theme === undefined && input.custom === undefined && input.background === undefined && input.sidebar === undefined && input.look === undefined)
-      return input.save ? { refused: "invalid", why: "save keeps your own palette: pass it in custom." } : this.get(caller, { ...(input.tokens !== undefined && { tokens: input.tokens }) })
     const look = input.look === undefined ? undefined : lookNamed(input.look)
     if (input.look !== undefined && !look) return { refused: "invalid", why: `There's no look called ${input.look}: ${LOOKS.map((each) => each.name).join(", ")}.` }
-    const askedBackground = input.background ?? look?.background
-    const background = askedBackground === undefined ? appearance?.background : BACKGROUNDS.find((each) => each.id === askedBackground.trim().toLowerCase())?.id
+    const scene = look && (placeNamed(look.name) || look.name === "True Black")
+    const askedBackground = input.background ?? (scene ? undefined : look?.background)
+    const background = askedBackground === undefined ? (scene ? undefined : appearance?.background) : BACKGROUNDS.find((each) => each.id === askedBackground.trim().toLowerCase())?.id
     if (!background && askedBackground !== undefined) return { refused: "invalid", why: `There's no background called ${askedBackground}: ${BACKGROUNDS.map((each) => each.id).join(", ")}.` }
     const askedSidebar = input.sidebar ?? look?.sidebar
     const sidebar = askedSidebar === undefined ? appearance?.sidebar : SIDEBARS.find((each) => each === askedSidebar.trim().toLowerCase())
@@ -83,10 +83,13 @@ export class AppearanceTool {
     if (problems.length) return { refused: "contrast", why: `It doesn't read well enough (WCAG AA): ${problems.join("; ")}.` }
     const builtIn = BUILT_IN_THEMES.includes(chosen)
     // An agent's change over another agent's keeps what the person last chose, so Undo goes back past both.
-    const previous = appearance ? { theme: appearance.theme, ...(appearance.custom && { custom: appearance.custom }), ...(appearance.background && { background: appearance.background }), ...(appearance.sidebar && { sidebar: appearance.sidebar }) } : null
+    const previous = appearance ? { ...appearance } : null
+    if (previous) delete previous.by
     const title = own ? (this.#deps.titleOf(own) ?? "").slice(0, 120) : ""
     const next: Appearance = {
       theme: chosen.name,
+      ...(appearance?.style && { style: appearance.style }),
+      ...(appearance?.motion !== undefined && { motion: appearance.motion }),
       ...(!builtIn && { custom: chosen }),
       ...(background && { background }),
       ...(sidebar && { sidebar }),
@@ -101,7 +104,7 @@ export class AppearanceTool {
     } catch (error) {
       return { refused: "failed", why: error instanceof Error ? error.message : String(error) }
     }
-    return { outcome: "set", theme: chosen.name, background: background ?? appearanceBackground(undefined), sidebar: sidebar ?? appearanceSidebar(undefined), ...(input.custom !== undefined && input.save && { saved: true as const }), next: "Live now in every window the person has open; they can Undo it in one click." }
+    return { outcome: "set", theme: chosen.name, background: artStyle(next) ?? appearanceBackground(next), sidebar: sidebar ?? appearanceSidebar(undefined), ...(input.custom !== undefined && input.save && { saved: true as const }), next: "Live now in every window the person has open; they can Undo it in one click." }
   }
 
   async #values(): Promise<Record<string, JsonValue>> {
@@ -129,7 +132,7 @@ export class AppearanceTool {
     if ("seeds" in parsed.data) return seededTheme(name, parsed.data.seeds)
     const { dark, light } = parsed.data
     if (!dark && !light) return { refused: "invalid", why: "Give five seeds, or at least one mode's tokens, dark or light." }
-    const base = this.#current(appearance, saved)
+    const base = appearanceTheme(appearance) ?? this.#current(appearance, saved)
     return { name, dark: dark ?? base.dark, light: light ?? base.light }
   }
 }
@@ -143,9 +146,7 @@ function tokensOf(theme: Theme): JsonValue {
   return { dark: theme.dark, light: theme.light }
 }
 
-/** `mako:appearance-get` and `mako:appearance-set`. */
 export function declareAppearanceMethods(methods: MethodTable, tool: () => AppearanceTool | undefined): void {
-  methods.handle("mako:appearance-get", (caller: AgentCaller, input: AppearanceGetInput) => tool()?.get(caller, input) ?? { refused: "unavailable", why: "This host has no appearance to read." })
   methods.handle("mako:appearance-set", (caller: AgentCaller, input: AppearanceSetInput) =>
     caller.kind === "person" && machineCall() ? { refused: "no-thread" as const, why: NOT_THE_PERSON } : tool()?.set(caller, input) ?? { refused: "unavailable", why: "This host has no appearance to change." })
 }

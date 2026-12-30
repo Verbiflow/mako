@@ -18,6 +18,7 @@ import type { HostEvent } from "./contracts/host-events-boot.js"
 import { declareThreadMethods, IssueLinks, ISSUE_WATCH_EVERY_MS, type ThreadStore } from "./threads/index.js"
 import type { Control } from "./control/index.js"
 import { ControlSessions, SimulatorTools } from "./control/load.js"
+import { openProjectMail } from "./core-project-mail.js"
 import { CloudArchives, CloudConversations, CloudReturns, SessionPublisher, registerThreadHistoryTools, threadHistoryTools, registerAgentTools, KeylessCalls, AgentAnswerSchema, callThreadOf, ThreadMoveAnswerSchema, registerThreadTools, type Conversations, placeLink, machineLand } from "./conversations/index.js"
 import { startConversationMcp, McpProxy, type MakoTools } from "./tools/index.js"
 import { AccountLandLeases, declareDiffCommentMethods, GitHubRateLimitError, githubApi, githubIssueSource, LandLeases, machinePullRequestsAs, readIssue, registerIssueTools } from "./git/index.js"
@@ -62,7 +63,7 @@ function openIssueLinks(store: ThreadStore, jobs: HostJobs, subscribed: JobDeman
 }
 
 /** What the Thread methods, workspace movers and conversations' tools read of the core. */
-interface ConversationToolsParts {
+export interface ConversationToolsParts {
   methods: HostMethods
   deviceInventory: boolean
   publicationOwner: () => string | undefined
@@ -217,6 +218,8 @@ export async function openConversationTools({ methods, deviceInventory, publicat
   const history = threadHistoryTools({
     saved: async (id, harness) => late.desktopHistory?.reference(id, harness),
     project: {
+      projectKey: folderProject,
+      memories: (session, conversation) => opened.apexes?.projectMemories(session, conversation),
       local: (id, input) => opened.history.read(id, input, async () => live.loaded(id) ? live.windowSnapshot(id) : null, () => live.coldView(id, { releasing: true })),
       origin: (folder) => threads.origins.projectFolder(folder),
       lastMoved: (id) => live.lastMoved(id),
@@ -294,6 +297,8 @@ export async function openConversationTools({ methods, deviceInventory, publicat
       return session ? { kind: "agent", session } : undefined
     },
   })
+  const projectMail = openProjectMail({ methods, environment, shell, deviceInventory, cloudMachine, deviceTrust,
+    publicationOwner, live, opened, late, threads, apiRunOfConversation })
   late.agentServers = await startConversationMcp(live, (bindingId, operation, signal, steps) => controlSessions.request(bindingId, operation, signal, steps), [
     ...workspaceMovers.agentTools,
     ...(issueLinks ? [(server, conversationId, conversation) => registerIssueTools(server, {
@@ -304,6 +309,7 @@ export async function openConversationTools({ methods, deviceInventory, publicat
       link: (thread, issue) => issueLinks.link(thread, issue),
       unlink: (thread, repository, number) => issueLinks.unlink(thread, repository, number),
     }, conversationId, conversation === undefined ? undefined : late.conversations?.agents?.toolRole(conversation))] satisfies MakoTools[] : []),
+    projectMail.register,
     (server, conversationId) => registerThreadHistoryTools(server, history, conversationId),
     (server, conversationId) => registerShowTool(server, { media: turnMedia, cwd: (id) => live.session(id)?.cwd, thread: (id) => threads.store?.journalPlacement(id)?.thread }, conversationId),
     // A top-level Thread isn't listed agents_report, which it could never call (`ROLE_HIDES`).
@@ -353,6 +359,7 @@ export async function openConversationTools({ methods, deviceInventory, publicat
       }
       return sessionAccessTier(live.session(conversation)) === "full"
     })(),
+    projectMail.registration(conversation),
     simulatorTools.lists(simulatorDoor(authorized, conversation)),
   ]))
   return { mcpProxy, workspaceMovers, turnMedia, lifecycle, archiveInCloud, machineArtifacts }

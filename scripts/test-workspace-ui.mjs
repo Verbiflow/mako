@@ -313,6 +313,16 @@ async function checkWindow() {
   // A folder's actions are its header's, in the rail organised by project.
   await evaluate(`import('/src/lib/bridge.ts').then(({getMako}) => getMako().setPreference('rail.grouping', 'project'))`)
   await until(`document.querySelector('button[aria-label="New thread in api"]')`)
+  await click('[data-project-name="api"] [data-open-project]')
+  await until('document.querySelector("[data-project-view] h2")')
+  assert.equal(await evaluate(`(() => {
+    const page = document.querySelector("[data-project-view]")
+    const left = node => node.getBoundingClientRect().left + parseFloat(getComputedStyle(node).paddingLeft)
+    const title = left(page.querySelector("[data-list-header] h1"))
+    return title - page.getBoundingClientRect().left <= 32 && [...page.querySelectorAll("h2")].every(node => Math.abs(left(node) - title) < 1)
+  })()`), true, "Project headings share the list title's left gutter")
+  await click('[data-project-view] [aria-label="Back"]')
+  await until('document.activeElement?.hasAttribute("data-open-project")')
   await click('button[aria-label="New thread in api"]')
   await until(`import('/src/state/session.ts').then(({store}) => store.get().meta?.cwd === '/Users/you/api')`)
   await until(`document.activeElement?.classList.contains('composer-input')`)

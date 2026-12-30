@@ -558,10 +558,10 @@ function fixPrompt(fix: ReturnFix): string {
   const said = (paths: readonly string[]) => paths.map((path) => `\`${path}\``).join(" and ")
   const goes = "This work goes back to a computer"
   if (fix.kind === "commit") return `${goes} that keeps files whose names differ only by case as one file, so only one of their texts fits on its disk. Commit your changes to ${said(fix.there)}, so none is lost.`
-  if (fix.here?.length) return `${goes} that has a file you don't have, ${said(fix.here)}, and takes ${said(fix.there)} for the same file. Rename ${said(fix.there)} so the name differs by more than case, and update what refers to it.`
+  if (fix.here?.length) return `${goes} that has a file you don't have, ${said(fix.here)}, and takes ${said(fix.there)} for the same file. Rename ${said(fix.there)} so the name differs by more than case, update what refers to it, and commit that.`
   return fix.there.length > 1
-    ? `${goes} that takes ${said(fix.there)} for one file. Rename all but one of them so no two differ only by case, and update what refers to them.`
-    : `${goes} that can't hold a file named ${said(fix.there)}. Rename it, and update what refers to it.`
+    ? `${goes} that takes ${said(fix.there)} for one file. Rename all but one of them so no two differ only by case, update what refers to them, and commit that.`
+    : `${goes} that can't hold a file named ${said(fix.there)}. Rename it, update what refers to it, and commit that.`
 }
 
 /** A step of a return, from the host. Back or stayed is said once, then the strip goes; unsettled stays shown. */

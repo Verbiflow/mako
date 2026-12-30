@@ -3844,3 +3844,177 @@ button.ref-token:hover { --ref-bg: var(--ref-fill-hover); }
     outline-color: color-mix(in oklab, var(--foreground) 24%, transparent);
   }
 }
+
+/* The preview keeps the same horizon as the selected painting, even on a phone. */
+.theme-preview {
+  height: clamp(10rem, 34cqi, 14rem);
+}
+.theme-preview .ocean-scene {
+  opacity: .78;
+  mask: none;
+}
+.preview-rail, .preview-composer {
+  position: absolute;
+  background: var(--shell);
+}
+.preview-rail {
+  inset: 0 auto 0 0;
+  width: 18%;
+}
+.preview-rail::before, .preview-composer::before {
+  content: "";
+  position: absolute;
+  inset: 14% 24% auto 14%;
+  height: 4px;
+  background: currentColor;
+  opacity: .52;
+  box-shadow: 0 12px currentColor, 0 24px currentColor;
+}
+.preview-composer {
+  inset: auto 19% 5% 25%;
+  height: 15%;
+  background: var(--raised);
+}
+.preview-composer::before {
+  inset: 44% 58% auto 5%;
+  box-shadow: none;
+}
+.preview-composer span {
+  position: absolute;
+  right: 2%;
+  top: 50%;
+  transform: translateY(-50%);
+  background: var(--sea);
+  color: var(--on-sea);
+  width: 19px;
+  text-align: center;
+}
+.theme-preview[data-material="glass"] > :is(.preview-rail, .preview-composer) {
+  background: color-mix(in srgb, var(--surface) 56%, transparent);
+  backdrop-filter: blur(10px) saturate(135%);
+}
+[data-theme-picker] :is([data-setting-row="material"], [data-setting-row="background-motion"]) {
+  min-height: 2.5rem;
+  padding-block: .375rem;
+  gap: 1rem;
+}
+@container (min-width: 35rem) {
+  .theme-grid:has(> :nth-child(10)) { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+}
+@container (max-width: 24rem) {
+  .theme-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+/* Only the reading surfaces need a scrim. The unoccupied part of the conversation shows open water. */
+.window-backdrop[data-scene] {
+  background: var(--shell);
+}
+.window-backdrop[data-scene]::before {
+  content: none;
+}
+.window-backdrop[data-scene]::after {
+  background: linear-gradient(var(--shell), color-mix(in srgb, var(--shell) 88%, transparent) 36%, transparent 70%, transparent 92%, var(--shell));
+}
+[role="dialog"] > .window-backdrop[data-scene]::after {
+  background: color-mix(in srgb, var(--shell) 89%, transparent);
+}
+[data-window-shell]:has(> [data-scene]) {
+  --scene-tint: color-mix(in srgb, var(--surface) 89%, transparent);
+  --scene-chrome: color-mix(in srgb, var(--shell) 87%, transparent);
+  --scene-panel: var(--raised);
+  --hairline: color-mix(in srgb, var(--foreground) 5%, transparent);
+  & .workbench-pane[data-chat] .agent-surface,
+  & .cursor-col-resize {
+    background: transparent;
+  }
+  & [data-transcript-column] {
+    position: relative;
+    isolation: isolate;
+  }
+  & [data-transcript-column]::before {
+    content: "";
+    pointer-events: none;
+    position: absolute;
+    z-index: -1;
+    inset: 0;
+    --paper: color-mix(in srgb, var(--shell) 65%, var(--surface));
+    background: var(--paper);
+    opacity: .9;
+    box-shadow: 0 0 28px 14px var(--paper);
+  }
+  & [data-empty-transcript] {
+    background: linear-gradient(var(--scene-tint) 34%, transparent 78%);
+  }
+  & :is([data-rail], .companion-panel) {
+    background: var(--shell);
+  }
+  & :is(.composer-box, .commit-editor, .bg-raised:has(> .prompt-prose), .mako-code, .mako-code-head) {
+    background: var(--scene-panel);
+    border-color: transparent;
+    box-shadow: none;
+  }
+  & .mako-code-head { background: transparent; }
+  & :is(.composer-box, .commit-editor):focus-within {
+    background: color-mix(in srgb, var(--raised) 91%, var(--sea));
+    box-shadow: 0 6px 24px rgb(0 0 0 / .12);
+    caret-color: var(--sea);
+  }
+  & [role="tab"][aria-selected="true"] {
+    background: color-mix(in srgb, var(--sea) 13%, transparent);
+    color: var(--foreground);
+    font-weight: 600;
+  }
+  & [role="tab"][aria-selected="true"] svg { color: var(--sea); }
+  & [role="tab"][aria-selected="false"] { color: var(--muted-foreground); }
+  & [data-rail] .rail-fade { color: var(--muted-foreground); }
+}
+[data-window-shell]:has(> [data-scene][data-material="glass"]) {
+  --scene-panel: color-mix(in srgb, var(--raised) 86%, transparent);
+  & :is(.composer-box, .commit-editor) {
+    backdrop-filter: blur(18px) saturate(140%);
+    box-shadow: 0 6px 24px rgb(0 0 0 / .12);
+  }
+}
+[data-window-shell] > .window-backdrop[data-scene] {
+  bottom: min(8vh, 82px);
+}
+[data-window-shell]:has(.companion-panel) > .window-backdrop[data-scene] {
+  left: var(--scene-offset, -15%);
+}
+/* Lower shorelines leave room above the composer. Keep their landmarks below a short exchange. */
+[data-window-shell] > .window-backdrop:is([data-scene="Muharraq"], [data-scene="Jeddah"], [data-scene="Staten Island"], [data-scene="Indianapolis"], [data-scene="San Jose"]) {
+  top: 9%;
+  bottom: min(5vh, 54px);
+  --scene-offset: -8%;
+}
+[data-window-shell]:has(> [data-scene][data-material="glass"]) :is([data-rail], .companion-panel) {
+  position: relative;
+  isolation: isolate;
+  background: transparent;
+}
+[data-window-shell]:has(> [data-scene][data-material="glass"]) :is([data-rail], .companion-panel)::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  background: linear-gradient(to right, transparent, var(--scene-chrome) 14%, color-mix(in srgb, var(--shell) 64%, transparent));
+  backdrop-filter: blur(5px) saturate(130%);
+  mask-image: linear-gradient(to right, transparent, black 14%);
+}
+[data-window-shell]:has(> [data-scene][data-material="glass"]) [data-rail]::before {
+  background: var(--scene-chrome);
+  mask-image: linear-gradient(to left, transparent, black 12px);
+}
+.window-backdrop[data-scene] > .ocean-scene {
+  z-index: 0;
+}
+.ocean-scene[data-still] {
+  animation: none;
+}
+.ocean-scene[data-still] :is(.ocean-light, .ocean-engraving, .ocean-grain, .ocean-fin-glint, .aurora-band) {
+  animation: none;
+  will-change: auto;
+}
+[data-theme-picker] [role="switch"][aria-checked="false"] {
+  background: var(--muted-foreground);
+}

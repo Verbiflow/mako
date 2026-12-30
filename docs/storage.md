@@ -717,7 +717,7 @@ followed or owned for it then. Signing in again enrolls the device anew, a sign-
 the same sign-in come back (it only blinked), the next ask looks again.
 
 Only a placement starts a Fin here for an Apex on another device, and only the calls its grant holds reach those Fins:
-`mako:agents-start`, `mako:agents-link`, `mako:agents-report`, `mako:agents-settle`, `mako:agents-wait`,
+`mako:agents-start`, `mako:agents-link`, `mako:agents-report`, `mako:agents-settle`,
 `mako:agents-status` and `mako:turn-wait` refuse a caller that says it's another device's Apex, since nothing holds
 such a caller to the Thread it names. Another device's Apex places, cancels, lists, reads, messages, answers, stops and
 moves only from that device (`gateway:desktop:`) and under the grant this device gave it, checked against the

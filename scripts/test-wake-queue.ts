@@ -88,6 +88,7 @@ function fakes(ready: () => ParentReady, now: () => number, steer: (text: string
     },
     steer: (_conversation, _id, text) => steer(text),
     assign: () => {},
+    unconfirmed: () => assert.fail("unexpected unconfirmed steer"),
     delivered: (reports) => delivered.push(...reports),
     counts: () => counted.line,
     current,

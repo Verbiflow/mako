@@ -14,11 +14,20 @@ export function AppearanceSection() {
 
   return (
     <ListCard>
-      <div data-setting-row="theme" className="flex flex-col gap-3 py-3">
-        <div>
-          <div data-setting-title className="text-ui font-medium">Theme</div>
-          <p className="mt-0.5 max-w-[34rem] text-label leading-relaxed text-muted-foreground">Colours, background and sidebars together, on every window and device; your agents can change it too</p>
-        </div>
+      <SettingRow title="Mode">
+        <Segmented<Theme>
+          label="Mode"
+          value={mode}
+          options={[
+            { value: "system", label: "System" },
+            { value: "light", label: "Light" },
+            { value: "dark", label: "Dark" },
+          ]}
+          onChange={(next) => setPref("theme", next)}
+        />
+      </SettingRow>
+      <div data-setting-row="theme" className="pb-3">
+        <span className="sr-only" data-setting-title>Theme</span>
         <ThemePicker
           appearance={appearance}
           saved={saved}
@@ -27,21 +36,6 @@ export function AppearanceSection() {
           onUndo={undoAppearance}
         />
       </div>
-      <SettingRow
-        title="Mode"
-        description="Follows the system when set to Auto"
-      >
-        <Segmented<Theme>
-          label="Mode"
-          value={mode}
-          options={[
-            { value: "dark", label: "Dark" },
-            { value: "light", label: "Light" },
-            { value: "system", label: "Auto" },
-          ]}
-          onChange={(next) => setPref("theme", next)}
-        />
-      </SettingRow>
     </ListCard>
   )
 }

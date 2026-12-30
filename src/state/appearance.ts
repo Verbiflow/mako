@@ -1,22 +1,12 @@
-import { appearanceBackground, appearanceName, appearanceSidebar, appearanceTheme, builtInTheme, glassHolds, MAKO_THEME, sidebarWorn, themeCss, type Appearance, type BackgroundId, type SidebarLook, type Theme } from "@mako/host/contracts/appearance"
+import { artStyle, type ArtStyle, appearanceBackground, appearanceName, appearanceSidebar, appearanceTheme, builtInTheme, glassHolds, MAKO_THEME, sidebarWorn, themeCss, type Appearance, type BackgroundId, type SidebarLook, type Theme } from "@mako/host/contracts/appearance"
 import { createHook, createStore } from "@/state/store"
 import { PAGE_THEME_TOKENS } from "@mako/host/contracts/page-frame"
 
-/**
- * The palette on the page (`contracts/appearance.ts`): one stylesheet in the head whose text is the theme's tokens on
- * the root. A change is one write of that text: the browser restyles from the root and repaints, React renders
- * nothing, and no box moves, since only colours change. Mako's own palette is no stylesheet at all, so a window that
- * wears it does nothing here, at start or after.
- *
- * The background is read here by what draws it: the scene behind an empty Thread (`OceanScene`), and, with glass
- * chrome, its still counterpart behind the title bar, sidebars and conversation (`WindowBackdrop`).
- * Glass is the stylesheet's too: one rule that clears the chrome's planes.
- */
-
+/** Updating the colours takes one stylesheet write. Only the scene and its previews subscribe to artwork changes. */
+export const REDUCED_GLASS = "(prefers-reduced-transparency: reduce), (forced-colors: active), (prefers-contrast: more)"
 const SHEET_ID = "mako-theme"
 /** What the sheet says now: "" while Mako's own palette is on, as before any is chosen. */
 let painted = ""
-const REDUCED_TRANSPARENCY = "(prefers-reduced-transparency: reduce)"
 /** A look on the page: its palette (none: Mako's own), its background and how its chrome sits on it. */
 interface Look {
   theme: Theme | undefined
@@ -25,9 +15,17 @@ interface Look {
 }
 /** The look chosen, and one shown for a moment while the person looks at another in the picker. */
 let chosen: Look = { theme: undefined, background: appearanceBackground(undefined), sidebar: sidebarInEffect(undefined) }
-let previewing: Partial<Look> | undefined
+type Preview = Partial<Omit<Look, "sidebar">> & { scene?: string; style?: ArtStyle }
+let previewing: Preview | undefined
 /** The background on the page, and whether the chrome is glass, so its still counterpart lies behind the whole window. */
-const backgroundStore = createStore<{ background: BackgroundId; glass: boolean }>({ background: chosen.background, glass: false })
+interface Backdrop {
+  background: BackgroundId
+  glass: boolean
+  scene?: string
+  style?: ArtStyle
+  motion: boolean
+}
+const backgroundStore = createStore<Backdrop>({ background: chosen.background, glass: false, motion: true })
 
 /**
  * Whether glass holds for `theme` (Mako's own for none): the palette's text reads on the chrome at the background's
@@ -38,15 +36,10 @@ export function glassAllowed(theme: Theme | undefined): boolean {
   return glassHolds(theme ?? builtInTheme(MAKO_THEME)!)
 }
 
-/**
- * The chrome `appearance` asks for: its own choice when it made one, else glass, or solid where macOS's Reduce
- * transparency is on. The system's setting decides only the default: glass here is no see-through window but a still
- * backdrop painted under the chrome, its contrast checked (`glassHolds`), so a theme or Glass the person picks in
- * Settings is what they get. (Before, Reduce transparency silently overrode it, and a Mac with it on never showed glass.)
- */
+/** Keep the saved choice when the current display needs an opaque reading surface. */
 export function sidebarInEffect(appearance: Appearance | null | undefined): SidebarLook {
-  if (appearance?.sidebar) return appearanceSidebar(appearance)
-  return globalThis.matchMedia?.(REDUCED_TRANSPARENCY).matches ? "solid" : appearanceSidebar(appearance)
+  if (globalThis.matchMedia?.(REDUCED_GLASS).matches || (globalThis.CSS && !CSS.supports("backdrop-filter", "blur(1px)"))) return "solid"
+  return appearanceSidebar(appearance)
 }
 export const useBackground = createHook(backgroundStore)
 
@@ -56,10 +49,12 @@ export const THEME_PAINTED = "mako:theme-painted"
 function paint(): void {
   const theme = previewing && "theme" in previewing ? previewing.theme : chosen.theme
   const background = previewing?.background ?? chosen.background
-  const sidebar = sidebarWorn(previewing?.sidebar ?? chosen.sidebar, glassAllowed(theme))
+  const sidebar = sidebarWorn(chosen.sidebar, glassAllowed(theme))
   const glass = sidebar === "glass"
-  const shown = backgroundStore.get()
-  if (shown.background !== background || shown.glass !== glass) backgroundStore.set({ background, glass })
+  const style = previewing ? previewing.style : artStyle(lastAppearance)
+  const selected = lastAppearance?.custom ? MAKO_THEME : appearanceName(lastAppearance)
+  const scene = previewing ? previewing.scene : style ? selected : undefined
+  backgroundStore.set({ background, glass, scene, style, motion: lastAppearance?.motion ?? !artStyle(lastAppearance) })
   const css = themeCss(theme, sidebar)
   if (css === painted) return
   painted = css
@@ -109,16 +104,12 @@ export function paintAppearance(appearance: Appearance | null | undefined): void
 let lastAppearance: Appearance | null | undefined
 
 
-/** The system asked for less transparency, or no longer does: where the person hasn't chosen, the default follows. */
-globalThis.matchMedia?.(REDUCED_TRANSPARENCY).addEventListener?.("change", () => paintAppearance(lastAppearance))
+/** Reapply the saved material when display accessibility changes. */
+globalThis.matchMedia?.(REDUCED_GLASS).addEventListener?.("change", () => paintAppearance(lastAppearance))
 
-/** Shows a palette (`undefined`: Mako's own), background or sidebar until the preview ends; the choice stays. */
-export function previewAppearance(preview: { theme?: Theme; background?: BackgroundId; sidebar?: SidebarLook }): void {
-  previewing = {
-    ...("theme" in preview && { theme: preview.theme?.name === MAKO_THEME ? undefined : preview.theme }),
-    ...(preview.background && { background: preview.background }),
-    ...(preview.sidebar && { sidebar: preview.sidebar }),
-  }
+/** Shows a palette (`undefined`: Mako's own), or background until the preview ends; the choice stays. */
+export function previewAppearance(preview: Preview): void {
+  previewing = preview.theme === builtInTheme(MAKO_THEME) ? { ...preview, theme: undefined } : preview
   paint()
 }
 
@@ -129,14 +120,21 @@ export function endPreview(): void {
 }
 
 /** The person's own choice of a whole look: a palette with its background and sidebar, no Thread named on it. */
-export function chosenLook(theme: Theme, builtIn: boolean, background: BackgroundId, sidebar: SidebarLook): Appearance {
-  return { theme: theme.name, ...(!builtIn && { custom: theme }), background, sidebar }
+export function chosenLook(theme: Theme, builtIn: boolean, current: Appearance | null): Appearance {
+  return {
+    theme: theme.name,
+    ...(!builtIn && { custom: theme }),
+    style: current?.style ?? "cinematic",
+    ...(current?.sidebar && { sidebar: current.sidebar }),
+    ...(current?.motion !== undefined && { motion: current.motion }),
+  }
 }
 
 /** The person's own change of one part of the look, the rest kept. */
-export function chosenPart(appearance: Appearance | null, part: { background?: BackgroundId; sidebar?: SidebarLook }): Appearance {
-  const base = appearance ?? { theme: MAKO_THEME }
-  return { theme: base.theme, ...(base.custom && { custom: base.custom }), ...(base.background && { background: base.background }), ...(base.sidebar && { sidebar: base.sidebar }), ...part }
+export function chosenPart(appearance: Appearance | null, part: Partial<Omit<Appearance, "by">>): Appearance {
+  const base = { ...appearance, theme: appearance?.theme ?? MAKO_THEME }
+  delete base.by
+  return { ...base, ...part }
 }
 
 /** What Undo puts back of an agent's change: what was in effect before it, Mako's own if nothing was. */

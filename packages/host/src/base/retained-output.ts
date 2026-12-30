@@ -1,5 +1,5 @@
-import { createHash } from "node:crypto"
-import { mkdir, writeFile } from "node:fs/promises"
+import { createHash, randomUUID } from "node:crypto"
+import { mkdir, rename, unlink, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 
 /**
@@ -76,14 +76,32 @@ export async function retainText(text: string, folder: string | undefined, name:
 
 /** JSON and plain text have different previews but keep the same complete file. */
 export async function saveOutput(text: string, folder: string | undefined, name: string): Promise<{ file: string } | { unkept: string }> {
+  return publish(text, folder, name, "txt", createHash("sha256").update(text).digest("hex").slice(0, 12))
+}
+
+/** A searchable snapshot of exactly the scrubbed lines returned, including duplicates and blank lines. */
+export async function retainLogLines(text: string, folder: string | undefined, excerpt: Excerpter): Promise<string> {
+  if (fitsReply(text)) return text
+  const lines = text.split("\n")
+  const jsonl = lines.map((line, index) => JSON.stringify({ line: index + 1, text: line })).join("\n") + "\n"
+  const sha256 = createHash("sha256").update(jsonl).digest("hex")
+  const saved = await publish(jsonl, folder, "app_logs", "jsonl", sha256)
+  if ("unkept" in saved) return retainedReply(text, undefined, { excerpt, unkept: saved.unkept })
+  return JSON.stringify({ ...saved, format: "jsonl", scope: "returned log lines only", lines: lines.length, bytes: Buffer.byteLength(jsonl), sha256 })
+}
+
+async function publish(text: string, folder: string | undefined, name: string, extension: string, digest: string): Promise<{ file: string } | { unkept: string }> {
   if (!folder) return { unkept: "this conversation has no scratch folder" }
-  const digest = createHash("sha256").update(text).digest("hex").slice(0, 12)
   const outputs = join(folder, "tool-output")
-  const file = join(outputs, `${name.replace(/[^\w.-]+/g, "-").slice(0, 60) || "output"}-${digest}.txt`)
+  const file = join(outputs, `${name.replace(/[^\w.-]+/g, "-").slice(0, 60) || "output"}-${digest}.${extension}`)
+  // A concurrent reader of the same digest must never see a partial write.
+  const temp = join(outputs, randomUUID())
   try {
-    await mkdir(outputs, { recursive: true })
-    await writeFile(file, text)
+    await mkdir(outputs, { recursive: true, mode: 0o700 })
+    await writeFile(temp, text, { flag: "wx", mode: 0o600 })
+    await rename(temp, file)
   } catch (error) {
+    await unlink(temp).catch(() => undefined)
     return { unkept: `writing it to ${file} failed (${error instanceof Error ? error.message : String(error)})` }
   }
   return { file }

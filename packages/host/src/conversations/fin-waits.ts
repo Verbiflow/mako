@@ -2,7 +2,7 @@ import { duplicate, waitDigest, waitInputError } from "./wait-admission.js"
 import { isTurnStart, liveToolFinished } from "@mako/sessions/live-content"
 import { identifyTool } from "@mako/sessions/tool-identity"
 import { hostLog } from "../base/host-log.js"
-import { WAIT_LIMIT_MS, type AgentsWaitInput, type AgentsWaitResult } from "../contracts/agent-tools.js"
+import { WAIT_LIMIT_MS } from "../contracts/agent-tools.js"
 import { pullKey, pullRef, reportPhase, FIN_WORD, type AgentCaller, type Report, edgeStopped } from "../contracts/agents.js"
 import { childGroup, childLine, childStateOf, QUIET_MS, stoodFor } from "../contracts/children.js"
 import { hostCallSchema } from "../contracts/host-call-inputs.js"
@@ -82,7 +82,7 @@ class WaitEvents {
   }
 }
 
-/** `wait` and `agents_wait`: what a turn waits on, when each item is met, and the one note that wakes it. Mako's own check-in on a Shiver is one of them. */
+/** `wait`: what a turn waits on, when each item is met, and the one note that wakes it. Mako's own check-in on a Shiver is one of them. */
 export class FinWaits {
   private readonly starting = new Map<string, { digest: string; result: Promise<TurnWaitResult> }>()
   private readonly deps: FinWaitsParts["deps"]
@@ -295,21 +295,6 @@ export class FinWaits {
     } finally {
       this.starting.delete(id)
     }
-  }
-
-  /**
-   * A wait held in the call (`action: "hold"`), for a report due in seconds: `agents_wait`'s, with the Fins its `on`
-   * names and `seconds` as its window, which no more than `WAIT_LIMIT_MS` holds.
-   */
-  private async hold(caller: AgentCaller, input: TurnWaitInput): Promise<TurnWaitResult> {
-    const on = input.on ?? []
-    const children = on.flatMap((item) => "fin" in item ? [item.fin] : [])
-    const answer = await this.wait(caller, {
-      ...(children.length && { children }),
-      ...(input.seconds !== undefined && { timeoutMs: input.seconds * 1000 }),
-      ...(input.after !== undefined && { after: input.after }),
-    })
-    return "refused" in answer ? answer : { outcome: "held", ...answer }
   }
 
   /**
@@ -721,11 +706,12 @@ export class FinWaits {
     for (const wake of this.waiters) wake()
   }
 
-  async wait(caller: AgentCaller, input: AgentsWaitInput): Promise<AgentsWaitResult> {
+  private async hold(caller: AgentCaller, input: TurnWaitInput): Promise<TurnWaitResult> {
     const apex = this.callers.apexOf(caller)
     if ("refused" in apex) return apex
     const store = this.store()!
-    const named = (input.children ?? []).map((child) => ({ child, edge: this.callers.resolve(apex, child, true) }))
+    const children = (input.on ?? []).flatMap(item => "fin" in item ? [item.fin] : [])
+    const named = children.map((child) => ({ child, edge: this.callers.resolve(apex, child, true) }))
     const missing = named.find(({ edge }) => !edge)
     if (missing) return unknownFin(missing.child)
     const edges = named.length ? named.flatMap(({ edge }) => edge ?? []) : store.edges().children(apex.thread)
@@ -741,7 +727,7 @@ export class FinWaits {
           if (!found.length) return
           done(false)
         }
-        const timer = setTimeout(() => done(true), Math.max(0, Math.min(input.timeoutMs ?? WAIT_LIMIT_MS, WAIT_LIMIT_MS)))
+        const timer = setTimeout(() => done(true), Math.max(0, Math.min(input.seconds === undefined ? WAIT_LIMIT_MS : input.seconds * 1000, WAIT_LIMIT_MS)))
         const done = (out: boolean) => {
           clearTimeout(timer)
           this.waiters.delete(wake)
@@ -751,15 +737,16 @@ export class FinWaits {
       })
     }
     const answer = {
+      outcome: "held" as const,
       reports: found.map(({ edge, report }) => ({ child: edge.child, name: edge.name, status: report.status, line: reportPhase(report) ?? report.status, at: report.at })),
       cursor: found.at(-1)?.report.at ?? after,
       timedOut,
     }
     if (found.length) return answer
     // Its window held with nothing new: reports wake the caller without it. Again and again, it's told how long.
-    const reading = this.engine.pollReading(apex, `agents_wait ${edges.map((edge) => edge.child).sort().join(",")}`, String(after), this.now())
+    const reading = this.engine.pollReading(apex, `wait hold ${edges.map((edge) => edge.child).sort().join(",")}`, String(after), this.now())
     if (reading.since === undefined) return { ...answer, next: AFTER_WAIT_TIMEOUT }
-    hostLog("agents", "poll answered unchanged", { conversation: apex.conversation, tool: "agents_wait", repeats: reading.repeats, since: reading.since })
+    hostLog("agents", "poll answered unchanged", { conversation: apex.conversation, tool: "wait hold", repeats: reading.repeats, since: reading.since })
     return { ...answer, unchangedSince: reading.since, next: unchangedNext("wait hold", reading.since, edges.filter((edge) => { const kind = this.states.stateOf(edge).kind; return kind === "working" || kind === "starting" || kind === "queued" }).map((edge) => edge.name), FINS_WAKE) }
   }
 

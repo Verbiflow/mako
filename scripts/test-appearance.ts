@@ -5,13 +5,15 @@ import { join } from "node:path"
 import { test } from "node:test"
 import { z } from "zod"
 import { hostCallSchema } from "@mako/host/contracts/host-call-inputs"
-import { appearanceBackground, appearanceSidebar, appearanceTheme, BACKGROUNDS, GLASS, glassHolds, LOOKS, sidebarWorn, BUILT_IN_THEMES, builtInTheme, MAKO_THEME, PALETTE_SEEDS, SavedThemesSchema, seededTheme, ThemeSchema, themeCss, themeProblems, type Theme } from "@mako/host/contracts/appearance"
+import { PLACES } from "@mako/host/contracts/places"
+import { NATURAL_THEMES } from "@mako/host/contracts/natural-palettes"
+import { ART_STYLES, artStyle, appearanceBackground, appearanceSidebar, appearanceTheme, BACKGROUNDS, GLASS, glassHolds, LOOKS, sidebarWorn, BUILT_IN_THEMES, builtInTheme, MAKO_THEME, PALETTE_SEEDS, SavedThemesSchema, seededTheme, ThemeSchema, themeCss, themeProblems, type Theme } from "@mako/host/contracts/appearance"
 import { isPreferenceName, PREFERENCE_SCHEMAS, readPreference, type PreferenceValues } from "@mako/host/contracts/preferences"
 import type { JsonValue } from "@mako/host/contracts/json"
 import { PREFERENCE_VALUE_BYTES } from "@mako/protocol/preferences"
 import { AppearanceTool, declareAppearanceMethods } from "@mako/host/conversations/appearance-tool"
 import { PreferenceStore } from "@mako/host/harnesses/preferences"
-import { APPEARANCE_GET_TOOL, APPEARANCE_SET_TOOL, THREAD_TOOLS } from "@mako/host/contracts/thread-tools"
+import { APPEARANCE_SET_TOOL, THREAD_TOOLS } from "@mako/host/contracts/thread-tools"
 import { PAGE_THEME_SCRIPT, PAGE_THEME_TOKENS } from "@mako/host/contracts/page-frame"
 import { fitPage } from "@mako/host/base/file-policy"
 
@@ -54,7 +56,7 @@ test("every built-in reads at WCAG AA in both modes, and its stylesheet sets the
     assert.ok(ThemeSchema.safeParse(theme).success, `${theme.name} is a theme`)
     assert.deepEqual(themeProblems(theme), [], `${theme.name} reads`)
   }
-  assert.deepEqual(BUILT_IN_THEMES.map((theme) => theme.name), ["Mako", "Abyss", "Kelp", "Driftwood", "Ink", "Dusk", "Coral", "Lagoon", "Iris", "Honey", "Fern", "Orchid"])
+  assert.deepEqual(BUILT_IN_THEMES.map((theme) => theme.name), ["Mako", "True Black", "Chicago", "San Francisco", "San Jose", "Fort Wayne", "Muharraq", "Jeddah", "Indianapolis", "Brooklyn", "Manhattan", "Staten Island", "Abyss", "Kelp", "Driftwood", "Ink", "Dusk", "Coral", "Lagoon", "Iris", "Honey", "Fern", "Orchid"])
   const css = themeCss(abyss)
   assert.match(css, /^:root:not\(\.light\)\{--shell:oklch\(0\.175 0\.018 250\);--surface:oklch\(0\.222 0\.0126 250\);/)
   assert.match(css, /:root\.light\{--shell:oklch\(0\.938 0\.004 250\);--surface:oklch\(0\.992 0\.0024 250\);/)
@@ -155,10 +157,9 @@ function host() {
     titleOf: (id) => (id === "c-1" ? "Make it calmer" : undefined),
     invoke: (channel, args) => invoke(channel, ArgumentsSchema.parse(args)),
   })
-  const call = async (channel: "mako:appearance-get" | "mako:appearance-set", input: Record<string, JsonValue>, session = "s-agent") => {
+  const call = async (input: Record<string, JsonValue>, session = "s-agent") => {
     const caller = { kind: "agent" as const, session }
-    if (channel === "mako:appearance-get") return AnswerSchema.parse(await tool.get(caller, hostCallSchema(channel).parse([caller, input])[1]))
-    return AnswerSchema.parse(await tool.set(caller, hostCallSchema(channel).parse([caller, input])[1]))
+    return AnswerSchema.parse(await tool.set(caller, hostCallSchema("mako:appearance-set").parse([caller, input])[1]))
   }
   return { store, announced, call }
 }
@@ -168,33 +169,33 @@ test("a new built-in cannot displace an older custom palette when the background
   const custom = { ...abyss, name: "Coral" }
   await store.set("appearance", { theme: custom.name, custom })
   assert.deepEqual(appearanceTheme(store.value("appearance")), custom)
-  await call("mako:appearance-set", { background: "still", clientKey: "background" })
+  await call({ background: "still", clientKey: "background" })
   assert.deepEqual(store.value("appearance")?.custom, custom)
-  await call("mako:appearance-set", { look: "Coral", clientKey: "look" })
+  await call({ look: "Coral", clientKey: "look" })
   assert.deepEqual(appearanceTheme(store.value("appearance")), builtInTheme("Coral"))
 })
 
-test("the host declares both calls, as the in-Thread server's tools project them", () => {
+test("the host exposes one appearance channel for reads and changes", () => {
   const channels: string[] = []
   declareAppearanceMethods({ handle: (channel) => void channels.push(channel) }, () => undefined)
-  assert.deepEqual(channels, [APPEARANCE_GET_TOOL.channel, APPEARANCE_SET_TOOL.channel])
+  assert.deepEqual(channels, [APPEARANCE_SET_TOOL.channel])
 })
 
 test("an agent's appearance_set is the person's appearance preference, heard by every window, and Undo puts back what was", async () => {
   const { store, announced, call } = host()
-  const read = await call("mako:appearance-get", {})
+  const read = await call({})
   assert.equal(read.outcome, "read")
   assert.equal(read.theme, MAKO_THEME)
   assert.deepEqual(read.themes?.map((theme) => theme.name), BUILT_IN_THEMES.map((theme) => theme.name))
 
-  const set = await call("mako:appearance-set", { theme: "abyss", clientKey: "k1" })
+  const set = await call({ theme: "abyss", clientKey: "k1" })
   assert.equal(set.outcome, "set")
   assert.deepEqual(store.value("appearance"), { theme: "Abyss", by: { thread: "c-1", title: "Make it calmer", previous: null } })
   assert.deepEqual(announced.at(-1)?.appearance, store.value("appearance"), "every window hears it at once")
 
   // Its own palette, kept by name, over its first change: Undo still goes back to before both.
   const custom = { name: "Harbour", dark: { background: "#101418", surface: "#161b21", text: "#e8ecf0", accent: "#7fb5e8" } }
-  const made = await call("mako:appearance-set", { custom, save: true, clientKey: "k2" })
+  const made = await call({ custom, save: true, clientKey: "k2" })
   assert.equal(made.outcome, "set")
   assert.equal(made.saved, true)
   const appearance = store.value("appearance")!
@@ -202,52 +203,53 @@ test("an agent's appearance_set is the person's appearance preference, heard by 
   assert.deepEqual(appearance.custom?.light, abyss.light, "a mode it leaves out is the palette in effect's")
   assert.equal(appearance.by?.previous, null, "Undo goes back past both of the agent's changes")
   assert.deepEqual(store.value("appearance.saved")?.map((theme) => theme.name), ["Harbour"])
-  assert.deepEqual((await call("mako:appearance-get", {})).themes?.at(-1), { name: "Harbour", saved: true })
-  assert.equal((await call("mako:appearance-set", { theme: "harbour", clientKey: "k3" })).outcome, "set", "a saved palette is chosen by name")
+  assert.deepEqual((await call({})).themes?.at(-1), { name: "Harbour", saved: true })
+  assert.equal((await call({ theme: "harbour", clientKey: "k3" })).outcome, "set", "a saved palette is chosen by name")
 
   // A background alone keeps the palette; seeds make a palette of their own.
-  assert.equal((await call("mako:appearance-set", { background: "aurora", clientKey: "k5" })).outcome, "set")
+  assert.equal((await call({ background: "aurora", clientKey: "k5" })).outcome, "set")
   assert.equal(store.value("appearance")?.theme, "Harbour")
   assert.equal(store.value("appearance")?.background, "aurora")
-  assert.equal((await call("mako:appearance-set", { background: "lava", clientKey: "k6" })).refused, "invalid")
-  const seeded = await call("mako:appearance-set", { custom: { name: "Reef", seeds: { neutralHue: 200, neutralChroma: 0.012, neutralChromaLight: 0.004, accentHue: 180, accentChroma: 0.08 } }, clientKey: "k7" })
+  assert.equal((await call({ background: "lava", clientKey: "k6" })).refused, "invalid")
+  const seeded = await call({ custom: { name: "Reef", seeds: { neutralHue: 200, neutralChroma: 0.012, neutralChromaLight: 0.004, accentHue: 180, accentChroma: 0.08 } }, clientKey: "k7" })
   assert.equal(seeded.outcome, "set")
   assert.equal(store.value("appearance")?.custom?.dark.background, "oklch(0.175 0.012 200)")
   assert.equal(store.value("appearance")?.background, "aurora", "a palette change keeps the background")
 
   // A whole look by name: its palette, background and sidebar together.
-  assert.equal((await call("mako:appearance-set", { look: "dusk", clientKey: "k8" })).outcome, "set")
+  assert.equal((await call({ look: "dusk", clientKey: "k8" })).outcome, "set")
   assert.deepEqual([store.value("appearance")?.theme, store.value("appearance")?.background, store.value("appearance")?.sidebar], ["Dusk", "aurora", "glass"])
-  assert.equal((await call("mako:appearance-set", { sidebar: "frosted", clientKey: "k9" })).refused, "invalid")
-  assert.equal((await call("mako:appearance-set", { sidebar: "tinted", clientKey: "k10" })).refused, "invalid", "tinted is retired: glass or solid")
-  assert.equal((await call("mako:appearance-set", { sidebar: "solid", clientKey: "k11" })).outcome, "set")
+  assert.equal((await call({ sidebar: "frosted", clientKey: "k9" })).refused, "invalid")
+  assert.equal((await call({ sidebar: "tinted", clientKey: "k10" })).refused, "invalid", "tinted is retired: glass or solid")
+  assert.equal((await call({ sidebar: "solid", clientKey: "k11" })).outcome, "set")
   assert.equal(store.value("appearance")?.sidebar, "solid")
 
   // The person's own choice in Settings: an ordinary later edit, naming no Thread, which the agent's next change replaces as its "before".
   await store.set("appearance", { theme: MAKO_THEME })
-  await call("mako:appearance-set", { theme: "Abyss", clientKey: "k4" })
+  await call({ theme: "Abyss", clientKey: "k4" })
   assert.deepEqual(store.value("appearance")?.by?.previous, { theme: MAKO_THEME })
 })
 
-test("appearance_set naming nothing to change reads the look, as appearance_get did", async () => {
+test("appearance_set naming nothing to change reads the look", async () => {
   const { store, call } = host()
-  const read = await call("mako:appearance-get", { tokens: true })
+  const read = await call({ tokens: true })
   assert.equal(read.outcome, "read")
-  assert.deepEqual(await call("mako:appearance-set", { tokens: true }), read, "the same read, with no key to give")
-  assert.deepEqual(await call("mako:appearance-set", {}), await call("mako:appearance-get", {}))
-  assert.equal((await call("mako:appearance-set", { save: true })).refused, "invalid", "save without a palette of its own asks for one")
+  assert.ok(read.themes?.length && read.themes.every((theme) => theme["tokens"]))
+  assert.equal((await call({})).outcome, "read")
+  assert.equal((await call({}, "s-stranger")).refused, "no-thread")
+  assert.equal((await call({ save: true })).refused, "invalid", "save without a palette of its own asks for one")
   assert.equal(store.value("appearance"), undefined, "a read changes nothing")
 })
 
 test("appearance_set refuses what it can't wear", async () => {
   const { store, call } = host()
-  const unreadable = await call("mako:appearance-set", { custom: { name: "Murk", dark: { background: "#111111", surface: "#161616", text: "#333333", accent: "#444444" } }, clientKey: "k" })
+  const unreadable = await call({ custom: { name: "Murk", dark: { background: "#111111", surface: "#161616", text: "#333333", accent: "#444444" } }, clientKey: "k" })
   assert.equal(unreadable.refused, "contrast")
   assert.match(String(unreadable.why), /dark: text on background is .*under 4\.5:1/)
-  assert.equal((await call("mako:appearance-set", { custom: { name: "Evil", dark: { background: "url(x)", surface: "#000", text: "#fff", accent: "#fff" } }, clientKey: "k" })).refused, "invalid")
-  assert.equal((await call("mako:appearance-set", { custom: { name: "Abyss", dark: abyss.dark }, clientKey: "k" })).refused, "invalid", "a built-in's name is its own")
-  assert.equal((await call("mako:appearance-set", { theme: "Nope", clientKey: "k" })).refused, "unknown-theme")
-  assert.equal((await call("mako:appearance-set", { theme: "Abyss", clientKey: "k" }, "s-stranger")).refused, "no-thread")
+  assert.equal((await call({ custom: { name: "Evil", dark: { background: "url(x)", surface: "#000", text: "#fff", accent: "#fff" } }, clientKey: "k" })).refused, "invalid")
+  assert.equal((await call({ custom: { name: "Abyss", dark: abyss.dark }, clientKey: "k" })).refused, "invalid", "a built-in's name is its own")
+  assert.equal((await call({ theme: "Nope", clientKey: "k" })).refused, "unknown-theme")
+  assert.equal((await call({ theme: "Abyss", clientKey: "k" }, "s-stranger")).refused, "no-thread")
   assert.equal(store.value("appearance"), undefined, "nothing was changed")
 })
 
@@ -298,7 +300,52 @@ test("a page an agent shows wears the theme's tokens, first in its head, and its
 })
 
 test("the tools are the in-Thread mako server's, and say little", () => {
-  assert.ok(THREAD_TOOLS.includes(APPEARANCE_GET_TOOL) && THREAD_TOOLS.includes(APPEARANCE_SET_TOOL))
-  assert.equal(APPEARANCE_GET_TOOL.mcp.annotations.readOnlyHint, true)
+  assert.ok(THREAD_TOOLS.includes(APPEARANCE_SET_TOOL))
   assert.equal(APPEARANCE_SET_TOOL.mcp.annotations.readOnlyHint, false)
+})
+
+test("the collection keeps past choices, including an explicit background and a custom name", () => {
+  assert.equal(artStyle(undefined), undefined)
+  assert.equal(artStyle({ theme: "Mako", style: "cinematic" }), "cinematic")
+  assert.equal(artStyle({ theme: "Abyss", background: "tide", style: "painted" }), undefined)
+  assert.equal(artStyle({ theme: "Chicago", custom: { ...mako, name: "Chicago" } }), undefined)
+  for (const place of PLACES) assert.equal(artStyle({ theme: place.name }), "cinematic")
+  for (const theme of NATURAL_THEMES) {
+    assert.deepEqual(themeProblems(theme), [], theme.name)
+    assert.ok(glassHolds(theme), theme.name)
+    assert.equal(appearanceTheme({ theme: theme.name, style: "woodblock" }), theme)
+  }
+  assert.equal(readPreference("appearance", { theme: "Chicago", style: "nope" }), undefined)
+  assert.equal(readPreference("appearance", { theme: "Chicago", motion: "on" }), undefined)
+})
+
+test("an agent's change keeps motion off and Undo restores the whole painting", async () => {
+  const { store, call } = host()
+  const choice = { theme: "Chicago", style: "painted", motion: false, sidebar: "solid" } as const
+  await store.set("appearance", choice)
+  await call({ theme: "Manhattan", clientKey: "hudson" })
+  const next = store.value("appearance")
+  assert.deepEqual(next?.by?.previous, choice)
+  assert.equal(next?.style, "painted")
+  assert.equal(next?.motion, false)
+  assert.equal(next?.sidebar, "solid")
+})
+
+test("each place ships three day and night pairs with a small picker image", () => {
+  const originals: Buffer[] = []
+  for (const { id } of PLACES) {
+    for (const style of ART_STYLES) {
+      for (const mode of ["light", "dark"]) {
+        const name = `${id}/${style}-${mode}`
+        const image = (suffix: string) => readFileSync(new URL(`../public/artwork/places/${name}${suffix}.webp`, import.meta.url))
+        const full = image("")
+        const small = image("-small")
+        for (const buffer of [full, small]) assert.equal(buffer.toString("ascii", 8, 12), "WEBP", name)
+        assert.ok(small.length < full.length && small.length < 48 * 1024, name)
+        assert.ok(!originals.some((prior) => prior.equals(full)), name)
+        originals.push(full)
+      }
+    }
+  }
+  assert.equal(originals.length, 60)
 })

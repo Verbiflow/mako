@@ -342,6 +342,22 @@ export type AgentsListModelResult = AgentsListResult | {
   folded?: AgentsListFolded
 }
 
+export interface AgentsReadCall extends AgentsReadInput {
+  /** A local projection never travels with a call to a placed Fin. */
+  select?: {
+    field?: "summary" | "question" | "action" | "note" | "status"
+    find?: string
+    start?: number
+    also?: { child: string; report: string }[]
+  }
+}
+
+export type SelectedReport = { child: string; report: string; status: ReportStatus; implicit?: true; unfinished?: true } & (
+  | { complete: true; missing?: true }
+  | { complete: boolean; text: string; start: number; length: number; next?: number; found?: boolean }
+)
+export type ReportSelection = AgentRefused | { results: (SelectedReport | AgentRefused)[]; nextIndex?: number }
+
 export interface AgentsReadInput {
   /** The Fin's name or Thread ID, or start:<clientKey> to recover this Session's launch receipt. */
   child: string
@@ -385,6 +401,9 @@ export type AgentsReadResult = {
   name: string
   state: ChildState
   text: string
+  /** Stable ID of the displayed report, even when only part fits. */
+  report?: string
+  complete?: boolean
   /** All requested evidence on a queued start. State says what is still missing. */
   requires?: FinRequirement[]
   pending?: { asks: PendingReportQuestion[]; more?: number; next?: string }
@@ -557,16 +576,6 @@ export interface AgentsStopInput {
  * and sent once its device answers; until then nothing says it stopped.
  */
 export type AgentsStopResult = { stopped: string[]; pending?: { name: string; why: string }[] } | AgentRefused
-
-export interface AgentsWaitInput {
-  /** Names or Thread IDs; absent: every Fin of the caller. */
-  children?: string[]
-  /** At most `WAIT_LIMIT_MS`. */
-  timeoutMs?: number
-  /** The cursor a previous wait returned; reports after it count. */
-  after?: number
-}
-export type AgentsWaitResult = { reports: { child: string; name: string; status: ReportStatus; line: string; at: number }[]; cursor: number; timedOut: boolean; next?: string; unchangedSince?: number } | AgentRefused
 
 /**
  * `agents_status`: how an Apex's work stands in one read, from what the host holds in memory (never a journal or a
@@ -790,7 +799,6 @@ export interface AgentOperations {
   answer(caller: AgentCaller, input: AgentsAnswerInput): Promise<AgentsAnswerResult>
   settle(caller: AgentCaller, input: AgentsSettleInput): Promise<AgentsSettleResult>
   stop(caller: AgentCaller, input: AgentsStopInput): Promise<AgentsStopResult>
-  wait(caller: AgentCaller, input: AgentsWaitInput): Promise<AgentsWaitResult>
   status(caller: AgentCaller, input: AgentsStatusInput): Promise<AgentsStatusResult>
 }
 export type AgentVerb = keyof AgentOperations
@@ -865,7 +873,7 @@ export interface AgentToolFilled {
 export const SESSION_PROOF_VARIABLE = "MAKO_SESSION_PROOF"
 
 /**
- * The longest a wait (`agents_wait`, a `wait` start) holds a call on any door:
+ * The longest a wait (holding for a report or starting a Fin) holds a call on any door:
  * half the 60 s after which Cursor's MCP client, and any client left at the
  * MCP default, ends a tool call, so the start's own launch fits too. A longer
  * one would hold the caller's turn open with nothing to show; past it, the
@@ -1177,8 +1185,20 @@ export const AGENT_TOOLS: readonly AgentToolDefinition[] = [
     filled: [],
     mcp: {
       name: "agents_read",
-      description: `For a source ${FIN_WORD}'s report and follow-ups, pass child and omit view. Use view actions only for actions delegated to you, with your exact Thread ID as child. Use outcome to skip later progress, transcript to read or search to find text across Sessions. For pulls pass the agents_list read object, then pulls.next as offset. Access is checked each page. Unconfirmed reads show parent records only. For saved use the original parent Session and exact child ID. No wake or answer.`,
-      fields: { child: "Its name or Thread ID, or start:<clientKey> for a launch receipt from this Session. With view actions, your own exact Thread ID only, to page delegated custody without accessing source transcripts. PR details require the exact ID in the list's read object.", view: "report (default): its last report and pending follow-ups; outcome: its latest result (done, failed, blocked or needs-input) and how it stands, without later progress; transcript; saved for the parent’s own cloud Fin records and a passive account check; pulls with the list's snapshot; or actions for your own delegated custody.", search: "Words to find in its whole history, every Session and harness it ran on, as thread_search searches its Thread; leave view out, and use offset to page on.", snapshot: "With view pulls: explicit summary's same-Session snapshot, lost at expiresAt or host restart. Unavailable snapshots refuse; relisting gives current facts, not the original array.", offset: "With pulls: the preceding page's pulls.next; with search, the hit to start at, as its More line says. Zero by default.", limit: "With pulls: integer from 1 to 20, 20 by default; each page also fits 16000 UTF-8 bytes of JSON. Records are never cut; an array with an oversized fact stays inline in the list.", maxChars: "Report, transcript and saved text use at most this many characters (default 8000).", report: "Exact stored report ID to inspect instead of latest narration. Reading never resolves its question.", afterAction: "Page pending action-only follow-ups after this exact report ID, including an already resolved cursor. Reads never resolve them.", afterAsk: "Page pending report questions after this exact report ID. Reading does not answer them." },
+      description: `For a ${FIN_WORD}'s report and follow-ups pass child and omit view. For delegated actions use view actions with your exact Thread ID. For local report fields pass child, report and select. Reads never settle work. Unconfirmed means parent records only.`,
+      fields: {
+        child: "Name, Thread ID, start:<clientKey> for a launch or send:<Fin ID>:<request> for this Session's local send receipt.",
+        view: "report by default. outcome skips later progress. transcript reads recent entries. saved requires the original parent Session and cloud Fin ID. For pulls pass the agents_list read object.",
+        search: "Find words across Sessions. Omit view and report.",
+        snapshot: "For pulls, same Session only until expiry or host restart. Relisting gives current facts.",
+        offset: "pulls.next or history hit offset, default 0.",
+        limit: "1–20 PR facts, default 20, up to 16000 UTF-8 bytes.",
+        maxChars: "Report 24000, transcript or saved 8000 by default. With select, 2–2048 per result, default 256.",
+        report: "Exact stored report ID.",
+        select: "With child and report only, plus optional maxChars. Read status and one original field (default summary). start counts UTF-16 units, negative from end. find returns the first literal match from start. Resume with next. also adds up to 7 local pairs in order. Retry from nextIndex if present. Read without select for current decisions.",
+        afterAction: "Page follow-ups after this report ID, even if resolved.",
+        afterAsk: "Page questions after this report ID.",
+      },
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },
   },
@@ -1255,7 +1275,7 @@ export const AGENT_TOOLS: readonly AgentToolDefinition[] = [
       name: "agents_send",
       description: [
         `Message a ${FIN_WORD} (fin:<name>), ${APEX_WORD} (apex:<name>) or named Thread (thread:<handle>).`,
-        `For your ${FIN_WORD} pass text or forward: true for the person's message. A finished one takes only corrections, reviews and checks of its change. Use deliver to redirect current work. Another ${FIN_WORD} of your lead takes it as information, on any device.`,
+        `For your ${FIN_WORD} pass text or forward: true for the person's message. A finished one takes only corrections, reviews and checks of its change. A sibling takes information only.`,
         "Never ask it to rebase: Mako takes its base in when it must and sends it conflicts.",
         "For others choose kind. Send everything once, never again: it can wait for the device or turn.",
         `No status checks, thanks or replies to answers. Limit 3 per hour and 12 per day per ${APEX_WORD}, 3 ${APEX_WORD}es per task.`,
@@ -1264,13 +1284,13 @@ export const AGENT_TOOLS: readonly AgentToolDefinition[] = [
         to: `fin:<name> or its Thread ID, apex:<name or handle>, thread:<handle>.`,
         forward: `true: pass on the person's message this turn answers, as their words (to a ${FIN_WORD}).`,
         text: `Your own words: beneath the person's with forward, else the whole message. To an ${APEX_WORD} or a thread:, at most 4,000 characters.`,
-        deliver: `For a working ${FIN_WORD}: queue (default) after its turn, steer when it changes what it's doing now, interrupt when what it's running is wrong. For an ${APEX_WORD} or a thread:, queue, or steer with why.`,
+        deliver: `For your ${FIN_WORD} or sibling, steer to correct or unblock current work, queue (default) for later. Only interrupt your own to stop it. For an ${APEX_WORD} or thread:, queue or steer with why.`,
         kind: `For an ${APEX_WORD} or named Thread, ask (default), a question only it can answer, whose answer wakes you once; handoff, work its description covers and yours doesn't, with everything it needs and the task's reference; fyi, news that changes its work, waking nobody.`,
         re: "The m:… ID of a message this answers later; your turn's reply answers by itself.",
         task: "handoff: the task's reference as you were given it (github:org/app#412, automation:…).",
         by: "ask: when you need the answer, an ISO time or a span such as 2h. Absent: within 4 hours.",
         why: `For steer to an ${APEX_WORD} or named Thread, say what in its current work breaks yours.`,
-        reply: "none: needs no reply; failures and questions still reach you.",
+        reply: "For FYI use none. No completion wake. Failures and questions still reach you.",
         expects: `answer: you're waiting on the ${FIN_WORD}'s reply itself, not only a result; it's reminded once if it doesn't.`,
         context: "As [{ thread }]: Threads it refers to, by ref, ID or Fin's name.",
         files: "Paths on this computer that go with the message.",
@@ -1290,18 +1310,6 @@ export const AGENT_TOOLS: readonly AgentToolDefinition[] = [
       description: `Pause a ${FIN_WORD} and its processes by child name or ID, or use child "all". Offline stops stay pending until delivery. Resume with agents_send, or redirect immediately with its interrupt delivery.`,
       fields: { child: "Its name or Thread ID, or all.", reason: "Why, for its transcript and your digest." },
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
-    },
-  },
-  {
-    verb: "wait",
-    channel: "mako:agents-wait",
-    replay: "read",
-    filled: [],
-    mcp: {
-      name: "agents_wait",
-      description: `Wait up to ${WAIT_WORDS} for an existing ${FIN_WORD} report due in seconds. For new work use agents_start mode wait. For longer waits use wait and end your turn.`,
-      fields: { children: `Names or Thread IDs; all your ${FIN_WORD}s when absent.`, timeoutMs: `At most ${WAIT_LIMIT_MS}.`, after: "The cursor an earlier wait returned." },
-      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },
   },
 ]

@@ -47,7 +47,7 @@ import { openCodeStandIn } from "./scripted-harness-env.ts"
  *   calls): `SEND {"answer"}`;
  * - `HAND <to> <word> <place>`: that run's agent hands `to` work: put one Fin at `place` that answers `word`, wait for
  *   its report, and answer with it (`mako:agents-send`): `HAND {"answer"}`. That Apex's model calls `agents_start`, then
- *   `agents_wait` until the Fin's `<word>-DONE` is in, then replies `Its Fin reported <word>-DONE.`, which the run's
+ *   `wait` until the Fin's `<word>-DONE` is in, then replies `Its Fin reported <word>-DONE.`, which the run's
  *   agent hears as `REPORTED-<word>`;
  * - `RUNS`: the API runs each device's host started, from its log: `RUNS {"studio":[…],"laptop":[…]}`;
  * - `HEARD`: the words each device's model was asked for: `HEARD {"studio":[…],"laptop":[…]}`;
@@ -156,11 +156,11 @@ arm()
 
 /** What the scripted Apex passes `agents_start`: one Fin answering a word, here or at a place. */
 type FinStart = { name: string; brief: { objective: string }; harness: "opencode"; clientKey: string; place?: string }
-/** What it passes `agents_wait`: the Fins it waits on, and for how long. */
-type FinWait = { children: string[]; timeoutMs: number }
+/** What it passes `wait`: the Fins it waits on, and for how long. */
+type FinWait = { action: "hold"; on: { fin: string }[]; seconds: number }
 
 /** A call of one of Mako's tools as OpenCode 2's model makes it: through Code Mode's `execute`, never by its name alone. */
-const makoTool = (id: string, tool: "agents_start" | "agents_wait", input: FinStart | FinWait) => ({ id, name: "execute", arguments: { code: `return await tools.mako.${tool}(${JSON.stringify(input)})` } })
+const makoTool = (id: string, tool: "agents_start" | "wait", input: FinStart | FinWait) => ({ id, name: "execute", arguments: { code: `return await tools.mako.${tool}(${JSON.stringify(input)})` } })
 
 /** What a device's model answers: the word asked for, noted in `heard`; a `FILE` word writes its file first, a `HOLD` word waits. */
 function answers(heard: string[]): (text: string) => Promise<ScriptedReply> {
@@ -191,7 +191,7 @@ function answers(heard: string[]): (text: string) => Promise<ScriptedReply> {
       }
       if (!text.includes(`${asked}-DONE`) && waited < HAND_WAITS) {
         waits.set(asked, waited + 1)
-        return { text: "Waiting for it.", call: makoTool(`call_wait_${asked}_${waited}`, "agents_wait", { children: [name], timeoutMs: 30_000 }) }
+        return { text: "Waiting for it.", call: makoTool(`call_wait_${asked}_${waited}`, "wait", { action: "hold", on: [{ fin: name }], seconds: 30 }) }
       }
       return { text: text.includes(`${asked}-DONE`) ? `Its Fin reported ${asked}-DONE.` : "Its Fin didn't report." }
     }

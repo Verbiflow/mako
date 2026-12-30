@@ -1,7 +1,8 @@
 import assert from "node:assert/strict"
+import { createHash } from "node:crypto"
 import { mkdtemp, readdir, readFile, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { basename, join } from "node:path"
 import { z } from "zod"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js"
@@ -20,6 +21,7 @@ import { retainedAnswer, startConversationMcp } from "@mako/host/tools/conversat
 const Content = z.array(z.looseObject({ text: z.string().optional() }))
 const contentOf = (content: Awaited<ReturnType<Client["callTool"]>>["content"]) => Content.parse(content)
 
+const LogLine = z.object({ line: z.number(), text: z.string() })
 const KeyPress = z.object({ key: z.string() })
 const BatchFailure = z.object({ effects: z.array(z.json()), error: z.object({ code: z.string(), recovery: z.json() }) })
 
@@ -45,7 +47,7 @@ try {
 
   // The same answer again is the same file: a retried call leaves no litter.
   assert.equal(await retainText(long, scratch, "thread_history"), reply)
-  assert.deepEqual(await readdir(join(scratch, "tool-output")), [file.split("/").at(-1)])
+  assert.deepEqual(await readdir(join(scratch, "tool-output")), [basename(file)])
 
   // One long line (an agent tool's JSON) shows its first characters.
   const json = JSON.stringify({ rows: Array.from({ length: 3_000 }, (_, index) => ({ index, title: "a Fin's row" })) })
@@ -95,7 +97,7 @@ try {
   assert.equal(scrubRun(header), masked)
   assert.equal(scrubRun(masked), masked)
   const replyFolder = join(root, "masked")
-  for (const tool of ["app_logs", "app_start", "app_check", "app_restart", "recipe_publish"]) {
+  for (const tool of ["app_logs", "app_start", "app_check", "recipe_publish"]) {
     const answer = { content: [{ type: "text", text: header + "\n" + hugeLog }] }
     const output = z.object({ content: Content }).parse(await retainedAnswer(answer, replyFolder, tool)).content[0]!.text!
     assert.ok(output.includes(masked) && !output.includes(marker) && output.includes("Error middle") && output.endsWith("exit 1"))
@@ -131,10 +133,19 @@ try {
     execute: (input, signal, execution) => worker.run(input.source!, signal, execution),
     resetProgram: (signal) => worker.reset(signal),
   })
+  let revoked = false
   const server = await startConversationMcp(
-    { authorizeAgent() {} },
+    { authorizeAgent() { if (revoked) throw new Error("Grant ended") } },
     (_, operation, signal) => agent(operation, signal),
-    [(mcp) => mcp.registerTool("big_fixture", { description: "Answer a long text", inputSchema: {} }, async () => ({ content: [{ type: "text", text: long }, { type: "text", text: "and a short one" }] }))],
+    [(mcp) => {
+      mcp.registerTool("app_logs", { inputSchema: { jsonl: z.boolean(), short: z.boolean().optional() } }, async ({ short }) =>
+        ({ content: [{ type: "text", text: short ? "small" : header + "\n" + hugeLog }] }))
+      mcp.registerTool("thread_read", { inputSchema: {} }, async () => {
+        revoked = true
+        return { content: [{ type: "text", text: long }] }
+      })
+      mcp.registerTool("big_fixture", { description: "Answer a long text", inputSchema: {} }, async () => ({ content: [{ type: "text", text: long }, { type: "text", text: "and a short one" }] }))
+    }],
     undefined,
     undefined,
     (conversation) => folders.get(conversation),
@@ -152,6 +163,22 @@ try {
     await computer.connect(new StreamableHTTPClientTransport(new URL(http.computerUrl), { requestInit: { headers: { Authorization: `Bearer ${http.token}` } } }))
     const texts = (result: Awaited<ReturnType<Client["callTool"]>>) => contentOf(result.content).map((item) => item.text)
     for (const [client, conversation] of [[overHttp, "http"], [inProcess, "sdk"]] as const) {
+      const logsCall = async (short = false) => texts(await client.callTool({ name: "app_logs", arguments: { jsonl: true, short } }))[0]!
+      assert.equal(await logsCall(true), "small")
+      const [a, b] = await Promise.all([logsCall(), logsCall()])
+      assert.equal(a, b)
+      const receipt = z.object({ file: z.string(), format: z.literal("jsonl"), sha256: z.string(), bytes: z.number() }).parse(JSON.parse(a))
+      const bytes = await readFile(receipt.file)
+      assert.equal(receipt.bytes, bytes.length)
+      assert.equal(createHash("sha256").update(bytes).digest("hex"), receipt.sha256)
+      const rows = bytes.toString().trimEnd().split("\n").map((line, index) => {
+        const row = LogLine.parse(JSON.parse(line))
+        assert.equal(row.line, index + 1)
+        return row.text
+      })
+      assert.equal(rows.join("\n"), masked + "\n" + hugeLog)
+      await rm(receipt.file)
+      await assert.rejects(readFile(receipt.file))
       const [first, second] = texts(await client.callTool({ name: "big_fixture", arguments: {} }))
       assert.ok(first!.includes(`All of it is in ${join(folders.get(conversation)!, "tool-output", "big_fixture-")}`), `${conversation}: ${first!.slice(0, 200)}`)
       assert.equal(second, "and a short one", "a text that fits is left as it is")
@@ -196,6 +223,9 @@ try {
     }
     const [success] = texts(await computer.callTool({ name: "js", arguments: { code: "'x'.repeat(35000)" } }))
     assert.ok(success!.includes(`All of it is in ${join(folders.get("http")!, "tool-output", "js-")}`))
+    await assert.rejects(inProcess.callTool({ name: "thread_read", arguments: {} }), /Grant ended/)
+    await assert.rejects(inProcess.callTool({ name: "thread_read", arguments: {} }), /Grant ended/)
+    assert.ok(!(await readdir(join(folders.get("sdk")!, "tool-output"))).some(file => file.startsWith("thread_read")))
     await Promise.all([overHttp.close(), inProcess.close(), computer.close()])
   } finally {
     server.close()

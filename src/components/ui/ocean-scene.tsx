@@ -3,7 +3,8 @@ import { BACKGROUNDS, type BackgroundId } from "@mako/host/contracts/appearance"
 import { onWindowCovered, windowCovered } from "@/lib/visible-animation"
 import { useBackground } from "@/state/appearance"
 import { OceanFin } from "./ocean-fin"
-import oceanEngraving from "/artwork/mako-ocean-engraving.webp?url"
+
+const oceanEngravingUrl = `${import.meta.env?.BASE_URL ?? "/"}artwork/mako-ocean-engraving.webp`
 
 /**
  * How long the water moves after the person last touched the window. Moving, it keeps the GPU
@@ -52,10 +53,11 @@ export function OceanScene({
   tone?: OceanTone
   animated?: boolean
 }) {
-  const chosen = useBackground((state) => state.background)
+  const { background: chosen, style, motion: enabled } = useBackground((state) => state)
+  const replaced = !tone && !!style
   const background: BackgroundId = tone === "moon" ? "moonlit" : tone === "tide" ? "tide" : tone === "ink" ? "engraving" : chosen
   // The light moves unless the caller holds it, and never under macOS's Reduce motion (below).
-  const motion = (animated ?? true) && BACKGROUNDS.some((each) => each.id === background && each.moves)
+  const motion = !replaced && enabled && (animated ?? true) && BACKGROUNDS.some((each) => each.id === background && each.moves)
   const scene = useRef<HTMLDivElement>(null)
   useEffect(() => {
     const element = scene.current
@@ -166,8 +168,9 @@ export function OceanScene({
       document.removeEventListener("visibilitychange", update)
     }
   }, [motion])
+  if (replaced) return null
   return (
-    <div ref={scene} className="ocean-scene" data-background={background} aria-hidden="true">
+    <div ref={scene} data-still={!enabled || animated === false || undefined} className="ocean-scene" data-background={background} aria-hidden="true">
       <Layers background={background} />
     </div>
   )
@@ -207,5 +210,5 @@ function Layers({ background }: { background: BackgroundId }) {
 }
 
 function Engraving() {
-  return <img className="ocean-engraving" src={oceanEngraving} width={1536} height={1024} alt="" decoding="async" />
+  return <img className="ocean-engraving" src={oceanEngravingUrl} width={1536} height={1024} alt="" decoding="async" />
 }

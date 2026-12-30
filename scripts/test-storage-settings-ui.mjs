@@ -1,11 +1,11 @@
 import { withoutAccounts } from "./lib/account-variables.mjs"
 import assert from "node:assert/strict"
-import { realpath, writeFile } from "node:fs/promises"
+import { mkdir, realpath, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { runElectronCheck } from "./lib/electron-check.mjs"
 import { testScratch } from "./lib/test-scratch.mjs"
-import { frames, navigate, press } from "./lib/test-window.mjs"
+import { capturedPage, frames, navigate, press } from "./lib/test-window.mjs"
 import { uiVite } from "./lib/ui-vite.mjs"
 
 if (!process.versions.electron) {
@@ -241,6 +241,22 @@ async function check() {
         })()`), "the skill count fits below Refresh")
       }
     }
+    // At phone width the same menu and search reach every page, including the theme controls.
+    await press(page, '[aria-label="Settings sections"]')
+    await until('!!document.querySelector("[data-settings-section=appearance]")?.offsetWidth')
+    assert.equal(await evaluate('document.querySelectorAll("[data-settings-section=appearance]").length'), 1)
+    await press(page, '[aria-label="Search settings"]')
+    await page.insertText("woodblock")
+    await until(`!!document.querySelector('[data-settings-row="appearance#art-style"]')`)
+    if (process.env.MAKO_UI_SHOTS) {
+      await mkdir(process.env.MAKO_UI_SHOTS, { recursive: true })
+      await frames(page)
+      await writeFile(join(process.env.MAKO_UI_SHOTS, "settings-search.png"), (await capturedPage(page)).toPNG())
+    }
+    page.sendInputEvent({ type: "keyDown", keyCode: "Enter" })
+    page.sendInputEvent({ type: "keyUp", keyCode: "Enter" })
+    await until('!!document.querySelector("[data-setting-row=art-style][data-setting-reveal]")')
+    assert.equal(await evaluate(`document.querySelector('[aria-label="Settings sections"]').getAttribute("aria-expanded")`), "false")
     app.exit(0)
   } catch (error) {
     console.error(error)

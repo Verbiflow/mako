@@ -87,7 +87,7 @@ export interface AgentWakesDeps {
    */
   rewrite(conversation: string, request: string, text: string, notices: readonly Notice[], lines?: readonly string[], free?: boolean): boolean
   /** Joins the digest to the running turn at its next step, resolving whether the harness took it; false when no turn could take one. */
-  steer(conversation: string, id: string, text: string): Promise<boolean> | false
+  steer(conversation: string, id: string, text: string): Promise<boolean | "unknown"> | false
   /**
    * Steers the queued digest `request` itself into the running turn (the journal's `steer-queued`), so it's taken from
    * the queue exactly once, in the same write, and one the harness refuses stays where it was queued; false when no turn
@@ -97,6 +97,8 @@ export interface AgentWakesDeps {
   /** The request named before it's sent, and the reports marked heard once it was (`ThreadStore`). */
   assign(reports: readonly string[], request: string): void
   delivered(reports: readonly string[], at: number): void
+  /** Retire a direct steer that may have arrived, without starting a decision's answer window. */
+  unconfirmed(report: string): void
   /** The digest's last line: how the Apex's Fins stand now. */
   counts(conversation: string): string
   /** What the host knows that acting on a report needs: its pull requests as last read, its follow-up's exact version. */
@@ -168,7 +170,7 @@ function endsTurn(notice: Notice): boolean {
  */
 export class AgentWakes {
   private readonly deps: AgentWakesDeps
-  private readonly heard = new Set<string>()
+  private readonly retired = new Set<string>()
   /** Notices a steer carries until the harness answers it: heard if it took them, else admitted. */
   private readonly steering = new Set<string>()
   /** Notices waiting for their Apex's conversation to be read in (`noticeWhen`). */
@@ -191,7 +193,7 @@ export class AgentWakes {
 
   /** A notice for `conversation`, the Apex's; one already heard, waiting or carried changes nothing. */
   notice(conversation: string, notice: Notice): void {
-    if (this.stopped || this.heard.has(notice.id) || this.steering.has(notice.id)) return
+    if (this.stopped || this.retired.has(notice.id) || this.steering.has(notice.id)) return
     // Its receipt: a digest in the queue carries it already (a host that died between the digest and the store's
     // receipt wrote the one and not the other), so it's heard, never sent twice.
     if (this.deps.carried(conversation, notice.id)) {
@@ -317,7 +319,7 @@ export class AgentWakes {
       found = true
       this.narrow(conversation, open, open.notices.filter((notice) => notice.id !== id))
     }
-    if (found) this.heard.add(id)
+    if (found) this.retire(id)
     return found
   }
 
@@ -517,9 +519,12 @@ export class AgentWakes {
     void took.then((answered) => {
       this.steering.delete(notice.id)
       if (this.stopped) return
-      if (answered) {
-        this.heardNow([notice])
-        hostLog("agents", "wake", { conversation, request, how: "steer", coalesced: 1 })
+      if (answered !== false) {
+        if (answered === "unknown") {
+          this.deps.unconfirmed(notice.report.id)
+          this.retire(notice.id)
+        } else this.heardNow([notice])
+        hostLog("agents", "wake", { conversation, request, how: answered === "unknown" ? "steer unconfirmed" : "steer", coalesced: 1 })
         return
       }
       hostLog("agents", "steer not taken; its notice goes as the next turn", { conversation, request })
@@ -532,10 +537,12 @@ export class AgentWakes {
 
   private heardNow(notices: readonly Notice[]): void {
     this.deps.delivered(notices.map((notice) => notice.report.id), this.now())
-    for (const notice of notices) {
-      this.heard.add(notice.id)
-      this.leftOvers.delete(notice.id)
-    }
+    for (const notice of notices) this.retire(notice.id)
+  }
+
+  private retire(id: string): void {
+    this.retired.add(id)
+    this.leftOvers.delete(id)
   }
 }
 
@@ -715,7 +722,7 @@ export function digest(notices: readonly Notice[], counts: string, facts?: (noti
       cards.push(card(notice, opening(report.summary)))
       acting(notice)
     }
-    lines.push(`  agents_send to each passes it on.`)
+    lines.push(`  agents_send once per Fin. Steer to correct or unblock current work, queue for later.`)
   }
   if (awaiting.length) {
     lines.push(`${awaiting.length} ${awaiting.length === 1 ? "waits" : "wait"} on someone else to act:`)

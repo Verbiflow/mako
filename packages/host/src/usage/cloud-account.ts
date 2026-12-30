@@ -1,3 +1,6 @@
+import { gatewayHostCalls } from "../contracts/gateway-host-calls.js"
+import { decodeRuntimeValue } from "../contracts/runtime-value.js"
+import { projectAccountPath, ProjectReplySchema, type ProjectExchange } from "@mako/protocol/project-exchange"
 import { notebookPath, NotebookAnswerSchema, type NotebookChange } from "@mako/protocol/automation-notebooks"
 import { DisplayWatches } from "./display-watches.js"
 import { deviceSignInsPath, DeviceSignInsReadSchema, type DeviceSignInsRead, type DeviceSignInsWrite } from "@mako/protocol/device-sign-ins"
@@ -1544,6 +1547,43 @@ export class CloudAccounts {
     }
   }
 
+  projectAccount() {
+    const scope = this.#enrollment
+    if (!scope || this.#gone(scope) || this.#closed) return
+    return {
+      owner: JSON.stringify([this.cloudOrigin(), scope.account]),
+      device: scope.device,
+      current: () => this.#enrollment === scope && !this.#gone(scope) && !this.#closed,
+      listings: async () => (await this.sessionListings()).sessions,
+      direct: async (device: string, args: readonly unknown[], current: () => boolean) => {
+        if (this.#options.direct === false) throw new Error("Direct routes disabled")
+        const runtimeId = "d-" + device
+        let reached!: (connected: boolean) => void
+        const ready = new Promise<boolean>(resolve => { reached = resolve })
+        const session = this.session((id, state) => {
+          if (id === runtimeId && (state.via === "direct" || state.why !== "asking")) reached(state.via === "direct")
+        }, runtimeId)
+        const signal = AbortSignal.timeout(20_000)
+        signal.addEventListener("abort", () => reached(false), { once: true })
+        try {
+          if (!await ready || !current() || scope !== this.#enrollment) throw new Error("Direct route unavailable")
+          const actor = { kind: "client" as const, client: "desktop" as const, deviceId: scope.device }
+          const call = gatewayHostCalls(session, { runtimeId, actor, passive: true }).call("mako:project-peer", args)
+          return decodeRuntimeValue(await call(1, signal))
+        } finally {
+          session.close()
+        }
+      },
+      exchange: async (ask: ProjectExchange) => {
+        const response = await this.#call("project.coordinate", "POST", projectAccountPath(scope.account), ask, false, [], undefined, scope)
+        const reply = ProjectReplySchema.parse(await response.json())
+        this.#checkEnrollment(scope)
+        if (this.#closed) throw new Removed()
+        return reply
+      },
+    }
+  }
+
   /** A notebook exchange stays bound to its original desktop enrollment. */
   notebookAccount() {
     const scope = this.#enrollment
@@ -2977,7 +3017,7 @@ export class CloudAccounts {
    * ends for an expired token opens again on the next call; one ended because this device was removed signs it out.
    * Signing out closes every session.
    */
-  session(changed?: (runtime: string, state: DirectRouteState) => void): ClientSessionOverSockets & { operationLog?: OperationLog; historyBases?: HistoryBases } {
+  session(changed?: (runtime: string, state: DirectRouteState) => void, directOnly?: string): ClientSessionOverSockets & { operationLog?: OperationLog; historyBases?: HistoryBases } {
     const cloud = this.#require()
     const counts = this.#options.routeCounts?.session()
     const sockets = clientSessionOverSockets(
@@ -3000,7 +3040,9 @@ export class CloudAccounts {
     const operationLog = new OperationLog("gateway-client")
     const gateway = operationLog.gateway(sockets)
     // Another device's runtime on this network or tailnet is reached directly, and through the gateway otherwise.
-    const routed = this.#options.direct === false ? undefined : directRoutedSession(gateway, {
+    // Discovery may use the gateway. A peer message must never enter its offline queue, even on a route drop.
+    const fallback = directOnly ? { ...gateway, discoveryRtt: undefined, call: async () => { throw new Error("Direct route lost") } } : gateway
+    const routed = this.#options.direct === false ? undefined : directRoutedSession(fallback, {
       learn: async (runtimeId) => {
         const deviceId = await this.deviceId()
         return deviceId ? askDirectRoutes(gateway, runtimeId, { kind: "client", client: "desktop", deviceId }) : undefined
@@ -3016,7 +3058,8 @@ export class CloudAccounts {
       },
       ...(counts && { carried: counts.carried }),
     })
-    const reached = routed ?? gateway
+    if (directOnly) routed?.directRoute(directOnly)
+    const reached = routed ?? fallback
     // Signing out closes this one, not what its caller holds, so what goes with it ends here.
     const session: ClientSessionOverSockets = {
       ...reached,
@@ -3127,7 +3170,7 @@ export class CloudAccounts {
    */
   async #call(route: CloudRoute, method: CloudRequest["method"], path: string, body?: JsonValue | FileBody | Question, retried = false, answers: readonly number[] | "any" = [], correlationId?: string, original?: AccountEventScope, beforeDispatch?: () => void): Promise<CloudResponse> {
     // Bind the first dispatch and its retry before token acquisition can yield to another sign-in.
-    const checkReply = route === "shares.output" || route === "automations.notebook" || route.startsWith("artifacts.") || route.startsWith("variables.") || route.startsWith("github-account.") || route.startsWith("sign-ins.") || route === "rules.read" || route === "rules.write" || route === "sessions.list" || route === "sessions.retained" || route.startsWith("messages.")
+    const checkReply = route === "project.coordinate" || route === "shares.output" || route === "automations.notebook" || route.startsWith("artifacts.") || route.startsWith("variables.") || route.startsWith("github-account.") || route.startsWith("sign-ins.") || route === "rules.read" || route === "rules.write" || route === "sessions.list" || route === "sessions.retained" || route.startsWith("messages.")
     const guarded = checkReply || finAdmission(route) || path === ACCOUNT_USAGE_PATH
     const scope = original ?? (guarded ? this.#enrollment : undefined)
     if (guarded && (!scope || this.#closed)) throw new Removed()
@@ -3508,7 +3551,7 @@ export class CloudAccounts {
           const advertisement = this.#options.lending?.advertisement()
           if (advertisement) started.advertise(advertisement)
           this.#options.lending?.enrolled()
-          this.#options.log?.("cloud runtime enrolled", { runtimeId, claims: this.#threads.claims().length })
+          this.#options.log?.("cloud runtime enrolled", { runtimeId, claims: this.#threads.claims().length, version: started.version, cloudPlace: started.cloudPlace })
           this.#options.onRuntimeLinked?.()
           void started.ended.then((problem) => {
             if (this.#served?.served === started) {

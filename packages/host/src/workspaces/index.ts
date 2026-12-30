@@ -136,7 +136,7 @@ export { failedWords, RecipeRefresh, runBaseSetup, type BaseSetup, type SetupRun
 export { declareEnvironmentSetupMethods, EnvironmentSetups } from "./environment-setup.js"
 export { declareCheckoutRefreshMethods, CheckoutRefreshes } from "./checkout-refresh.js"
 export { confinedRoots, secretPath } from "./confined-read.js"
-export { answeredElsewhere, ElsewhereBoards, openElsewhereWords, type ElsewhereFolder } from "./elsewhere.js"
+export { answeredElsewhere, argsThere, ElsewhereBoards, namesFolder, openElsewhereWords, type ElsewhereFolder } from "./elsewhere.js"
 export type { Relocation, WorkspaceConversations } from "./conversations.js"
 export { readSignedFile, readWindowFile } from "./file-readers.js"
 export { fileIdentity, filePreviewUrl } from "./file-previews.js"
@@ -998,3 +998,4 @@ function markMergedDone(store: ThreadStore | null, changed: readonly WorktreeSum
   })
   if (marks.length) emit({ type: "thread-marks", marks })
 }
+export { ProjectCoordinationStore } from "./project-coordination.js"

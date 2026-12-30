@@ -760,6 +760,19 @@ Opening or revealing one of its files opens the copy here (`CloudFollow.here`).
   and a lay writes the one that changed: the one in no commit or index when there is one, since Git keeps the others.
   With two such texts, uncommitted there or left by the merge with the person's own changes, nothing is written
   (`sharedLays`). The Thread stays in the cloud, and the window offers to ask the agent there to commit its changes.
+- What the disk's one file is can't be read from the index once its text is in no commit, so a lay keeps it beside the
+  worktree's index (`mako-shared-names.json`, `beginLay`): each shared name as it was laid, and whose the file is. A
+  capture reads it, so a later move out carries the cloud's uncommitted edit, and what's typed over it here, under the
+  name the cloud used. It decides only while the checkout is still what it describes. Once the index has changed one of
+  the names, the file was put back or renamed, or one of two folders held as one is gone, that part is over for good
+  (`mako-shared-names-retired.json`), and what's typed next goes under the name Git's own `add --all` gives it, which
+  may be the other one of the pair (a `git restore A.txt`, then an edit, leaves as `a.txt`). A restore, reset, stash or
+  switch shows without a capture to see it: Git writes beside an index entry when it last found the disk holding its
+  text. Only a file put back by hand and edited again with neither Git nor a capture between can't be told from an edit.
+  The texts it names are held from Git's clean-up by a ref of the worktree's own.
+- Three names for one file are refused even on a Mac's disk (`checkShared`): `git add --all` fails in a checkout that
+  tracks them, and so would one that committed the two texts it can't hold beside a third name. Nothing is written, and
+  the window offers to ask the agent there to rename all but one.
 
 An older host writes such a plan back without its other root. The next one works it out again (`placedInCloud`); a root
 that is recorded goes first, since a repository can be renamed.

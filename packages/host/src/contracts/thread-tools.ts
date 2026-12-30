@@ -1,8 +1,7 @@
 import type { HostCallReplay } from "./host-call-policy.js"
 import type { JsonValue } from "./json.js"
 import type { ReturnLanded } from "./cloud-threads.js"
-import type { AgentsWaitResult } from "./agent-tools.js"
-import type { AgentRefused } from "./agents.js"
+import type { AgentRefused, ReportStatus } from "./agents.js"
 import { localWords } from "@mako/protocol/computer-words"
 import { APEX_LINE_CHARS, APEX_MORE_CHARS, PLAN_FILE, PLAN_SECTIONS, RULE_LAYER_CHARS } from "./apexes.js"
 
@@ -101,12 +100,6 @@ export type SettingsResult =
   | { outcome: "asked"; ask: string; next: string }
   | { refused: "unavailable" | "no-thread" | "bad-value" | "failed"; why: string }
 
-/** `appearance_get`: the look in effect, with its palette's tokens, and the palettes to choose from by name. */
-export interface AppearanceGetInput {
-  /** True: every palette's tokens, not only the one in effect's. */
-  tokens?: boolean
-}
-
 /** `appearance_set`: a palette by name, or one made of tokens; saved by its name when asked. */
 export interface AppearanceSetInput {
   /** A built-in or saved palette, by name. */
@@ -121,7 +114,7 @@ export interface AppearanceSetInput {
   look?: string
   /** custom: keep it by name too, so the person and agents can choose it again. */
   save?: boolean
-  /** With nothing to change, a read of the look in effect (`appearance_get`'s): true lists every palette's tokens. */
+  /** With nothing to change, a read of the look in effect: true lists every palette's tokens. */
   tokens?: boolean
   /** The caller's own key for this; a read needs none. */
   clientKey?: string
@@ -241,7 +234,7 @@ export type TurnWaitScript = { run: string; cwd?: string; device?: string } | { 
  * (`seconds` or `at`), or both, the time then the longest it waits; Mako wakes the Thread with a note when it's over.
  */
 export interface TurnWaitInput {
-  /** hold: wait in this call, up to `WAIT_LIMIT_MS`, for a report of the Fins `on` names (all of them when absent), as `agents_wait` did. */
+  /** hold: wait in this call, up to `WAIT_LIMIT_MS`, for a report of the Fins `on` names (all of them when absent). */
   action?: "start" | "cancel" | "list" | "hold"
   /** start: a few words the person reads while it waits, "Waiting for CI on #412". */
   description?: string
@@ -269,14 +262,13 @@ export type TurnWaitResult =
   /** `stopped`: the commands the wait had started, which end with it. */
   | { outcome: "cancelled"; wait?: string; stopped?: string[] }
   | { outcome: "listed"; wait?: { id: string; description: string; waitsOn: { what: string; met: boolean }[]; returnWhen: "any" | "all"; endsBy?: string } }
-  /** hold: the reports that came in the call, as `agents_wait` answers them. */
-  | ({ outcome: "held" } & Exclude<AgentsWaitResult, AgentRefused>)
+  | { outcome: "held"; reports: { child: string; name: string; status: ReportStatus; line: string; at: number }[]; cursor: number; timedOut: boolean; next?: string; unchangedSince?: number }
   | { refused: "unavailable" | "no-thread" | "not-yours" | "never" | "too-long" | "invalid" | "unknown-fin" | "access" | "failed"; why: string }
   | AgentRefused
 
 /** What the MCP door shows the model of an operation; its input schema is the host call's. */
 export interface ThreadToolDefinition {
-  channel: "mako:threads-move" | "mako:threads-act" | "mako:settings-act" | "mako:appearance-get" | "mako:appearance-set" | "mako:harnesses-act" | "mako:machines-act" | "mako:automations-act" | "mako:automations-run" | "mako:turn-wait" | "mako:apex-act" | "mako:memory-save" | "mako:memory-recall" | "mako:skill-act" | "mako:hook-act" | "mako:mcp-act"
+  channel: "mako:threads-move" | "mako:threads-act" | "mako:settings-act" | "mako:appearance-set" | "mako:harnesses-act" | "mako:machines-act" | "mako:automations-act" | "mako:automations-run" | "mako:turn-wait" | "mako:apex-act" | "mako:memory-save" | "mako:memory-recall" | "mako:skill-act" | "mako:hook-act" | "mako:mcp-act"
   replay: HostCallReplay
   /** Inputs the MCP door leaves out: an agent moves its own Thread. */
   filled: readonly "conversation"[]
@@ -350,19 +342,6 @@ export const SETTINGS_TOOL: ThreadToolDefinition = {
       clientKey: "Your own key for this: a repeat with it is the same change.",
     },
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
-  },
-}
-
-export const APPEARANCE_GET_TOOL: ThreadToolDefinition = {
-  channel: "mako:appearance-get",
-  replay: "read",
-  filled: [],
-  notForFins: true,
-  mcp: {
-    name: "appearance_get",
-    description: "The person's look: light or dark, the palette and its tokens, the background, and what to choose from.",
-    fields: { tokens: "true: every palette's tokens." },
-    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   },
 }
 
@@ -478,7 +457,7 @@ export const AUTOMATION_RUN_TOOL: ThreadToolDefinition = {
   },
 }
 
-const WAIT_TOOL: ThreadToolDefinition = {
+export const WAIT_TOOL: ThreadToolDefinition = {
   channel: "mako:turn-wait",
   replay: "replay",
   filled: ["conversation"],
@@ -646,7 +625,7 @@ const MCP_TOOL: ThreadToolDefinition = {
 }
 
 /** Every tool on a `mako` server that acts for the person through one host call. */
-export const THREAD_TOOLS: readonly ThreadToolDefinition[] = [THREAD_MOVE_TOOL, THREAD_ACT_TOOL, SETTINGS_TOOL, APPEARANCE_GET_TOOL, APPEARANCE_SET_TOOL, HARNESS_TOOL, MACHINE_TOOL, AUTOMATION_TOOL, AUTOMATION_RUN_TOOL, WAIT_TOOL, APEX_TOOL, MEMORY_TOOL, MEMORY_RECALL_TOOL, SKILL_TOOL, HOOK_TOOL, MCP_TOOL]
+export const THREAD_TOOLS: readonly ThreadToolDefinition[] = [THREAD_MOVE_TOOL, THREAD_ACT_TOOL, SETTINGS_TOOL, APPEARANCE_SET_TOOL, HARNESS_TOOL, MACHINE_TOOL, AUTOMATION_TOOL, AUTOMATION_RUN_TOOL, WAIT_TOOL, APEX_TOOL, MEMORY_TOOL, MEMORY_RECALL_TOOL, SKILL_TOOL, HOOK_TOOL, MCP_TOOL]
 
 /** What a wait's answer tells an agent to do next. */
 export const AFTER_WAIT = {

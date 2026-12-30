@@ -348,7 +348,7 @@ export class LiveDispatch {
   }
 
   /**
-   * The person gave this conversation's Thread new variables: what its next start reads is taken again (never the
+   * The person changed this Thread’s variables or tool permissions: what its next start reads is taken again (never the
    * values the last start kept for a quick wake), and a provider running now starts again on them before its next
    * message. `next-message` when that holds; `next-start` when its harness can't reopen its session, or work only its
    * process holds (a background task, a subagent) keeps it running.
@@ -367,7 +367,7 @@ export class LiveDispatch {
   private async freshen(resident: Resident): Promise<void> {
     resident.freshEnvironment = false
     resident.startedWith = undefined
-    hostLog("live", "a session starts again on new variables", { conversation: resident.snapshot.session.id })
+    hostLog("live", "a session starts again on new launch settings", { conversation: resident.snapshot.session.id })
     await this.access.hibernate(resident, "environment")
     if (resident.closing || resident.snapshot.session.status === "closed") return
     if (resident.snapshot.session.connection === "hibernated" && resident.snapshot.requests.some((request) => request.status === "queued")) await this.access.wake(resident)
@@ -454,9 +454,15 @@ export class LiveDispatch {
     }
     // New variables wait for a provider that starts on them: it closes now, and wakes for the message with them. One that
     // can't close without cutting work short (a background task, a subagent) takes the message as it is.
+    // A workspace checkpoint still finishing the last turn temporarily prevents a safe restart.
+    // Let it finish before deciding whether the next message can use the new launch settings.
+    if (resident.freshEnvironment && resident.checkpointing) {
+      void Promise.all(resident.checkpointing).then(() => this.drain(resident))
+      return
+    }
     if (resident.freshEnvironment && this.access.canHibernate(resident, false, true)) {
       void this.freshen(resident).catch((error) => {
-        hostWarn("live", "a session couldn't start again on new variables", { conversation: resident.snapshot.session.id, error: errorMessage({ error }) })
+        hostWarn("live", "a session couldn't start again on new launch settings", { conversation: resident.snapshot.session.id, error: errorMessage({ error }) })
       })
       return
     }

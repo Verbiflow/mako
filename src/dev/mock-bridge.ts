@@ -1,3 +1,4 @@
+import type { StagingView } from "@mako/host/contracts/project-coordination"
 import { TIDY_REASONS } from "@mako/host/contracts/tidy"
 import type { DonePreview } from "@mako/host/contracts/done-preview"
 import { noFallback, type LimitApproval } from "@mako/host/contracts/limit-policy"
@@ -45,7 +46,7 @@ import type { ThreadOrigin } from "@mako/host/contracts/thread-origins"
 import type { ThreadGroup } from "@mako/host/contracts/thread-groups"
 import type { ProjectSettingsChange, ProjectSettingsView } from "@mako/host/contracts/project-settings"
 import { worktreeSlug, type ThreadWorktree, type WorktreeStart, type WorktreeReview, type WorktreeStartPoint, type WorktreeSummary, type WorktreeUpdate } from "@mako/host/contracts/thread-worktrees"
-import { RAIL_PURPOSES, RAIL_RUNS, RAIL_SUMMARIES, RAIL_THREAD_GROUPS, RAIL_WORKTREES, railInventory, railRef, railSuiteRemoval } from "./mock-rail-worktrees"
+import { RAIL_PURPOSES, RAIL_RUNS, RAIL_SUMMARIES, RAIL_THREAD_GROUPS, RAIL_WORKTREES, railProject, railInventory, railRef, railSuiteRemoval } from "./mock-rail-worktrees"
 import { mockStorage } from "./mock-storage"
 import type { DoneBuildsReport } from "@mako/host/contracts/done-builds"
 import { mockProjects } from "./mock-projects"
@@ -1051,6 +1052,7 @@ export function installMockBridge() {
   const purposes: ThreadPurpose[] = scene === "rail" ? [...RAIL_PURPOSES] : []
   /** Threads renamed in this page, as the Thread store keeps them. */
   const titles = new Map<string, ThreadTitleEntry>()
+  const staging = new Map<string, StagingView>()
   /** The person's marks on Threads (`mako:thread-marks`), as the host's store keeps them. */
   const marks = new Map<string, ThreadMarkEntry>()
   // An indexed result must have the same identity as the rail row it can also match.
@@ -1485,7 +1487,15 @@ export function installMockBridge() {
     }
   }
 
+  const mail = new Map<string, boolean>()
   window.mako = {
+    ...(scene === "rail" && { localWindow: true }),
+    projectMail: async request => {
+      const project = railProject(request.threadId)?.projectId ?? request.threadId
+      if (request.action !== "read") mail.set(project, request.action === "enable")
+      const enabled = mail.get(project) ?? true
+      return { revision: String(enabled), enabled, restricted: false }
+    },
     ...mockApexes(emit),
     ...mockBelonging(),
     boot: async () => {
@@ -1574,6 +1584,28 @@ export function installMockBridge() {
     importThreadTitles: async () => [],
     worktrees: async () => listedWorktrees(),
     // As the host reads them (`ProjectIdentities`): the scene's own, else a repository named for its folder, as `folderSource` says.
+    projectStaging: async request => {
+      const view: StagingView = staging.get(request.threadId) ?? { context: "fixture", phase: "new" }
+      if (request.action === "enable") {
+        view.phase = "running"
+        view.base = request.commit
+        view.queue = { destination: "Local staging · Git check", revision: request.commit, changes: [], attempts: [] }
+      }
+      if (request.action === "submit" && view.queue && view.base) {
+        const id = "Change " + (view.queue.changes.length + 1)
+        const failed = request.commit.startsWith("f")
+        const candidate = crypto.randomUUID().replaceAll("-", "") + "12345678"
+        view.queue.changes.push({ id, head: request.commit, status: failed ? "failed" : "landed", ...(!failed && { commit: candidate }) })
+        view.queue.attempts.push({ batch: crypto.randomUUID(), base: view.base, ids: [id], candidate, result: failed ? "fail" : "pass" })
+      }
+      if (request.action === "disable") view.phase = "disabled"
+      staging.set(request.threadId, view)
+      return structuredClone(view)
+    },
+    projectCoordination: async ({ threadId }) => (scene === "rail" && railProject(threadId)) || {
+      projectId: "fixture", version: 0, threads: [], claims: [], decisions: [], evidence: [],
+    },
+    projectCoordinate: async () => { throw new Error("Open a Thread on a host with project coordination.") },
     projectIdentities: async (folders: string[]) => Object.fromEntries(folders.map((folder) => {
       const named = sceneIdentity(folder)
       return [folder, named !== undefined ? named : new URLSearchParams(globalThis.location?.search).get("remote") === "none" ? null : `github.com/acme/${folder.split("/").filter(Boolean).at(-1)?.toLowerCase() ?? "shop"}`]

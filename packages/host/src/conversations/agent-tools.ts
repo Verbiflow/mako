@@ -21,6 +21,8 @@ import {
   type AgentsLinkInput,
   type AgentsListInput,
   type AgentsMoveInput,
+  type AgentsReadCall,
+  type ReportSelection,
   type AgentsReadInput,
   type AgentsReportInput,
   type AgentsSettleInput,
@@ -28,7 +30,6 @@ import {
   type AgentsStartInput,
   type AgentsStatusInput,
   type AgentsStopInput,
-  type AgentsWaitInput,
   type PlacementOperations,
 } from "../contracts/agent-tools.js"
 import { ReportDispositionSchema } from "../contracts/report-actions.js"
@@ -44,7 +45,7 @@ const MACHINE_AS_PERSON: AgentRefused = { refused: "access", why: NOT_THE_PERSON
 const APEX_LINKS_NOTHING: AgentRefused = { refused: "access", why: "A Thread on another device links nothing here: it reaches this device only for the Fins it placed, under the grant this device gave it." }
 const APEX_STARTS_BY_PLACING: AgentRefused = { refused: "access", why: "A Thread on another device starts a Fin here by placing it, under the grant this device gave it." }
 /**
- * A report, a settle, a wait, a status and a turn's wait are a Thread's own acts here, held to no grant: a caller that
+ * A report, a settle, a status and a turn's wait are a Thread's own acts here, held to no grant: a caller that
  * says it's another device's Apex would read or act as whatever Thread it names, so none is answered.
  */
 const APEX_ACTS_THROUGH_ITS_GRANT: AgentRefused = { refused: "access", why: "A Thread on another device reaches this device only for the Fins it placed, through the calls this device's grant to it holds: place, cancel, list, read, send, answer, stop and move." }
@@ -80,7 +81,7 @@ function unpackAccount<T extends AgentsStartInput | AgentsMoveInput>(input: T): 
  * `mako:agents-<verb>`: every door's one way in, each the engine's operation of the same name. A machine runtime's call
  * that names the person as its caller is refused before the engine hears it (`machineCall`).
  */
-export function declareAgentMethods(methods: MethodTable, agents: () => (AgentOperations & PlacementOperations & Partial<TurnWaitOperations>) | undefined, trust?: AgentCallTrust, hidden: <T>(value: T) => T = (value) => value): void {
+export function declareAgentMethods(methods: MethodTable, agents: () => (AgentOperations & PlacementOperations & Partial<TurnWaitOperations & ReportReader>) | undefined, trust?: AgentCallTrust, hidden: <T>(value: T) => T = (value) => value): void {
   const listResults = new AgentListResults()
   const machineAsPerson = (caller: AgentCaller) => caller.kind === "person" && machineCall()
   // A call from another of the person's devices that acts here is held to the grant this device gave its Apex first.
@@ -127,12 +128,13 @@ export function declareAgentMethods(methods: MethodTable, agents: () => (AgentOp
     const result = await agents()?.list(caller, input) ?? UNAVAILABLE
     return input.presentation === "summary" ? listResults.summarize(caller, result) : result
   })
-  methods.handle("mako:agents-read", async (caller: AgentCaller, input: AgentsReadInput) => {
+  methods.handle("mako:agents-read", async (caller: AgentCaller, input: AgentsReadCall) => {
     if (machineAsPerson(caller)) return MACHINE_AS_PERSON
     const refused = await held("mako:agents-read", [caller, input], caller.kind === "apex")
     if (refused) return refused
     const service = agents()
     if (!service) return UNAVAILABLE
+    if (input.select) return service.selectReports?.(caller, input) ?? UNAVAILABLE
     if (input.view === "pulls" && input.afterAction !== undefined) return { refused: "conflict", why: "afterAction applies to report follow-up pages, not PR snapshots." } satisfies AgentRefused
     if (input.view === "pulls") return listResults.read(caller, await service.read(caller, { child: input.child, view: "report", maxChars: 200 }), input)
     if (input.snapshot !== undefined || input.offset !== undefined || input.limit !== undefined)
@@ -144,7 +146,6 @@ export function declareAgentMethods(methods: MethodTable, agents: () => (AgentOp
   methods.handle("mako:agents-settle", (caller: AgentCaller, input: AgentsSettleInput) => machineAsPerson(caller) ? MACHINE_AS_PERSON : caller.kind === "apex" ? APEX_ACTS_THROUGH_ITS_GRANT : agents()?.settle(caller, hidden(input)) ?? UNAVAILABLE)
   methods.handle("mako:agents-answer", async (caller: AgentCaller, input: AgentsAnswerInput) => machineAsPerson(caller) ? MACHINE_AS_PERSON : (await held("mako:agents-answer", [caller, input], caller.kind === "apex")) ?? agents()?.answer(caller, hidden(input)) ?? UNAVAILABLE)
   methods.handle("mako:agents-stop", async (caller: AgentCaller, input: AgentsStopInput) => machineAsPerson(caller) ? MACHINE_AS_PERSON : (await held("mako:agents-stop", [caller, input], caller.kind === "apex")) ?? agents()?.stop(caller, input) ?? UNAVAILABLE)
-  methods.handle("mako:agents-wait", (caller: AgentCaller, input: AgentsWaitInput) => machineAsPerson(caller) ? MACHINE_AS_PERSON : caller.kind === "apex" ? APEX_ACTS_THROUGH_ITS_GRANT : agents()?.wait(caller, input) ?? UNAVAILABLE)
   methods.handle("mako:agents-status", (caller: AgentCaller, input: AgentsStatusInput) => machineAsPerson(caller) ? MACHINE_AS_PERSON : caller.kind === "apex" ? APEX_ACTS_THROUGH_ITS_GRANT : agents()?.status(caller, input) ?? UNAVAILABLE)
   methods.handle("mako:turn-wait", async (caller: AgentCaller, input: TurnWaitInput): Promise<TurnWaitResult> =>
     machineAsPerson(caller) ? { refused: "not-yours", why: NOT_THE_PERSON } : caller.kind === "apex" ? APEX_ACTS_THROUGH_ITS_GRANT : (await agents()?.turnWait?.(caller, input)) ?? { refused: "unavailable", why: "This host keeps no waits." })
@@ -161,6 +162,11 @@ export type AgentCallTrust = (via: string, channel: string, args: Json[]) => Pro
 /** What crosses as an agents call's argument: a caller or an input, read as the JSON it is to be checked. */
 type AgentCallArgument = AgentCaller | AgentsPlaceInput | AgentsCancelInput | AgentsMoveInput | AgentsListInput | AgentsReadInput | AgentsSendInput | AgentsAnswerInput | AgentsStopInput
 const ArgsJson = z.lazy(() => z.array(z.json()))
+
+/** Local projections share the read verb but never cross a placement. */
+interface ReportReader {
+  selectReports(caller: AgentCaller, input: AgentsReadCall): ReportSelection
+}
 
 /** A turn's wait (`wait` on the `mako` server), which the agents engine keeps. */
 interface TurnWaitOperations {
@@ -296,6 +302,9 @@ export function registerAgentTools(server: McpServer, door: AgentToolDoor, role?
             return { content: [{ type: "text" as const, text: pages.read(JSON.stringify([caller, role]), page.data.cursor) }] }
           }
           const answer = await door.invoke(tool.channel, [caller, { ...filled, ...args }])
+          // Older hosts strip unknown fields. Never pass off an ordinary read as the requested batch.
+          if (tool.verb === "read" && args.select && !answer.refused && !Array.isArray(answer.results))
+            return { isError: true, content: [{ type: "text" as const, text: agentToolText({ refused: "unsupported", why: "This host only supports ordinary report reads." }) }] }
           const text = tool.verb === "status" ? JSON.stringify(statusForModel(answer, args["detail"] === true)) : agentToolText(answer, tool.mcp.name)
           if (pages && !answer.refused) return { content: [{ type: "text" as const, text: await pages.first(JSON.stringify([caller, role]), text) }] }
           return { ...(answer.refused !== undefined && { isError: true }), content: [{ type: "text" as const, text }] }

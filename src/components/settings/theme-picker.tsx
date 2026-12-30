@@ -1,168 +1,181 @@
-import { useState, useSyncExternalStore, type CSSProperties, type KeyboardEvent, type ReactNode } from "react"
+import { useEffect, useState, useSyncExternalStore, type CSSProperties, type KeyboardEvent, type ReactNode } from "react"
 import { CheckIcon, ChevronRightIcon } from "lucide-react"
-import { appearanceBackground, appearanceName, appearanceTheme, BACKGROUNDS, builtInTheme, LOOKS, MAKO_THEME, SAVED_THEMES_MAX, type Appearance, type BackgroundId, type SidebarLook, type Theme } from "@mako/host/contracts/appearance"
-import { Action, Segmented } from "@/components/ui/kit"
-import { chosenLook, chosenPart, endPreview, glassAllowed, previewAppearance, sidebarInEffect, THEME_PAINTED } from "@/state/appearance"
+import { appearanceBackground, appearanceName, appearanceTheme, artStyle, ART_STYLES, BACKGROUNDS, builtInTheme, MAKO_THEME, SAVED_THEMES_MAX, type Appearance, type ArtStyle, type BackgroundId, type SidebarLook, type Theme } from "@mako/host/contracts/appearance"
+import { PLACES, placeNamed } from "@mako/host/contracts/places"
+import { Action, Segmented, SettingRow, Toggle } from "@/components/ui/kit"
+import { useLight } from "@/components/ui/use-light"
+import { Scene } from "@/components/ui/scene"
+import { OceanScene } from "@/components/ui/ocean-scene"
+import { chosenLook, chosenPart, endPreview, glassAllowed, previewAppearance, REDUCED_GLASS, sidebarInEffect, useBackground } from "@/state/appearance"
 import { cn } from "@/lib/utils"
 
-/**
- * Settings › Appearance's theme: a row of cards, each a palette with the background that suits it and glass chrome,
- * set in one click; pointing at one or moving to it with the arrows shows it on the whole window until the pointer or
- * focus leaves. Below them, one folded "Customize", which changes the chosen theme's background or its chrome (glass or
- * solid), and puts back the theme's own. Mako's card comes first and is the default. No sliders and no tokens: an agent
- * makes a palette of its own (`appearance_set`), which shows here as a card, with Keep to save it by name and Delete
- * to forget a saved one.
- *
- * Self-contained: it reads nothing and writes nothing itself, so the desk and the web hand it their own preference, and
- * it sits wherever Settings puts it.
- */
+const groups = {
+  Core: [MAKO_THEME, "True Black"],
+  Earth: ["Abyss", "Kelp", "Driftwood", "Fern", "Lagoon"],
+  Places: PLACES.map(({ name }) => name),
+  Expressive: ["Ink", "Dusk", "Coral", "Iris", "Honey", "Orchid"],
+}
+const cardsByGroup = Object.entries(groups).map(([key, names]) => [key, names.flatMap((name) => builtInTheme(name) ?? [])] as const)
+const styleNames = { cinematic: "Cinematic", painted: "Hand-painted", woodblock: "Woodblock" }
+
+function useMedia(query: string) {
+  return useSyncExternalStore((update) => {
+    const media = matchMedia(query)
+    media.addEventListener("change", update)
+    return () => media.removeEventListener("change", update)
+  }, () => matchMedia(query).matches, () => false)
+}
+
+function artwork(name: string, style: ArtStyle, small: boolean, motion = false) {
+  if (name === MAKO_THEME && style === "cinematic") {
+    return small ? <span className="background-tile size-full" data-background="engraving" /> : <OceanScene tone="ink" animated={motion} />
+  }
+  return <Scene name={name} style={style} motion={motion} small={small} />
+}
+
+export function ThemePicker({ appearance, saved, onChoose, onSave, onUndo, sidebarShown = true }: ThemeProps) {
+  const light = useLight()
+  useEffect(() => endPreview, [])
+  const reduced = useMedia("(prefers-reduced-motion: reduce)")
+  const opaque = useMedia(REDUCED_GLASS)
+  const [open, setOpen] = useState(false)
+  const current = appearanceName(appearance)
+  const custom = appearance?.custom
+  const unsaved = custom && !saved.some((theme) => theme.name === custom.name) ? custom : undefined
+  const own = unsaved ? [unsaved, ...saved] : saved
+  const selectedGroup = custom ? "Custom" : Object.entries(groups).find(([, names]) => names.some((name) => name === current))?.[0] ?? "Core"
+  const [browsing, browse] = useState<{ from: string; group: string }>()
+  const collections = new Map<string, readonly Theme[]>(cardsByGroup)
+  if (own.length) collections.set("Custom", own)
+  const group = browsing?.from === selectedGroup && collections.has(browsing.group) ? browsing.group : selectedGroup
+  const cards = collections.get(group) ?? []
+  const builtIn = group !== "Custom"
+  const style = appearance?.style ?? "cinematic"
+  const shown = useBackground((state) => state)
+  const place = placeNamed(shown.scene ?? "")
+  const heading = shown.scene && !custom ? shown.scene : current
+  const motion = shown.motion && !reduced
+  const styleSelected = artStyle(appearance) ?? (!appearance?.background && current === MAKO_THEME ? "cinematic" : undefined)
+  const canGlass = !opaque && (!globalThis.CSS || CSS.supports("backdrop-filter", "blur(1px)")) && glassAllowed(appearanceTheme(appearance ?? undefined))
+  const sidebar = canGlass ? sidebarInEffect(appearance) : "solid"
+  const change = (next: Appearance) => {
+    endPreview()
+    browse(undefined)
+    onChoose(next)
+  }
+  const choose = (theme: Theme) => change(chosenLook(theme, builtIn, appearance))
+  const forget = (theme: Theme) => {
+    onSave(saved.filter((each) => each.name !== theme.name))
+    if (theme.name === custom?.name) change(chosenPart(appearance, { background: undefined, style: undefined, theme: MAKO_THEME, custom: undefined }))
+  }
+  return (
+    <div className="flex flex-col gap-3" data-theme-picker>
+      <div className="flex items-baseline gap-2">
+        <strong className="text-ui font-medium">{!custom && heading === MAKO_THEME ? "Classic" : heading}</strong>
+        {place && <span className="text-label text-muted-foreground">{place.shore}</span>}
+      </div>
+      <div aria-hidden className="theme-preview relative isolate overflow-hidden bg-shell" data-material={sidebar}>
+        {shown.scene && shown.style ? artwork(shown.scene, shown.style, false, motion) : <OceanScene animated={motion} />}
+        {sidebarShown && <><span className="preview-rail" /><span className="preview-composer"><span>↑</span></span></>}
+      </div>
+      <div className="flex flex-wrap gap-1" role="group" aria-label="Collection">
+        {[...collections.keys()].map((key) => (
+          <button type="button" key={key} aria-pressed={group === key} onClick={() => browse({ group: key, from: selectedGroup })}
+            className="pressable px-2 py-1 text-label font-medium text-muted-foreground hover:bg-fill-hover aria-pressed:bg-raised aria-pressed:text-foreground">{key}</button>
+        ))}
+      </div>
+      <Tiles label="Theme">
+        {cards.map((card, index) => {
+          const selected = group === selectedGroup && card.name === current
+          const next = chosenLook(card, builtIn, appearance)
+          const palette = appearanceTheme(next) ?? card
+          const mode = light ? palette.light : palette.dark
+          const colours: CSSProperties & Record<`--${string}`, string> = { "--shell": mode.background, "--surface": mode.surface, "--sea": mode.accent, "--foreground": mode.text, background: mode.background }
+          const previewStyle = artStyle(next)
+          const scene = builtIn ? card.name : MAKO_THEME
+          return (
+            <Tile key={group + card.name} name={card.name} title={card.name === MAKO_THEME && builtIn ? "Classic" : card.name}
+              selected={selected} first={group !== selectedGroup && index === 0}
+              onPreview={() => previewAppearance({ theme: palette, background: appearanceBackground(next), scene: previewStyle ? scene : undefined, style: previewStyle })}
+              onChoose={() => choose(card)}
+              onForget={builtIn || card === unsaved ? undefined : () => forget(card)}>
+              {builtIn ? <span className="relative flex size-full overflow-hidden" style={colours}>
+                {artwork(card.name, style, true)}
+              </span> : <Miniature mode={mode} background={appearanceBackground(appearance)} sidebar={sidebar} />}
+            </Tile>
+          )
+        })}
+      </Tiles>
+      {appearance?.by && <div className="flex items-center gap-2 text-label text-muted-foreground">
+        <span className="min-w-0 truncate">Set by {appearance.by.title || "a Thread"}</span>
+        <Action size="xs" tone="tonal" onClick={onUndo}>Undo</Action>
+      </div>}
+      {unsaved && <div><Action size="xs" tone="tonal" onClick={() => onSave([unsaved, ...saved].slice(0, SAVED_THEMES_MAX))}>Keep {unsaved.name}</Action></div>}
+      {custom && !unsaved && <div><Action size="xs" tone="tonal" onClick={() => forget(custom)}>Delete {custom.name}</Action></div>}
+      <div data-setting-row="art-style">
+        <div data-setting-title className="mb-2 text-ui font-medium">Art style</div>
+        <div role="group" aria-label="Art style" className="grid grid-cols-3 gap-2">
+          {ART_STYLES.map((value) => (
+            <button key={value} type="button" aria-pressed={styleSelected === value}
+              onClick={() => change(chosenPart(appearance, { style: value, background: undefined }))}
+              className="pressable flex min-w-0 flex-col items-center gap-1 text-label text-muted-foreground aria-pressed:font-medium aria-pressed:text-foreground">
+              <span className="relative flex h-14 w-full overflow-hidden bg-shell">{artwork(custom ? MAKO_THEME : current, value, true)}</span>
+              <span>{styleSelected === value && <CheckIcon className="mr-1 inline size-3" />}{styleNames[value]}</span>
+            </button>
+          ))}
+        </div>
+      </div>
+      <div>
+        {sidebarShown && <SettingRow title="Material" description={canGlass ? undefined : opaque ? "Your display settings use solid surfaces." : "Solid keeps this theme readable."}>
+          <Segmented<SidebarLook> label="Material" value={sidebar} disabled={!canGlass}
+            options={[{ value: "solid", label: "Solid" }, { value: "glass", label: "Glass" }]}
+            onChange={(value) => change(chosenPart(appearance, { sidebar: value }))} />
+        </SettingRow>}
+        <SettingRow title="Background motion" description={reduced ? "Paused by Reduce Motion." : undefined}>
+          <Toggle label="Background motion" on={motion} disabled={reduced} onChange={() => change(chosenPart(appearance, { motion: !motion }))} />
+        </SettingRow>
+      </div>
+      <div>
+        <button type="button" aria-expanded={open} data-theme-customize onClick={() => setOpen(!open)}
+          className="pressable -ml-1 flex h-7 items-center gap-1 px-1 text-label text-muted-foreground hover:text-foreground">
+          <ChevronRightIcon className={cn("size-3 transition-transform duration-100", open && "rotate-90")} />
+          Custom background
+        </button>
+        {open && <div className="mt-2 flex flex-col gap-3">
+          <BackgroundPicker appearance={appearance} onChoose={change} />
+          {appearance?.background && <div><Action size="xs" tone="tonal" onClick={() => change(chosenPart(appearance, { background: undefined, style }))}>Use theme artwork</Action></div>}
+        </div>}
+      </div>
+    </div>
+  )
+}
+
 interface ThemeProps {
   appearance: Appearance | null
   saved: readonly Theme[]
   onChoose: (next: Appearance) => void
   onSave: (next: Theme[]) => void
   onUndo: () => void
-  /** Offer the chrome's look: a phone has no sidebars, so its Customize is the background alone. */
+  /** Phones have no sidebars. */
   sidebarShown?: boolean
-}
-
-interface Card {
-  name: string
-  theme: Theme
-  builtIn: boolean
-  background: BackgroundId
-  sidebar: SidebarLook
-  unsaved?: true
-}
-
-export function ThemePicker({ appearance, saved, onChoose, onSave, onUndo, sidebarShown = true }: ThemeProps) {
-  const light = useLight()
-  const [open, setOpen] = useState(false)
-  const current = appearanceName(appearance ?? undefined)
-  const background = appearanceBackground(appearance)
-  const sidebar = sidebarInEffect(appearance)
-  const unsaved = appearance?.custom && !saved.some((theme) => theme.name === appearance.custom?.name) ? appearance.custom : undefined
-  // SAFETY: every look names a built-in palette (`LOOKS`, held by scripts/test-appearance.ts).
-  const presets: Card[] = LOOKS.map((look) => ({ name: look.name, theme: builtInTheme(look.theme)!, builtIn: true, background: look.background, sidebar: look.sidebar }))
-  // A palette of the person's own, or an agent's, wears the background and chrome in effect.
-  const own: Card[] = [...saved, ...(unsaved ? [unsaved] : [])].map((theme) => ({ name: theme.name, theme, builtIn: false, background, sidebar, ...(theme === unsaved && { unsaved: true as const }) }))
-  const cards = [...presets, ...own]
-  // The chosen card wears what's in effect, customized or not; what Reset puts back is its own.
-  const chosenCard = cards.find((card) => card.name === current && card.builtIn === !appearance?.custom)
-  const customized = chosenCard?.builtIn === true && (chosenCard.background !== background || chosenCard.sidebar !== sidebar)
-  const choose = (card: Card) => {
-    endPreview()
-    onChoose(chosenLook(card.theme, card.builtIn, card.background, card.sidebar))
-  }
-  const forget = (card: Card) => {
-    if (card.builtIn || card.unsaved) return
-    endPreview()
-    onSave(saved.filter((theme) => theme.name !== card.name))
-    // SAFETY: Mako's own look is the first of `LOOKS`.
-    if (card === chosenCard) choose(presets[0]!)
-  }
-  const glassHere = glassAllowed(appearanceTheme(appearance ?? undefined))
-
-  return (
-    <div className="flex flex-col gap-3" data-theme-picker>
-      <Tiles label="Theme">
-        {cards.map((card) => {
-          const selected = card === chosenCard
-          const label = !card.builtIn && builtInTheme(card.name) ? `${card.name} (custom)` : card.name
-          return (
-            <Tile
-              key={`${card.builtIn}:${card.name}`}
-              name={label}
-              title={card.unsaved ? `${label} (not kept)` : label}
-              selected={selected}
-              first={!chosenCard && card.name === MAKO_THEME}
-              onPreview={() => previewAppearance({ theme: card.theme, background: card.background, sidebar: card.sidebar })}
-              onChoose={() => choose(card)}
-              onForget={card.builtIn || card.unsaved ? undefined : () => forget(card)}
-            >
-              <Miniature mode={light ? card.theme.light : card.theme.dark} background={selected ? background : card.background} sidebar={selected ? sidebar : card.sidebar} />
-            </Tile>
-          )
-        })}
-      </Tiles>
-      {appearance?.by ? (
-        <div className="flex items-center gap-2 text-label text-muted-foreground">
-          <span className="min-w-0 truncate">Set by {appearance.by.title || "a Thread"}</span>
-          <Action size="xs" tone="tonal" onClick={onUndo}>Undo</Action>
-        </div>
-      ) : unsaved ? (
-        <div className="flex items-center gap-2 text-label text-muted-foreground">
-          <Action size="xs" tone="tonal" onClick={() => onSave([unsaved, ...saved].slice(0, SAVED_THEMES_MAX))}>Keep {unsaved.name}</Action>
-        </div>
-      ) : null}
-      <div>
-        <button
-          type="button"
-          aria-expanded={open}
-          data-theme-customize
-          onClick={() => setOpen(!open)}
-          className="pressable -ml-1 flex h-7 items-center gap-1 px-1 text-label text-muted-foreground hover:text-foreground"
-        >
-          <ChevronRightIcon className={cn("size-3 transition-transform duration-100", open && "rotate-90")} />
-          Customize {current}
-          {customized ? <span className="text-faint">· customized</span> : null}
-        </button>
-        {open ? (
-          <div className="mt-2 flex flex-col gap-4 pl-4">
-            <div className="flex flex-col gap-2">
-              <div>
-                <div className="text-label text-foreground">Background</div>
-                <p className="text-label text-muted-foreground">{sidebarShown ? "Fills new Threads and shows through Glass" : "Behind an empty Thread"}</p>
-              </div>
-              <BackgroundPicker appearance={appearance} onChoose={onChoose} />
-            </div>
-            {sidebarShown ? (
-              <div className="flex items-center justify-between gap-4">
-                <div className="min-w-0">
-                  <div className="text-label text-foreground">Sidebars and title bar</div>
-                  <p className="text-label text-muted-foreground">
-                    {glassHere ? "Glass also shows a dimmer background behind messages" : `Solid keeps ${current}’s text readable`}
-                  </p>
-                </div>
-                <Segmented<SidebarLook>
-                  label="Sidebars and title bar"
-                  value={glassHere ? sidebar : "solid"}
-                  disabled={!glassHere}
-                  options={[
-                    { value: "glass", label: "Glass" },
-                    { value: "solid", label: "Solid" },
-                  ]}
-                  onChange={(next) => onChoose(chosenPart(appearance, { sidebar: next }))}
-                />
-              </div>
-            ) : null}
-            {customized && chosenCard ? (
-              <div>
-                <Action size="xs" tone="tonal" onClick={() => choose(chosenCard)}>Reset to {chosenCard.name}’s own</Action>
-              </div>
-            ) : null}
-          </div>
-        ) : null}
-      </div>
-    </div>
-  )
 }
 
 /** What lies behind an empty Thread and the glass chrome: today's engraving, its recolourings, and backgrounds of their own. */
 function BackgroundPicker({ appearance, onChoose }: Pick<ThemeProps, "appearance" | "onChoose">) {
-  const current = appearanceBackground(appearance)
+  const current = artStyle(appearance) ? undefined : appearanceBackground(appearance)
   const choose = (background: BackgroundId) => {
     endPreview()
     onChoose(chosenPart(appearance, { background }))
   }
   return (
     <Tiles label="Background">
-      {BACKGROUNDS.map((background) => (
+      {BACKGROUNDS.map((background, index) => (
         <Tile
           key={background.id}
           name={background.name}
           title={background.moves ? `${background.name}, moving` : background.name}
           selected={background.id === current}
+          first={!current && index === 0}
           onPreview={() => previewAppearance({ background: background.id })}
           onChoose={() => choose(background.id)}
         >
@@ -170,19 +183,6 @@ function BackgroundPicker({ appearance, onChoose }: Pick<ThemeProps, "appearance
         </Tile>
       ))}
     </Tiles>
-  )
-}
-
-/** Whether the page wears the light mode now, heard on each change of look. */
-function useLight(): boolean {
-  return useSyncExternalStore(
-    (changed) => {
-      document.addEventListener(THEME_PAINTED, changed)
-      return () => document.removeEventListener(THEME_PAINTED, changed)
-    },
-    () => document.documentElement.classList.contains("light"),
-    // Drawn without a page (a test's render to markup): the dark mode, Mako's own default.
-    () => false
   )
 }
 
@@ -255,14 +255,14 @@ function Tile({ name, title, selected, first = false, onPreview, onChoose, onFor
       <span
         className={cn(
           "flex h-14 w-full overflow-hidden outline-offset-2 group-focus-visible:outline-2 group-focus-visible:outline-sea",
-          selected ? "outline-2 outline-foreground" : "outline-1 outline-hairline group-hover:outline-ring"
+          "relative", selected ? "outline-1 outline-sea" : "group-hover:brightness-110"
         )}
       >
         {children}
       </span>
       <span className={cn("flex max-w-full items-center gap-1 text-label", selected ? "font-medium text-foreground" : "text-muted-foreground")}>
         {selected ? <CheckIcon aria-hidden className="size-3 shrink-0" /> : null}
-        <span className="truncate">{name}</span>
+        <span className="truncate">{title === "Classic" ? title : name}</span>
       </span>
     </div>
   )

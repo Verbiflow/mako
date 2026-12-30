@@ -150,6 +150,10 @@ const READ_FIRST = new Set([
     const found = enterLanding(SETTINGS_SECTIONS.filter((section) => sectionMatches(section, term, harnesses)), activeId, term)
     return found && `${found.section.id}#${found.row ? rowAnchor(found.row) : ""}`
   }
+  assert.equal(landing("general", "woodblock"), "appearance#art-style")
+  assert.equal(landing("general", "glass"), "appearance#material")
+  assert.equal(landing("general", "animated"), "appearance#background-motion")
+  assert.equal(landing("general", "reader"), "appearance#chat-style")
   assert.equal(landing("models", "rules"), "rules#")
   assert.equal(landing("general", "skills"), "skills#")
   assert.equal(landing("agents", "git"), "git#")

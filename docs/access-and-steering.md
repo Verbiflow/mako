@@ -341,8 +341,7 @@ covers the store, the merge and the offers.
 ### Appearance
 
 Mako's look is three account preferences: `theme` (system, light or dark),
-`appearance` (the palette that mode wears, and the background behind an empty
-Thread) and `appearance.saved` (palettes kept by name), all in
+`appearance` (the palette, material, artwork and background motion) and `appearance.saved` (palettes kept by name), all in
 `contracts/preferences.ts`, so a change made in one window, on the web or by an
 agent is worn by every window and device at once through the path above. A
 palette is data (`contracts/appearance.ts`): five seeds (`seededTheme`: the
@@ -357,39 +356,24 @@ wears `index.css` exactly, and nothing about it is computed at start.
 Another palette is one stylesheet (`themeCss`, `#mako-theme`) setting a dozen
 tokens on the root, written in one go (`paintAppearance`), with every control's
 colour transition held for that frame (`withoutTransitions`): one restyle, no
-layout and no React render (`npm run audit:desk -- --phases appearance`). The
+layout and updates only to the scene subscribers (`npm run audit:desk -- --phases appearance`). The
 desk starts in Mako's default look until the host sends the current settings.
 The previous window store (`mako.prefs.v1`) has no account identity. Desktop
 reads only local settings from it and saves those in `mako.prefs.v2`. The
 previous look, model choices and permissions cannot appear on first paint.
 Whatever draws colours of its own (the Output dock) hears `mako:theme-painted` and recolours in place.
 
-Settings › Appearance has one model. **Theme** is a row of cards (`LOOKS`,
-`theme-picker.tsx`), each a palette with the background that suits it and glass
-chrome, set in one click; Mako's own comes first, today's palette and engraving,
-and is the default. Hover or focus previews a card on the whole window. One folded
-**Customize <theme>** changes the chosen theme's background, or its sidebars and
-title bar, Glass or Solid; the card then shows the change and says "customized",
-and **Reset to <theme>'s own** puts the card back. **Mode** is dark, light or
-auto. There are no sliders and no tokens for the person; an agent's own palette
-shows as a card.
+Settings › Appearance groups themes under Core, Earth, Places, Expressive and Custom. The picker previews
+locally on pointer or keyboard focus. Selecting a theme changes the palette and scene while keeping the
+material, motion and art style choices. Mode follows the operating system when set to System. The original
+Mako engraving remains the default, labelled Classic. See [Theme choices](design.md#theme-choices).
 
-Glass lays one still picture under the title bar, the two rails and the conversation.
-The reading pane adds 66% of its surface colour over the picture. Files, code blocks,
-the composer and other raised surfaces keep their own backgrounds. An empty Thread
-keeps its separate scene and motion settings. Solid leaves the rails and conversation
-opaque. Reduce transparency starts the desk on Solid unless the person has chosen
-a look explicitly. A palette that fails the contrast check always uses Solid.
-The retired `tinted` setting reads as Glass. On a phone Customize changes only the
-background.
-
-`WindowBackdrop` reuses the empty Thread’s engraving as a luminance mask. The sky
-and the other backgrounds combine static gradients with the current lines in
-`ocean-current.svg`. There is no live blur or background animation behind messages.
-`glassHolds` checks the shell, each ink, the reading tint over each, and the selected
-row in both modes. It requires 4.5 to 1 for text and muted text and 3 to 1 for hints.
-The left rail adds more shell colour where the waves cross the list. Dates in the list
-and bylines in the conversation use the palette’s muted text colour on Glass.
+The optional fields `style` and `motion` travel with the appearance choice and its Undo snapshot. Earlier
+choices without a style continue using the saved background and original palette. The retired `tinted`
+setting reads as Glass. Reduced transparency or a palette that fails the contrast check uses Solid.
+A phone omits the material control. The desk paints the scene once behind the window, including the
+conversation. On Glass, the sidebars and composer filter the artwork underneath. The palette's controls
+and text must still pass `glassHolds` for both modes.
 
 An agent reads and changes it with the in-Thread `mako` server's
 `appearance_set` (`AppearanceTool`; naming nothing to change, it reads the look), offered to Threads and
@@ -399,7 +383,7 @@ replaced, which Settings and a toast offer to Undo in one click. It works from
 any place: a device writes the account as a Mac does, and a cloud machine, which
 otherwise only reads its person's preferences, writes the look alone
 (`MACHINE_PREFERENCES`, on its own credential), so the change reaches every
-window of the person's from the account. The backgrounds (`BACKGROUNDS`, `OceanScene`) move only
+window of the person's from the account. The original backgrounds (`BACKGROUNDS`, `OceanScene`) move only
 on the compositor, in steps, and rest while the window is hidden, covered or
 left alone, the composer has focus, anything scrolls, motion is reduced or the
 battery is low and draining (`npm run audit:desk -- --phases backgrounds`).
@@ -494,7 +478,12 @@ a plain Thread the keeper of a plan (`Apexes.keeperOf`).
 
 **Fin to Fin.** Fins of one lead write to each other by name on any device. Only the lead's device knows them all, so a
 Fin elsewhere sends its words up as a progress report that hands them on, and that device passes them to the sibling
-(`FinMessages.passPeerOn`) without waking the lead, or wakes it when it can't. A place that can't tell a peer's words from
+(`FinMessages.passPeerOn`) without waking the lead, or wakes it when it can't. The sender's request is the
+report ID. The lead derives the local request from `peer:<report ID>` or sends `peer:peer:<report ID>` as the
+next device's client key. Repeated notices don't dispatch again. The optional handoff fields carry only
+`deliver: steer` and `reply: none`. Older hosts strip unknown fields and keep their queue and completion defaults,
+so no version bump is needed. A queued relay receipt confirms neither steering nor silence.
+A place that can't tell a peer's words from
 the lead's (`AgentsCapabilities.peers`) is sent none. The message says who wrote it and that it instructs nobody; it
 closes none of the Fin's questions. If a peer's message starts a turn while a wait is armed, acknowledging the
 message leaves the wait in place. Only an explicit result from that turn finishes the work. Three new messages an hour go from one Fin to another; an answer to the other's
@@ -740,6 +729,41 @@ A Fin can acknowledge a note or answer while a timer or another blocking questio
 That acknowledgement leaves dependent Fins queued. Once the last blocking question is answered and no timer
 remains, the turn can finish normally. An explicit result still counts.
 
+### Choosing when a Fin hears a message
+
+For a correction or an answer that unblocks the current turn, a lead or sibling uses
+`agents_send` with `deliver: "steer"`. The harness decides when it can take the message.
+Routine follow-ups use `deliver: "queue"` (the default). Neither choice issues a stop.
+Only the lead can explicitly request `interrupt`. A sibling provides information only.
+Use `reply: "none"` for an FYI. It can still start a turn, but completing that notification
+alone creates no result or wake. Use ordinary progress for news the lead can read later.
+For a question that needs an answer, a lead uses `expects: "answer"`. The Fin can link a
+progress report with `answers: [request]`.
+
+A rate refusal sends nothing. For a blocker, use one progress report with an explicit
+`handoff: {to: "fin:name"}` and the correction the lead should pass on. A notice routes
+the report under the Fin's wake policy. It does not confirm a wake, a reply or a relay.
+A report with `delivered: "none"` requests no lead notice. A question or an action stays
+open until answered or settled, even if someone reads the report.
+
+For a local send, use `agents_read` with just `child: "send:<Fin ID>:<request>"` from
+the sending Session, using the exact `child` and `request` returned by `agents_send`.
+Look once when the outcome matters. The read neither wakes the Fin nor changes its queue.
+The receipt gives age in milliseconds from admission, dispatch time in epoch milliseconds
+when recorded, folded turn status, and provider evidence. Submission alone does not confirm
+acceptance. The enclosing turn ending does not establish that the model acted on a steer.
+Only an explicitly linked report counts as an answered receipt. An ordinary result can
+still settle the lead's reminder. Peer replies and placed sends have no such local link.
+
+While a steer awaits confirmation, the send returns `queued` with `continuity: "pending"`.
+The action owns the saved row. Acceptance consumes it once. A confirmed refusal restores
+its original queue position and the receipt shows `fallback: "queue"` even after dispatch.
+An unknown outcome is never a reason to repeat a message. This also applies when the
+lead receives a question by steer. An unconfirmed steer closes the report outbox without
+queuing a second digest. It provides no delivery time, so it cannot start the lead's
+answer window or let an unrelated message close the question. The question remains
+open in `agents_read` after a restart. An explicit refusal still queues the digest.
+
 ### Recovering a start or a decision
 
 A call with no `clientKey` isn't refused: Mako makes one (`KeylessCalls`), the same for the same words within two
@@ -809,6 +833,25 @@ Rows marked `truncated` give references for details in the file. If storage fail
 says why. The original caller and role can page on that grant for up to 30 minutes, subject to an
 eight-list and two-million-character cache limit. For an expired cursor, use the file or refresh
 without `since`. Paging makes no host list call and never reads a path from the caller.
+
+A report read says whether the rendered text is `complete` and returns the stored `report` ID when the caller did not supply it.
+The default 24,000 characters fit a full 16,000-character summary plus its heading.
+A transcript or saved record still defaults to 8,000 characters.
+
+For an exact local field, use `agents_read` with `child`, `report` and
+`select: {field: "summary", start: -100}` for the last 100 UTF-16 units.
+A positive start is zero-based. `maxChars` bounds each window (2–2,048, default 256).
+`find` selects the first case-sensitive literal match at or after start. Continue with
+`start` set to `next` for the next match, or the next slice without a search.
+Here `complete` means no more matching starts or slices remain from the requested
+offset. A missing field, a miss and an inaccessible report are distinct.
+Other fields are `question`, `note`, `action` and `status`. Every result includes
+the original report status. For the same query on more local reports add up to seven
+`{child, report}` pairs in `select.also`. Results follow request order, including
+duplicates and refusals. If the 24 KB row budget fills, resubmit the remaining
+pairs beginning at `nextIndex` (zero-based, including the first pair).
+The host checks ownership each time. Use an ordinary read for placed Fins,
+current actions, questions and evidence. An original field cannot establish current custody.
 
 For the oldest pending action, call `agents_status` and pass `actions.oldest.agents_read` to `agents_read`.
 This works even when the latest changes push that action out of the reminder. For an overview by Fin,
@@ -2619,10 +2662,13 @@ sends the person's steer through the host and fails if Mako stopped the turn
 for it or the agent never heard it.
 
 A steer's receipt says `accepted` only once the harness took it: Claude's
-`command_lifecycle` or the step that reads it, Codex's `turn/steer` answer,
+`command_lifecycle` start or completion, echo or reply naming the message, Codex's `turn/steer` answer,
 Grok's interject, Devin's and Antigravity's second prompt answered or the turn
-going on after it (`AcpPromptTurn.steer`), Cursor's `complete_delivered`. A
-steer refused (an ACP prompt that errs or is cancelled, Cursor's
+going on after it (`AcpPromptTurn.steer`), Cursor's `complete_delivered`. Claude can still withdraw a queued steer before it starts.
+While the CLI holds it behind a command the receipt stays pending, even beyond the deadline for
+an unanswered send. Stop can withdraw it. A cancellation or a turn ending without evidence of delivery
+keeps the words in the receipt without sending them again.
+A steer refused (an ACP prompt that errs or is cancelled, Cursor's
 `revert_to_followup`) comes back `not-accepted` and goes as the next message,
 with a notice saying so. Cursor holds a steer while a subagent runs (77 s in the
 `--lands` check): its receipt waits for Cursor's answer, and Mako never sends

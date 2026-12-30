@@ -165,6 +165,36 @@ try {
   }
   console.log("PASS: native: on all seven harnesses the person's steer goes into the running turn, accepted once the harness takes it")
 
+  {
+    const w = await world("claude", "late-answer")
+    try {
+      await w.running()
+      const input = { kind: "steer" as const, id: randomUUID(), requestId: w.first, text: "check the parser", attachments: [] }
+      const pending = w.owner.act(w.id, input)
+      await until("the steer reaching the driver", () => w.steers.length === 1)
+      w.end()
+      w.answer.reject(new Error("Turn ended without confirming delivery"))
+      assert.equal((await pending).state.kind, "uncertain")
+      assert.equal((await w.owner.act(w.id, input)).state.kind, "uncertain")
+      assert.deepEqual(w.steers, [input.text], "reading the receipt never sends again")
+      assert.equal(w.prompts.length, 1)
+    } finally { await w.close() }
+  }
+
+  // The desk may still see the running turn after its end reached the host. Its saved run ID is history.
+  {
+    const w = await world("codex", "ended")
+    try {
+      await w.running()
+      w.end()
+      const input = { kind: "steer" as const, id: randomUUID(), requestId: w.first, text: "check the parser", attachments: [] }
+      await assert.rejects(w.owner.act(w.id, input), /no longer running/)
+      assert.deepEqual(w.steers, [], "no steer goes to a finished run")
+    } finally { await w.close() }
+  }
+
+  console.log("PASS: no replay after an uncertain steer and no delivery to a finished turn")
+
   // A refusal comes back as one, and a queued message steered goes back in line, visibly.
   {
     const w = await world("grok", "refused")

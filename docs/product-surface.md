@@ -610,6 +610,43 @@ holding; Resume (`mako:pause-all-resume`, all or one Apex's conversations) sends
 first" on a Fin's row (`Agents.first`, `mako:agents-first`) is the person's alone: that Fin is Now (`priorityOf`'s
 `first`) until its work ends. `test-between-apexes.ts`, `test-leases.ts` and `test-rail-health.tsx` hold them.
 
+## Opening a project
+
+In **By project**, the name opens a page beside the rail. The leading mark folds the group,
+the plus starts a Thread there, and each Thread still opens directly. The project has no
+conversation of its own. The desktop parks the workbench as it does for the Inbox. Escape
+or the close button restores it and returns focus to the project name. On the web, including
+the phone's **Projects** list, the address names a listed Thread so the folder stays out of
+the URL. Back from a source Thread returns to the project. If the anchor leaves the listing,
+the page offers Back instead of guessing another folder.
+
+The title and section headings share the left gutter of the Inbox, Automations and Pull requests
+(`ListPage`). Requests come first. Project work uses the rail's Thread and Session identities.
+Opening a request takes the person to the original Thread, where its access controls still apply.
+A decision opens its source evidence and owner. A history pointer links to its Thread only
+when the revision matches the shared finding and the Thread is still in the project. Opening
+the Thread does not resolve the original excerpt. Only the local desk reads saved project instructions
+and lessons, excluding global and superseded memories. Project facts come from the selected
+Thread's host (`project-coordination.md`). Refresh, reconnect and returning to the page read
+again. A failed read keeps the mounted page's previous answer with a warning. Changing account
+or anchor discards it.
+
+The integration queue appears only when a host supplies one. A combined failure is explained
+once when every member passed alone on the same base in that batch. Review test results shows
+the combined candidate and the individual retests. Queue history holds the identifiers and
+commit links for copying. Shared queue findings name the change and destination, with the
+test summary and revision under details. A passing test never implies publication. This projection has no
+write actions. A missing queue supplies no information about whether work is waiting.
+
+The project name no longer toggles its Threads. The chevron uses the existing fold preferences.
+If the device hint cannot fit, the button keeps it in its description and tooltip. A folder
+picker still chooses the destination for a draft. Project settings still edit the folder.
+Neither is a store for decisions. The page uses the existing list navigation and reads one
+snapshot through the Thread, without copying pending work into another store.
+
+Use `?mock&app=rail` for the desktop and `/scripts/web-desk.html?webapp&coordination` on the
+fixture server for the wide and phone forms. Both use synthetic queue results.
+
 ## The calm rail
 
 The left rail at rest draws a row's fin, its title and its time, and nothing else; the rest is under the pointer, on

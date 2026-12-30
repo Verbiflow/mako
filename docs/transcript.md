@@ -43,6 +43,9 @@ must not introduce another transcript renderer.
 
 Later reads, inputs and stops fold into the row that started the work, in transcript order.
 The live step can show a read on its own, using the current command or agent name.
+A steer can arrive while a call still runs. The call stays live above the steer until it returns or the
+provider moves on. Only finished calls count toward the summary. After a minute without provider activity
+the silence shows alongside the running call. Sending a steer does not reset that clock.
 `background-work.ts` reuses the previous links only while those labels, list calls,
 folded actions, handles and roster entries still agree, even if the call counts stay the same.
 

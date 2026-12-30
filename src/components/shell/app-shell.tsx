@@ -1,3 +1,4 @@
+import { DesktopProject } from "@/components/project/desktop-project"
 import { loadMediaTypes } from "@/lib/media-types"
 import { gitOnFocus } from "@/lib/focus-refresh"
 import { HostConnectionNotice } from "./host-connection-notice"
@@ -149,7 +150,7 @@ export function AppShell() {
     <TooltipProvider delayDuration={350}>
       <WorkspaceFocusProvider>
         <div data-window-shell className="relative isolate flex h-svh flex-col overflow-hidden bg-shell text-foreground">
-          <WindowBackdrop />
+          <WindowBackdrop paused={settingsOpen} />
           <TitleBar />
           {/* What the window says of itself (the host's link, an update or quit, macOS's file-change service) floats
               under the title bar as the toasts do, narrow enough to leave theirs clear at the top right. It comes with
@@ -216,6 +217,7 @@ export function AppShell() {
                 <InboxView />
                 <AutomationsView />
                 <PullsPageView />
+                <DesktopProject />
               </div>
             )}
           </div>

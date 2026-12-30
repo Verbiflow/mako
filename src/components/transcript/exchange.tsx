@@ -276,7 +276,16 @@ function TurnExchange({
   const lastSection = answered.at(-1)
   // The newest step of a running turn: the trailing work section's own row,
   // or a row of its own under prose or a note, or under the prompt alone.
-  const liveTail = streaming && lastSection?.kind !== "work"
+  // A steer splits the transcript while the same call can still be running. Keep that step live until
+  // the call returns, or the summary would say it finished and the row below the steer would say only "Working".
+  const latest = streaming ? answered.findLast((section) => section.kind !== "steer") : undefined
+  const step = useMemo(() => {
+    if (latest?.kind !== "work") return undefined
+    const current = liveStep(latest.messages)
+    if (latest === lastSection) return current
+    return current.call ? { ...current, steered: true } : undefined
+  }, [latest, lastSection])
+  const liveTail = streaming && !step
   const steers = sections.filter((section) => section.kind === "steer").length
   const renderSection = (section: PlacedSection, index: number, whole = false): ReactNode =>
     section.kind === "note" ? (
@@ -303,7 +312,7 @@ function TurnExchange({
         id={`${exchange.id}:${section.id}`}
         messages={section.messages}
         startedAt={index === 0 ? began : undefined}
-        live={Boolean(streaming && section === lastSection)}
+        step={section === latest ? step : undefined}
         whole={whole}
         interrupted={Boolean(interrupted) && index === lastWork}
         failed={Boolean(failed && index === lastWork)}
@@ -912,7 +921,7 @@ function WorkSection({
   id,
   messages,
   startedAt,
-  live,
+  step,
   whole = false,
   interrupted,
   failed,
@@ -922,7 +931,7 @@ function WorkSection({
   id: string
   messages: ChatMessage[]
   startedAt?: number
-  live: boolean
+  step?: LiveStepData
   /** Drawn as its steps, never folded under a summary of its own: the turn's fold already is one. */
   whole?: boolean
   interrupted: boolean
@@ -935,7 +944,7 @@ function WorkSection({
     () => summarizeWork(messages, links, startedAt),
     [messages, links, startedAt]
   )
-  const step = useMemo(() => (live ? liveStep(messages) : undefined), [live, messages])
+  const live = Boolean(step)
   // While it runs, the summary says only what has finished; the running step is its own rows.
   const done = useMemo(() => (step ? summarizeWork(messages, links, undefined, step.calls) : undefined), [step, messages, links])
   // The open list leaves out what the live row under it says, so the row stays its last entry.
