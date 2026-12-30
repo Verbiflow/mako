@@ -1504,7 +1504,8 @@ async function twinNamesProof(harness: string, project: string): Promise<Proved>
   if (!(await timed("moved", async () => {
     const outcome = OutcomeSchema.parse(await call("mako:thread-move", [id, randomUUID()]))
     if (outcome.kind !== "moved") throw new Error(`${outcome.kind}: ${outcome.reason}`)
-    await git(folder, "rm", "-q", "--cached", "--", twin)
+    // Out of the index only: Git refuses `rm --cached` of a file staged unlike both the disk and HEAD.
+    await git(folder, "update-index", "--force-remove", "--", twin)
     before = `${await git(folder, "rev-parse", "HEAD")} ${await git(folder, "status", "--porcelain")}`
     return `${outcome.cloudThread}; ${twin} left this index`
   }))) return { steps, conversation: id }
