@@ -571,6 +571,16 @@ counts the original text including that line. Read `overflow.file` for the
 complete text. If storage failed or the Thread has no scratch folder,
 `overflow.unkept` says why. No operation runs again to recover its answer.
 
+Long plain failures from Mako show the start and end after masking credentials.
+Forwarded tools keep their own output format.
+
+Computer `js` joins adjacent prints, but an image separates them. If the text
+would still exceed 32,000 UTF-16 code units after allowing 8,000 per oversized
+block, the Thread saves the distinct prints longer than 2,048 units as one JSON
+array in scratch. Each preview shows both ends and the zero-based index into
+that file. Images and short notices stay in place. Without writable scratch,
+the original per-block rules apply.
+
 A scoped `agents_read`, `thread_read` or `thread_search` never creates an automatic overflow file.
 The grant is checked again before returning. Large report replies keep the report ID when
 available. Reduce `maxChars` or use `select` to read the original field. Explicit history
