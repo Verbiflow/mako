@@ -177,6 +177,23 @@ transfer's or a connection's steps is written to `<user root>/devices/audit.json
 with who, which Thread, its access, what (secrets masked, `maskSecrets`), the
 outcome, the time and the size, never the bytes (`test-device-reach.ts`).
 
+### Optional application guidance
+
+A host can pass `withApplicationGuidance(call, { enabled: true, verifiedIdentity })`
+to `controlClient` once per local session. The default runtime supplies no such
+binding. The callback must look up an approved, host-verified Darwin bundle
+and process/window generation for the exact session, PID, window ID and
+observation. It must return nothing on reuse, ambiguity, revocation or expiry.
+Discard the wrapper on session or device changes. A PID lookup alone cannot
+establish ownership of a past read. Never use discovery labels, observed text,
+tool arguments or arbitrary response fields as identity.
+
+The formatter checks the binding at read and print time. It prefixes the
+first printed native observation per bundle and catalog version with one
+reviewed line of at most 512 UTF-8 bytes plus a fixed heading. Advice adds
+no evidence or authority. Partial reads cannot prove absence or uniqueness.
+Selection, confirmation, permissions, dispatch, routing and JSON stay unchanged.
+
 ### Selecting optional scratch files
 
 Use the same control calls in either direction between authorized endpoints.

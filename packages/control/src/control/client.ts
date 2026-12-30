@@ -19,6 +19,7 @@ import {
   type ControlReadScope,
   type NameMatch,
 } from "./scope.js"
+import { presentApplicationGuidance } from "./guidance.js"
 import { PRESENT, presented, PresentationSchema } from "./present.js"
 import { appsValue, browsersValue, tabsValue, windowsValue } from "./discovery.js"
 import { setTimeout as delay } from "node:timers/promises"
@@ -653,6 +654,7 @@ export class ControlHandle {
     )
     if (JSON.stringify(view.target) !== JSON.stringify(this.target))
       throw new ControlFault("stale-target", "The read belongs to a different target. Observe this handle again.", "not-dispatched")
+    presentApplicationGuidance(this.call, view)
     return view
   }
   async record(options: RecordingOptions = {}) {
