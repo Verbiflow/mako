@@ -1633,11 +1633,17 @@ async function offMidTurnProof(harness: string, project: string): Promise<Proved
   })
   if (!joined) return { steps, conversation: id }
   await timed("brought home", async () => {
-    const outcome = ReturnOutcomeSchema.parse(await call("mako:thread-return", [id, randomUUID()]))
+    // A Thread goes back between turns, so the way back waits out the turn continued in the cloud.
+    const started = Date.now()
+    let outcome = ReturnOutcomeSchema.parse(await call("mako:thread-return", [id, randomUUID()]))
+    for (const deadline = started + 15 * 60_000; outcome.kind === "stayed" && /running a turn/.test(outcome.reason) && Date.now() < deadline;) {
+      await new Promise((resolve) => setTimeout(resolve, 10_000))
+      outcome = ReturnOutcomeSchema.parse(await call("mako:thread-return", [id, randomUUID()]))
+    }
     if (outcome.kind !== "back") throw new Error(`the way back: ${JSON.stringify(outcome).slice(0, 400)}`)
     const there = (await readFile(join(folder, "off-proof.txt"), "utf8").catch(() => "")).trim()
     if (there !== token) throw new Error(`off-proof.txt in ${folder} reads ${JSON.stringify(there.slice(0, 60))}`)
-    return `into ${folder}, with off-proof.txt`
+    return `into ${folder}, with off-proof.txt, once the turn continued in the cloud ended (${Math.round((Date.now() - started) / 1000)} s)`
   })
   return { steps, conversation: id }
 }
