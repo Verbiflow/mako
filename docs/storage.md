@@ -235,6 +235,20 @@ can go `now`; off, a root that could go is offered as needing their OK instead (
 `workspaces/thread-scratch.ts`). A profile that never saved these settings is off, older ones included; one the person
 saved keeps their choice. Settings › Maintenance shows the size and reason for review. It never approves a scratch path.
 
+**Keep all** stops automatic checkout removal for every Thread, including archived Threads,
+open and finished Fins and personal work. It also stops the hourly checkpoint job before
+capture and upload. Changing the quiet period alone leaves this choice alone. The separate
+keep flag wins even if a save stopped before it could update the mode. Both retirement
+paths check the current settings again with the checkout set aside. A change to Keep all
+at that check puts it back. Once deletion starts, the existing restore record applies.
+An earlier preview cannot approve a checkout under Keep all. A fresh manual review can
+still approve a clean checkout unless the person kept its path.
+
+Maintenance counts each checkout once, including under disk pressure. Its ordinary Git
+inspection determines the action. A checkpoint probe cannot override a blocker or turn
+a manual review into automatic removal. The hourly job can separately save a quiet
+checkout with uncommitted work when Keep all is off and the checkpoint verifies.
+
 The worktree plan checks the quiet days before asking Git. A recent Thread, checkout or file
 can already explain why a checkout stays. Installed packages keep a checkout.
 On Unix the plan shares one open-file list when needed. Windows [checks each tree separately](windows.md#storage-retirement). Each removal checks open files again,

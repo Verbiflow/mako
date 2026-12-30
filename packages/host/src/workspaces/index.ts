@@ -407,10 +407,9 @@ export function openWorkspaces(deps: WorkspacesDeps): Workspaces {
   }
 
   // A handle opened after the first inspection follows the checkout into its private holding folder.
-  const checkoutGuard = (path: string, thread: ThreadId, activity: () => number | undefined, finalCheck?: () => Promise<void>) => {
+  const checkoutGuard = (path: string, thread: ThreadId, activity: () => number | undefined) => {
     const at = activity()
     return async (hold: string) => {
-      await finalCheck?.()
       if (at === undefined || !deps.retirementUsers || (await openFiles(hold)).some(file => pathInside(hold, file) || pathInside(path, file)) ||
         (await deps.retirementUsers(path, thread)).length || (await deps.retirementUsers(hold, thread)).length || activity() !== at)
         throw new Error("The Thread resumed or its checkout is open. Its files were kept.")
@@ -441,14 +440,14 @@ export function openWorkspaces(deps: WorkspacesDeps): Workspaces {
     repository: (worktree, refresh) => worktrees.retirementRepository(worktree, refresh),
     fetch: (common) => worktrees.retirementFetch(common),
     openFiles,
-    remove: async (path, finished, person) => {
+    remove: async (path, finished, person, check) => {
       const member = store.worktrees().find((row) => worktreeCheckout(row) === path)
       if (!member) throw new Error("The checkout is no longer registered.")
       // Read again as it goes: a Fin opened since, or a Thread brought back, is no longer one whose worktree is Mako's
       // to retire by itself.
       if (finished && !person && !closedFinished(store.edges().of(member.thread)) && !threadArchived(store, deps.archived, member.thread))
         throw new Error("The Fin was opened again or the Thread brought back; its checkout was kept.")
-      await worktrees.remove(member.path, finished ? "finished" : true, undefined, checkoutGuard(path, member.thread, () => deps.finished?.(member.thread)))
+      await worktrees.remove(member.path, finished ? "finished" : true, undefined, checkoutGuard(path, member.thread, () => deps.finished?.(member.thread)), { checkPolicy: check })
     },
     walks,
   }) : null
@@ -569,7 +568,6 @@ export function openWorkspaces(deps: WorkspacesDeps): Workspaces {
     root: worktrees.root,
     worktrees: () => store.worktrees(),
     settings: () => retention.settings(),
-    closedFinished: (thread) => closedFinished(store.edges().of(thread)),
     quietAt: (thread) => deps.scratchOwner?.(thread)?.quietAt,
     leadsOpenFins: (thread) => store.edges().children(thread).some((edge) => edge.closedAt === undefined),
     title: (thread) => store.thread(thread)?.title,
@@ -583,10 +581,10 @@ export function openWorkspaces(deps: WorkspacesDeps): Workspaces {
     reanchor: () => worktrees.reanchorStranded(),
     retired: () => retiredCounts(store.retiredWorktrees(), checkpoints),
     size: (path) => ownBytes(path),
-    retire: async (path, checkpoints) => {
+    retire: async (path, checkpoints, check) => {
       const member = store.worktrees().find((row) => worktreeCheckout(row) === path)
       if (!member) throw new Error("The checkout is no longer registered.")
-      await worktrees.remove(member.path, "finished", checkpoints, checkoutGuard(path, member.thread, () => deps.scratchOwner?.(member.thread)?.quietAt))
+      await worktrees.remove(member.path, "finished", checkpoints, checkoutGuard(path, member.thread, () => deps.scratchOwner?.(member.thread)?.quietAt), { checkPolicy: check })
     },
     scratch: join(shared, "cold-checkpoints"),
     retries: join(shared, "cold-worktree-retries.json"),

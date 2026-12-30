@@ -14,6 +14,7 @@ import type { ThreadId } from "../contracts/thread-identity.js"
 import { worktreeCheckout, type ThreadWorktree, type WorktreeRetentionSettings } from "../contracts/thread-worktrees.js"
 import { coveredCheckout, type ColdCapture } from "./cold-worktree-checkpoint.js"
 import { MoveCheckpointError } from "./move-checkpoint.js"
+import { explicitlyKept } from "./worktree-retention.js"
 import { UnavailableSource } from "./worktree-sources.js"
 
 /** How many checkouts one of Mako's own passes retires: each is a capture, a copy and a read back. */
@@ -38,7 +39,6 @@ interface Deps {
   root: string
   worktrees(): ThreadWorktree[]
   settings(): Promise<Retention>
-  closedFinished(thread: ThreadId): boolean
   /** When the Thread was last worked in, settled; undefined while it's at work or its state is unknown. */
   quietAt(thread: ThreadId): number | undefined
   /** Whether the Thread is an Apex with a Fin still open: it stays hot while its Fins work. */
@@ -51,7 +51,7 @@ interface Deps {
   /** One repository as it stands, into `folder` (`ThreadWorktreeService.coldCapture`). */
   capture(worktree: ThreadWorktree, folder: string): Promise<ColdCapture>
   /** The checkout retired, kept on record with each repository's checkpoint (`ThreadWorktreeService.remove`). */
-  retire(path: string, checkpoints: ReadonlyMap<string, MoveCheckpoint>): Promise<void>
+  retire(path: string, checkpoints: ReadonlyMap<string, MoveCheckpoint>, check: () => Promise<void>): Promise<void>
   /** A folder of Mako's for the bundles while they go up. */
   scratch: string
   /** Points worktrees whose source checkout is gone at their repository's own (`reanchorStranded`); how many moved. */
@@ -173,17 +173,17 @@ export class ColdWorktrees {
   async reclaim(items: readonly ReclaimItem[]): Promise<Map<string, true | string>> {
     const outcome = new Map<string, true | string>()
     for (const item of items) {
-      const result = await this.#takeResult(item.path)
+      const result = await this.#takeResult(item.path, item.thread)
       outcome.set(item.id, result === true ? true : result.why)
     }
     return outcome
   }
 
-  async #takeResult(path: string, background?: { members: ThreadWorktree[]; at: number }): Promise<true | Stayed> {
+  async #takeResult(path: string, thread: string | undefined, background?: { members: ThreadWorktree[]; at: number }): Promise<true | Stayed> {
     const previous = this.#retries.get(path)
     this.#retries.delete(path)
     try {
-      await this.#takeToAccount(path)
+      await this.#takeToAccount(path, thread)
       return true
     } catch (error) {
       const why = stayed(error instanceof Error ? error : new Error(String(error)))
@@ -225,6 +225,9 @@ export class ColdWorktrees {
 
   async #run(): Promise<number> {
     const start = performance.now()
+    const settings = await this.#deps.settings()
+    // Keep all also rules out moving a stranded checkout in preparation for retirement.
+    if (settings.finishedFins === false) return 0
     await this.#readRetries()
     await this.#deps.reanchor?.().catch((error: Error) => hostWarn("storage", "stranded worktrees couldn't be re-anchored", { error: error.message }))
     const account = this.#deps.account()
@@ -236,7 +239,6 @@ export class ColdWorktrees {
       status.stands({ op: "retire quiet worktrees", outcome: "held", reason: unavailable, fields: { live: this.#checkouts().size, ...await this.#deps.retired?.() } })
       return 0
     }
-    const settings = await this.#deps.settings()
     const scan = performance.now()
     const rows = this.#deps.worktrees()
     const candidates: Array<{ path: string; thread: ThreadId; at: number; members: ThreadWorktree[] }> = []
@@ -289,7 +291,7 @@ export class ColdWorktrees {
     let went = 0
     const blocked = new Map<string, number>()
     for (const candidate of batch) {
-      const result = await this.#takeResult(candidate.path, candidate)
+      const result = await this.#takeResult(candidate.path, candidate.thread, candidate)
       if (result === true) went++
       else blocked.set(result.slug, (blocked.get(result.slug) ?? 0) + 1)
     }
@@ -333,8 +335,7 @@ export class ColdWorktrees {
   #cold(path: string, thread: ThreadId, settings: Retention) {
     const quietAt = this.#deps.quietAt(thread)
     if (quietAt === undefined || this.#now() - quietAt < settings.days * 86_400_000 || this.#deps.leadsOpenFins(thread)) return
-    if (settings.kept.some(kept => relativeInFolder(kept, path) !== undefined) ||
-        (settings.finishedFins === false && this.#deps.closedFinished(thread))) throw new Kept("Explicitly kept.", "explicitly-kept")
+    if (settings.finishedFins === false || explicitlyKept(settings, path)) throw new Kept("Explicitly kept.", "explicitly-kept")
     return quietAt
   }
 
@@ -370,15 +371,21 @@ export class ColdWorktrees {
     if ((await this.#deps.using(path)).length) throw new Kept(occupied, "in-use")
   }
 
-  async #takeToAccount(path: string): Promise<void> {
+  async #takeToAccount(path: string, thread: string | undefined): Promise<void> {
     const account = this.#deps.account()
     const unavailable = account ? await account.unavailable() : "No place holds checkpoints."
     if (!account || unavailable) throw new Kept(unavailable ?? "The account is unavailable.", "store-unavailable")
     const members = this.#checkouts().get(path)?.map(row => ({ ...row }))
     if (!members?.length) throw new Kept("The checkout is no longer registered.", "unregistered")
+    if (members[0]?.thread !== thread) throw new Kept("The checkout's ownership changed.", "ownership-changed")
     const verdict = await this.#verdict(path, members, await this.#deps.settings())
     if (verdict === HOT) throw new Kept("Its Thread was worked in since; it stays.", "hot")
     if (verdict) throw new Kept(verdict)
+    const check = async () => {
+      const settings = await this.#deps.settings()
+      this.#registered(path, members)
+      if (this.#cold(path, members[0]!.thread, settings) === undefined) throw new Kept("Its Thread was worked in since; it stays.", "hot")
+    }
     await mkdir(this.#deps.scratch, { recursive: true, mode: 0o700 })
     const folder = await mkdtemp(join(this.#deps.scratch, "cold-"))
     const op = traceOp("worktree-retirement", "retire worktree", { thread: members[0]!.thread })
@@ -388,13 +395,14 @@ export class ColdWorktrees {
       let bytes = 0
       for (const [index, member] of members.entries()) {
         const at = await mkdtemp(join(folder, `repository-${index}-`))
+        await check()
         captures.set(member.path, await this.#deps.capture(member, at))
       }
       // Fix the whole set before sending anything. An edit made while the
       // first upload is in flight must not be swept into the second one.
       await this.#covered(path, members)
-      this.#registered(path, members)
       for (const [repository, { checkpoint, file, leftOut }] of captures) {
+        await check()
         await account.send(checkpoint, file, leftOut)
         // The account's own answer for the hash, not the upload's: only what it holds now lets the checkout go.
         const held = await account.heldBytes(checkpoint.sha256)
@@ -407,9 +415,9 @@ export class ColdWorktrees {
       for (const captured of captures.values()) await captured.verify()
       const again = await this.#verdict(path, members, await this.#deps.settings())
       if (again) throw new Kept(again === HOT ? "Its Thread was worked in since; it stays." : again, again === HOT ? "hot" : "kept")
-      this.#registered(path, members)
       const freed = await this.#deps.size?.(path).catch(() => null) ?? null
-      await this.#deps.retire(path, checkpoints)
+      await check()
+      await this.#deps.retire(path, checkpoints, check)
       this.#reclaimed += freed ?? 0
       op.ok({ repositories: members.length, checkpointBytes: bytes, ...(freed !== null && { freedBytes: freed }), leftOut: [...captures.values()].reduce((sum, { leftOut }) => sum + leftOut.count, 0) })
     } catch (error) {

@@ -127,6 +127,25 @@ export interface StorageReclaimer {
   reclaim(items: readonly ReclaimItem[], consent: "now" | "approve"): Promise<Map<string, ReclaimResult>>
 }
 
+// A checkpoint probe cannot clear a Git, ignored-file or consent blocker.
+// Keep the ordinary action and count its bytes once. If inspection failed or
+// the registry changed between reads, never fall back to a cold removal.
+function checkoutPlan(previews: ReclaimItem[]): ReclaimItem[] {
+  const checkouts = new Map(previews.filter(item => item.store === "worktrees").map(item => [item.path, item]))
+  return previews.filter(item => {
+    if (item.store !== "cold" || item.id !== `cold:${item.path}`) return true
+    const row = checkouts.get(item.path)
+    if (row && row.thread !== item.thread) {
+      row.class = "keep"
+      row.reason = "The checkout's ownership changed."
+    } else if (row?.class === "now" && item.class === "keep") {
+      row.class = "keep"
+      row.reason = item.reason
+    }
+    return false
+  })
+}
+
 interface Relationships {
   parent(thread: string): string | undefined
   title(thread: string): string | undefined
@@ -272,14 +291,16 @@ export class MakoStorage {
 
   async #makePlan(): Promise<ReclaimPlan> {
     const started = performance.now()
-    const items: ReclaimItem[] = []
-    for (const reclaimer of this.#deps.reclaimers?.() ?? []) {
+    const previews: ReclaimItem[] = []
+    const reclaimers = this.#deps.reclaimers?.() ?? []
+    for (const reclaimer of reclaimers) {
       try {
-        items.push(...await reclaimer.items())
+        previews.push(...await reclaimer.items())
       } catch (error) {
         hostWarn("storage", "a store could not be previewed", { store: reclaimer.store, error: errorMessage({ error }) })
       }
     }
+    const items = reclaimers.some(store => store.store === "worktrees") ? checkoutPlan(previews) : previews
     if (this.#deps.relationships) groupFamilies(items, this.#deps.relationships())
     for (const item of items) if (item.bytes === null) await this.#size(item)
     items.sort((a, b) => (b.bytes ?? 0) - (a.bytes ?? 0))

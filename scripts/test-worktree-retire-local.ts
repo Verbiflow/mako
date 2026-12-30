@@ -57,7 +57,7 @@ function coldFor(world: AgentsWorld, service: ThreadWorktreeService, store: Cold
   return new ColdWorktrees({
     root: worktrees, scratch: join(root, "scratch"), account: () => store,
     worktrees: () => world.store.worktrees(), settings: async () => ({ days: 7, kept: [], finishedFins: true }),
-    closedFinished: () => true, leadsOpenFins: () => false, quietAt: () => Date.now() - 10 * DAY, title: () => "Quiet",
+    leadsOpenFins: () => false, quietAt: () => Date.now() - 10 * DAY, title: () => "Quiet",
     using: async () => [], openFiles: async () => [],
     capture: (row, folder) => service.coldCapture(row, folder),
     retire: async (path, checkpoints) => {
