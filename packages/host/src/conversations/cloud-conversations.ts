@@ -3553,43 +3553,63 @@ export class CloudConversations {
   }
 
   /** A listing can veto a request. Only the local store can confirm one synchronously. */
-  retirementMark(thread: string, local?: ThreadMarkEntry, sessions?: readonly SessionId[]): ThreadMarkEntry | undefined {
-    if (!local || local.by !== "person") return
+  retirementMark(thread: string, local?: ThreadMarkEntry, sessions?: readonly SessionId[], held?: (mark: ThreadMarkEntry, reason: string) => void): ThreadMarkEntry | undefined {
+    return local?.by === "person" ? this.checkoutOwner(thread, local, sessions, held) : undefined
+  }
+
+  /** Ownership alone never grants consent. A closed Fin can have no workflow status. */
+  checkoutOwner(thread: string, local?: ThreadMarkEntry, sessions?: readonly SessionId[], held?: (mark: ThreadMarkEntry, reason: string) => void): ThreadMarkEntry | undefined {
+    if (!local) return
+    const hold = (reason: string) => {
+      held?.(local, reason)
+      return undefined
+    }
+    const unavailable = "Owner information is unavailable. Reconnect the owning device and refresh."
+    const incomplete = "The owner listing is incomplete. Refresh after sync finishes."
     const account = this.#options.account()
     const device = account?.currentDevice?.()
     const owner = this.#markOwners.get(thread)
-    if (this.#closed || this.#repairThrough || owner === null) return
+    if (this.#closed || this.#repairThrough || owner === null) return hold(unavailable)
     const store = this.#options.threads?.()
-    if (!sessions?.length || !store) return
+    if (!sessions?.length || !store) return hold(unavailable)
     const localOnly = () => sessions.every(session => {
       const execution = store.execution(session)
       return execution?.state === "here" && execution.generation === 1 && !this.#list.sessions().has(session)
-    }) ? local : undefined
-    if (!device) return owner === undefined && !this.#accountId ? localOnly() : undefined
+    }) ? local : hold(incomplete)
+    if (!device) return owner === undefined && !this.#accountId ? localOnly() : hold(unavailable)
     if (account?.accountHeard?.() !== true) {
       this.#retirementDevices.clear()
-      return
+      return hold(unavailable)
     }
     if (!this.#list.known || device.account !== this.#accountId || device.device !== this.#device ||
-        !this.#completeListing || this.#ownerCheck.waiting() !== undefined || !this.#retirementDevices.has(device.device)) return
+        !this.#completeListing || this.#ownerCheck.waiting() !== undefined || !this.#retirementDevices.has(device.device)) return hold(incomplete)
     const source = device.device
-    if (owner && (owner.runsOn.kind !== "device" || owner.runsOn.deviceId !== source)) return
-    if (this.#list.quietSince(source)) return
+    if (owner && (owner.runsOn.kind !== "device" || owner.runsOn.deviceId !== source)) return hold("Another device or the cloud owns this Thread. Check files there.")
+    if (this.#list.quietSince(source)) return hold(unavailable)
     // A newly listed Session or a capped owner could hide work even on the computer that received the click.
     let count = 0
     const known = new Set<string>(sessions)
     for (const row of this.#list.sessions().values()) {
-      if (row.runsOn.kind === "device" && row.runsOn.deviceId === source && ++count >= LISTED_PER_OWNER) return
-      if (row.thread === thread && !known.has(row.session)) return
+      if (row.runsOn.kind === "device" && row.runsOn.deviceId === source && ++count >= LISTED_PER_OWNER)
+        return hold(`The owner listing reached its limit of ${LISTED_PER_OWNER} Sessions. Review the worktree on the owning device.`)
+      if (row.thread === thread && !known.has(row.session)) return hold("The owner lists another Session. Check the Thread and refresh after sync.")
     }
     if (!owner) return localOnly()
     for (const session of sessions) {
       const execution = store.execution(session)
       const row = this.#list.sessions().get(session)
-      if (!row || row.thread !== thread || row.state !== "idle" || row.move || row.fins?.length ||
-          row.waitingFor || row.waitingOn || row.background || row.runsOn.kind !== "device" ||
-          row.runsOn.deviceId !== source || execution?.generation !== row.generation) return
-      if (execution.state !== "here") return
+      if (!row || row.thread !== thread || row.runsOn.kind !== "device" ||
+          row.runsOn.deviceId !== source || execution?.generation !== row.generation || execution.state !== "here")
+        return hold(incomplete)
+      if (row.fins?.length) {
+        if (row.fins.length >= LISTED_FINS)
+          return hold(`The Fin list reached its limit of ${LISTED_FINS}. Review all related Fins on the owning device.`)
+        return hold(row.fins.every(fin => fin.state.kind === "ended")
+          ? "The owner still lists ended Fins. Review the related Threads on the owning device."
+          : "The owner lists unfinished Fins. Check their work before closing them.")
+      }
+      if (row.state !== "idle" || row.move || row.waitingFor || row.waitingOn || row.background)
+        return hold("A Session isn’t idle or has pending work. Check the Thread and refresh when it settles.")
     }
     return local
   }

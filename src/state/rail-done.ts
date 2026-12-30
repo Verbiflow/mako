@@ -51,6 +51,7 @@ function stillOurs(entry: ThreadMarkEntry): boolean {
   const current = threadMarksStore.get().byThread[entry.thread]
   return entry.status === "done" && entry.by === "person" && entry.statusAt !== null &&
     current?.status === entry.status && current.by === entry.by && current.statusAt === entry.statusAt &&
+    !!entry.doneRequest && current.doneRequest === entry.doneRequest &&
     current.unreadAt == null && !markPending(entry.thread)
 }
 

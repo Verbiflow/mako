@@ -1,3 +1,4 @@
+import type { TidyStorageReview } from "./tidy-storage.js"
 import { readFile } from "node:fs/promises"
 import { z } from "zod"
 import type { JsonSchema } from "@mako/git"
@@ -45,6 +46,7 @@ export interface ReviewInput<T extends ReviewTarget> {
   days: number
   idle(): boolean
   current?(): boolean
+  sizes?: ReadonlyMap<string, number>
   candidates(): T[]
   /** Null means insufficient evidence. Undefined means unavailable, so try again next time. */
   evidence(target: T): Promise<Evidence | null | undefined>
@@ -58,6 +60,7 @@ interface ReviewConversation {
 }
 
 interface ReviewSources extends Pick<ReviewInput<TidyCandidate>, "file" | "idle" | "model"> {
+  storage?: TidyStorageReview
   decisions: TidyDecisions
   days(): Promise<number>
   excluded(id: string): boolean
@@ -67,24 +70,36 @@ interface ReviewSources extends Pick<ReviewInput<TidyCandidate>, "file" | "idle"
 
 /** Read only the person's objective and the reply after the final tool, never tool output or attachments. */
 export function tidyReviewer(sources: ReviewSources) {
-  return async (now: number, delivery: AutomationDelivery | undefined, current: () => boolean) => reviewFinishedWork<TidyCandidate>({
-    file: sources.file, idle: () => current() && sources.idle(), current, model: sources.model,
-    now, days: await sources.days(),
-    candidates: () => sources.decisions.candidates().filter(row => !sources.excluded(row.conversationId)),
-    suggest: (target, reason) => !!sources.decisions.suggest(target, TIDY_REASONS[reason], delivery),
-    evidence: async ({ conversationId }) => {
-      const held = await sources.read(conversationId)
-      if (!held) return undefined
-      if (held.goal && held.goal.status !== "complete") return null
-      const last = held.requests.at(-1)
-      // A cold journal can reveal an unresolved request after the listing passed the gate.
-      if (!last || held.requests.some(request => request.status !== "completed")) return null
-      const asks = held.requests.filter(request => !request.actor || request.actor.kind === "person")
-      if (!asks.length || asks.some(request => request.attachments.length)) return null
-      const requests = asks.map(request => (request.displayText ?? request.text).trim())
-      return tidyEvidence(requests, sources.reply(conversationId, last.id), held.goal?.objective)
-    },
-  })
+  return async (now: number, delivery: AutomationDelivery | undefined, current: () => boolean) => {
+    if (!current() || !sources.idle()) return
+    const storage = await sources.storage?.review(() => current() && sources.idle(), delivery !== "silent").catch(() => undefined)
+    const sizes = new Map<string, number>()
+    for (const row of storage?.threads ?? []) {
+      if (row.partial || row.hold) continue
+      sizes.set(row.family, (sizes.get(row.family) ?? 0) + row.bytes)
+    }
+    const result = await reviewFinishedWork<TidyCandidate>({
+      sizes,
+      file: sources.file, idle: () => current() && sources.idle(), current, model: sources.model,
+      now, days: await sources.days(),
+      candidates: () => sources.decisions.candidates().filter(row => !sources.excluded(row.conversationId)),
+      suggest: (target, reason) => !!sources.decisions.suggest(target, TIDY_REASONS[reason], delivery),
+      evidence: async ({ conversationId }) => {
+        const held = await sources.read(conversationId)
+        if (!held) return undefined
+        if (held.goal && held.goal.status !== "complete") return null
+        const last = held.requests.at(-1)
+        // A cold journal can reveal an unresolved request after the listing passed the gate.
+        if (!last || held.requests.some(request => request.status !== "completed")) return null
+        const asks = held.requests.filter(request => !request.actor || request.actor.kind === "person")
+        if (!asks.length || asks.some(request => request.attachments.length)) return null
+        const requests = asks.map(request => (request.displayText ?? request.text).trim())
+        return tidyEvidence(requests, sources.reply(conversationId, last.id), held.goal?.objective)
+      },
+    })
+    if (!current() || (!storage?.choice && !storage?.attention)) return result
+    return { ...result, proposals: (result?.proposals ?? 0) + 1 }
+  }
 }
 
 const Review = z.lazy(() => z.object({
@@ -130,6 +145,12 @@ export async function reviewFinishedWork<T extends ReviewTarget>(input: ReviewIn
   if (!targets.length) return
   // Give old work a turn even when new work becomes eligible faster than we can review it.
   targets.sort((a, b) => b.activity - a.activity || a.thread.localeCompare(b.thread))
+  // Reserve the first read for the largest measured candidate. Keep alternating recent and old work.
+  if (input.sizes?.size) {
+    const largest = targets.reduce((a, b) => (input.sizes?.get(b.thread) ?? 0) > (input.sizes?.get(a.thread) ?? 0) ? b : a)
+    targets.splice(targets.indexOf(largest), 1)
+    targets.unshift(largest)
+  }
   let counts: TokenCounts | undefined
   let resolved: Promise<ReviewModel | undefined> | undefined
   const eligibleModel = () => {

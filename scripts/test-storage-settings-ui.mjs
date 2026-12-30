@@ -134,7 +134,7 @@ async function check() {
     await press(page, review + " button", { text: "Review selection" })
     await press(page, review + " button", { text: "Remove checkpoints" })
     assert.deepEqual(await evaluate("removals"), [["now", ["snapshots:fixture"]]])
-    await until('document.querySelector("[data-storage-reclaims]").innerText.includes("1 checkpoint removed. 1 checkpoint left for review.")')
+    await until('document.querySelector("[data-storage-reclaims]").innerText.includes("1 checkpoint removed (3.1 GB estimated). 1 checkpoint left for review.")')
     assert.match(await evaluate('document.querySelector("[data-storage-reclaims]").innerText'), /Nothing matched the current preview/)
     assert.equal(await evaluate('document.querySelectorAll("[data-storage-review] [role=checkbox]").length'), 0)
     await evaluate('document.querySelector("[data-storage-review]").style.width = ""')

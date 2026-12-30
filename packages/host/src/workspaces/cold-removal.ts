@@ -47,6 +47,7 @@ interface Checks {
   undo(): void
   verify(member: RetiredRepository, aside: string): Promise<void>
   beforeDelete?(hold: string): Promise<void>
+  checkPolicy?(): Promise<void>
   recheck?(hold: string): Promise<void>
   current(): boolean
   finish(): Promise<void>
@@ -118,6 +119,9 @@ export async function removeRetiringCheckout(git: Git, record: RetiredWorktree, 
       const current = await retirementAdmin(git, aside)
       if (current.folder !== admin.folder || current.identity !== admin.identity) throw new Error(interrupted)
     }
+    // Reading every Git registration can take time. Recheck the choice once
+    // for the whole checkout while every repository can still move back.
+    await checks.checkPolicy?.()
     for (const { aside, id, tree, admin } of moved) {
       if (checks.recheck) {
         await checks.recheck(hold)

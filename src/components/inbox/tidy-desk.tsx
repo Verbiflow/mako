@@ -1,10 +1,12 @@
+import { useLocalTidyStorage } from "@/state/tidy-storage"
+import type { TidyStorage } from "@mako/host/contracts/storage"
 import { usePreferenceScope } from "@/state/preference"
 import { reviewTidy, useTidyProposals } from "@/state/tidy"
 import { useTidyDetails } from "@/state/tidy-details"
 import { tidyPreview } from "@/state/tidy-preview"
 import { TidyReview, type ReviewRow } from "./tidy-review"
 
-export function TidyDesk({ proposals, onOpenChange }: { proposals: ReturnType<typeof useTidyProposals>; onOpenChange?: (open: boolean) => void }) {
+export function TidyDesk({ proposals, storage, onOpenChange }: { storage?: TidyStorage; proposals: ReturnType<typeof useTidyProposals>; onOpenChange?: (open: boolean) => void }) {
   const scope = usePreferenceScope()
   const details = useTidyDetails(proposals)
   const rows = proposals.map((proposal): ReviewRow => {
@@ -18,10 +20,11 @@ export function TidyDesk({ proposals, onOpenChange }: { proposals: ReturnType<ty
       blocked: detail?.blocked,
     }
   })
-  return <TidyReview key={scope.generation} rows={rows} decide={reviewTidy} preview={tidyPreview} onOpenChange={onOpenChange} />
+  return <TidyReview key={scope.generation} rows={rows} storage={storage} decide={reviewTidy} preview={tidyPreview} onOpenChange={onOpenChange} />
 }
 
-export function TidyResults() {
+export function TidyResults({ run }: { run?: number }) {
   const proposals = useTidyProposals()
-  return <TidyDesk proposals={proposals} />
+  const storage = useLocalTidyStorage(false, run)
+  return <TidyDesk proposals={proposals} storage={storage} />
 }

@@ -39,6 +39,7 @@ interface During {
   /** The harness starts a turn of its own as it writes, and says what it wrote only once the read is done. */
   turn?: LiveUpdate[]
   request?: "checkpoint" | "dispatch"
+  scenario?: "completion" | "reload"
 }
 
 const output = (read: number) => `first line${Array.from({ length: read }, (_, line) => `\nline ${line + 2}`).join("")}`
@@ -155,6 +156,7 @@ async function read(during: During, reads: number): Promise<Read[]> {
             emit?.({ type: "live-session", session: session(binding!, "running", "run-own") })
             await waitFor(() => host.snapshot(id)!.revision > started.revision, "the harness's turn was not flushed during the read")
           }
+          if (during.scenario === "reload") host["records"].get(id)!.generation++
           if (during.request) {
             const resident = host["records"].get(id)!
             resident.snapshot = {
@@ -168,7 +170,21 @@ async function read(during: During, reads: number): Promise<Read[]> {
           emit?.({ type: "live-updates", id: binding!, updates })
           await waitFor(() => host.snapshot(id)!.revision > started.revision, "the update was not flushed during the read")
         }
-        await host.windowSnapshot(id)
+        if (during.scenario === "completion") {
+          const resident = host["records"].get(id)!
+          const bindingId = resident.snapshot.control!.bindings[0]!.id
+          resident.snapshot = {
+            ...resident.snapshot,
+            requests: resident.snapshot.requests.map(request => ({
+              ...request, status: "interrupted", interruption: { reason: "host-crashed", at: 1 }, nativeRun: { bindingId, runId: "run-0" },
+            })),
+          }
+          const applied = await host["sources"].refreshCompletedCut(id, resident.snapshot.requests[0]!)
+          assert.equal(applied, !during.request, "completion requires the same interrupted request throughout the read")
+        } else {
+          await host.windowSnapshot(id)
+        }
+        if (during.scenario) assert.equal(underRead, undefined, "the record was read")
         if (during.turn) {
           const read = host.snapshot(id)!
           emit?.({ type: "live-updates", id: binding!, updates: during.turn })
@@ -202,6 +218,15 @@ for (const request of ["dispatch", "checkpoint"] as const) {
   const [result] = await read({ ...moreOutput, updates: () => [], request }, 1)
   assert.equal(result!.landed, request === "checkpoint", "a checkpoint survives the merge, a dispatch fences it off")
 }
+
+// A checkpoint can move under an ordinary merge, but crash recovery completes the exact request it read.
+for (const request of [undefined, "checkpoint"] as const) {
+  const [result] = await read({ ...moreOutput, updates: () => [], scenario: "completion", request }, 1)
+  assert.equal(result!.landed, !request, "a stale completion must also leave the page alone")
+}
+
+const [reloaded] = await read({ ...moreOutput, updates: () => [], scenario: "reload" }, 1)
+assert.ok(!reloaded!.landed, "a read from the previous generation cannot replace the reloaded page")
 
 const streamed = await read(moreOutput, 3)
 for (const [at, each] of streamed.entries()) {

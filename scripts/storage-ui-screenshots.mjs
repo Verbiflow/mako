@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { execFile } from "node:child_process"
 import { existsSync } from "node:fs"
-import { mkdir, mkdtemp, rm } from "node:fs/promises"
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import { pathToFileURL } from "node:url"
@@ -30,6 +30,9 @@ try {
   await build({ mode: "development", logLevel: "warn", base: "./", build: { outDir: built, emptyOutDir: true, minify: false, rollupOptions: { input: resolve("scripts/storage-check.html") } } })
   await mkdir(out, { recursive: true })
   const page = pathToFileURL(join(built, "scripts", "storage-check.html")).href
+  // A headless desktop window may be wider than its screenshot. Constrain the actual sheet viewport.
+  const frame = join(built, "scripts", "phone.html")
+  await writeFile(frame, `<!doctype html><body style="margin:0"><iframe width="390" height="900" style="border:0"></iframe><script>document.querySelector("iframe").src="storage-check.html"+location.search</script>`)
   const chromium = (query, ...flags) =>
     run(
       executable,
@@ -43,7 +46,7 @@ try {
         "--window-size=768,3000",
         "--virtual-time-budget=10000",
         ...flags,
-        `${page}?${query}`,
+        `${query.includes("phone") ? pathToFileURL(frame).href : page}?${query}`,
       ],
       { maxBuffer: 64 * 1024 * 1024, timeout: 120_000 },
     )
@@ -53,7 +56,30 @@ try {
     await chromium(query, "--force-device-scale-factor=2", `--screenshot=${join(out, name)}`)
     assert.ok(existsSync(join(out, name)), `${name} was written`)
   }
-  for (const theme of ["light", "dark"]) {
+  for (const narrow of [false, true]) {
+    const size = narrow ? "narrow" : "wide"
+    const flags = narrow ? ["--window-size=390,900"] : ["--window-size=1100,1000"]
+    for (const inbox of [false, true]) {
+      const surface = inbox ? "inbox" : "settings"
+      const query = ["scratch", "large", narrow && "narrow", inbox && "inbox", inbox && "review"].filter(Boolean).join("&")
+      for (const approve of [false, true]) {
+        const name = join(out, `${surface}-${size}-${approve ? "receipt" : "copies"}.png`)
+        const scene = query + (approve ? "&tidy=held&review&approve" : "")
+        const { stdout } = await chromium(scene, ...flags, "--dump-dom")
+        await chromium(narrow ? scene + "&phone" : scene, ...flags, `--screenshot=${name}`)
+        assert.ok(existsSync(name), name)
+        if (approve) {
+          if (inbox) assert.ok(!stdout.includes('aria-label="Search project copies"'), "the last approval keeps the receipt in view")
+          for (const text of ["3 Threads marked Done", "On hold", "Removed", "Kept", "Undo"])
+            assert.ok(stdout.includes(text), `${name} is missing ${text}`)
+        } else {
+          assert.ok(stdout.includes('aria-label="Search project copies"'), name)
+          assert.ok(stdout.includes("280 local copies"), name)
+        }
+      }
+    }
+  }
+  if (!process.argv.includes("--tidy-only")) for (const theme of ["light", "dark"]) {
     await shot(`disk-budget-storage-${theme}.png`, `theme=${theme}`, (text) => {
       assert.match(text, /Cursor agents/)
       assert.match(text, /Collected by Mako/)
