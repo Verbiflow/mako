@@ -15,6 +15,7 @@ import { residentOf } from "@mako/host/conversations/live-runtime"
 import { LiveTurnChanges, type TurnLedger } from "@mako/host/conversations/live-turn-changes"
 import { changeCounts } from "../src/state/thread-changes.ts"
 import { recordedTurnChanges, turnChangeSummary, turnChangeWords, UNSURE_LABEL, unsureWords } from "../src/lib/turn-changes.ts"
+import { clearReviewHighlightKeys } from "../src/lib/review-highlight-keys.ts"
 import { diffQueue, type ReviewRead } from "../src/lib/review-diffs.ts"
 import type { GitDiff } from "../src/lib/types.ts"
 import type { TurnFileWriters } from "@mako/host/contracts/turn-review"
@@ -306,8 +307,18 @@ const afterReads = () => new Promise<void>((resolve) => setImmediate(resolve))
   queue.close()
   const reopened = await refresh(body("after"))
   assert.notEqual(reopened, retried)
+  assert.equal(reopened.kind, "diff")
+  assert.equal(reopened.fileDiff.cacheKey, first.fileDiff.cacheKey, "only the highlight key survives reopening")
+  queue.close()
+  clearReviewHighlightKeys()
+  const cold = await refresh(body("after"))
+  assert.equal(cold.kind, "diff")
+  assert.notEqual(cold.fileDiff.cacheKey, reopened.fileDiff.cacheKey)
   for (let index = 0; index < 16; index++) await refresh({ ...body("after"), path: String(index) })
-  assert.notEqual(await refresh(body("after")), reopened)
+  const evicted = await refresh(body("after"))
+  assert.equal(evicted.kind, "diff")
+  assert.notEqual(evicted, cold)
+  assert.notEqual(evicted.fileDiff.cacheKey, cold.fileDiff.cacheKey)
   const large = body("x".repeat(140_000))
   assert.notEqual(await refresh(large), await refresh(large))
   queue.close()
