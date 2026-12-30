@@ -1,3 +1,8 @@
+/** Time a listing change from the call that requested it. The new row can precede the owner’s first batch. */
+export function listingChange<T>(stats: (samples: number[]) => T, startedAt: number, shownAt: number | undefined) {
+  return shownAt === undefined ? { ...stats([]), missed: 1 } : { ...stats([shownAt - startedAt]), missed: 0 }
+}
+
 /** `count`: work done, which a busy machine doesn't change. `time`: what a runner's noise can move. */
 export type Check = { name: string; kind: "count" | "time"; value: number | null; limit: number; ok: boolean; again?: number | null }
 

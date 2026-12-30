@@ -25,7 +25,7 @@ import { Gateway } from "../src/web-client/gateway.ts"
 import { assertOwnHarnessStores } from "./lib/proof-host.ts"
 import { removeScratch } from "./lib/scratch-processes.mjs"
 import { fakeCloud, helperCloud, type BenchCloud } from "./lib/sync-bench-cloud.ts"
-import { failures, type Check } from "./lib/sync-bench-judge.ts"
+import { failures, listingChange, type Check } from "./lib/sync-bench-judge.ts"
 import { scriptedModel, type ScriptedReply } from "./scripted-model.ts"
 
 /**
@@ -50,9 +50,8 @@ import { scriptedModel, type ScriptedReply } from "./scripted-model.ts"
  * It prints one JSON report to stdout (progress goes to stderr) and checks it against the budgets below, so a busy
  * machine can't fail it and a real regression still does. A count (words missed, whole snapshots read, batches past
  * one a paint frame, bytes a token at the plan's cadence) doesn't depend on the machine's speed and fails at once. A
- * time (and a change a device never showed, which may be over before it's heard) is read where a runner's noise can't
- * move it: past the owner's own showing, so the harness's own time is left out, and at the median, which a stall of a
- * few samples doesn't move. One over its limit
+ * new Thread is timed from the start call. Turn starts are timed past the owner’s own showing to leave the
+ * harness’s own time out. A time over its limit
  * is measured again in a second run, and the bench fails unless that run meets every budget, whole, counts included
  * (`failures`): the regressions these guard (a report waiting for a tick, a hop held for a frame, a reconnect waiting
  * a second) are in every run. `--once` skips the second run; past a budget it exits 1, unless `--report-only`. A run
@@ -537,7 +536,8 @@ async function startHost(name: string): Promise<Host> {
   const own = proxied ? link(name, new URL(cloud.url)) : undefined
   const reach = own ? await own.listen() : cloud.url
   const { socket } = runtimeLocation(dataRoot)
-  const env: NodeJS.ProcessEnv = { ...withoutAccounts(process.env), HOME: home, MAKO_DATA_ROOT: dataRoot, MAKO_WEB_SOCKET: socket, MAKO_CLOUD_URL: reach, MAKO_SCREENLESS: "1", CODEX_HOME: join(home, ".codex"), MAKO_DIRECT_ROUTES: values.direct ? "1" : "0", ...(values.direct && { MAKO_DIRECT_ADDRESSES: "127.0.0.1" }) }
+  // Use the CLI supplied to the bench. A fresh home would otherwise download a harness during the timed start.
+  const env: NodeJS.ProcessEnv = { ...withoutAccounts(process.env), MAKO_HARNESS_BUILDS: "none", HOME: home, MAKO_DATA_ROOT: dataRoot, MAKO_WEB_SOCKET: socket, MAKO_CLOUD_URL: reach, MAKO_SCREENLESS: "1", CODEX_HOME: join(home, ".codex"), MAKO_DIRECT_ROUTES: values.direct ? "1" : "0", ...(values.direct && { MAKO_DIRECT_ADDRESSES: "127.0.0.1" }) }
   // Codex's home is named, not left to HOME: the launch guard holds a Codex that may take another (Windows' profile).
   for (const variable of ["CLAUDE_CONFIG_DIR", "XDG_DATA_HOME", "OPENCODE_DB", "MAKO_THREAD_URL", "OPENAI_API_KEY", "OPENAI_BASE_URL"]) delete env[variable]
   const command = hostCommand({ executable: electron, args: [process.cwd()], env })
@@ -575,8 +575,6 @@ function showed(device: string, state: string | undefined, at = now()) {
 }
 /** The other things a list says, by device: C listed for the first time, a title, C leaving the list. */
 const listed = new Map<string, number>()
-/** When each host first heard of C: on the owner, its own first sign of the new Thread. */
-const firstBatch = new Map<string, number>()
 const titled = new Map<string, Map<string, number>>()
 const unlisted = new Map<string, number>()
 let pendingTitle: string | undefined
@@ -593,7 +591,6 @@ function watchHost(host: Host, conversation: () => string | undefined, window?: 
     if (pendingTitle && packet.payload.includes(pendingTitle) && !titled.get(host.name)?.has(pendingTitle)) titled.set(host.name, (titled.get(host.name) ?? new Map()).set(pendingTitle, at))
     if (packet.type === "live-batch") {
       if (packet.conversation !== C) return
-      if (!firstBatch.has(host.name)) firstBatch.set(host.name, at)
       scan(seen, host.name, packet.payload, at)
       carry(host.name, packet.payload)
       const batch = batchOf(packet.payload)
@@ -1037,12 +1034,12 @@ try {
     })
     return { ...stats(delays), missed }
   }
-  const newOn = (device: string) => ({ ...stats(listed.has(device) ? [Math.max(0, listed.get(device)! - (firstBatch.get("A") ?? startedAt))] : []), missed: listed.has(device) ? 0 : 1 })
+  const newOn = (device: string) => listingChange(stats, startedAt, listed.get(device))
   const titleOn = (device: string) => {
     const delays = titles.flatMap(({ title, at: when }) => (titled.get(device)?.has(title) ? [titled.get(device)!.get(title)! - when] : []))
     return { ...stats(delays), missed: titles.length - delays.length }
   }
-  const archiveOn = (device: string) => ({ ...stats(unlisted.has(device) ? [unlisted.get(device)! - archivedAt] : []), missed: unlisted.has(device) ? 0 : 1 })
+  const archiveOn = (device: string) => listingChange(stats, archivedAt, unlisted.get(device))
   const status = Object.fromEntries(
     ([["start", startOn], ["end", statusOf("idle")], ["waiting", statusOf("waiting")], ["new", newOn], ["title", titleOn], ["archive", archiveOn]] as const).map(([kind, of]) => [kind, { phone: of("phone"), secondMac: of("B") }])
   )
