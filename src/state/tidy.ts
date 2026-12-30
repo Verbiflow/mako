@@ -16,12 +16,17 @@ export function useTidyProposals(): readonly TidyProposal[] {
 /** The owner broadcasts the resulting mark. A lost reply never becomes consent or a second click. */
 export async function reviewTidy(rows: readonly TidyProposal[], action: TidyAction, deselected: readonly TidyProposal[] = []): Promise<TidyResult> {
   const scope = preferenceScope.get()
-  return reviewTidyBatch(rows, action, deselected, async (row, choice) => {
+  const requests = new Map<string, string>()
+  const result = await reviewTidyBatch(rows, action, deselected, async (row, choice) => {
     const { thread, id } = row
     if (!hasBridge() || preferenceScope.get() !== scope || markPending(thread)) return false
     if (choice !== "undo" && threadMarksStore.get().byThread[thread]?.tidy?.id !== id) return false
     const entry = await getMako().markThread(crypto.randomUUID(), thread, { review: { id, action: choice } })
     if (preferenceScope.get() !== scope || entry.thread !== thread || entry.tidy) return false
-    return choice === "approve" ? entry.status === "done" && entry.by === "person" && !!entry.doneRequest : entry.status === null
+    if (choice !== "approve") return entry.status === null
+    if (entry.status !== "done" || entry.by !== "person" || !entry.doneRequest) return false
+    requests.set(thread, entry.doneRequest)
+    return true
   })
+  return { ...result, requests }
 }

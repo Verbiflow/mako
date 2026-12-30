@@ -471,6 +471,14 @@ The proposals carry that notice, so the run itself stays silent. Only a person c
 Threads Done. This can start cleanup on their owning device. Undo can stop pending cleanup and
 reopen Threads but cannot restore removed files.
 
+The desktop review matches cleanup results to the exact Done request. Refresh reads the
+local records without starting cleanup. An unavailable owner, an incomplete or capped listing,
+or even an ended Fin still on the listing can hold an unclaimed request. The owner can
+reconsider it on startup or after sync. A failed claim leaves the files alone. A claim
+without a readable result is unconfirmed and never runs again. A kept result stays final
+even if a fresh inspection now passes. Review protected files before making a new decision.
+Worktree and scratch outcomes are separate. Neither measures space recovered.
+
 The switch follows the account. Each device runs its own six-hour schedule and keeps
 its own history and limits. After time away it checks once for the latest slot. The optional
 `execution: "per-device"` applies to local manual and scheduled definitions with no fallback. It leaves existing

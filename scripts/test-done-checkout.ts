@@ -66,6 +66,10 @@ try {
   assert.equal(await readFile(join(install, "patch"), "utf8"), "unique")
   await rm(install, { recursive: true })
   assert.equal((await preview()).eligible, true, (await preview()).reason)
+  const cleanup = (await preview()).cleanup
+  assert.ok(cleanup?.state === "claimed")
+  assert.equal(cleanup.checkout.state, "kept")
+  assert.match(cleanup.checkout.reason, /Ignored/)
   await done.heard(store.doneRequests())
   assert.equal(store.worktrees().length, 1, "an old protected request never acts on changed files")
   const conversation = store.threadConversations([thread]).get(thread)![0]![0]!

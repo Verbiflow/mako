@@ -85,8 +85,12 @@ export function family(deps: Pick<Deps, "store" | "finished" | "archived">, thre
     const id = pending.pop()!
     const edge = edges.of(id)
     const related = store.thread(id)
-    if (seen.has(id) || related?.id !== id || edge?.placed || edge?.remote || (id !== thread && id !== root && !closedFinished(edge)))
-      throw new Protection("A related Fin is open, moved or missing.")
+    if (seen.has(id) || related?.id !== id || edge?.placed || edge?.remote)
+      throw new Protection("A related Fin moved or is missing. Check its owner.")
+    if (id !== thread && id !== root && !closedFinished(edge))
+      throw new Protection(edge?.closedAt === undefined
+        ? "A related Fin is open. Review its work before closing it."
+        : "A related Fin wasn’t marked finished when it closed. Check its work before continuing.")
     seen.add(id)
     const owners = related.sessions.map(session => store.execution(session))
     if (!owners.length || owners.some(owner => owner?.state !== "here"))

@@ -1526,18 +1526,26 @@ export function installMockBridge() {
       }
       return threads.map(thread => {
         const eligible = titles.get(thread)?.title !== "Polish the export dialog"
-        const at = tidy === "remote" && !eligible ? null : marks.get(thread)?.statusAt
+        const mark = marks.get(thread)
+        const at = tidy === "remote" && !eligible ? null : mark?.statusAt
+        const scratch = at ? { state: "retired" as const, at, freeBefore: null, freeAfter: null, reason: "Only verified benchmark fixtures were removed." } : undefined
+        const checkout = at ? {
+          state: eligible ? "retired" as const : "kept" as const, at, freeBefore: null, freeAfter: null,
+          reason: eligible ? "The commits and restore record remain." : "Ignored files may contain local changes.",
+        } : undefined
+        const request = mark?.doneRequest
+        const held = tidy === "held" && titles.get(thread)?.title === "Update keyboard shortcuts"
         return {
           thread, eligible, allocatedBytes: eligible ? 256 * 1024 ** 2 : null,
           scratch: {
             eligible: true, allocatedBytes: 16 * 1024 ** 2, reason: "Only managed temporary files remain.",
-            ...(at && { receipt: { state: "retired" as const, at, freeBefore: null, freeAfter: null, reason: "Removed temporary files." } }),
+            receipt: held ? undefined : scratch,
           },
           reason: eligible ? "No unique changes found." : "Local changes protect this worktree.",
-          ...(at && { receipt: {
-            state: eligible ? "retired" : "kept", at, freeBefore: null, freeAfter: null,
-            reason: eligible ? "Removed the disposable worktree." : "Kept the worktree with local changes.",
-          } }),
+          receipt: held ? undefined : checkout,
+          cleanup: request && checkout ? held
+            ? { request, state: "held", reason: "The owner still lists ended Fins. Review the related Threads on the owning device." }
+            : { request, state: "claimed", checkout, scratch } : undefined,
         }
       })
     },

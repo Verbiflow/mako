@@ -27,8 +27,8 @@ const alternatives = [
 ] as const
 
 type Result = Awaited<ReturnType<typeof reviewTidy>>
-type Item = Pick<DonePreview, "eligible" | "reason" | "allocatedBytes" | "receipt">
-type Preview = ReadonlyMap<string, DonePreview & { scratch?: Item }>
+type Item = Pick<DonePreview, "eligible" | "reason" | "allocatedBytes">
+type Preview = ReadonlyMap<string, DonePreview>
 interface Props {
   rows: ReviewRow[]
   decide: typeof reviewTidy
@@ -195,25 +195,31 @@ function ItemPreview({ label, item }: { label: string; item: Item }) {
   return <p>{label} · {item.reason} {item.allocatedBytes != null ? `${formatBytes(item.allocatedBytes)} allocated.` : null}</p>
 }
 
-function CleanupResult({ label, item, at }: { label: string; item?: Item; at: number }) {
-  const receipt = item?.receipt && item.receipt.at >= at ? item.receipt : undefined
+function CleanupResult({ detail, request }: { detail?: DonePreview; request?: string }) {
+  const cleanup = detail?.cleanup
+  if (!cleanup || cleanup.request !== request)
+    return <p>Cleanup unconfirmed. Check the current Thread status on the owning device.</p>
+  if (cleanup.state !== "claimed") {
+    const label = { held: "On hold", deferred: "Deferred", uncertain: "Unconfirmed" }[cleanup.state]
+    return <p>{label} · {cleanup.reason}</p>
+  }
+  const label = { kept: "Kept", retired: "Removed", uncertain: "Unconfirmed" }
   return (
     <>
-      <p>{label} · {receipt?.reason ?? "Waiting for cleanup results"}</p>
-      {receipt?.freeBefore != null && receipt.freeAfter != null ? (
-        <p>Volume free space · {formatBytes(receipt.freeBefore)} → {formatBytes(receipt.freeAfter)}</p>
-      ) : null}
+      <p>Worktree · {label[cleanup.checkout.state]} · {cleanup.checkout.reason}
+        {cleanup.checkout.state === "kept" ? " Review the worktree in Maintenance. This request won’t run again." : null}
+      </p>
+      {cleanup.scratch ? <p>Scratch · {label[cleanup.scratch.state]} · {cleanup.scratch.reason}</p> : null}
     </>
   )
 }
 
-function Outcome({ action, reply, selected, at, data, refresh, failed, review }: {
+function Outcome({ action, reply, selected, data, refresh, failed, review }: {
   failed: ReviewRow[]
   review?: () => void
   action: Decision
   reply: Result
   selected: ReviewRow[]
-  at: number
   data?: Preview | null
   refresh: React.ReactNode
 }) {
@@ -226,20 +232,24 @@ function Outcome({ action, reply, selected, at, data, refresh, failed, review }:
   return (
     <div className="space-y-3 px-5 py-4 text-label text-muted-foreground">
       <p ref={summaryRef} tabIndex={-1} role="status" className="text-ui text-foreground outline-none">{undo ?? `${confirmed} Thread${confirmed === 1 ? "" : "s"} ${summary}`}</p>
-      {cleanup ? <p>{undo ? "Last cleanup check" : "Only the owner checks files for removal. Undo can stop pending cleanup, but it can’t restore removed files."}</p> : null}
+      {cleanup ? <p>{undo ? "Last cleanup check" : <>
+        {refresh ? "Refresh checks results without repeating cleanup. " : null}
+        Undo can stop pending cleanup, but it can’t restore files.
+      </>}</p> : null}
       {cleanup ? selected.map(row => {
         const detail = data?.get(row.thread)
         return (
-          <div key={row.id}>
+          <div key={row.id} className="wrap-anywhere">
             <p className="truncate font-medium text-foreground">{row.title} · {refresh || row.ownerElsewhere ? "This device" : row.device}</p>
             {row.ownerElsewhere ? (
               <p>Worktrees and scratch files stay here. Check cleanup on {row.device}.</p>
-            ) : refresh ? <CleanupResult label="Worktree" item={detail} at={at} /> : <p>Check cleanup on the owning device.</p>}
-            {!row.ownerElsewhere && detail?.scratch ? <CleanupResult label="Scratch" item={detail.scratch} at={at} /> : null}
+            ) : !refresh ? <p>Check cleanup on the owning device.</p>
+              : data === undefined ? <p>Checking cleanup results…</p>
+              : data ? <CleanupResult detail={detail} request={reply.requests?.get(row.thread)} /> : null}
           </div>
         )
       }) : null}
-      {cleanup && data === null ? <p>Couldn’t read cleanup results.</p> : null}
+      {cleanup && data === null ? <p>Couldn’t read cleanup results. Check the owning device and refresh.</p> : null}
       {unconfirmed ? (
         <div className="space-y-1">
           <p className="text-attention">{unconfirmed} {unconfirmed === 1 ? "decision" : "decisions"} unconfirmed by the owner</p>

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { randomUUID } from "node:crypto"
-import { mkdtemp, readdir, rm, symlink, mkdir } from "node:fs/promises"
+import { mkdtemp, readdir, rm, symlink, mkdir, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { DoneRetirement } from "@mako/host/workspaces/done-retirement"
@@ -26,12 +26,30 @@ try {
       } }
     },
   })
+  let available = false
+  const held = new DoneRetirement({
+    root,
+    current: (_, report) => {
+      if (available) return current
+      report?.(current, "Owner unavailable")
+      return undefined
+    },
+    inspect: async () => { throw new Error("Unavailable") },
+  })
   const first = make()
   await first.heard([current, { ...current, by: "issue" }])
   assert.equal(inspected, 0)
   assert.deepEqual(await readdir(root), [])
   current = { ...current, doneRequest: randomUUID() }
+  await held.heard([current])
+  assert.deepEqual((await held.preview([thread]))[0]?.cleanup, { request: current.doneRequest, state: "held", reason: "Owner unavailable" })
+  available = true
+  assert.deepEqual((await held.preview([thread]))[0]?.cleanup, {
+    request: current.doneRequest, state: "deferred", reason: "Last owner check · Owner unavailable",
+  })
+  available = false
   const preview = await first.preview([thread])
+  assert.equal(preview[0]?.cleanup?.state, "deferred")
   assert.equal(preview[0]?.allocatedBytes, 123)
   assert.deepEqual(await readdir(root), [], "preview creates no claims")
   await Promise.all([first.heard([current, current]), make().heard([current])])
@@ -50,6 +68,20 @@ try {
   assert.equal(retired, 2)
   assert.equal((await first.preview([thread]))[0]?.receipt?.state, "uncertain")
   await rm(join(root, "done-retirement"), { recursive: true })
+  current = { ...current, doneRequest: randomUUID() }
+  const records = join(root, "done-retirement")
+  await writeFile(records, "blocked")
+  await first.heard([current])
+  assert.equal((await first.preview([thread]))[0]?.cleanup?.state, "uncertain")
+  await rm(records)
+  assert.match(JSON.stringify((await first.preview([thread]))[0]?.cleanup), /disk space/)
+  await mkdir(join(records, current.doneRequest!), { recursive: true })
+  await make().heard([current])
+  const interrupted = (await held.preview([thread]))[0]?.cleanup
+  assert.ok(interrupted?.state === "claimed")
+  assert.equal(interrupted.checkout.state, "uncertain")
+  assert.equal(retired, 2)
+  await rm(records, { recursive: true })
   await mkdir(join(root, "outside"))
   await symlink(join(root, "outside"), join(root, "done-retirement"), "junction")
   await first.heard([{ ...current, doneRequest: "../outside" }, current])

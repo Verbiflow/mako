@@ -24,7 +24,7 @@ export class Protection extends Error {}
 
 interface Deps {
   root: string
-  current(thread: ThreadId): ThreadMarkEntry | undefined
+  current(thread: ThreadId, held?: (mark: ThreadMarkEntry, reason: string) => void): ThreadMarkEntry | undefined
   scratch?(thread: ThreadId, mark?: ThreadMarkEntry): Promise<Awaited<ReturnType<Deps["inspect"]>> & { generation: string; automatic: boolean }>
   inspect(thread: ThreadId, mark?: ThreadMarkEntry): Promise<{
     path: string
@@ -54,6 +54,8 @@ function approval(mark: ThreadMarkEntry, generation: string) {
 export class DoneRetirement {
   readonly #deps: Deps
   readonly #root: string
+  // Advisory only. A durable claim always wins, including one made by a different profile.
+  readonly #deferred = new Map<string, string>()
   #tail = Promise.resolve()
   #closed = false
 
@@ -108,8 +110,6 @@ export class DoneRetirement {
         }
       }
       try {
-        const id = request(this.#deps.current(thread))
-        if (id) row.receipt = await this.#read(join(this.#root, id))
         const item = await this.#deps.inspect(thread)
         row.allocatedBytes = item.allocatedBytes
         row.eligible = true
@@ -117,8 +117,37 @@ export class DoneRetirement {
       } catch (error) {
         if (error instanceof Protection) row.reason = error.message
       }
+      row.cleanup = await this.#cleanup(thread)
+      if (row.cleanup?.state === "claimed") row.receipt = row.cleanup.checkout
     }
     return result
+  }
+
+  /** Read after the walks so a result written during inspection takes precedence over today's preview. */
+  async #cleanup(thread: ThreadId): Promise<DonePreview["cleanup"]> {
+    let blocked: ThreadMarkEntry | undefined
+    let reason: string | undefined
+    let id: string | undefined
+    try {
+      const mark = this.#deps.current(thread, (local, why) => {
+        blocked = local
+        reason = why
+      }) ?? blocked
+      if (mark?.thread !== thread) return
+      id = request(mark)
+      if (!id) return
+      const folder = join(this.#root, id)
+      const checkout = await this.#read(folder)
+      if (checkout) return {
+        request: id, state: "claimed", checkout,
+        scratch: this.#deps.scratch ? await this.#read(folder, true) : undefined,
+      }
+      if (reason) return { request: id, state: "held", reason }
+      return { request: id, state: "deferred", reason: this.#deferred.get(id) ??
+        "No cleanup recorded here. Check the owning device and refresh." }
+    } catch {
+      if (id) return { request: id, state: "uncertain", reason: "Mako can’t read the cleanup records. Check disk access and verify the files before continuing." }
+    }
   }
 
   #latestPath(mark: ThreadMarkEntry) {
@@ -158,14 +187,27 @@ export class DoneRetirement {
   }
 
   async #run(thread: ThreadId, id: string): Promise<void> {
-    const check = () => {
-      const current = this.#deps.current(thread)
+    const defer = (reason: string) => {
+      this.#deferred.set(id, reason)
+      if (this.#deferred.size > 256) this.#deferred.delete(this.#deferred.keys().next().value!)
+    }
+    const check = (held?: (mark: ThreadMarkEntry, reason: string) => void) => {
+      const current = this.#deps.current(thread, held)
       if (this.#closed || current?.thread !== thread || request(current) !== id)
         throw new Protection("The Done request changed or its owner is unavailable.")
       return current
     }
-    check()
-    const folder = await this.#claim(id)
+    check((mark, reason) => {
+      if (mark.thread === thread && request(mark) === id) defer("Last owner check · " + reason)
+    })
+    let folder
+    try {
+      folder = await this.#claim(id)
+      this.#deferred.delete(id)
+    } catch {
+      defer("Mako couldn’t record a local claim. Check disk space and folder permissions, then refresh.")
+      return
+    }
     if (!folder) return
     if (this.#deps.scratch) await this.#apply(thread, check, folder, this.#deps.scratch, true)
     await this.#apply(thread, check, folder, this.#deps.inspect, false)

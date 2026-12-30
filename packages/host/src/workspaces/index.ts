@@ -233,7 +233,7 @@ interface WorkspacesDeps {
   inUse(path: string): Promise<string[]>
   /** Fail-closed terminal/provider reading for automatic retirement. */
   retirementUsers?(path: string, thread?: ThreadId): Promise<string[]>
-  currentMark?(thread: ThreadId): ThreadMarkEntry | undefined
+  currentMark?(thread: ThreadId, held?: (mark: ThreadMarkEntry, reason: string) => void): ThreadMarkEntry | undefined
   settleJournals?(): Promise<void>
   archived?(conversation: string): boolean | undefined
   scratchOwner?(thread: ThreadId): { quietAt: number; finishedAt?: number } | undefined
@@ -454,7 +454,7 @@ export function openWorkspaces(deps: WorkspacesDeps): Workspaces {
   }) : null
   const done = deps.where?.place === "local" && retention && store && shared && worktrees ? new DoneRetirement({
     root: shared,
-    current: thread => deps.currentMark?.(thread),
+    current: (thread, held) => deps.currentMark?.(thread, held),
     scratch: async (thread, mark) => {
       if (!scratch) throw new Error("Scratch is unavailable.")
       return inspectDoneScratch({

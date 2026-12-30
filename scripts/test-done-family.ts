@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto"
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { FINISHED_CLOSE } from "@mako/host/contracts/agents"
 import { ThreadStore } from "@mako/host/threads/store"
 import { inspectDone } from "@mako/host/workspaces/done-checkout"
 import { DoneRetirement } from "@mako/host/workspaces/done-retirement"
@@ -37,7 +38,7 @@ const done = new DoneRetirement({
   }, thread, mark),
 })
 try {
-  for (const [days, children] of [[0, 29], [17, 2], [0, 0]] as const) {
+  for (const [days, children] of [[0, 117], [17, 2], [0, 0]] as const) {
     const at = Date.now() - days * 86_400_000
     const { thread, session } = register(at)
     const path = join(managed, thread)
@@ -50,6 +51,7 @@ try {
       store.keepEdge({
         child: register(at).thread, parent: thread, parentSession: session,
         name: "fixture-" + i, role: "worker", origin: "started", asked: { brief: { objective: "Fixture" } },
+        ...(i < children - 7 && { closedAt: at, closedReason: FINISHED_CLOSE }),
         op: randomUUID(), startedBy: { kind: "service", name: "migration" }, createdAt: at,
       })
     }
@@ -63,6 +65,7 @@ try {
     const mark = store.markThread({ operationId: randomUUID(), thread, change: { status: "done" }, actor: store.person(), humanDone: true })
     await done.heard([mark])
     assert.equal((await preview()).receipt?.state, children ? "kept" : "uncertain")
+    if (children) assert.match((await preview()).receipt!.reason, /Fin.*open/)
     assert.equal(removals, children ? 0 : 1)
     assert.deepEqual(invalidated, children ? [] : [thread])
     assert.equal(await readFile(join(scratch, "fixture"), "utf8"), "still needed")

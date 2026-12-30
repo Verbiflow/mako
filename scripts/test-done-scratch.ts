@@ -160,6 +160,10 @@ try {
   const restarted = async () => (await make().preview([thread]))[0]!.scratch!
   assert.equal((await preview()).receipt?.state, "retired", "manual success replaces automatic keep after the files disappear")
   assert.equal((await restarted()).receipt?.state, "retired", "refresh after a lost reply reads the manual claim")
+  const original = (await make().preview([thread]))[0]?.cleanup
+  assert.ok(original?.state === "claimed")
+  assert.equal(original.request, automatic.doneRequest)
+  assert.equal(original.scratch?.state, "kept", "a separate manual approval cannot replace the original Done outcome")
   await assert.rejects(make().approveScratch(thread, approved))
   const distinct = { ...automatic, doneRequest: randomUUID() }
   const sameTime = make(() => distinct)

@@ -8303,7 +8303,14 @@ test("retirement waits for a complete owner listing on each link and rejects sta
   router.replayDone = undefined
   assert.equal(retirements, 0, "even a fresh owner click cannot authorize the second device")
   const local = { thread, status: "done" as const, by: "person" as const, statusAt: Date.now(), doneRequest: randomUUID(), unreadAt: null }
-  const localMark = () => router.retirementMark(thread, local, [session])
+  let reason = ""
+  const localMark = () => {
+    reason = ""
+    return router.retirementMark(thread, local, [session], (mark, why) => {
+      assert.equal(mark.doneRequest, local.doneRequest)
+      reason = why
+    })
+  }
   const here = { kind: "device" as const, deviceId: current }
   let generation = 1
   store.execution = () => ({ state: "here", generation, owner: { kind: "device", device: DeviceIdSchema.parse(current) } })
@@ -8316,6 +8323,28 @@ test("retirement waits for a complete owner listing on each link and rejects sta
   sessions = [{ ...row, runsOn: here }]
   await router.relist()
   assert.equal(localMark()?.doneRequest, local.doneRequest, "the current local owner can act on a new click")
+  const ended = { thread: randomUUID(), name: "fixture", harness: "codex", state: { kind: "ended", outcome: "done" }, startedAt: now } as const
+  sessions = [{ ...row, runsOn: here, fins: [ended] }]
+  await router.relist()
+  assert.equal(localMark(), undefined)
+  assert.match(reason, /ended Fins/)
+  sessions = [{ ...row, runsOn: here, fins: Array.from({ length: 100 }, () => ({ ...ended, thread: randomUUID() })) }]
+  await router.relist()
+  assert.equal(localMark(), undefined)
+  assert.match(reason, /limit of 100/)
+  sessions = [{ ...row, runsOn: here }, ...Array.from({ length: 1999 }, () => ({
+    ...row, runsOn: here, thread: randomUUID(), session: randomUUID(), conversation: randomUUID(),
+  }))]
+  await router.relist()
+  assert.equal(localMark(), undefined)
+  assert.match(reason, /2000 Sessions/)
+  sessions.pop()
+  await router.relist()
+  assert.equal(localMark()?.doneRequest, local.doneRequest)
+  heard = false
+  assert.equal(localMark(), undefined)
+  assert.match(reason, /unavailable/)
+  heard = true
   sessions = []
   generation = 2
   await router.relist()
