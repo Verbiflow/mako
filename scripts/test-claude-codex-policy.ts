@@ -31,7 +31,7 @@ await sandboxed("policy", "claude", async ({ project, home }) => {
   for (const { name: modeId } of claude.configurations) for (const launch of starts) for (const role of roles) {
     for (const agentTeams of [true, false, undefined]) {
       const input = admitted("claude", {
-        conversationId: "session", emit() {}, modeId, ...launch, tuning: { options: { agentTeams } },
+        conversationId: "session", emit() {}, modeId, ...launch, tuning: { options: agentTeams === undefined ? {} : { agentTeams } },
         mcpSnapshot: async () => ({ cwd: project, generatedAt: 0, servers: [], providers: [] }),
         ...role && { conversationTools, nativeRouting: () => ({ role }), nativeCalls: () => ({ folder: project }) },
       }, { env: { HOME: home, CLAUDE_CONFIG_DIR: home, CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS: "1" } })
