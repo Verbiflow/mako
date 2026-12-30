@@ -51,8 +51,13 @@ const packed = JSON.parse((await run("npm", ["pack", "--dry-run", "--json", "--w
 assert.deepEqual(packed.map(({ name }) => name).sort(), [...folders.keys()].sort(), "every workspace is packed")
 /** Workspaces the host never runs: the web client is a browser's, carried as its package files alone so the workspace resolves. */
 const browserOnly = new Set(["@mako/web-client"])
+/** A workspace whose manifest names nothing in dist/ (the launch guard, @mako/seal) is its source as it is: nothing to build. */
+async function sourceOnly(name) {
+  const manifest = JSON.parse(await readFile(join(folders.get(name), "package.json"), "utf8"))
+  return !JSON.stringify([manifest.exports, manifest.main, manifest.bin]).includes("dist/")
+}
 for (const { name, files: published } of packed) {
-  if (!browserOnly.has(name)) assert.ok(published.some((file) => file.path.startsWith("dist/")), `${name} isn't built: run npm run build:control-runtime first`)
+  if (!browserOnly.has(name) && !(await sourceOnly(name))) assert.ok(published.some((file) => file.path.startsWith("dist/")), `${name} isn't built: run npm run build:control-runtime first`)
   for (const file of published) await copy(join(folders.get(name), file.path), join("app", folders.get(name), file.path))
 }
 for (const file of ["host-process.mjs", "install-harnesses.mjs", "prove.mjs"]) await copy(join("scripts/linux-host", file), join("proof", file))
