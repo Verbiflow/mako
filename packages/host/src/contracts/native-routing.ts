@@ -8,9 +8,8 @@ import { ROUTED_LEAD } from "./routed-lead.js"
  * has Mako's `agents_start`: one rule for every harness and every Thread, an
  * Apex's or not, so all delegation is a Fin the person can see, place, budget
  * and read the report of. Each driver enforces it as firmly as its harness
- * allows and says how in its `nativeRouting` capability: a refusal of each
- * call that names `agents_start` (`per-call`), else the tool switched off as
- * the harness launches (`at-launch`), else Mako's instructions alone
+ * allows and says how in its `nativeRouting` capability: a launch exclusion
+ * (`at-launch`), a refusal naming `agents_start` (`per-call`) or Mako's instructions alone
  * (`instructions`). What still runs natively is observed as before
  * (`NativeAgentRoster`).
  */
@@ -109,8 +108,8 @@ export const NATIVE_CHILD_INSTRUCTIONS = "You're a native subagent of a Mako Thr
 /**
  * How a harness's driver keeps its native spawns with Mako on every Thread that has `agents_start`, declared once and
  * as firmly as the harness allows. `per-call`: its harness asks before each call, and `spawns` names each of its tools
- * that can start an agent and how a call of it reads; each is refused with `spawnRefusal`. `at-launch`: the harness
- * takes no answer per call, so a switch its process or session takes when it starts removes the tools. `instructions`:
+ * that can start an agent and how a call of it reads; each is refused with `spawnRefusal`. `at-launch`: the launcher
+ * requests removal. A hook can still guard a call from an older session. `instructions`:
  * neither was seen to work, so Mako's instructions carry the rule (`reason` says why) and the roster shows what runs.
  * `verified` names the version it was seen to work on, as the harness's launch reads it, and how.
  */

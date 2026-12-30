@@ -20,6 +20,7 @@ interface Dependencies<Grant> {
   journal: (conversationId: string) => string
   /** A message for the person; each distinct one is told once per host. */
   notice: (message: string) => void
+  failed?(bindingId: string): void
   sleepMs?: number
 }
 
@@ -39,7 +40,7 @@ export class ControlResidency<Grant extends object> {
   }
 
   /** A starting provider's grant, with the binding's kept session when it has one. */
-  async tools(bindingId: string, conversationId: string): Promise<(Grant & { control?: ControlLaunch }) | undefined> {
+  async tools(bindingId: string, conversationId: string): Promise<(Grant & { control?: ControlLaunch; computerUnavailable?: true }) | undefined> {
     const { sessions, browser, notice } = this.dependencies
     const minted = this.dependencies.grants()?.mint(bindingId, conversationId)
     if (!minted) return undefined
@@ -61,7 +62,10 @@ export class ControlResidency<Grant extends object> {
     const started = await sessions.startOptional(bindingId, access, (reason) => {
       this.wake(bindingId)
       const cleanup = owner?.revoke(conversationId, bindingId)
-      if (reason === "failed") notice("Local Control stopped unexpectedly. Its browser access has ended; start a new task before continuing control.")
+      if (reason === "failed") {
+        this.dependencies.failed?.(bindingId)
+        notice("Local Control stopped unexpectedly. Its browser access has ended; start a new task before continuing control.")
+      }
       return cleanup
     }, this.dependencies.journal(conversationId))
     if ("launch" in started) return { ...minted, control: started.launch }
@@ -69,7 +73,7 @@ export class ControlResidency<Grant extends object> {
       this.told.add(started.unavailable)
       notice(started.unavailable)
     }
-    return minted
+    return { ...minted, computerUnavailable: true }
   }
 
   /** The provider stopped for good: its grant and session end. */

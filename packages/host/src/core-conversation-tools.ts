@@ -330,11 +330,15 @@ export async function openConversationTools({ methods, deviceInventory, publicat
     }, conversation === undefined ? undefined : late.conversations?.agents?.toolRole(conversation), conversation !== undefined && automationStore.runsOf(conversation).length > 0),
     (server, conversationId, conversation) => simulatorTools.register(server, simulatorDoor(conversationId, conversation)),
   ], async (conversationId, event, body, binding, waitMs) => {
-    const cwd = live.session(conversationId)?.cwd
-    if (!cwd) return event === "hook" ? undefined : {}
-    const thread = callThreadOf(threads.store ?? undefined, conversationId, cwd, workspaces.environments?.launchedWith(conversationId), buildSlots.reading(), late.conversations?.agents?.startRetries(conversationId))
+    const session = live.session(conversationId)
+    const cwd = session?.cwd
+    // A transiently missing folder does not remove the launch's delegation and schedule rules.
+    const thread = {
+      ...cwd && callThreadOf(threads.store ?? undefined, conversationId, cwd, workspaces.environments?.launchedWith(conversationId), buildSlots.reading(), late.conversations?.agents?.startRetries(conversationId)),
+      computer: controlSessions.get(binding) !== undefined,
+    }
     // The harness's tools that start agents, where it decides each call: refused on this Thread, whatever its role.
-    const harness = live.session(conversationId)?.harness
+    const harness = session?.harness
     const driver = harness === undefined ? undefined : harnesses.host.liveDrivers.get(harness)
     const declared = driver?.nativeRouting
     if (thread.shell && driver?.windowsShell) thread.shell = driver.windowsShell

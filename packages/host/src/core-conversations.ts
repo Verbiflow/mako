@@ -13,6 +13,7 @@ import { accountCall } from "./base/host-client.js"
 import { ProviderChildren } from "./base/provider-children.js"
 import { LentHere } from "./base/lent.js"
 import type { MachineGatewayLink } from "./usage/index.js"
+import { MAKO_COMPUTER_SERVER } from "./contracts/mcp-reach.js"
 import { MachineRules, PreferenceStore, FinDefaultsStore, ToolDelivery, WriteHolds, harnessLabel } from "./harnesses/index.js"
 import { onMac, systemName } from "./base/platform.js"
 import type { HostEvent } from "./contracts/host-events-boot.js"
@@ -108,6 +109,7 @@ export async function openCoreConversations({ late, workspaces, controlSessions,
   const movePending = (id: string) => late.movers?.moves.pending(id)
   const residency = new ControlResidency({
     sessions: controlSessions,
+    failed: id => providerHost.liveDrivers.toolDelivery.get(id)?.record(MAKO_COMPUTER_SERVER, "unavailable"),
     grants: () => late.agentServers,
     // Minted when a session is first used, by control's service, which loads then.
     browserAtFirstUse: async () => {

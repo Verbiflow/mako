@@ -1,4 +1,6 @@
 import assert from "node:assert/strict"
+import { HARNESS_BUILDS } from "@mako/host/harnesses/harness-builds"
+import { storedDefinitions } from "./native-tools.ts"
 import { NATIVE_CAPABILITIES, TOOL_FAMILIES, type LayerAdapter, type LayerCapabilities, type Replacement } from "@mako/host/contracts/mako-layer"
 import type { RoutedThread } from "@mako/host/contracts/native-routing"
 import { MAKO_COMPUTER_SERVER, MAKO_THREAD_SERVER, withoutInstructions } from "@mako/host/contracts/mcp-reach"
@@ -44,6 +46,7 @@ for (const tools of grants) for (const routing of routings) {
   const servers = tools ? conversationServers(tools) : []
   // A Thread with `agents_start` takes the harness's own spawning and agent teams out, an Apex's or not.
   const off = routing !== undefined
+  assert.deepEqual(layerOf(options).replaces.map(rule => rule.native), off ? ["spawn-subagent", "agent-team", "schedule-work", "worktree"] : [])
   const bearer = tools ? `Bearer ${tools.token}` : ""
 
   const claude = claudeLayer.apply(layerOf(options), "c")
@@ -118,6 +121,12 @@ const registered = providerHost.liveDrivers.list()
 assert.ok(registered.length >= 7, "every harness Mako ships is registered")
 for (const driver of registered) {
   const harness = driver.provider
+  // An older capture cannot establish which calls the current release can make.
+  const versions = providerHost.updateSources.get(harness)?.versions
+  const version = HARNESS_BUILDS.builds[harness]?.version ?? versions?.bundled?.version
+  assert.ok(version && version === versions?.tested, `${harness} runs its tested version`)
+  const captured = storedDefinitions(harness).find(each => each.version === version)
+  assert.ok(captured?.configurations.length, `${harness} ${version} has a recorded tool inventory`)
   const capabilities = driver.layer
   assert.equal(capabilities.personSetup, "kept", `${harness} keeps the person's setup`)
   const { instructions, toolServing, environment, removal, interception, subagents, hooks } = capabilities
