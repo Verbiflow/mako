@@ -1,4 +1,5 @@
 import assert from "node:assert/strict"
+import { mock } from "node:test"
 import { DatabaseSync } from "node:sqlite"
 import { randomUUID } from "node:crypto"
 import { mkdtempSync, rmSync } from "node:fs"
@@ -44,7 +45,13 @@ try {
   assert.equal(world.store.undeliveredReports().length, 0)
   for (const index of [0, 1, 2]) await read(index)
   assert.deepEqual((await read(0)).pending?.asks.map((ask) => ask.id), [reports[0]!.id, aSecond.id], "quiet progress and repeated reads leave both A obligations open")
-  const original = kept(await world.agents.read(apex.caller, { child: "a", report: reports[0]!.id }))
+  const exact = { child: "a", report: reports[0]!.id }
+  const history = mock.method(world.store, "reportsOf")
+  const original = kept(await world.agents.read(apex.caller, exact))
+  history.mock.restore()
+  assert.equal(history.mock.callCount(), 0, "a warm exact read does not decode the Fin's history")
+  assert.deepEqual(original.pending?.asks.map(ask => ask.id), [exact.report, aSecond.id])
+  assert.ok("refused" in await world.agents.read(apex.caller, { ...exact, child: "b" }), "a report ID cannot cross Fins")
   assert.match(original.text, /a-ready is ready/)
   assert.match(original.text, /Options: Review · Park/, "the exact original question's choices remain inspectable")
   assert.ok("refused" in await world.agents.read(apex.caller, { child: "a", report: "" }), "an empty report selector cannot fall back to latest narration")
@@ -105,8 +112,12 @@ try {
   const first = await read(0)
   assert.equal(first.pending?.asks.length, 8)
   assert.equal(first.pending?.more, 3)
+  const historical = kept(await world.agents.read(apex.caller, { ...exact, view: "report" }))
+  assert.deepEqual(historical, kept(await world.agents.read(apex.caller, { ...exact, view: "outcome" })), "an exact ID renders the same result through the history path")
+  assert.deepEqual(historical.pending, first.pending, "a superseded report shows today's open questions")
   const last = await read(0, first.pending?.next)
   assert.equal(last.pending?.asks.length, 3)
+  assert.deepEqual(kept(await world.agents.read(apex.caller, { ...exact, afterAsk: first.pending?.next })).pending, last.pending)
   assert.equal(new Set([...first.pending!.asks, ...last.pending!.asks].map((ask) => ask.id)).size, 11, "overflow preserves every exact ID through paging")
   kept(await world.agents.answer(apex.caller, { to: "a", ask: first.pending!.next, answer: "Park", clientKey: "resolved-cursor" }))
   assert.equal((await read(0, first.pending?.next)).pending?.asks.length, 3, "a resolved cursor still pages by its durable report position")
