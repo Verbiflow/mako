@@ -91,14 +91,17 @@ test("a theme takes colours only, and its sizes fit the account", () => {
   assert.equal(appearanceBackground(undefined), "engraving", "today's engraving is the default")
   assert.equal(appearanceBackground({ background: "a later build's" }), "engraving", "and what for one this build doesn't know")
   assert.equal(readPreference("appearance", { theme: "Ink", background: "nope" }), undefined, "a background is one of the set")
-  assert.deepEqual(BACKGROUNDS.map((background) => background.id), ["engraving", "moonlit", "tide", "still", "aurora", "swell", "golden-gate", "fjord", "isles"])
+  assert.deepEqual(BACKGROUNDS.map((background) => background.id), ["engraving", "moonlit", "tide", "still", "aurora", "swell", "golden-gate", "fjord", "isles", "chicago"])
 })
 
 test("landscapes are still, fit the picker budget and leave saved backgrounds alone", () => {
   for (const [theme, background, before] of [["Coral", "golden-gate", "swell"], ["Fern", "fjord", "still"], ["Orchid", "isles", "moonlit"]] as const) {
     assert.equal(LOOKS.find((look) => look.theme === theme)?.background, background)
-    assert.equal(BACKGROUNDS.find((each) => each.id === background)?.moves, false)
     for (const id of [before, background]) assert.equal(readPreference("appearance", { theme, background: id })?.background, id)
+  }
+  for (const background of ["golden-gate", "fjord", "isles", "chicago"]) {
+    assert.equal(BACKGROUNDS.find((each) => each.id === background)?.moves, false)
+    assert.equal(readPreference("appearance", { theme: "Coral", background })?.background, background)
     for (const [suffix, budget] of [["", 320], ["-small", 8]] as const) {
       const file = readFileSync(new URL(`../public/artwork/${background}${suffix}.webp`, import.meta.url))
       assert.equal(file.toString("ascii", 8, 12), "WEBP")

@@ -200,14 +200,17 @@ async function checkWindows() {
   console.log("PASS: glass shows the background through the chrome, stays when chosen under Reduce transparency, and Customize's Solid and Reset work")
 
   // The gallery uses small prints. Only a choice or preview should load its full-size scene.
-  const fullPrints = String.raw`performance.getEntriesByType('resource').map(({name}) => new URL(name).pathname).filter(path => /^\/artwork\/(golden-gate|fjord|isles)\.webp$/.test(path))`
+  const fullPrints = String.raw`performance.getEntriesByType('resource').map(({name}) => new URL(name).pathname).filter(path => /^\/artwork\/(golden-gate|fjord|isles|chicago)\.webp$/.test(path))`
   assert.deepEqual(await evaluate(first, fullPrints), [])
+  await press(first.webContents, '[data-theme-option="Chicago"]')
+  await until(first, "!!document.querySelector('.window-backdrop[data-background=chicago]')", "Chicago under glass")
+  await capture(first, "chicago-picker.png")
   await press(first.webContents, '[data-theme-option="Golden Gate"]')
   await until(first, "!!document.querySelector('.window-backdrop[data-background=golden-gate]')", "Golden Gate under glass")
   await evaluate(first, "window.dispatchEvent(new CustomEvent('mako:close-settings')), true")
   await press(first.webContents, '[data-rail-top-row="session.new"]')
   await until(first, "!!document.querySelector('.ocean-scene .landscape')", "a landscape in an empty Thread")
-  for (const [theme, background] of [["Coral", "golden-gate"], ["Fern", "fjord"], ["Orchid", "isles"]]) {
+  for (const [theme, background] of [["Coral", "golden-gate"], ["Fern", "fjord"], ["Orchid", "isles"], ["Coral", "chicago"]]) {
     await evaluate(first, `window.mako.setPreference("appearance", { theme: "${theme}", background: "${background}", sidebar: "glass" })`)
     await until(first, `!!document.querySelector('.ocean-scene[data-background="${background}"] .landscape')`, theme)
     await until(first, `${fullPrints}.includes("/artwork/${background}.webp")`, background)
@@ -221,6 +224,13 @@ async function checkWindows() {
         atSize(first, 520, 860)
         await until(first, "innerWidth <= 520", "narrow pane")
         await capture(first, `${background}-narrow.png`)
+        if (background === "chicago") {
+          assert.ok(await evaluate(first, `(() => {
+            const art = document.querySelector('.ocean-scene .landscape').getBoundingClientRect()
+            const composer = document.querySelector('.composer-box').getBoundingClientRect()
+            return art.top + art.height * 0.86 < composer.top
+          })()`), "the fin clears the wrapped composer")
+        }
         atSize(first, 1280, 860)
         await until(first, "innerWidth >= 1200", "full desk")
       }

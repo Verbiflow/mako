@@ -101,6 +101,7 @@ export const BACKGROUNDS = [
   { id: "golden-gate", name: "Golden Gate", moves: false },
   { id: "fjord", name: "Fjord", moves: false },
   { id: "isles", name: "Isles", moves: false },
+  { id: "chicago", name: "Chicago", moves: false },
 ] as const
 export type BackgroundId = (typeof BACKGROUNDS)[number]["id"]
 const DEFAULT_BACKGROUND: BackgroundId = "engraving"

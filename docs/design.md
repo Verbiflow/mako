@@ -220,10 +220,10 @@ The picker adds no animation and the empty Thread respects Reduce motion.
 
 ### Landscape backgrounds
 
-Choose Golden Gate, Fjord or Isles under Customize to pair that scene with any palette. A stored choice keeps
+Choose Golden Gate, Fjord, Isles or Chicago under Customize to pair that scene with any palette. A stored choice keeps
 its background until the person picks another one or resets the theme. The original ocean stays the default.
 
-The three still engravings carry the fin in the water. Their ink follows the palette, with a separate, quieter
+The still engravings carry the fin in the water. Their ink follows the palette, with a separate, quieter
 tint behind messages and both rails on Glass. The whole width fits a narrow empty Thread. Wider crops anchor on
 the fin. Only the small WebP previews load in the picker. A scene shares its full print between the empty
 Thread and Glass, without a second animation layer or input listeners.
