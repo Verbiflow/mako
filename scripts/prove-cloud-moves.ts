@@ -433,7 +433,7 @@ const RecipeSetupSchema = z.object({ recipe: z.object({ approval: z.object({ pro
 /** What this host shares of each harness's sign-in with its account (`mako:cloud-sign-ins`). */
 const SignInsSchema = z.object({ harnesses: z.array(z.object({ harness: z.string(), status: z.string() }).loose()) }).loose()
 /** A file as a window reads it (`mako:read-file`). */
-const FileReadSchema = z.object({ contents: z.string() }).loose()
+const FileReadSchema = z.object({ contents: z.string(), withheld: z.string().optional() }).loose()
 /** A return's outcome whatever its kind, every field it says kept (a fix asked of the cloud among them). */
 const AnyReturnSchema = z.object({ kind: z.string(), reason: z.string().optional() }).loose()
 /** One folder as this computer names it: Windows' in any case and with either slash. */
@@ -1327,14 +1327,17 @@ async function carriedProof(harness: string, project: string): Promise<Proved> {
   }))) return proved()
 
   /** Moves the Thread, opens its folder in this run's tab, and starts its app there; answers the app's first line, or why it didn't start. */
-  /** Moves the Thread and opens its folder in this run's tab; answers `.env` as a window there reads it on the machine. */
-  const moveThere = async (): Promise<string> => {
+  /**
+   * Moves the Thread and opens its folder in this run's tab; answers `.env` as a window there reads it on the machine,
+   * which may withhold a secret's contents from another computer and then says why.
+   */
+  const moveThere = async (): Promise<{ contents: string; withheld?: string }> => {
     const outcome = OutcomeSchema.parse(await call("mako:thread-move", [id, randomUUID()]))
     if (outcome.kind !== "moved") throw new Error(`the move: ${outcome.kind}: ${outcome.reason}`)
     // This run's own tab, opened on the moved folder: its app calls go to the machine, as a window's do.
     if (!booted) booted = Boolean(await call("mako:boot", []))
     await call("mako:set-cwd", [folder, id])
-    return FileReadSchema.parse(await call("mako:read-file", [".env"])).contents
+    return FileReadSchema.parse(await call("mako:read-file", [".env"]))
   }
   const moveAndStart = async (): Promise<{ problems: string[]; line: string }> => {
     await moveThere()
@@ -1373,8 +1376,12 @@ async function carriedProof(harness: string, project: string): Promise<Proved> {
 
   if (!(await timed("moved, .env in its checkout there", async () => {
     const there = await moveThere()
-    if (there !== envLine(dummies[0]!)) throw new Error(`the machine's .env reads ${there.length} characters, not the value carried`)
-    return "the machine's checkout has the .env the person allowed"
+    if (there.contents === envLine(dummies[0]!)) return "the machine's checkout has the .env the person allowed, read there"
+    // Withheld from a read from here: the machine's Git, which has no rule ignoring it (this Mac's is its own), lists it.
+    const status = GitStatusSchema.parse(await call("mako:git-status", []))
+    const listed = status.files.find((file) => file.path === ".env")
+    if (!there.withheld || !listed) throw new Error(`the machine's .env reads ${there.contents.length} characters${there.withheld ? ` (withheld: ${there.withheld})` : ""} and its Git ${listed ? `lists it ${listed.status}` : "doesn't list it"}`)
+    return `.env is in the machine's checkout (its Git lists it ${listed.status}); its contents are withheld from this computer: ${there.withheld}`
   }))) return proved()
   // The way back is asked whatever the app did, so the Thread comes home.
   const appRan = await timed("its app there reads .env", async () => {
