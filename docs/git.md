@@ -10,7 +10,7 @@ rename one independently. The worktree record identifies the checkout for action
 selected repository’s status names its current branch or detached commit. The merge command
 uses the recorded branch, so the window only offers that merge while the names agree.
 
-The Changes header switches directly between Files and Review. Files returns from a requested turn to the working tree. The sliders menu controls folder grouping and test files. Pointing at a file or the header keeps its line totals visible alongside the actions. Review puts the file name first and wraps the controls onto a second line when space is tight.
+The Changes header switches directly between Files and Review. Files returns from a requested turn to the working tree. The sliders menu controls folder grouping and test files. Pointing at a file or the header keeps its line totals visible alongside the actions. Review wraps the toolbar when space is tight. Each diff keeps its file extension visible and shows enough parent folders to tell repeated names apart. Narrow headers drop the line totals and keep the Viewed checkbox beside the file menu.
 
 The composer shows no placeholder while the checkout is unknown or the local folder has no
 repository. The desk shares simultaneous opens for one folder and owner. Reopening the same

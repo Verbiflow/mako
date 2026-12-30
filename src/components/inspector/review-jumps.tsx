@@ -60,7 +60,7 @@ export function MatchButton({ path, matches, revision, jump }: {
       onClick={many ? undefined : () => go(first)}
     >
       <ArrowLeftRightIcon className="size-3.5" />
-      {many ? `${links.length} matches` : `${first.length} matching lines`}
+      <span className="hidden @min-[560px]/file:inline">{many ? `${links.length} matches` : `${first.length} matching lines`}</span>
     </button>
   )
   if (!many) return (

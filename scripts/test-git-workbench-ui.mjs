@@ -567,6 +567,35 @@ async function check() {
     await fixture("window.mako.gitDiff = window.originalDiff; m.setPref('changesView', 'files')")
     await until("!document.querySelector('[data-review-stream]')")
 
+    await fixture(`
+      m.selectProject('/fixture/names', 4)
+      const git = m.store.get().git
+      const paths = ['host/src/index.ts', 'client/src/index.ts', 'very-long-filename-for-review-stream-regression.test.ts', 'a.tsx']
+      const files = paths.map((path, i) => ({ ...git.files[i], path, insertions: 123, deletions: 45 }))
+      m.store.set({ git: { ...git, files } })
+      m.setPref('changesView', 'review')
+    `)
+    await until("document.querySelectorAll('[data-review-name]').length === 4")
+    for (const width of [340, 620]) {
+      await evaluate(`document.querySelector('aside').style.width = '${width}px'`)
+      const labels = await evaluate(`[...document.querySelectorAll('[data-review-file]')].map(row => {
+        const name = row.querySelector('[data-review-name]')
+        const folder = name.nextElementSibling
+        const extension = name.lastElementChild
+        return [
+          folder && folder.clientWidth > 0 && folder.scrollWidth <= folder.clientWidth ? folder.textContent : null,
+          extension.clientWidth > 0 && extension.scrollWidth <= extension.clientWidth && extension.textContent,
+          row.scrollWidth <= row.clientWidth && row.querySelector('button').ariaLabel.includes(row.dataset.reviewFile),
+        ]
+      })`)
+      assert.deepEqual(labels, [
+        ['host/src', '.ts', true], ['client/src', '.ts', true], [null, '.ts', true], [null, '.tsx', true],
+      ], `Review keeps repeated names distinct and extensions visible at ${width}px`)
+    }
+    await evaluate("document.querySelector('aside').style.removeProperty('width')")
+    await fixture("m.setPref('changesView', 'files')")
+    await until("!document.querySelector('[data-review-stream]')")
+
     await fixture("m.selectProject('/fixture/review', 5000)")
     const diffsBefore = await fixture("return m.calls.diffs")
     await evaluate("import('/src/dev/git-workbench-check.tsx').then(m => m.setPref('changesView', 'review'))")
