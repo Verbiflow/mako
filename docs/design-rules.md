@@ -136,7 +136,9 @@ This page holds tokens, chrome, motion and component rules (docs/design.md is th
   unread sphere. The open Thread's face takes the sea, the pane's one accent.
   The rail, the tabs, the Agents panel, the Shiver card, the Inbox, the folder
   chip, the asks and the phone draw this one mark, and avatars draw it still.
-  Its motion is `transform` and `opacity` on HTML boxes only (an SVG
+  On the Shiver card the mark shows that a Fin is starting or working.
+  Its step changes as soon as it arrives and the words stay still.
+  The mark’s motion is `transform` and `opacity` on HTML boxes only (an SVG
   element's own transform runs on the main thread), every moving layer runs
   on the shared clock and rests off screen (`observePhaseLockedAnimation`,
   whose play-state rule must stay as specific as the state rules' shorthand
