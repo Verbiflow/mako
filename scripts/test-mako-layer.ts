@@ -52,7 +52,7 @@ for (const tools of grants) for (const routing of routings) {
   same(claude.servers, claudeServers, "claude servers")
   same(claude.append, launchInstructions(options), "claude append")
   for (const requested of [undefined, true, false])
-    same(claude.agentTeams(requested), requested === undefined ? undefined : requested && !off ? "1" : "0", "claude agent teams")
+    same(claude.agentTeams(requested), !off && requested === undefined ? undefined : requested && !off ? "1" : "0", "claude agent teams")
 
   const codex = codexLayer.apply(layerOf(options), "c")
   // With the primer on, Codex is served mako without its instructions and hears them once in its developer context.
