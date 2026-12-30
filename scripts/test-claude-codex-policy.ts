@@ -6,6 +6,7 @@ import { join, resolve } from "node:path"
 import { mock } from "node:test"
 import { z } from "zod"
 import { processRunner } from "@mako/git/process-runner"
+import type { JsonObject } from "@mako/host/contracts/json"
 import { CallBounds } from "@mako/host/harnesses/call-bounds"
 import { claudeCallHooks } from "@mako/host/harnesses/claude/call-hooks"
 import { claudeSdkOptions } from "@mako/host/harnesses/claude/sdk-options"
@@ -52,7 +53,7 @@ await sandboxed("policy", "claude", async ({ project, home }) => {
   const hooks = (limit?: string) => claudeCallHooks(new CallBounds("session"), {
     spawns: true, conversation: "session", calls: () => ({ folder: project, limit }),
   })
-  const pre = (tool: string, input: object = {}, limit?: string) => hooks(limit).pre({
+  const pre = (tool: string, input: JsonObject = {}, limit?: string) => hooks(limit).pre({
     hook_event_name: "PreToolUse", tool_name: tool, tool_input: input, tool_use_id: "id",
     session_id: "session", transcript_path: join(home, "transcript"), cwd: project,
   }, "id", { signal })
