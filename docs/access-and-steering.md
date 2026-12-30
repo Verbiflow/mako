@@ -341,8 +341,7 @@ covers the store, the merge and the offers.
 ### Appearance
 
 Mako's look is three account preferences: `theme` (system, light or dark),
-`appearance` (the palette that mode wears, and the background behind an empty
-Thread) and `appearance.saved` (palettes kept by name), all in
+`appearance` (the palette, material, artwork and background motion) and `appearance.saved` (palettes kept by name), all in
 `contracts/preferences.ts`, so a change made in one window, on the web or by an
 agent is worn by every window and device at once through the path above. A
 palette is data (`contracts/appearance.ts`): five seeds (`seededTheme`: the
@@ -357,39 +356,24 @@ wears `index.css` exactly, and nothing about it is computed at start.
 Another palette is one stylesheet (`themeCss`, `#mako-theme`) setting a dozen
 tokens on the root, written in one go (`paintAppearance`), with every control's
 colour transition held for that frame (`withoutTransitions`): one restyle, no
-layout and no React render (`npm run audit:desk -- --phases appearance`). The
+layout and updates only to the scene subscribers (`npm run audit:desk -- --phases appearance`). The
 desk starts in Mako's default look until the host sends the current settings.
 The previous window store (`mako.prefs.v1`) has no account identity. Desktop
 reads only local settings from it and saves those in `mako.prefs.v2`. The
 previous look, model choices and permissions cannot appear on first paint.
 Whatever draws colours of its own (the Output dock) hears `mako:theme-painted` and recolours in place.
 
-Settings › Appearance has one model. **Theme** is a row of cards (`LOOKS`,
-`theme-picker.tsx`), each a palette with the background that suits it and glass
-chrome, set in one click; Mako's own comes first, today's palette and engraving,
-and is the default. Hover or focus previews a card on the whole window. One folded
-**Customize <theme>** changes the chosen theme's background, or its sidebars and
-title bar, Glass or Solid; the card then shows the change and says "customized",
-and **Reset to <theme>'s own** puts the card back. **Mode** is dark, light or
-auto. There are no sliders and no tokens for the person; an agent's own palette
-shows as a card.
+Settings › Appearance groups themes under Core, Earth, Places, Expressive and Custom. The picker previews
+locally on pointer or keyboard focus. Selecting a theme changes the palette and scene while keeping the
+material, motion and art style choices. Mode follows the operating system when set to System. The original
+Mako engraving remains the default, labelled Classic. See [Theme choices](design.md#theme-choices).
 
-Glass lays one still picture under the title bar, the two rails and the conversation.
-The reading pane adds 66% of its surface colour over the picture. Files, code blocks,
-the composer and other raised surfaces keep their own backgrounds. An empty Thread
-keeps its separate scene and motion settings. Solid leaves the rails and conversation
-opaque. Reduce transparency starts the desk on Solid unless the person has chosen
-a look explicitly. A palette that fails the contrast check always uses Solid.
-The retired `tinted` setting reads as Glass. On a phone Customize changes only the
-background.
-
-`WindowBackdrop` reuses the empty Thread’s engraving as a luminance mask. The sky
-and the other backgrounds combine static gradients with the current lines in
-`ocean-current.svg`. There is no live blur or background animation behind messages.
-`glassHolds` checks the shell, each ink, the reading tint over each, and the selected
-row in both modes. It requires 4.5 to 1 for text and muted text and 3 to 1 for hints.
-The left rail adds more shell colour where the waves cross the list. Dates in the list
-and bylines in the conversation use the palette’s muted text colour on Glass.
+The optional fields `style` and `motion` travel with the appearance choice and its Undo snapshot. Earlier
+choices without a style continue using the saved background and original palette. The retired `tinted`
+setting reads as Glass. Reduced transparency or a palette that fails the contrast check uses Solid.
+A phone omits the material control. The desk paints the scene once behind the window, including the
+conversation. On Glass, the sidebars and composer filter the artwork underneath. The palette's controls
+and text must still pass `glassHolds` for both modes.
 
 An agent reads and changes it with the in-Thread `mako` server's
 `appearance_set` (`AppearanceTool`; naming nothing to change, it reads the look), offered to Threads and
@@ -399,7 +383,7 @@ replaced, which Settings and a toast offer to Undo in one click. It works from
 any place: a device writes the account as a Mac does, and a cloud machine, which
 otherwise only reads its person's preferences, writes the look alone
 (`MACHINE_PREFERENCES`, on its own credential), so the change reaches every
-window of the person's from the account. The backgrounds (`BACKGROUNDS`, `OceanScene`) move only
+window of the person's from the account. The original backgrounds (`BACKGROUNDS`, `OceanScene`) move only
 on the compositor, in steps, and rest while the window is hidden, covered or
 left alone, the composer has focus, anything scrolls, motion is reduced or the
 battery is low and draining (`npm run audit:desk -- --phases backgrounds`).

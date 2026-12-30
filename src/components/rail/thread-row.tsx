@@ -115,7 +115,7 @@ export const TWO_LINE_ACTIONS = "items-start pt-0.5"
  */
 export function RowEnd({ status, updatedAt, finsWorking, work, dot, children }: { status: ThreadStatus; updatedAt?: string | number; finsWorking?: boolean; work?: WorkStatus | null; dot?: ReactNode; children?: ReactNode }) {
   return (
-    <span data-row-end className="flex min-w-7 shrink-0 items-center justify-end gap-1.5">
+    <span data-row-end className="mr-1.5 flex min-w-7 shrink-0 items-center justify-end gap-1.5">
       {finsWorking ? <span ref={observeVisibleAnimation} data-fins-working className="rail-spin spinner" aria-hidden /> : null}
       {work ? <WorkGlyph status={work} /> : null}
       {dot}

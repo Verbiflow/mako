@@ -6,6 +6,8 @@ import type { ListedSession } from "@mako/protocol/thread-listing"
 import { ApexMark } from "@/components/ui/apex-mark"
 import { CheckIcon, ChevronDownIcon, FolderIcon, ShieldAlertIcon, ShieldIcon, XIcon } from "lucide-react"
 import { PlaceMark } from "@/components/ui/place-mark"
+import { WindowBackdrop } from "@/components/ui/window-backdrop"
+import { useBackground } from "@/state/appearance"
 import { OceanScene } from "@/components/ui/ocean-scene"
 import { Welcome } from "@/components/transcript/transcript"
 import { modelByIdentity } from "@mako/sessions/settings"
@@ -76,6 +78,7 @@ export function StartSheet({ open, onDismiss, onStarted, adding }: { open: boole
  * way out where the desk has Escape.
  */
 export function StartPane({ onDismiss, onStarted, startIn }: { startIn?: StartIn; onDismiss: () => void; onStarted: (started: Started, where: string) => void }) {
+  const painted = useBackground((state) => !!state.style)
   return (
     <section aria-label="New thread" className="web-start-pane flex min-h-0 flex-1 flex-col bg-surface">
       <header className="web-bar flex shrink-0 items-center gap-1 pr-1.5 pl-5">
@@ -85,7 +88,7 @@ export function StartPane({ onDismiss, onStarted, startIn }: { startIn?: StartIn
         </button>
       </header>
       <div className="agent-surface relative isolate flex min-h-0 flex-1 flex-col overflow-hidden">
-        <OceanScene />
+        {painted ? <WindowBackdrop /> : <OceanScene />}
         <div className="min-h-0 flex-1 overflow-y-auto">
           <Welcome />
         </div>

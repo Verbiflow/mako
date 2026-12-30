@@ -204,26 +204,25 @@ drawn in the diff's `--removed`; that hue is a removed line.
 
 ## Theme choices
 
-Settings › Appearance offers twelve palettes. Coral pairs terracotta with Golden Gate, Lagoon puts jade over blue water,
-Iris lights violet over indigo, Honey warms the engraving with amber, Fern colours the cliffs of Fjord green and
-Orchid sets rose against the surf of Isles. The original six palettes and the default stay the same. Each palette has light and
-dark colours. Mode switches between them or follows the system.
+Settings › Appearance groups the built-ins by subject. Core contains Classic (Mako's original engraving and
+default colours) and True Black. Earth holds Abyss, Kelp, Driftwood, Fern and Lagoon. Places follows ten
+waterfronts. Expressive holds Ink, Dusk, Coral, Iris, Honey and Orchid. Custom appears when someone has
+a saved or unkept palette. An existing custom palette keeps its colours even when a new built-in shares its name.
 
-A saved palette keeps its colours if a new built-in shares its name. The picker marks that copy as custom.
+Mode selects Light, Dark or System. System follows operating system changes. It does not calculate sunrise or
+sunset. Each place has three styles and a distinct daylight and nighttime painting for each style. Only the
+selected style's small prints load for the Places gallery. A preview or selection loads the corresponding large
+painting. Point or use the arrow keys to preview locally. Click or press Enter to apply a choice across windows.
+The check mark identifies the saved choice.
 
-The picker shows each palette in the current mode with its own artwork and accent. Point or use the arrow keys
-to preview in one window. Click or press Enter to apply the theme. The check mark identifies the saved choice.
+Material controls the sidebars, title bar and raised controls independently. Glass filters the scene inside the
+window. Solid keeps the rails opaque and leaves the artwork in the conversation. A request for reduced
+transparency, forced colours or more contrast makes the surfaces solid without changing a stored Glass choice.
+New scenes start still. An explicit Background motion choice follows the person across themes and pauses with Reduce Motion. The desk rests under Settings
+so only the preview can animate there. Motion on a city scene uses a WebGL water strip anchored to the painting's
+shore and fin. A device without WebGL keeps the same still image.
 
-Glass keeps one still scene behind the desk. Where supported, only the title bar blurs that scene. Reduce
-transparency turns off the blur and defaults to Solid. An explicit Glass choice keeps the still scene.
-The picker adds no animation and the empty Thread respects Reduce motion.
-
-### Landscape backgrounds
-
-Choose Golden Gate, Fjord or Isles under Customize to pair that scene with any palette. A stored choice keeps
-its background until the person picks another one or resets the theme. The original ocean stays the default.
-
-The three still engravings carry the fin in the water. Their ink follows the palette, with a separate, quieter
-tint behind messages and both rails on Glass. The whole width fits a narrow empty Thread. Wider crops anchor on
-the fin. Only the small WebP previews load in the picker. A scene shares its full print between the empty
-Thread and Glass, without a second animation layer or input listeners.
+Custom background keeps the original ocean, Golden Gate, Fjord, Isles and other earlier backgrounds available.
+An explicit background or a choice saved before art styles keeps the earlier rendering. Use theme artwork
+restores the selected style. Thread ages sit an extra six pixels inside the row so single and double digits align
+away from the edge where the art shows through. The hover actions and the row keep their full hit areas.

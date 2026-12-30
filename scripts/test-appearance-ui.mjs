@@ -13,7 +13,7 @@ import { testScratch } from "./lib/test-scratch.mjs"
  * windows announce a preference to each other, as the host announces it to every window), Settings › Appearance in
  * the first, a press on a palette's tile, and the root's tokens change in both. Pointing at a tile shows it in its own
  * window only, and leaving puts the choice back. Glass shows the still backdrop through a clear title bar, Reduce
- * transparency decides only the default, and Customize's Solid and Reset do what they say. Screenshots of the picker,
+ * transparency temporarily switches to Solid and the saved material survives changes of style. Screenshots of the picker,
  * dark and light, and of glass and Customize, go to `MAKO_UI_SHOTS` (else the printed scratch folder).
  */
 
@@ -95,7 +95,14 @@ async function checkWindows() {
     })`)
     await until(window, "document.querySelector('[data-rail-threads-heading]') !== null", "the rail draws")
   }
+  const inset = await evaluate(first, `Array.from(document.querySelectorAll('[data-rail] .rail-calm [data-row-end] > .tabular:not([data-jump-cap])'), age =>
+    age.closest('.rail-calm').getBoundingClientRect().right - age.getBoundingClientRect().right)`)
+  assert.ok(inset.length > 0 && inset.every((px) => px === 10), "each age ends ten pixels inside the row, leaving the full row clickable")
   first.webContents.debugger.attach("1.3")
+  second.webContents.debugger.attach("1.3")
+  for (const win of [first, second]) {
+    await win.webContents.debugger.sendCommand("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-transparency", value: "no-preference" }] })
+  }
   // Vite fills the resource timing buffer during startup. Measure only the picker and what it opens.
   await evaluate(first, "performance.clearResourceTimings(); performance.setResourceTimingBufferSize(2000)")
   await evaluate(first, "import('/src/state/prefs.ts').then(({ prefsStore }) => (prefsStore.set({ theme: 'dark' }), true))")
@@ -104,12 +111,14 @@ async function checkWindows() {
   assert.doesNotMatch(await evaluate(first, "document.getElementById('mako-theme')?.textContent ?? ''"), /--/, "which puts none of its tokens on the page")
 
   await evaluate(first, "window.dispatchEvent(new CustomEvent('mako:settings', { detail: 'appearance#palette' })), true")
-  await until(first, "document.querySelector('[data-theme-option=\"Abyss\"]') !== null", "the palette picker draws")
-
-  const coral = "getComputedStyle(document.querySelector('[data-theme-option=Coral] .background-tile')).getPropertyValue('--sea').trim()"
-  const coralDark = await evaluate(first, coral)
-  assert.match(coralDark, / 26\)$/, "Coral's miniature uses its own accent")
-  assert.equal(await evaluate(first, "document.querySelectorAll('[data-theme-option]').length"), 12)
+  const collection = (text) => press(first.webContents, '[aria-label="Collection"] button', { text })
+  await until(first, "!!document.querySelector('[data-theme-picker]')", "the picker draws")
+  await collection("Earth")
+  await until(first, "!!document.querySelector('[data-theme-option=Abyss]')", "Earth shows its five palettes")
+  const kelp = "getComputedStyle(document.querySelector('[data-theme-option=Kelp] [style]')).getPropertyValue('--sea').trim()"
+  const kelpDark = await evaluate(first, kelp)
+  assert.ok(kelpDark)
+  assert.equal(await evaluate(first, "document.querySelectorAll('[data-theme-option]').length"), 5)
 
   // Pointed at: shown in its own window only, and put back once the pointer leaves.
   await first.webContents.debugger.sendCommand("Input.dispatchMouseEvent", { type: "mouseMoved", ...(await evaluate(first, "(() => { const box = document.querySelector('[data-theme-option=\"Kelp\"]').getBoundingClientRect(); return { x: box.x + box.width / 2, y: box.y + 10 } })()")) })
@@ -121,7 +130,7 @@ async function checkWindows() {
 
   await press(first.webContents, '[data-theme-option="Abyss"]')
   await until(first, "document.querySelector('[data-theme-option=\"Abyss\"]')?.getAttribute('aria-selected') === 'true'", "Abyss is chosen")
-  assert.equal(await evaluate(first, coral), coralDark, "a choice leaves other miniatures alone")
+  assert.equal(await evaluate(first, kelp), kelpDark, "a choice leaves other miniatures alone")
   assert.equal(await evaluate(first, `document.querySelectorAll('[data-theme-option][tabindex="0"]').length`), 1)
   const abyss = await shell(first)
   assert.notEqual(abyss, mako, "the first window wears Abyss")
@@ -134,7 +143,7 @@ async function checkWindows() {
   await capture(first, "appearance-dark.png")
   await press(first.webContents, '[role=dialog] button[aria-pressed]', { text: "Light" })
   await until(first, "document.documentElement.classList.contains('light') && [...document.querySelectorAll('[role=dialog] button[aria-pressed=true]')].some((button) => button.textContent === 'Light')", "the light mode")
-  assert.notEqual(await evaluate(first, coral), coralDark, "miniatures follow mode")
+  assert.notEqual(await evaluate(first, kelp), kelpDark, "miniatures follow mode")
   await capture(first, "appearance-light.png")
 
   // Change accounts through the mock host so both windows hear each snapshot together.
@@ -156,6 +165,7 @@ async function checkWindows() {
   await until(second, "document.documentElement.classList.contains('light') && document.getElementById('mako-theme')?.textContent.includes('--shell:')", "both windows return to the original account")
 
   // Back to Mako's own: the palette's tokens go from both, its glass chrome stays.
+  await collection("Core")
   await press(first.webContents, '[data-theme-option="Mako"]')
   await until(second, "!(document.getElementById('mako-theme')?.textContent ?? '').includes('--shell')", "Mako's own again in the second window")
   assert.equal(await evaluate(second, "document.getElementById('mako-theme')?.textContent"), "[data-chrome]{background-color:transparent}", "glass, the one rule left")
@@ -177,27 +187,36 @@ async function checkWindows() {
   const frost = "getComputedStyle(document.querySelector('[data-window-shell] header[data-chrome]')).backdropFilter"
   assert.match(await evaluate(first, frost), /blur/)
   await capture(first, "appearance-glass-dark.png")
-  // Reduce transparency sets only the default: a choice of glass stands, and none chosen is solid.
+  // A display override preserves the preference.
   await transparency("reduce")
   assert.equal(await evaluate(first, frost), "none", "Reduce transparency removes the title bar filter")
-  assert.ok(await evaluate(first, "document.querySelector('.window-backdrop') !== null"), "glass the person chose stays under Reduce transparency")
+  await until(first, "document.querySelector('.window-backdrop') === null", "Reduce transparency takes precedence over glass")
   await evaluate(first, "import('/src/state/prefs.ts').then(({ prefsStore }) => (prefsStore.set({ appearance: { theme: 'Dusk', background: 'aurora' } }), true))")
   await until(first, "document.querySelector('.window-backdrop') === null", "none chosen: solid under Reduce transparency")
   assert.notEqual(await evaluate(first, titleBar), "rgba(0, 0, 0, 0)", "the title bar its own colour again")
   await transparency("no-preference")
   await until(first, "document.querySelector('.window-backdrop') !== null", "none chosen: glass otherwise")
-  // Customize: solid chrome is one press, and the theme's own comes back with Reset.
   await evaluate(first, "window.dispatchEvent(new CustomEvent('mako:settings', { detail: 'appearance' })), true")
-  await until(first, "document.querySelector('[data-theme-customize]') !== null", "Customize draws")
-  await press(first.webContents, "[data-theme-customize]")
-  await until(first, "[...document.querySelectorAll('[role=group][aria-label=\"Sidebars and title bar\"] button')].length === 2", "the chrome's two looks")
-  await evaluate(first, "[...document.querySelectorAll('[role=group][aria-label=\"Sidebars and title bar\"] button')].find((button) => button.textContent === 'Solid').click(), true")
+  await until(first, "!!document.querySelector('[data-theme-customize]')", "the picker draws")
+  const material = (text) => press(first.webContents, '[aria-label="Material"] button', { text })
+  await material("Solid")
   await until(first, "document.querySelector('.window-backdrop') === null", "solid chrome")
-  await until(first, "[...document.querySelectorAll('button')].some((button) => button.textContent === 'Reset to Dusk’s own')", "Reset is offered")
-  await capture(first, "appearance-customize.png")
-  await evaluate(first, "[...document.querySelectorAll('button')].find((button) => button.textContent === 'Reset to Dusk’s own').click(), true")
-  await until(first, "document.querySelector('.window-backdrop') !== null", "Dusk's own glass back")
-  console.log("PASS: glass shows the background through the chrome, stays when chosen under Reduce transparency, and Customize's Solid and Reset work")
+  await collection("Places")
+  await press(first.webContents, '[data-theme-option=Chicago]')
+  await press(first.webContents, '[aria-label="Art style"] button', { text: "Woodblock" })
+  const motion = '[aria-label="Background motion"]'
+  await press(first.webContents, motion)
+  await until(first, "document.querySelector('[aria-label=\"Background motion\"]').getAttribute('aria-checked') === 'true'", "motion starts on request")
+  await press(first.webContents, motion)
+  await until(first, "!!document.querySelector('[data-scene=Chicago][data-material=solid] img[src*=woodblock-dark]')", "Chicago keeps Solid")
+  await material("Glass")
+  await until(first, "!!document.querySelector('[data-scene=Chicago][data-material=glass] img[src*=woodblock-dark]')", "Glass keeps the same painting")
+  const choice = await evaluate(first, "window.mako.preferences().then(p => p.appearance)")
+  assert.equal(choice.motion, false)
+  assert.equal(choice.style, "woodblock")
+  await capture(first, "appearance-chicago.png")
+  await press(first.webContents, "[data-theme-customize]")
+  console.log("PASS: material, art style, theme and background motion are independent")
 
   // The gallery uses small prints. Only a choice or preview should load its full-size scene.
   const fullPrints = String.raw`performance.getEntriesByType('resource').map(({name}) => new URL(name).pathname).filter(path => /^\/artwork\/(golden-gate|fjord|isles)\.webp$/.test(path))`

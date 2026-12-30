@@ -52,10 +52,11 @@ export function OceanScene({
   tone?: OceanTone
   animated?: boolean
 }) {
-  const chosen = useBackground((state) => state.background)
+  const { background: chosen, style, motion: enabled } = useBackground((state) => state)
+  const replaced = !tone && !!style
   const background: BackgroundId = tone === "moon" ? "moonlit" : tone === "tide" ? "tide" : tone === "ink" ? "engraving" : chosen
   // The light moves unless the caller holds it, and never under macOS's Reduce motion (below).
-  const motion = (animated ?? true) && BACKGROUNDS.some((each) => each.id === background && each.moves)
+  const motion = !replaced && enabled && (animated ?? true) && BACKGROUNDS.some((each) => each.id === background && each.moves)
   const scene = useRef<HTMLDivElement>(null)
   useEffect(() => {
     const element = scene.current
@@ -166,8 +167,9 @@ export function OceanScene({
       document.removeEventListener("visibilitychange", update)
     }
   }, [motion])
+  if (replaced) return null
   return (
-    <div ref={scene} className="ocean-scene" data-background={background} aria-hidden="true">
+    <div ref={scene} data-still={!enabled || animated === false || undefined} className="ocean-scene" data-background={background} aria-hidden="true">
       <Layers background={background} />
     </div>
   )
