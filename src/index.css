@@ -3865,7 +3865,6 @@ button.ref-token:hover { --ref-bg: var(--ref-fill-hover); }
   position: absolute;
   inset: 14% 24% auto 14%;
   height: 4px;
-  border-radius: 3px;
   background: currentColor;
   opacity: .52;
   box-shadow: 0 12px currentColor, 0 24px currentColor;
