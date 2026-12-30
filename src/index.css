@@ -4033,10 +4033,11 @@ button.ref-token:hover { --ref-bg: var(--ref-fill-hover); }
   inset: 0;
   background: var(--scene-glint), var(--scene-chrome);
   backdrop-filter: blur(5px) saturate(125%);
-  mask-image: linear-gradient(to right, transparent, black 72px);
+  mask-image: linear-gradient(to right, transparent, rgb(0 0 0 / .84) 16px, black 60px);
 }
 [data-window-shell]:has(> [data-scene][data-material="glass"]) [data-rail]::before {
-  mask-image: linear-gradient(to left, transparent, black 52px);
+  /* The last 18px are padding. Reach reading strength before the timestamp. */
+  mask-image: linear-gradient(to left, transparent, rgb(0 0 0 / .9) 18px, black 48px);
 }
 .window-backdrop[data-scene] > .ocean-scene {
   z-index: 0;
