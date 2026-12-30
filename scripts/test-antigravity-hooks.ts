@@ -136,7 +136,8 @@ function stop(extra: RunFields = {}) {
   const routed = { ...context(), spawns }
   const call = (name: string, args: JsonObject, conversationId = "agy-1") => ({ hookEventName: "PreToolUse", conversationId, rootConversationId: "agy-1", cwd: worktree, toolCall: { id: "s", name, args } })
   const routedCall = (name: string, args: JsonObject) => namedHookAnswer(call(name, args), routed)
-  for (const args of [{ CronExpression: "* * * * *" }, { IsDaemon: true, DurationSeconds: 60 }, { MaxIterations: 2 }])
+  const schedules: JsonObject[] = [{ CronExpression: "* * * * *" }, { IsDaemon: true, DurationSeconds: 60 }, { MaxIterations: 2 }]
+  for (const args of schedules)
     assert.match(Deny.parse(await routedCall("schedule", { Prompt: "check", ...args })).reason, /mcp_mako_automation/)
   assert.match(Deny.parse(await routedCall("schedule", { Prompt: "check", DurationSeconds: 5, IsDaemon: false })).reason, /wait/)
   for (const action of ["status", "models", "model", "kill", "title"])
