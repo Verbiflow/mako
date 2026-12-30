@@ -3677,17 +3677,6 @@ export class ThreadStore {
     return found ? environmentValues(EnvironmentRowSchema.parse(found)) : undefined
   }
 
-  /**
-   * A worktree whose main checkout moved: the repository it belongs to now, and the folder its Thread was started
-   * from, at the same place inside it.
-   */
-  rehomeWorktree(path: string, repoRoot: string, project: string): void {
-    this.write(() => {
-      this.sql("UPDATE thread_worktrees SET repo_root = ?, project = ? WHERE path = ? AND device_id = ?").run(repoRoot, project, path, this.deviceId)
-    })
-    this.worktreesMoved()
-  }
-
   /** Keeps what a worktree was as it's retired from under a finished Fin, so it can be made again; one kept for its path stands. */
   retireWorktree(input: RetiredWorktree): void {
     const retired = RetiredWorktreeSchema.parse(input)

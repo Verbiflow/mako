@@ -1,12 +1,14 @@
 import "./lib/scratch-git.mjs"
 import assert from "node:assert/strict"
 import { execFileSync } from "node:child_process"
-import { existsSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs"
+import { chmodSync, existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { PassThrough } from "node:stream"
 import { after, test } from "node:test"
 import { Git, type GitTrace } from "@mako/git"
+import { followHostLog } from "@mako/host/base/host-log"
+import { markedWorktrees } from "@mako/host/workspaces/discard-worktree"
 import { createMoveWorktree } from "@mako/host/workspaces/move-checkpoint"
 import { removeScratch } from "./lib/remove-scratch.mjs"
 
@@ -98,4 +100,31 @@ test("a worktree whose files can't be written isn't left behind", async () => {
   await assert.rejects(createMoveWorktree(git, repo, path), /smudge filter broken failed/)
   assert.equal(existsSync(path), false)
   assert.equal(sh(repo, "worktree", "list", "--porcelain").split("\n").filter((line) => line.startsWith("worktree ")).length, 1)
+})
+
+test("one made under a mark isn't left behind either, though Git keeps a locked worktree from being removed", async () => {
+  const repo = repository("marked")
+  const hook = join(repo, ".git", "hooks", "post-checkout")
+  writeFileSync(hook, "#!/bin/sh\necho made > generated.txt\nexit 3\n", { mode: 0o755 })
+  const path = join(root, "marked-trees", "fin-0")
+  await assert.rejects(createMoveWorktree(git, repo, path, { mark: "Mako is making this" }))
+  assert.equal(existsSync(path), false)
+  assert.deepEqual(await markedWorktrees(git, repo, "Mako is making this"), [])
+  assert.equal(sh(repo, "worktree", "list", "--porcelain").split("\n").filter((line) => line.startsWith("worktree ")).length, 1)
+  // Its files written, it's the caller's to unlock.
+  rmSync(hook)
+  await createMoveWorktree(git, repo, path, { mark: "Mako is making this" })
+  assert.deepEqual(await markedWorktrees(git, repo, "Mako is making this"), [{ path }])
+})
+
+test("one whose files won't go keeps its mark, and says so, for the next try to find", { skip: process.platform === "win32" }, async (t) => {
+  const repo = repository("stuck")
+  writeFileSync(join(repo, ".git", "hooks", "post-checkout"), "#!/bin/sh\nmkdir held && echo x > held/file && chmod 500 held\nexit 3\n", { mode: 0o755 })
+  const path = join(root, "stuck-trees", "fin-0")
+  const said: string[] = []
+  t.after(followHostLog(({ message }) => said.push(message)))
+  await assert.rejects(createMoveWorktree(git, repo, path, { mark: "Mako is making this" }), (error: Error) => !/EACCES/.test(error.message), "it's the hook that failed")
+  chmodSync(join(path, "held"), 0o700)
+  assert.deepEqual(await markedWorktrees(git, repo, "Mako is making this"), [{ path }])
+  assert.deepEqual(said, ["a worktree whose files couldn't be written isn't taken away yet"])
 })

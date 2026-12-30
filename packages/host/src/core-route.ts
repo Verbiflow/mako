@@ -6,7 +6,7 @@ import { localStageRead } from "./base/staged-attachments.js"
 import { ThreadIdSchema } from "./contracts/thread-identity.js"
 import type { ArchiveAnswer, ArchiveCommand, CloudArchiveOutcome } from "./contracts/thread-lifecycle.js"
 import { hostWarn } from "./base/host-log.js"
-import { WorkspaceClients, answeredElsewhere, ElsewhereBoards, openElsewhereWords, type AgentHost } from "./workspaces/index.js"
+import { WorkspaceClients, answeredElsewhere, argsThere, ElsewhereBoards, namesFolder, openElsewhereWords, type AgentHost } from "./workspaces/index.js"
 import { GATEWAY_CLIENT, hostClient, hostSocketCall } from "./base/host-client.js"
 import type { KeepAwakeSettings } from "./contracts/keep-awake.js"
 import { CloudArchives, CloudContinues, CloudConversations, CloudHandOffs, CloudMoves, CloudReturns, KeepAwake, type Conversations } from "./conversations/index.js"
@@ -68,7 +68,10 @@ export function hostRoute({ staged, withHost, workspaceClients, cloudConversatio
         return { handled: false, args: [copy, ...rest] }
       }
       if (answeredElsewhere(channel, args, tab.workspace) || ((channel === "mako:board-pull" || channel === "mako:board-issue") && cloudBoards.opens(args, tab.workspace))) {
-        const answered = await elsewhere.call(channel, args)
+        // A call that names the folder names it as its machine has it: a Thread moved from Windows is elsewhere there.
+        const cloudThread = namesFolder(channel, args, tab.workspace) ? await cloudConversations?.cloudThreadOf({ conversationId: elsewhere.conversation }) : undefined
+        const there = cloudThread === undefined ? undefined : await late.cloudFollow?.there(cloudThread, tab.workspace)
+        const answered = await elsewhere.call(channel, there === undefined ? args : argsThere(channel, args, tab.workspace, there))
         if (tab.elsewhere !== elsewhere || workspaceClients.opened(hostClient())?.active !== tab)
           throw new Error("The active project changed. Try again in the selected Thread.")
         // Its Thread came back: the folder is this Mac's again, and this host answers it.

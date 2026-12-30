@@ -3,6 +3,7 @@ import type { CloudGroupTarget, MoveAccess, MoveCarried, MoveTarget, ReturnFix, 
 import type { ThreadHarnessCheck } from "@mako/host/contracts/cloud-harnesses"
 import { getMako, hasBridge } from "@/lib/bridge"
 import { acpStore, updateAcpConversation } from "@/state/acp-state"
+import { inboxView } from "@/state/inbox-view"
 import { receiveLive } from "@/state/live-door"
 import { hydrateLive } from "@/state/live-recovery"
 import { createHook, createStore } from "@/state/store"
@@ -424,7 +425,9 @@ function landedSentence(landed: ReturnLanded | undefined): string | undefined {
   const clean = landed.merged.filter((path) => !conflicts.has(path))
   if (clean.length) parts.push(`Your edits to ${clean.length === 1 ? name(clean[0] ?? "") : files(clean.length)} stayed.`)
   if (conflicts.size) parts.push(conflicts.size === 1 ? `${name(landed.conflicts[0] ?? "")} has conflict markers: you both changed it. The agent knows.` : `${files(conflicts.size)} have conflict markers: you both changed them. The agent knows.`)
-  if (landed.mine) parts.push(`Your commits are on ${landed.mine}.`)
+  if (landed.guessed && landed.mine) parts.push(`Mako couldn't tell what the cloud began from, so something you or it deleted may be back. Your files as they were are on ${landed.mine}.`)
+  else if (landed.mine) parts.push(`Your commits are on ${landed.mine}.`)
+  if (landed.apart) parts.push(`This conversation can't move to ${name(landed.apart.folder)}, the worktree its work from the cloud is in, so it still works in the project folder. The agent knows.`)
   // The cloud's copies are kept apart, which the toast's action opens.
   if (landed.outside.waiting.length) parts.push(`You changed ${landed.outside.waiting.length === 1 ? name(landed.outside.waiting[0] ?? "") : `${files(landed.outside.waiting.length)} outside its worktree`} meanwhile, so yours stayed.`)
   else if (landed.outside.placed.length) parts.push(`${files(landed.outside.placed.length)} outside its worktree came back to ${landed.outside.placed.length === 1 ? "its place" : "their places"}.`)
@@ -555,10 +558,10 @@ function fixPrompt(fix: ReturnFix): string {
   const said = (paths: readonly string[]) => paths.map((path) => `\`${path}\``).join(" and ")
   const goes = "This work goes back to a computer"
   if (fix.kind === "commit") return `${goes} that keeps files whose names differ only by case as one file, so only one of their texts fits on its disk. Commit your changes to ${said(fix.there)}, so none is lost.`
-  if (fix.here?.length) return `${goes} that has a file you don't have, ${said(fix.here)}, and takes ${said(fix.there)} for the same file. Rename ${said(fix.there)} so the name differs by more than case, and update what refers to it.`
+  if (fix.here?.length) return `${goes} that has a file you don't have, ${said(fix.here)}, and takes ${said(fix.there)} for the same file. Rename ${said(fix.there)} so the name differs by more than case, update what refers to it, and commit that.`
   return fix.there.length > 1
-    ? `${goes} that takes ${said(fix.there)} for one file. Rename all but one of them so no two differ only by case, and update what refers to them.`
-    : `${goes} that can't hold a file named ${said(fix.there)}. Rename it, and update what refers to it.`
+    ? `${goes} that takes ${said(fix.there)} for one file. Rename all but one of them so no two differ only by case, update what refers to them, and commit that.`
+    : `${goes} that can't hold a file named ${said(fix.there)}. Rename it, update what refers to it, and commit that.`
 }
 
 /** A step of a return, from the host. Back or stayed is said once, then the strip goes; unsettled stays shown. */
@@ -619,12 +622,18 @@ function completeReturn(conversationId: string, move: string, step: Extract<Thre
   }, move))
   if (!previous || JSON.stringify(previous.landed) !== JSON.stringify(returned.landed)) {
     const landed = landedSentence(returned.landed)
-    const conflicted = Boolean(returned.landed?.conflicts.length || returned.landed?.outside.failed?.length)
+    const conflicted = Boolean(returned.landed?.conflicts.length || returned.landed?.outside.failed?.length || returned.landed?.guessed || returned.landed?.apart)
     const say = conflicted ? toast.warning : toast.success
     const waiting = [...returned.landed?.outside.waiting ?? [], ...returned.landed?.outside.unsent ?? []]
     const kept = returned.landed?.outside.kept
     const compare = kept && waiting.length ? { label: waiting.length === 1 ? "Open the cloud's copy" : "Show the cloud's copies", onClick: () => void getMako().revealPath(waiting.length === 1 ? `${kept}${waiting[0]}` : kept).catch(() => undefined) } : undefined
-    say(localWords("Back on this Mac"), { id: `return:${move}`, description: landed ?? "It goes on here, with what it did in the cloud in its worktree. The cloud machine is gone.", ...landed && { duration: 12_000 }, ...compare && { action: compare } })
+    // A guess is the person's to check, in the changes it made; the copies kept apart are said and stay where they are.
+    const review = () => {
+      const by = inboxView.beginOpen()
+      void import("@/state/review-scope").then(({ reviewThread }) => reviewThread(by, conversationId))
+    }
+    const action = returned.landed?.guessed ? { label: "Review changes", onClick: review } : compare
+    say(localWords("Back on this Mac"), { id: `return:${move}`, description: landed ?? "It goes on here, with what it did in the cloud in its worktree. The cloud machine is gone.", ...landed && { duration: 12_000 }, ...action && { action } })
   }
   for (const id of new Set([...locations, ...refreshes])) {
     if (locations.includes(id)) receiveLive(id, { from: "said" }, () => updateAcpConversation(id, (conversation) => (conversation.kind === "live" ? { ...conversation, elsewhere: undefined } : conversation)))

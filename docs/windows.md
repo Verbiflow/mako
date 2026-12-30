@@ -180,6 +180,60 @@ output through exit and checks that only the originating Thread can stop a runni
 data exercises the Codex file store. The fixture supplies a device list and bypasses the account link
 and trust exchange. It cannot establish real sign-in, cross-device consent or handoff performance.
 
+## A Windows Thread in the cloud
+
+A cloud machine runs Linux and can't make a `C:\` folder or a network share's. So a Windows Thread's checkout
+goes where its repository's name says, `/home/mako/repos/<owner>/<repository>`, or
+`/home/mako/projects/<owner>/<first repository>` around a project's repositories, each at its place in the project
+(`cloudRootOf` in `contracts/cloud-folder.ts`). The same holds for a Mac folder on another disk and a Linux folder
+outside home. Only the Windows device knows both folders: it sends the machine's, and reads what comes back into its
+own. [A folder with another path in the cloud](device-network.md#a-folder-with-another-path-in-the-cloud) has the
+details; this is what a Windows Thread can do.
+
+- **Kept ready.** A Thread kept ready in the cloud has its cloud Thread made at the machine's folder, and nothing
+  sent for it names a Windows path.
+- **Moved.** Every call of a move names the machine's folders: the operation, the carry and the file history in it.
+  A Session in a subfolder opens in that subfolder there, spelled as the disk spells it, since Windows opens `SRC`
+  for `src` and the machine doesn't. Files outside the Thread's folder stay on the PC, and the move names them.
+  While it's there, a window's calls that name its folder (its app, its checkout's refresh, its Pull requests
+  board) go with the machine's folder, from the move's plan (`argsThere`, `CloudFollow.there`).
+- **Continued while the PC is off.** A going-away's note and a cloud checkpoint name the machine's folder and the
+  PC's (`project`, `projectFrom`), and each Session's folder there, so the account can go on with the Thread at the
+  machine's folder. They go only to an account that says it continues from them; to any other the Thread waits for
+  the PC.
+- **Brought back.** A return, or a follow, asks the machine for its folder and lays each repository in the `C:\`
+  worktree the Thread left, or the one its branch would have. A project that moved meanwhile comes back once the
+  person chooses its new folder.
+- **Each harness.** The cloud opens a Session recorded in a Windows folder only for the harnesses its machine image
+  says it can (`foreignFolder`). Claude Code, Codex, Cursor, Devin, Grok, OpenCode and Antigravity each say they can,
+  each from a Windows recording (`resume.elsewhere.fromWindows`). A Thread with a harness the image doesn't list
+  stays on the PC: it isn't put on its own branch, nothing is made or kept ready for it, and the popover says why.
+- **Fins in the cloud.** A Fin started with `place: cloud` from a Windows Thread starts from the committed, pushed
+  tip of each repository and sends no Windows path. From one repository its machine clones it at the folder its
+  name gives. From a project folder of several, the machine makes the project's folder at
+  `/home/mako/projects/<owner>/<first repository>` and clones each repository at its place in it, so
+  `C:\work\shop` holding `app` and `web` gives `/home/mako/projects/acme/app/app` and
+  `/home/mako/projects/acme/app/web`. A Fin's Session is new on its machine, so the image's harness list doesn't
+  apply to it. Its reports come back to the Thread that started it, and its work as the branch it pushes.
+  `scripts/test-fins-cloud.ts` covers `C:\`, `c:/`, a share and a folder outside home.
+
+Some things keep a Thread in the cloud, or on the PC, rather than write what Windows can't hold:
+
+- **Names NTFS can't hold.** A return or follow writes no name the cloud added that the Windows disk can't hold: one
+  that differs from another only by case (`Readme` beside `README`), a reserved one (`aux.ts`), one ending in a dot
+  or space, or one with a character Windows refuses (`newNames` in `workspaces/shared-names.ts`). It's checked before
+  anything is written, so nothing is, and the Thread stays in the cloud. The window offers to ask the agent there to
+  rename the file, then to bring the Thread back.
+- **Two texts of one name.** Git on Windows keeps `A.txt` and `a.txt` in its index and one of them on disk. When
+  both have changes the cloud made, nothing is written, and the window offers to ask the agent there to commit them.
+- **A repository not on GitHub.** The machine's folder comes from the repository's GitHub name, so a Thread whose
+  origin isn't on GitHub doesn't move, and a Fin from it isn't placed in the cloud.
+
+What's checked runs on a Mac with Windows paths, since a path's style is read from the string: the folder rules
+(`test-cloud-place.ts`), every call of a move (`test-cloud-moves.ts`) and of a return (`test-cloud-returns.ts`), the names NTFS can't hold
+(`test-move-checkpoint.ts`) and a Fin's start (`test-fins-cloud.ts`). None of it runs on Windows in CI, and nothing
+here has run a Windows PC against a real cloud machine.
+
 ## The taskbar
 
 Only a desk created with the Windows caption overlay listens for theme changes

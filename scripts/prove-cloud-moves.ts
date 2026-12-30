@@ -1,9 +1,10 @@
 import { execFile, execFileSync, spawn } from "node:child_process"
+import { closeSync, existsSync, openSync } from "node:fs"
 import { createRequire } from "node:module"
 import { createHash, randomUUID } from "node:crypto"
 import { lstat, mkdir, mkdtemp, readdir, readFile, rename, rm, writeFile } from "node:fs/promises"
 import { homedir, networkInterfaces, tmpdir } from "node:os"
-import { dirname, join } from "node:path"
+import { dirname, join, resolve } from "node:path"
 import { promisify } from "node:util"
 import { parseArgs } from "node:util"
 import WebSocket from "ws"
@@ -11,9 +12,11 @@ import { z } from "zod"
 import { invokeRuntime, runtimeInfo } from "@mako/host/transport/connection"
 import { hostCommand, runtimeLocation } from "@mako/host/transport/service"
 import { assertOwnHarnessStores, proofDataRoot } from "./lib/proof-host.ts"
-import { scratchHostHome } from "./scratch-harness-home.ts"
+import { scratchHostHome, standInHostHome } from "./scratch-harness-home.ts"
+import { activeSeal, allowed } from "./lib/harness-seal.mjs"
 import { scriptedModel, type ScriptedReply } from "./scripted-model.ts"
 import type { JsonObject } from "@mako/host/contracts/json"
+import { isHostReconnectingError } from "@mako/host/contracts/host-connection"
 import { holdHostLease } from "@mako/host/base/host-idle"
 import { openCodeStandIn } from "./scripted-harness-env.ts"
 
@@ -36,6 +39,12 @@ import { openCodeStandIn } from "./scripted-harness-env.ts"
  * project their worktrees were made from, so any of them can come back: in the data root on a host of its own.
  *
  *   npx tsx scripts/prove-cloud-moves.ts --data-root <dir> (--spawn-host --cloud <url> | --scratch-host) [--harness claude …] [--report <file>]
+ *   npx tsx scripts/prove-cloud-moves.ts --data-root <dir> --spawn-host --cloud <url> --stand-in [--project <folder>] [--report <file>]
+ *
+ * With `--stand-in` every turn is the scripted model's, on OpenCode, in a host holding no sign-in of the person's, so
+ * it runs without the real-model opt-in, on Windows as on a Mac. Its data root must be in a folder the launch guard's
+ * seal lets a host keep (the temporary folder, say): a host started outside one is moved into the seal's own home. On
+ * Windows, a host of its own has no harness builds: name a folder holding OpenCode's in `MAKO_HARNESS_BUILDS`.
  *
  * Only ever on a host of its own, never this Mac's own Mako: a proof's Threads, sessions and worktrees would be the
  * person's. `--data-root <dir>` names that host's data root; with `--spawn-host` the run starts it there from this
@@ -185,36 +194,92 @@ const { values } = parseArgs({
      * (`--scripted-opencode`).
      */
     unreadable: { type: "string" },
+    /**
+     * The project the Threads take worktrees of, at this folder rather than one the run makes in its data root: a clone
+     * of `--repository` made there if the folder doesn't exist yet, else the repository already there, as it is (its
+     * unpushed commits, line endings and file modes included). For a project where a person's would be, such as a
+     * Windows drive's folder with spaces and non-ASCII letters in its name.
+     */
+    project: { type: "string" },
+    /**
+     * Every turn of the main proof answered by the scripted model (`scripts/scripted-model.ts`), on OpenCode alone, its
+     * host in a home holding none of the person's sign-ins (`standInHostHome`), so it needs no real-model opt-in. The
+     * model listens on this computer's loopback, or on `--scripted-port` behind `--scripted-at` for a deployed cloud's
+     * machines to reach.
+     */
+    "stand-in": { type: "boolean", default: false },
   },
 })
 // With `--handoff` or `--fork-burst` alone, only that runs.
-const HARNESSES = values.harness?.length ? values.harness : values.handoff || values["fork-burst"] || values.entropy || values.carried || values["project-gone"] || values.archive || values["every-kind"]?.length || values.several || values.private || values.unreadable ? [] : ["claude", "codex", "cursor", "opencode", "grok", "devin"]
-const dataRoot = proofDataRoot(values["data-root"], "the moves proof")
+const HARNESSES = values.harness?.length ? values.harness : values["stand-in"] ? ["opencode"] : values.handoff || values["fork-burst"] || values.entropy || values.carried || values["project-gone"] || values.archive || values["every-kind"]?.length || values.several || values.private || values.unreadable ? [] : ["claude", "codex", "cursor", "opencode", "grok", "devin"]
+if (values["stand-in"] && HARNESSES.some((harness) => harness !== "opencode")) throw new Error("--stand-in answers OpenCode alone: its host holds no sign-in for another harness")
+if (values["stand-in"] && !values["spawn-host"]) throw new Error("--stand-in needs --spawn-host: the host it starts is the one with no sign-ins")
+const dataRoot = proofDataRoot(values["data-root"], "the moves proof", { standIn: values["stand-in"] })
 if (!values["spawn-host"] && !values["scratch-host"]) throw new Error("the moves proof needs --spawn-host or --scratch-host: a host of its own")
-const { socket } = runtimeLocation(dataRoot)
+/**
+ * Where the host answers, read for each call: on Windows a host draws its pipe for each start and publishes it under its
+ * local application data (`runtimeLocation`), so it's known only once the host listens, and only from the same folder.
+ */
+const socket = () => runtimeLocation(dataRoot).socket
 const client = randomUUID()
-const call = (channel: string, args: unknown[]) => invokeRuntime(socket, client, channel, args)
+/** How the host this run spawned ended, once it has: a call it drops then says so, not only that it disconnected. */
+let hostEnded: Promise<string> | undefined
+const call = async (channel: string, args: unknown[]) => {
+  try {
+    return await invokeRuntime(socket(), client, channel, args)
+  } catch (error) {
+    const ended = hostEnded && (await Promise.race([hostEnded, new Promise<undefined>((done) => setTimeout(done, 3_000))]))
+    if (ended) throw new Error(`the proof host ended (${ended}) during ${channel}; its output is in ${join(dataRoot, "logs", "host-output.log")}`, { cause: error })
+    throw error
+  }
+}
 /** The main proof's move's target past its hand-off, when it's one of the person's own machines (`--to-device`). */
 const toDevice: unknown[] = values["to-device"] ? [undefined, { device: values["to-device"] }] : []
 const run = promisify(execFile)
 
+/** `--stand-in`'s scripted model, started with the host it answers for. */
+let movesStandIn: ScriptedStandIn | undefined
 // A host of its own, when asked: screenless, so its sign-in opens nothing on this Mac, sharing sign-ins as access alone,
 // held up by this run's lease (a profile host stops once nothing holds it) and stopped when the run ends. It runs in a
 // scratch home in its data root, kept with it, so a Thread left in the cloud comes back into the same harness stores.
 if (values["spawn-host"]) {
   if (!values.cloud) throw new Error("--spawn-host needs --cloud")
   await mkdir(join(dataRoot, "cloud"), { recursive: true, mode: 0o700 })
+  // A run under the launch guard's seal starts its host sealed too: a data root, home and application data outside the
+  // seal's folders are replaced with its own, where this run would never find the host.
+  const seal = activeSeal()
+  if (seal && !allowed(dataRoot, seal)) throw new Error(`--data-root ${dataRoot} is outside the folders this run's seal lets its host keep (${seal.roots.join(", ")}), so the host would start in the seal's own data root instead; name one inside them`)
   await writeFile(join(dataRoot, "cloud", "sign-ins.json"), JSON.stringify({ version: 2, sharing: true, accessOnly: true, inStep: {} }), { mode: 0o600 })
   // As `ensureRuntime` starts one: this checkout's build, under Electron's Helper in Node mode.
   // SAFETY: the electron package's main export is the path of its executable.
   const electron = createRequire(import.meta.url)("electron") as string
   // Kept with the data root: its sign-ins and keychain go as the run ends, its sessions stay for the Threads left in the cloud.
-  const { env } = scratchHostHome(dataRoot, { keep: true })
-  const command = hostCommand({ executable: electron, args: [process.cwd()], env: { ...env, ...values.private && privateGit(), MAKO_DATA_ROOT: dataRoot, MAKO_WEB_SOCKET: socket, MAKO_CLOUD_URL: values.cloud, MAKO_SCREENLESS: "1" } })
-  const host = spawn(command.executable, command.args, { env: command.env, stdio: "ignore" })
+  const { env, home } = values["stand-in"] ? standInHostHome(dataRoot, { keep: true }) : scratchHostHome(dataRoot, { keep: true })
+  if (values["stand-in"]) {
+    // OpenCode's own config in the host's home names the scripted model: Mako runs OpenCode's server for many folders,
+    // so a project's config alone isn't what it reads for each launch, and a sealed host refuses one that may reach
+    // OpenCode's hosted models.
+    movesStandIn = await scriptedStandIn((heard) => moveScript(heard))
+    await mkdir(join(home, ".config", "opencode"), { recursive: true })
+    await writeFile(join(home, ".config", "opencode", "opencode.json"), `${JSON.stringify(openCodeStandIn(movesStandIn.base, "mako-moves-proof"), null, 2)}\n`)
+  }
+  // A host of its own keeps no harness builds: the folder of copies the run names (`MAKO_HARNESS_BUILDS`), as a host finds it.
+  const harnessBuilds = process.env.MAKO_HARNESS_BUILDS ? { MAKO_HARNESS_BUILDS: process.env.MAKO_HARNESS_BUILDS } : {}
+  // Windows keeps the host's pipe under its home's local application data: this process reads it from the same place.
+  if (process.platform === "win32") Object.assign(process.env, { APPDATA: env.APPDATA, LOCALAPPDATA: env.LOCALAPPDATA })
+  const command = hostCommand({ executable: electron, args: [process.cwd()], env: { ...env, ...values.private && privateGit(), ...harnessBuilds, MAKO_DATA_ROOT: dataRoot, MAKO_WEB_SOCKET: socket(), MAKO_CLOUD_URL: values.cloud, MAKO_SCREENLESS: "1" } })
+  // What it says before its own log opens (a refusal, a crash) goes beside that log, as a host `ensureRuntime` starts.
+  await mkdir(join(dataRoot, "logs"), { recursive: true })
+  const output = openSync(join(dataRoot, "logs", "host-output.log"), "a")
+  const host = spawn(command.executable, command.args, { env: command.env, stdio: ["ignore", output, output] })
+  closeSync(output)
+  let exited: string | undefined
+  hostEnded = new Promise((ended) => host.once("exit", (code, signal) => ended((exited = signal ?? `exit ${code}`))))
   process.once("exit", () => host.kill("SIGTERM"))
-  for (const deadline = Date.now() + 60_000; !(await runtimeInfo(socket).catch(() => null)); ) {
-    if (Date.now() > deadline) throw new Error(`the host at ${dataRoot} didn't start within a minute; its log is in ${join(dataRoot, "logs", "host.log")}`)
+  for (const deadline = Date.now() + 60_000; !(await runtimeInfo(socket()).catch(() => null)); ) {
+    const logs = `its output is in ${join(dataRoot, "logs", "host-output.log")} and its log in ${join(dataRoot, "logs", "host.log")}`
+    if (exited) throw new Error(`the host at ${dataRoot} ended as it started (${exited}); ${logs}`)
+    if (Date.now() > deadline) throw new Error(`the host at ${dataRoot} didn't start within a minute; ${logs}`)
     await new Promise((resolve) => setTimeout(resolve, 250))
   }
   const release = await holdHostLease(runtimeLocation(dataRoot).directory)
@@ -330,6 +395,13 @@ const ReturnTimingsSchema = z.object({ phase: z.string(), timings: z.record(z.st
 const PlacementSchema = z.object({ thread: z.string(), session: z.string() })
 const PlanTimingsSchema = z.object({ phase: z.string(), cloudThread: z.string(), folder: z.string(), timings: z.record(z.string(), z.number()), checkpoint: z.object({ bytes: z.number() }).loose().optional() }).loose()
 
+/** What `<data root>/cloud/ready.json` says of each Thread kept ready to move. */
+const ReadyFileSchema = z.object({ threads: z.record(z.string(), z.object({ cloudThread: z.string(), folder: z.string(), cloudFolder: z.string().optional() }).loose()) }).loose()
+const TuningModelsSchema = z.object({ models: z.array(z.object({ id: z.string() }).loose()).default([]) }).loose()
+const OfferedToolsSchema = z.object({ tools: z.array(z.unknown()).optional() }).loose()
+/** One folder as this computer names it: Windows' in any case and with either slash. */
+const sameFolderHere = (left: string, right: string) => process.platform === "win32" ? resolve(left).toLowerCase() === resolve(right).toLowerCase() : resolve(left) === resolve(right)
+
 const snapshot = async (id: string): Promise<Snapshot> => SnapshotSchema.parse(await call("mako:live-snapshot", [id]))
 /**
  * Why a request ended as it did, in Mako's own words: its error, failure kind and interruption, then the session's last
@@ -364,7 +436,16 @@ const settled = (shot: Snapshot, request: string) => {
 async function until(id: string, done: (shot: Snapshot) => boolean, timeoutMs: number, answered: string[]): Promise<Snapshot> {
   const deadline = Date.now() + timeoutMs
   for (;;) {
-    const shot = await snapshot(id)
+    // A host whose loop was held a while (a cold first load of a package on Windows) drops the connection under a
+    // call: read again, as a window does once it reconnects.
+    const shot = await snapshot(id).catch((error: Error) => {
+      if (isHostReconnectingError(error) && Date.now() < deadline) return undefined
+      throw error
+    })
+    if (!shot) {
+      await new Promise((resolve) => setTimeout(resolve, 1_000))
+      continue
+    }
     for (const permission of shot.permissions) {
       if (answered.includes(permission.id)) continue
       const allow = permission.options.find((option) => option.kind === "allow_once") ??
@@ -425,15 +506,20 @@ async function prove(harness: string, project: string): Promise<Proved> {
     }
     const mode = widestMode(harness)
     if (mode) options.modeId = mode
-    await call("mako:live-start", [harness, project, options])
+    if (standIn) options.tuning = { model: standIn.model }
+    // The start carries its conversation's and request's ids, which the host settles once: one whose connection
+    // dropped under it is waited for like any other.
+    await call("mako:live-start", [harness, project, options]).catch((error: Error) => {
+      if (!isHostReconnectingError(error)) throw error
+    })
     const shot = await until(id, (current) => settled(current, first), 300_000, answered)
     folder = shot.session.cwd ?? ""
-    if (!/\/worktrees\/[^/]+\/[^/]+$/.test(folder)) throw new Error(`not in a Thread worktree: ${folder}`)
+    if (!/[\\/]worktrees[\\/][^\\/]+[\\/][^\\/]+$/.test(folder)) throw new Error(`not in a Thread worktree: ${folder}`)
     // What the agent said and did, when the file isn't what it was asked for: a model's miss reads apart from Mako's.
     const said = () => `; it said: ${blockText(shot, 0).replace(/\s+/g, " ").slice(0, 400)}`
     const written = (await readFile(join(folder, "move-proof.txt"), "utf8").catch(() => { throw new Error(`no move-proof.txt in ${folder}${said()}`) })).trim()
     if (written !== token) throw new Error(`move-proof.txt holds ${JSON.stringify(written.slice(0, 80))}${said()}`)
-    return `${folder.replace(/^.*\/worktrees\//, "…/worktrees/")}, mode ${mode ?? "its one"}`
+    return `${folder.replace(/^.*[\\/]worktrees[\\/]/, "…/worktrees/")}, mode ${mode ?? "its one"}`
   }))) return proved()
 
   // 2. A commit and a staged file beside the agent's untracked one.
@@ -444,6 +530,20 @@ async function prove(harness: string, project: string): Promise<Proved> {
     await writeFile(join(folder, "staged.txt"), `${staged}\n`)
     await git(folder, "add", "staged.txt")
     return (await git(folder, "status", "--short")).replaceAll("\n", ", ")
+  })
+
+  // The Thread at work kept ready to move: a round after its turn wrote makes its cloud Thread standing by, and the
+  // host remembers it in its data root (`CloudReadiness`).
+  await timed("kept ready", async () => {
+    const entry = await eventually(120_000, async () => {
+      const ready = ReadyFileSchema.safeParse(JSON.parse(await readFile(join(dataRoot, "cloud", "ready.json"), "utf8").catch(() => "{}"))).data
+      return Object.values(ready?.threads ?? {}).find((each) => sameFolderHere(each.folder, folder))
+    }).catch(async (error: Error) => {
+      // Why not, in the host's words, when it said: its log's last line about keeping a Thread ready.
+      const said = (await readFile(join(dataRoot, "logs", "host.log"), "utf8").catch(() => "")).split("\n").findLast((line) => /\breadiness\b/.test(line) && /isn't kept ready|couldn't be brought up to date/.test(line))
+      throw new Error(`${error.message}${said ? `; the host said: ${said.replace(/^\S+\s+\S+\s+/, "").slice(0, 400)}` : ""}`)
+    })
+    return `${entry.cloudThread}${entry.cloudFolder ? `, at ${entry.cloudFolder} on its machine` : ""}`
   })
 
   // 3. A move asked while a turn runs: refused, nothing moved, and the turn goes on here.
@@ -1423,24 +1523,77 @@ function everyKindScript(heard: string): ScriptedReply | undefined {
   return call ? { call: { id: `call_${randomUUID().slice(0, 8)}`, ...call } } : { text: answer }
 }
 
+type ScriptedStandIn = { base: string; close(): Promise<void> }
+
+/**
+ * The scripted model answering with `reply`, on an address of this computer's network, which this Mac and a local
+ * cloud machine both reach, or at `--scripted-at`: `base` is the API's base URL there.
+ */
+async function scriptedStandIn(reply: (heard: string) => ScriptedReply | undefined): Promise<ScriptedStandIn> {
+  const at = values["scripted-at"]
+  if (at && !values["scripted-port"]) throw new Error("--scripted-at needs --scripted-port, the port on this computer its address forwards to")
+  // `--stand-in` without an address of its own answers this computer alone: no firewall is asked to let it listen.
+  const address = at || values["stand-in"] ? "127.0.0.1" : Object.values(networkInterfaces()).flat().find((each) => each?.family === "IPv4" && !each.internal)?.address
+  if (!address) throw new Error("this computer has no network address a cloud machine reaches it at")
+  const model = await scriptedModel({ reply, host: address, ...at && { port: Number(values["scripted-port"]) } })
+  return { base: `${at?.replace(/\/$/, "") ?? model.url}/v1`, close: () => model.close() }
+}
+
 /**
  * OpenCode answered by the scripted model in the clone at `cwd`: its `opencode.json` points the Anthropic provider at
  * the model on an address of this computer's network, which this Mac and a local cloud machine both reach, committed so
  * the Thread's worktree and its machine have it. The model a Thread starts on is the profile's first Anthropic one.
  */
-async function scriptedOpenCode(cwd: string, reply: (heard: string) => ScriptedReply | undefined = everyKindScript): Promise<{ model: string; close(): Promise<void> }> {
-  const at = values["scripted-at"]
-  if (at && !values["scripted-port"]) throw new Error("--scripted-at needs --scripted-port, the port on this computer its address forwards to")
-  const address = at ? "127.0.0.1" : Object.values(networkInterfaces()).flat().find((each) => each?.family === "IPv4" && !each.internal)?.address
-  if (!address) throw new Error("this computer has no network address a cloud machine reaches it at")
-  const model = await scriptedModel({ reply, host: address, ...at && { port: Number(values["scripted-port"]) } })
-  await writeFile(join(cwd, "opencode.json"), `${JSON.stringify(openCodeStandIn(`${at?.replace(/\/$/, "") ?? model.url}/v1`, "mako-moves-proof"), null, 2)}\n`)
+async function scriptedOpenCode(cwd: string, reply: (heard: string) => ScriptedReply | undefined = everyKindScript, given?: ScriptedStandIn): Promise<{ model: string; close(): Promise<void> }> {
+  const model = given ?? await scriptedStandIn(reply)
+  await writeFile(join(cwd, "opencode.json"), `${JSON.stringify(openCodeStandIn(model.base, "mako-moves-proof"), null, 2)}\n`)
   await git(cwd, "add", "opencode.json")
   await git(cwd, "-c", "user.name=Mako proof", "-c", "user.email=proof@mako.invalid", "commit", "-q", "-m", "OpenCode answered by the proof's scripted model")
-  const profile = z.object({ models: z.array(z.object({ id: z.string() }).loose()).default([]) }).loose().parse(await call("mako:harness-tuning", ["opencode", cwd]))
-  const anthropic = profile.models.map((each) => each.id).find((id) => id.startsWith("anthropic/"))
-  if (!anthropic) throw new Error(`OpenCode offers no Anthropic model in ${cwd}: ${profile.models.map((each) => each.id).slice(0, 8).join(", ")}`)
+  // Asked again while OpenCode offers nothing: a host just started may not have read it yet (on Windows its first
+  // `--version` alone can take most of the host's eight seconds).
+  let offered: string[] = []
+  const anthropic = await eventually(120_000, async () => {
+    const profile = TuningModelsSchema.parse(await call("mako:harness-tuning", ["opencode", cwd]))
+    offered = profile.models.map((each) => each.id)
+    return offered.find((id) => id.startsWith("anthropic/")) ?? (offered.length ? null : undefined)
+  }).catch(() => null)
+  if (!anthropic) throw new Error(`OpenCode offers no Anthropic model in ${cwd}: ${offered.slice(0, 8).join(", ")}`)
   return { model: anthropic, close: () => model.close() }
+}
+
+/**
+ * The main proof's turns (`prove`) as a model would take them, on OpenCode's tools: each request carries the turn so
+ * far, so the step is the number of tool results since the prompt. Files are written through Node, which reads the same
+ * in every shell OpenCode may run its commands in. What the agent recalls it reads from the conversation the request
+ * carries, as a model does: a session that came without its history recalls nothing.
+ */
+function moveScript(heard: string): ScriptedReply | undefined {
+  const body = ScriptedRequestSchema.safeParse(JSON.parse(heard)).data
+  if (!body) return undefined
+  const at = body.messages.findLastIndex((message) => message.role === "user" && message.content.some((block) => block.type === "text" && block.text))
+  const prompt = at < 0 ? "" : body.messages[at]!.content.map((block) => block.text ?? "").join("\n")
+  const done = body.messages.slice(at + 1).flatMap((message) => message.content).filter((block) => block.type === "tool_result").length
+  const shell = (command: string) => ({ id: `call_${randomUUID().slice(0, 8)}`, name: "shell", arguments: { command } })
+  const nodeWrite = (file: string, line: string) => `node -e "require('fs').writeFileSync('${file}', '${line}' + String.fromCharCode(10))"`
+  // OpenCode's own requests beside the turn (a title for the session) offer no tools: they're answered in words.
+  const tools = OfferedToolsSchema.safeParse(JSON.parse(heard)).data?.tools?.length ?? 0
+  const steps = (calls: ReturnType<typeof shell>[], answer: string): ScriptedReply => {
+    const next = tools > 0 ? calls[done] : undefined
+    return next ? { call: next } : { text: answer }
+  }
+  const written = /Create a file named ([\w.-]+) in the current folder containing exactly one line: (\S+)/.exec(prompt)
+  if (written) return steps([shell(nodeWrite(written[1]!, written[2]!))], /word DONE/.test(prompt) ? "DONE" : "The file is WRITTEN.")
+  const command = /Run (?:the shell command|this shell command in the foreground and wait for it to finish:) `([^`]+)`/.exec(prompt)
+  if (command) return steps([shell(command[1]!)], "FINISHED")
+  const exact = /reply with exactly this line and nothing else: (\S+)/.exec(prompt)
+  if (exact) return { text: exact[1]! }
+  if (/MEMORY: followed by the exact line you wrote into (\S+)/.test(prompt)) return { text: `MEMORY: ${/move-proof-[0-9a-f]{8}/.exec(heard)?.[0] ?? "nothing"}` }
+  if (/MEMORY: followed by the exact line you replied with first/.test(prompt)) {
+    const first = body.messages.find((message) => message.role === "assistant" && message.content.some((block) => block.type === "text" && block.text))
+    return { text: `MEMORY: ${first?.content.find((block) => block.type === "text" && block.text)?.text ?? "nothing"}` }
+  }
+  const word = /the word ([A-Z]+)/.exec(prompt)
+  return { text: word ? `${word[1]}.` : "OK" }
 }
 
 /** A turn as the unreadable proof's agent takes it: the command the prompt names, then a reply saying what it read. */
@@ -1693,10 +1846,14 @@ async function freeModel(harness: string, cwd: string): Promise<string | undefin
 const projects = join(dataRoot, "proof-projects")
 await mkdir(projects, { recursive: true, mode: 0o700 })
 const scratch = await mkdtemp(join(projects, "mako-move-proof-"))
-const project = join(scratch, "project")
-await run("git", ["clone", "-q", values.repository, project])
+const project = values.project ? resolve(values.project) : join(scratch, "project")
+if (!values.project || !existsSync(project)) await run("git", ["clone", "-q", values.repository, project])
+// The main proof's turns answered by the scripted model: OpenCode in the project reaches it through the project's own
+// `opencode.json`, committed there so each worktree and its machine have it too.
+const standIn = movesStandIn ? await scriptedOpenCode(project, moveScript, movesStandIn) : undefined
 const report: Record<string, Awaited<ReturnType<typeof prove>>> = {}
 for (const harness of HARNESSES) report[harness] = await prove(harness, project)
+await standIn?.close()
 const places = values["full-cloud"] === undefined ? 0 : Number(values["full-cloud"])
 // Any Thread that's here again (back from the cloud, or kept here) moves no differently.
 const here = Object.values(report).find(({ steps }) => steps.some((step) => (step.step === "back to this Mac" || step.step === "runs here after the refusal") && step.ok))?.conversation

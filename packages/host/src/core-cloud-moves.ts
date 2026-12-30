@@ -4,6 +4,9 @@ import type { ThreadReturnOutcome } from "./contracts/cloud-threads.js"
 import { join } from "node:path"
 import { redactHeld, VariableValues } from "./base/variable-values.js"
 import { SessionIdSchema } from "./contracts/thread-identity.js"
+import { movedPath, within } from "./base/path-style.js"
+import { present } from "./base/present.js"
+import { realPath } from "./base/real-folders.js"
 import { hostLog, hostWarn } from "./base/host-log.js"
 import { errorMessage } from "./base/error-message.js"
 import { declareDeviceHarnessMethods } from "./harnesses/index.js"
@@ -28,6 +31,9 @@ const RelayedReturnSchema = z.lazy(() => z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("stayed"), reason: z.string() }).loose(),
   z.object({ kind: z.literal("unsettled"), reason: z.string(), waitsOn: z.enum(["cloud", "here"]) }).loose(),
 ]))
+
+/** How long a returning Thread's conversation is waited for before it moves to its worktree, or the return is asked again. */
+const RELOCATES_WITHIN_MS = 10_000
 
 /** What moves of Threads between this Mac and the cloud read of the core. */
 interface CloudMovesParts {
@@ -165,7 +171,8 @@ export function openCloudMoves({ cloudConversations, late, harnesses, environmen
       return moved.session.id
     },
     // Where that branch's worktree would be now, made nothing of: a Thread at work there is kept ready at it.
-    planned: async (id) => late.movers?.worktreeMoves?.planned(id),
+    planned: async (id, project) => late.movers?.worktreeMoves?.planned(id, project),
+    gave: async (thread, op) => late.readiness?.gave(thread, op),
     worktreesIn: () => workspaces.worktrees?.root,
     // What it carries besides its checkout: the paths outside it the journal ties to it, and its file history.
     outside: (thread) => late.attribution?.outside(thread).filter((entry) => entry.evidence === "strong").map(({ path, access, secret }) => ({ path, access, secret })) ?? [],
@@ -233,7 +240,12 @@ export function openCloudMoves({ cloudConversations, late, harnesses, environmen
       },
       deviceId: async () => late.cloud?.deviceId(),
       join: (session, listed) => cloudMoves.joinContinue(session, listed),
-      released: unpark,
+      // Its parked turns go on here, and so does what was sent to it meanwhile.
+      released: () => {
+        unpark()
+        live.moves.ownerChecked()
+        live.workspaceSettled()
+      },
       claimed: (session) => {
         const id = SessionIdSchema.safeParse(session)
         const execution = id.success ? threads.store?.execution(id.data) : undefined
@@ -279,6 +291,27 @@ export function openCloudMoves({ cloudConversations, late, harnesses, environmen
       if (!worktrees) throw new Error("Mako's worktrees didn't open, so a Thread can't come back into one.")
       await worktrees.readyForReturn(input)
     },
+    ...cloudMoves && { placed: (move: string, project?: string) => cloudMoves.placed(move, project), home: (move: string, project?: string) => cloudMoves.home(move, project) },
+    goOn: async (conversationId, from, to) => {
+      const cwd = live.session(conversationId)?.cwd
+      if (!cwd) return true
+      // Named as the project's folder is, or by where a link to it leads.
+      const names = [cwd, realPath(cwd)]
+      const at = names.find((each) => within(from, each))
+      // In the worktree already, which a project around Mako's own folder of worktrees holds too.
+      if (at === undefined || names.some((each) => within(to, each) || within(realPath(to), each))) return true
+      const same = movedPath(from, to, at)
+      const there = await present(same) ? same : to
+      if (await live.relocate(conversationId, there, { closed: true }) !== undefined) return true
+      // The cloud has the Thread, so nothing of it runs here: what holds it is a turn's own bookkeeping, which passes.
+      const relocation = await live.relocationWithin(conversationId, RELOCATES_WITHIN_MS)
+      if (relocation.kind !== "never") {
+        if (await live.relocate(conversationId, there, { closed: true }) !== undefined) return true
+        throw new Error("One of its conversations is still busy here.")
+      }
+      hostWarn("returns", "a conversation the cloud continued from the main checkout stays there", { conversation: conversationId, why: relocation.reason })
+      return false
+    },
     cloud: cloudConversations,
     capture: async (conversationId, path, within) => void (await live.capture(conversationId, path, within)),
     refile: async ({ conversationId, harness, nativeId, path }, within) => {
@@ -291,6 +324,7 @@ export function openCloudMoves({ cloudConversations, late, harnesses, environmen
     outside: join(environment.dataRoot, "cloud", "outside"),
     followed: {
       laid: async (cloudThread, path) => late.cloudFollow?.laid(cloudThread, path),
+      relaid: async (cloudThread, path, now) => late.cloudFollow?.relaid(cloudThread, path, now),
       forget: async (cloudThread) => late.cloudFollow?.forget(cloudThread),
     },
     carryHistory: async (history, map) => {
@@ -373,6 +407,7 @@ export function openCloudMoves({ cloudConversations, late, harnesses, environmen
     },
     callThread: (cloudThread, channel, args) => cloudConversations.callThread(cloudThread, channel, args),
     returning: (cloudThread) => late.cloudReturns?.returning(cloudThread) !== undefined,
+    ...cloudMoves && { placed: (move: string) => cloudMoves.placed(move) },
     worktrees: cloudWorktrees,
     stopped: (cloudThread, state) => emit({ type: "thread-follow-stopped", conversations: cloudConversations.threadConversations(cloudThread).map((each) => each.conversationId), folders: state.edited?.folders ?? [], at: state.edited?.at ?? Date.now() }),
   })

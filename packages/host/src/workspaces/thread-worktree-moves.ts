@@ -149,10 +149,10 @@ export class ThreadWorktreeMoves {
    * The worktree this conversation's move onto its own branch, as the Session it begins with, would make now: from the
    * folder around it and its companions (`project`), named by its title, as `carry` makes it. Nothing is made.
    */
-  planned(id: string): Promise<PlannedCheckout | undefined> {
+  planned(id: string, project?: string): Promise<PlannedCheckout | undefined> {
     const session = this.deps.conversations.session(id)
     if (!session || !this.deps.worktrees.plannedCheckout) return Promise.resolve(undefined)
-    return this.deps.worktrees.plannedCheckout(id, this.project(id) ?? session.cwd, session.title)
+    return this.deps.worktrees.plannedCheckout(id, project ?? this.project(id) ?? session.cwd, session.title)
   }
 
   /** Move one conversation into its Thread's worktree (`conversation-move.ts`); `bring` takes the changes that stay otherwise too. */

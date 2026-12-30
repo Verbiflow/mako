@@ -23,6 +23,7 @@ import { APEX_MAIL_PATH, ApexMailAnswerSchema, type ApexMailAnswer } from "@mako
 import { TREE_EVIDENCE_PATH, TreeEvidenceAskSchema, TreeEvidenceSchema, type TreeEvidenceAsk, TREE_EDGES_PATH, TREE_NOTICES_PATH, TreeEdgeAnswerSchema, TreeEdgeAskSchema, TreeNoticeAnswerSchema, type TreeEdgeAnswer, type TreeEdgeAsk, type TreeNoticeAnswer } from "@mako/protocol/tree-notices"
 import { SOURCE_PROJECT_PATH, SourceProjectReceiptSchema, type SourceProjectCommand } from "@mako/protocol/source-project"
 import { HistoryBases, OperationLog, type RouteCounts } from "../transport/index.js"
+import { namesCloudPlace, sessionsAt } from "../contracts/cloud-folder.js"
 import { safeCorrelation } from "../contracts/correlation.js"
 import { hostCorrelation } from "../base/host-client.js"
 import { LogFold } from "../base/log-fold.js"
@@ -682,6 +683,8 @@ export class CloudAccounts {
    * often has none by then); none before its first enrolment, and again once signed out.
    */
   #agreed: number | undefined
+  /** Whether the gateway of that link continues a Thread at a machine's folders (`takesCloudPlace`). */
+  #cloudPlace = false
   /** The runtime link this Mac serves on now, and what serves there: where its Sessions are reported. */
   #served: { link: RuntimeLink; served: ServedRuntime } | undefined
   readonly #sessions = new Set<ClientSessionOverSockets>()
@@ -2345,7 +2348,9 @@ export class CloudAccounts {
    * quiet. It releases nothing. The same note again is the same note. A gateway that takes no notes yet answers 404:
    * `unserved`, and nothing is continued. A Thread's `project` goes only to a gateway whose link last agreed
    * `QUIET_PROJECT_LINK_VERSION`, and its `others` and `projectFrom` only to one that agreed 26: one before refuses the
-   * whole note, so to any other the Thread goes without them. `record` is handed the very note that's about to go, as it
+   * whole note, so to any other the Thread goes without them. One whose folder no machine can make names its places only
+   * to one that said it continues from them (`takesCloudPlace`): to any other it goes with no checkpoint either, so it waits for this
+   * Mac rather than go on in a folder this Mac's isn't. `record` is handed the very note that's about to go, as it
    * goes, before it does: what a going-away records (`CloudReadiness.noted`) is exactly what was sent, whatever version
    * the link agreed meanwhile. One that fails sends nothing.
    */
@@ -2359,15 +2364,17 @@ export class CloudAccounts {
     return QuietAnswerSchema.parse(await response.json())
   }
 
-  /** The note as this gateway takes it: a Thread's `project`, `others` and `projectFrom` each only where its link agreed the version that carries it. */
+  /** The note as this gateway takes it: a Thread's `project`, `others`, `projectFrom` and places each only where its link agreed the version that carries it. */
   #noteFor(note: QuietNote): QuietNote {
     const agreed = this.#agreed ?? 0
     const project = agreed >= QUIET_PROJECT_LINK_VERSION || !note.threads.some((thread) => thread.project !== undefined)
     const others = agreed >= QUIET_OTHERS_LINK_VERSION || !note.threads.some((thread) => thread.others !== undefined)
     // The folder `project` mirrors goes only with `project`, to a gateway that places Sessions by it.
     const from = (project && agreed >= QUIET_PROJECT_FROM_LINK_VERSION) || !note.threads.some((thread) => thread.projectFrom !== undefined)
-    if (project && others && from) return note
-    this.#options.log?.("a quiet note's project folders left out: the gateway's link hasn't agreed them", { agreed: this.#agreed ?? "none", ...(!project && { project: "left out" }), ...(!others && { others: "left out" }), ...(!from && { projectFrom: "left out" }) })
+    // Where the machine holds a folder it can't make, to a gateway that continues a Thread there.
+    const places = this.takesCloudPlace() || !note.threads.some((thread) => namesCloudPlace(thread) || thread.sessions.some((session) => session.folder !== undefined))
+    if (project && others && from && places) return note
+    this.#options.log?.("a quiet note's project folders left out: the gateway's link hasn't agreed them", { agreed: this.#agreed ?? "none", ...(!project && { project: "left out" }), ...(!others && { others: "left out" }), ...(!from && { projectFrom: "left out" }), ...(!places && { places: "left out" }) })
     return {
       ...note,
       threads: note.threads.map((thread) => {
@@ -2375,6 +2382,8 @@ export class CloudAccounts {
         if (!project) delete without.project
         if (!others) delete without.others
         if (!from) delete without.projectFrom
+        if (!places) without.sessions = sessionsAt(thread.sessions)
+        if (!places && namesCloudPlace(thread)) for (const said of ["checkpoint", "others", "project", "projectFrom"] as const) delete without[said]
         return without
       }),
     }
@@ -2424,6 +2433,11 @@ export class CloudAccounts {
   carriesTree(control = false): boolean {
     if (control) return (this.#agreed ?? 0) >= APEX_CLOUD_CONTROL_LINK_VERSION
     return (this.#agreed ?? 0) >= APEX_TREE_MOVE_LINK_VERSION
+  }
+
+  /** Whether the account continues a Thread at the folders its device names on the machine, as its gateway said when this Mac's runtime last linked (`enrolled`'s `cloudPlace`). */
+  takesCloudPlace(): boolean {
+    return this.#cloudPlace
   }
 
   /** Whether the account holds mail between Apexes, as far as this Mac knows: its runtime's link last agreed `APEX_MAIL_LINK_VERSION`. */
@@ -3531,12 +3545,13 @@ export class CloudAccounts {
           served = started
           if (closed) return started.close()
           this.#agreed = started.version
+          this.#cloudPlace = started.cloudPlace
           this.#served = { link, served: started }
           this.#options.sessions?.linked(this.#served)
           const advertisement = this.#options.lending?.advertisement()
           if (advertisement) started.advertise(advertisement)
           this.#options.lending?.enrolled()
-          this.#options.log?.("cloud runtime enrolled", { runtimeId, claims: this.#threads.claims().length })
+          this.#options.log?.("cloud runtime enrolled", { runtimeId, claims: this.#threads.claims().length, version: started.version, cloudPlace: started.cloudPlace })
           this.#options.onRuntimeLinked?.()
           void started.ended.then((problem) => {
             if (this.#served?.served === started) {
@@ -3595,6 +3610,7 @@ export class CloudAccounts {
     this.#runtimeLink = undefined
     this.#threads = this.#runtimeThreads()
     this.#agreed = undefined
+    this.#cloudPlace = false
     for (const session of this.#sessions) session.close()
     this.#sessions.clear()
     this.#routed.clear()
