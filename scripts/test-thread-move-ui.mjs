@@ -604,10 +604,10 @@ async function checkMoveState() {
   })
   await check("files this computer can't hold keep it in the cloud until its agent is asked, once, to rename or commit them", async (make) => {
     for (const [fix, words] of [
-      [{ kind: "rename", there: ["docs/README", "docs/Readme"] }, /takes `docs\/README` and `docs\/Readme` for one file\. Rename all but one/],
-      [{ kind: "rename", there: ["src/aux.ts"] }, /can't hold a file named `src\/aux\.ts`\. Rename it/],
+      [{ kind: "rename", there: ["docs/README", "docs/Readme"] }, /takes `docs\/README` and `docs\/Readme` for one file\. Rename all but one .*, and commit that\./],
+      [{ kind: "rename", there: ["src/aux.ts"] }, /can't hold a file named `src\/aux\.ts`\. Rename it, .*, and commit that\./],
       // Its machine has only `B.txt`: it hears which file is the person's, and which is its to rename.
-      [{ kind: "rename", there: ["B.txt"], here: ["b.txt"] }, /has a file you don't have, `b\.txt`, and takes `B\.txt` for the same file\. Rename `B\.txt`/],
+      [{ kind: "rename", there: ["B.txt"], here: ["b.txt"] }, /has a file you don't have, `b\.txt`, and takes `B\.txt` for the same file\. Rename `B\.txt` .*, and commit that\./],
       [{ kind: "commit", there: ["A.txt", "a.txt"] }, /Commit your changes to `A\.txt` and `a\.txt`, so none is lost/],
     ]) {
       const w = make(() => ({ kind: "moved", cloudThread: "fixture-cloud" }), members(), () => ({ kind: "stayed", reason: "This Mac can't hold it.", fix }))

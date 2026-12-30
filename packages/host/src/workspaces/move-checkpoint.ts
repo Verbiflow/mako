@@ -13,7 +13,7 @@ import { planReturnMerge, type MergeInput, type ReturnMerge } from "./move-merge
 import { githubRepositoryUrl } from "../contracts/cloud-threads.js"
 import { copyGitIndex } from "./index-copy.js"
 import type { ReturnFix } from "../contracts/cloud-threads.js"
-import { checkShared, eachEntry, filesAt, holdsShared, layShared, newNames, readShared, SharedTextsError, withoutShared } from "./shared-names.js"
+import { beginLay, checkShared, eachEntry, filesAt, holdsShared, layShared, newNames, readShared, SharedNamesError, SharedTextsError, withoutShared } from "./shared-names.js"
 import { hostWarn } from "../base/host-log.js"
 import { disk, diskFiles, removeTree } from "../base/physical-files.js"
 import { fillWorktree } from "./worktree-reattach.js"
@@ -268,11 +268,16 @@ async function windowsTree(git: Git, cwd: string, tree: string, own: readonly st
   throw new MoveCheckpointError("mismatch", reason, there.length ? { kind: "rename", there, ...here.length && { here } } : undefined)
 }
 
-/** Refuses a lay that would leave the only copy of a file's text nowhere (`sharedLays`), saying which to commit first. */
+/** Refuses a lay this disk's shared names stop (`checkShared`), saying which file to commit first, or which to rename. */
 async function keepShared<Value>(git: Git, cwd: string, checkpoint: CheckoutState, env: RunOptions["env"], lay: () => Promise<Value>): Promise<Value> {
   try {
     return await lay()
   } catch (error) {
+    if (error instanceof SharedNamesError) {
+      const held = await Promise.all([checkpoint.work, checkpoint.index, checkpoint.head].map((tree) => filesAt(git, cwd, tree, error.paths, env)))
+      const there = error.paths.filter((path) => held.some((files) => files.has(path))), here = error.paths.filter((path) => !there.includes(path))
+      throw new MoveCheckpointError("mismatch", error.message, there.length ? { kind: "rename", there, ...here.length && { here } } : undefined)
+    }
     if (!(error instanceof SharedTextsError)) throw error
     const [work, ...committed] = await Promise.all([checkpoint.work, checkpoint.head, checkpoint.index].map((tree) => filesAt(git, cwd, tree, error.paths, env)))
     const there = error.paths.filter((path) => work!.has(path) && !committed.some((tree) => tree.get(path)?.object === work!.get(path)!.object))
@@ -349,7 +354,7 @@ export async function captureMoveCheckpoint(git: Git, checkout: string, folder: 
       }
       const indexed = await tree(index, false)
       const staged = await tree(work, true)
-      trees = { index: indexed, work: await readShared(git, checkout, { ...store.env, GIT_INDEX_FILE: work }, staged, [...like ? [like.work] : [], indexed]) }
+      trees = { index: indexed, work: await readShared(git, checkout, { ...store.env, GIT_INDEX_FILE: work }, staged, { ...like && { like: like.work }, index: { at: store.index, tree: indexed } }) }
       const moved = live ? await stagingMoved(git, checkout, store.env, trees, ignored) : undefined
       if (live && moved) {
         const file = join(folder, "files.index")
@@ -574,7 +579,7 @@ export async function prepareMoveCheckpoint(git: Git, checkout: string, file: st
       const index = await run(git, { cwd: checkout, args: ["write-tree"], env: { ...env, GIT_INDEX_FILE: copy } })
       await read("add", "--all", "--", ".")
       if (like) await addIgnoredOf(git, checkout, like, env)
-      const work = await readShared(git, checkout, env, await read("write-tree"), [...like ? [like.work] : [], index])
+      const work = await readShared(git, checkout, env, await read("write-tree"), { ...like && { like: like.work }, index: { at: store.index, tree: index } })
       if (!options.replace && (work !== index || head && await present(store.index) && index !== await read("rev-parse", "HEAD^{tree}")))
         throw new MoveCheckpointError("mismatch", "The new checkout already has local changes. Save them elsewhere before retrying.")
       // The first inspection is already after an import. It cannot authorize replacing an
@@ -601,7 +606,7 @@ export async function prepareMoveCheckpoint(git: Git, checkout: string, file: st
       // Use a private detached HEAD for the one worktree update. Git itself rechecks tracked
       // edits and untracked obstructions, even ignored ones. Neither intermediate tree (HEAD
       // or the staging area) ever lands on disk. Share the repository's checkout settings.
-      const laid = await keepShared(git, checkout, checkpoint, env, () => layShared(git, checkout, env, join(scratch, "incoming"), work, lay))
+      const laid = await keepShared(git, checkout, checkpoint, env, () => layShared(git, checkout, env, join(scratch, "incoming"), work, { ...lay, index: checkpoint.index }))
       const prior = await commitIn(git, store, laid.from, head || checkpoint.head, "work")
       const next = merge || laid.to !== target.work ? await commitIn(git, store, laid.to, checkpoint.head, "work") : checkpoint.work
       const common = await read("rev-parse", "--path-format=absolute", "--git-common-dir")
@@ -624,14 +629,21 @@ export async function prepareMoveCheckpoint(git: Git, checkout: string, file: st
           const staged = await git.run({ cwd: checkout, args: ["diff-index", "--cached", "--quiet", index, "--"], env: store.env, codes: [0, 1], timeoutMs: TIMEOUT_MS })
           if (head !== currentHead || branch !== currentBranch || staged.code !== 0) throw new MoveCheckpointError("mismatch", "The branch or staging area changed during checkout. Save your local changes and try again.")
           if (before?.repoRoot) await verifyReturningWorktree(git, checkout, before.repoRoot, before.origin)
-          await run(git, {
-            cwd: checkout, env: { ...env, GIT_DIR: store.carry, GIT_WORK_TREE: checkout },
-            args: ["-c", "core.hooksPath=" + join(scratch, "hooks"), "checkout", "--quiet", "--no-overwrite-ignore", "--no-recurse-submodules", "--detach", next],
-          })
+          const names = laid.laid && await beginLay(git, checkout, store.index, laid.laid)
+          try {
+            await run(git, {
+              cwd: checkout, env: { ...env, GIT_DIR: store.carry, GIT_WORK_TREE: checkout },
+              args: ["-c", "core.hooksPath=" + join(scratch, "hooks"), "checkout", "--quiet", "--no-overwrite-ignore", "--no-recurse-submodules", "--detach", next],
+            })
+          } catch (error) {
+            await names?.undo()
+            throw error
+          }
           if (ref) {
             await write("update-ref", ref, checkpoint.head, tip || "")
             if (branch !== ref) await write("symbolic-ref", "HEAD", ref)
           } else await write("update-ref", "--no-deref", "HEAD", checkpoint.head, head)
+          await names?.keep(prepared)
           await rename(prepared, store.index)
         })
       } finally {
@@ -795,7 +807,7 @@ export async function verifyMoveCheckpoint(git: Git, checkout: string, checkpoin
     await run(git, { cwd: checkout, args: ["add", "--all", "--", "."], env: at })
     // What the checkpoint carries that this checkout ignores is still the checkpoint's: read as it lies.
     await addIgnoredOf(git, checkout, checkpoint, at)
-    files = await readShared(git, checkout, at, await run(git, { cwd: checkout, args: ["write-tree"], env: at }), [workTree, indexTree])
+    files = await readShared(git, checkout, at, await run(git, { cwd: checkout, args: ["write-tree"], env: at }), { like: workTree, index: { at: own, tree: indexTree } })
     kept = await holdsShared(git, checkout, at, { work: workTree, committed: [checkpoint.head, indexTree] })
   } finally {
     await rm(scratch, { recursive: true, force: true })

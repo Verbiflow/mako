@@ -44,7 +44,8 @@ The sources:
   Fin that runs here names no device. A Thread that's no Fin here says nothing of a device, so one the account's list
   named (on a placed Fin's device, its Apex's Thread) keeps the device it gave.
 - **The catalog.** Compared 1,000 rows per turn of the host's loop. Archived Threads are marked, and an unplaced
-  native session the catalog drops is forgotten.
+  native session the catalog drops is forgotten. A Thread with a journal here keeps its journal's folder: a session file
+  back from the cloud still names the machine's until its harness opens it here.
 - **Titles.** A rename reaches the row at once.
 - **The account.** Rows from the account's listing of every device's Sessions, and rows its Thread index search
   returns (`ingestRemote`). A remote row never overrides one this device wrote. Another device's rows carry a title,
