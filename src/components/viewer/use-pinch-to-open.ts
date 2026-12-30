@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, type RefCallback } from "react"
-import { PinchOpen } from "@/lib/zoom-pan"
+import { PinchOpen } from "@/lib/pinch-open"
 
 /** Safari's pinch, which no other browser sends and the DOM's types don't name: its scale since it began, and where. */
 export interface SafariGestureEvent extends UIEvent {

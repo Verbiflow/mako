@@ -1,11 +1,10 @@
+import { railLink } from "./older-project-rows"
 import { useSession } from "@/state/session"
 import { useEffect, useLayoutEffect, useRef, useState } from "react"
 import { ArrowLeftIcon, XIcon } from "lucide-react"
 import { historyMatch, type CloudHistoryAnswer, type HistoryRow } from "@mako/host/contracts/cloud-history"
 import { Action, IconAction } from "@/components/ui/kit"
 import { findHistory, historyBrowser, UNKNOWN_PROJECT, useDiscovery, useHistoryBrowser } from "@/state/cloud-history"
-import { useCloudHistory } from "@/state/cloud-account"
-import { useWindowRoutes } from "@/state/window-routes"
 import { formatDay, formatRelative, formatTime } from "@/lib/format"
 import { harnessLabel, useHarnessIdentity } from "@/lib/harness-label"
 import { search } from "@/state/search"
@@ -20,22 +19,6 @@ function description(row: HistoryRow) {
 
 function heading(row: HistoryRow) {
   return row.title || row.project || "Saved conversation"
-}
-
-const railLink = "flex h-7 w-full items-center pl-2.5 text-left text-label text-faint hover:bg-fill-hover hover:text-muted-foreground"
-
-/** A heading's older Cloud copies: of its `folder`'s project, or of a `cloud` project it has no folder for. */
-export function OlderProjectRows({ folder, cloud: project }: { folder?: string; cloud?: string }) {
-  const cloud = useCloudHistory()
-  const routed = useWindowRoutes(state => state.routes !== null)
-  const [shown, setShown] = useState(false)
-  if (!cloud || routed) return null
-  return shown ? (
-    <>
-      <SavedSessions surface="rail" term="" folder={folder} cloud={project} />
-      <button type="button" className={railLink} onClick={() => setShown(false)}>Hide older copies</button>
-    </>
-  ) : <button type="button" data-older-project className={railLink} onClick={() => setShown(true)}>Older Cloud copies</button>
 }
 
 type List = Extract<CloudHistoryAnswer, { kind: "list" }>

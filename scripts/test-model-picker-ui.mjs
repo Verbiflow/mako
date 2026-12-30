@@ -255,6 +255,13 @@ async function checkWindow() {
     await until(`document.querySelector('.composer-box [data-model-picker]') !== null`, "the composer draws its model picker", 30_000)
     const PICKER = `.composer-box [data-model-picker]`
     const ROWS = `[role=menu] [data-your-model]`
+    // Open from the keyboard before idle preloading. The menu must take focus even
+    // when its code arrives after the key, and keep the trigger through its exit.
+    await evaluate(`document.querySelector('${PICKER}').focus(); true`)
+    await press("ArrowDown")
+    await until("Boolean(document.activeElement.closest('[role=menu]'))", "the first model menu takes focus")
+    await press("Escape")
+    await until(`!document.querySelector('[role=menu]') && document.activeElement === document.querySelector('${PICKER}')`, "the first menu returns focus")
     const effort = "[data-effort] input"
     await until(`Boolean(document.querySelector('${effort}'))`, "the inline effort slider appears")
     await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] })

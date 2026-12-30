@@ -3,13 +3,11 @@ import { test } from "node:test"
 import { renderToStaticMarkup } from "react-dom/server"
 import { SharedLinks } from "../src/components/share/shared-links"
 import { SharePanel } from "../src/components/share/share-panel"
-import { ScreenViewLayer } from "../src/components/shell/screen-view"
-import { screenViewStore } from "../src/state/screen-view"
+import { ScreenView } from "../src/components/shell/screen-view"
 import { sharesStore } from "../src/state/thread-shares"
 
 test("a screen opens view-only, with no pointer lock until control is enabled", () => {
-  screenViewStore.set({ open: { device: "other", name: "Desktop", source: { kind: "display" } } })
-  const html = renderToStaticMarkup(<ScreenViewLayer />)
+  const html = renderToStaticMarkup(<ScreenView view={{ device: "other", name: "Desktop", source: { kind: "display" } }} />)
   assert.ok(html.includes("View only"))
   assert.ok(html.includes("Take control"))
   assert.ok(!html.includes("Lock pointer"))
