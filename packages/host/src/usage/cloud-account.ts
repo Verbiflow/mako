@@ -3508,7 +3508,7 @@ export class CloudAccounts {
           const advertisement = this.#options.lending?.advertisement()
           if (advertisement) started.advertise(advertisement)
           this.#options.lending?.enrolled()
-          this.#options.log?.("cloud runtime enrolled", { runtimeId, claims: this.#threads.claims().length })
+          this.#options.log?.("cloud runtime enrolled", { runtimeId, claims: this.#threads.claims().length, version: started.version, cloudPlace: started.cloudPlace })
           this.#options.onRuntimeLinked?.()
           void started.ended.then((problem) => {
             if (this.#served?.served === started) {
