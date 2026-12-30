@@ -27,6 +27,7 @@ export function SearchSelect({
   value,
   options,
   onChange,
+  onOpenChange,
   label,
   placeholder = "Choose…",
   searchPlaceholder = "Search",
@@ -39,6 +40,7 @@ export function SearchSelect({
   value: string
   options: SearchSelectOption[]
   onChange: (value: string) => void
+  onOpenChange?: (open: boolean) => void
   label: string
   placeholder?: string
   searchPlaceholder?: string
@@ -89,9 +91,13 @@ export function SearchSelect({
       ?.querySelector<HTMLElement>('[data-highlighted="true"]')
       ?.scrollIntoView({ block: "nearest" })
   }, [activeIndex, open, query])
+  const changeOpen = (next: boolean) => {
+    setOpen(next)
+    onOpenChange?.(next)
+  }
   const choose = (next: string) => {
     onChange(next)
-    setOpen(false)
+    changeOpen(false)
   }
 
   return (
@@ -99,7 +105,7 @@ export function SearchSelect({
       open={open}
       onOpenChange={(next) => {
         if (next && disabled) return
-        setOpen(next)
+        changeOpen(next)
         if (next) {
           setHighlighted(0)
           setQuery("")
