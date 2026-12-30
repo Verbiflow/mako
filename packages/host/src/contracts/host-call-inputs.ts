@@ -3690,6 +3690,7 @@ const inputs = {
             )
             .optional(),
           opening: z.literal(true).optional(),
+          pageRequests: z.literal(true).optional(),
           outputs: z.union([z.literal(true), z.array(z.string())]).optional(),
           prefix: z.union([z.string(), z.literal(true)]).optional(),
           from: z.object({ blocks: z.number(), base: z.number() }).optional(),

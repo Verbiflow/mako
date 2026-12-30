@@ -72,6 +72,24 @@ name and a prompt with a file shows the words above it. A released turn keeps
 this label separately because its placeholder loses line breaks and may cut a
 message short.
 
+### Completed requests on a cold open
+
+A local window can ask for `pageRequests` when opening a journal. For at least 1,000 completed requests,
+the owner can send the newest 32 and every request whose prompt is visible. The window recognizes this
+by `history.pagedRequests`. It keeps every earlier request ID as a receipt even after unloading the transcript.
+Earlier pages carry the missing rows in `promptRows` from the same read transaction. Newer rows already
+held by the window win. A change to a missing row or a replacement queue calls for a fresh snapshot.
+
+A ready journal commit checks that simple requests match the turn index one for one in stored order.
+It records the revision in row 3 of `progress` alongside the journal and turn index revisions. All three must
+agree. Existing journals without proof keep sending the full list until a qualifying indexed write.
+Pending or interrupted work, steers, split prompts, grants, attachments, transfers, forks and native bases
+keep the full list. So do agent reads, shared and passive views, and older readers. An older owner ignores
+the optional hint. The two kinds of reader get separate view tokens, even at the same revision.
+
+Run `npx tsx --tsconfig tsconfig.scripts.json scripts/test-paged-requests.ts` for rollback, concurrent writes,
+mixed readers, paging and receipt checks.
+
 ### The prompt index
 
 A long Thread's window holds its newest pages, so the navigator once drew only the questions on them. It now draws

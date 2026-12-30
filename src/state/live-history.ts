@@ -73,6 +73,7 @@ export async function readLiveSnapshot(id: string, conditional: boolean | "check
       // Without a view to resume, open at the head so the desk can show a saved page.
       const epoch = opening && !held.hydrated && !held.history && !from ? undefined : held?.epoch
       const page = selected(await readLiveValue<LiveHistorySnapshot>(id, { kind: "snapshot", epoch,
+        ...!held?.elsewhere && !placedView(id) && { pageRequests: true },
         ...opening && { opening: true },
         ...confirmCopy?.history && { confirmCopy: confirmCopy.history.token },
         ...why && { why },
@@ -128,8 +129,8 @@ export function retainLiveDetails(snapshot: LiveSnapshot): LiveSnapshot {
   return { ...snapshot, blocks, base }
 }
 
-/** Prepend content only. Historical control/receipt state is never authoritative. */
-export function prependLiveHistory<T extends Pick<LiveSnapshot, "blocks" | "base" | "history">>(current: T, page: LiveHistoryPage): T {
+/** Prepend the missing content without replacing any newer request or control. */
+export function prependLiveHistory<T extends Pick<LiveSnapshot, "blocks" | "base" | "history"> & { requests?: LiveSnapshot["requests"] }>(current: T, page: LiveHistoryPage): T {
   const before = current.history?.before
   if (!before || !page.history || page.history.token !== current.history?.token ||
       page.history.blockEnd !== before.blocks ||
@@ -139,7 +140,14 @@ export function prependLiveHistory<T extends Pick<LiveSnapshot, "blocks" | "base
   const base = current.base && page.base ? {
     ...current.base, entries: [...page.base.entries, ...current.base.entries], start: page.base.start, hasEarlier: page.base.hasEarlier,
   } : current.base
+  // A batch may already have supplied a newer row. Never replace it with the pinned one.
+  let requests = current.requests
+  if (current.history?.pagedRequests && requests && page.promptRows?.length) {
+    const held = new Set(requests.map(request => request.id))
+    requests = [...page.promptRows.filter(request => !held.has(request.id)), ...requests]
+  }
   return { ...current, base, blocks: [...page.blocks, ...current.blocks],
+    ...requests && { requests },
     history: { ...current.history, blockStart: page.history.blockStart, turnStart: page.history.turnStart, before: page.history.before } }
 }
 

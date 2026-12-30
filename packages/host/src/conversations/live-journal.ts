@@ -1881,7 +1881,9 @@ export class LiveJournal implements Sleeper {
           .prepare("INSERT OR REPLACE INTO metadata VALUES (1, ?)")
           .run(JSON.stringify({ ...metadata, session: { ...session, failureEvidence: session.failureEvidence && storedFailureEvidence(session.failureEvidence) }, nativeAgents: providerRoster(metadata.nativeAgents), control: controlRow(metadata.control), base: undefined, activityAt: undefined, nativeActivity: undefined, side: undefined, turnWait: undefined, suggestion: undefined, historyFailure: undefined, spentThrough: undefined }))
       this.kept("INSERT OR REPLACE INTO progress VALUES (1, ?)").run(next.revision)
-      if (this.indexed) this.kept(TURN_INDEX_THROUGH).run(next.revision)
+      // A full rewrite populates every line, even if this journal had no index before it.
+      const indexed = this.indexed || (!previous && next.session.status === "ready" && requests.length >= PAGE_REQUESTS_AT)
+      if (indexed) this.kept(TURN_INDEX_THROUGH).run(next.revision)
       // An unread base stays unread here: Mako's own blocks can follow it
       // meanwhile, and nothing reaches its harness until it is read.
       const stored = storedBase(next)
@@ -1987,8 +1989,16 @@ export class LiveJournal implements Sleeper {
         const difference = makoLogDifference(this.makoLog(), makoFacts(next))
         if (difference) throw new Error(`Mako's log lost a change to ${next.session.id}'s facts. ${difference}`)
       }
+      // Row 3 certifies a one-to-one correspondence at this revision only. A streaming
+      // writer or an older host advancing row 1 alone automatically invalidates it.
+      if (indexed && next.session.status === "ready" && requests.length >= PAGE_REQUESTS_AT &&
+          !this.ordered && simpleHistory(next) && orderedPrompts(this.db, requests))
+        this.kept("INSERT OR REPLACE INTO progress VALUES (3, ?)").run(next.revision)
+      else if (indexed && (!previous || previous.revision === next.revision))
+        this.kept("DELETE FROM progress WHERE id=3").run()
       const rows = timed === undefined ? 0 : performance.now()
       this.db.exec("COMMIT")
+      this.indexed = indexed
       this.moved = this.movedKept = moved
       this.activityReady = true
       if (timed !== undefined) journalCommits.publish({ conversation: next.session.id, running: next.session.status === "running", beginMs: begun - timed, rowsMs: rows - begun, commitMs: performance.now() - rows, background: this.checkpoints?.active() ?? false })
@@ -2735,6 +2745,12 @@ export function listJournal(root: string, id: string): ListedJournal {
   }
 }
 
+function promptRequests(db: DatabaseSync, start: number, end: number): LiveRequest[] {
+  return db.prepare(`SELECT r.value FROM turn_index t JOIN requests r ON r.id=t.request
+    WHERE t.id>=? AND t.id<? ORDER BY t.id`).all(start, end)
+    .map(row => StoredRequestSchema.parse(JSON.parse(RowSchema.parse(row).value)))
+}
+
 /** A block that begins a turn or names a request, as a cold journal's index holds it (`ColdJournal`). */
 const TurnRowSchema = z.lazy(() => z.object({ id: z.number().int().nonnegative(), type: z.string().nullable(), steering: z.number().int(), request: z.string().nullable(), message: z.string().nullable() }))
 const BlockCountSchema = z.lazy(() => z.object({ count: z.number().int().nonnegative(), last: z.number().int().nullable() }))
@@ -2770,6 +2786,43 @@ function turnIndexed(db: DatabaseSync): boolean {
   const rows = ThroughRowsSchema.safeParse(db.prepare("SELECT id, revision FROM progress WHERE id IN (1, 2)").all()).data ?? []
   const through = rows.find((row) => row.id === 2)?.revision
   return through !== undefined && through === rows.find((row) => row.id === 1)?.revision
+}
+
+const PAGE_REQUESTS_AT = 1000
+const RECENT_REQUESTS = 32
+const RequestBoundarySchema = z.lazy(() => z.number().int().nonnegative())
+const simpleFields = new Set([
+  "id", "text", "attachments", "status", "createdAt", "dispatchedAt", "admissionOrder", "actor",
+  "nativeDelivery", "nativePrompt", "nativeRun", "inputDigest", "ruleLines", "usageFrom", "spend", "context",
+])
+
+// Dispatch clears optional fields in place. Only fields that would survive a journal write matter.
+function simpleRequest<Request extends LiveRequest>(request: Request): boolean {
+  if (request.status !== "completed" || request.attachments.length || request.context?.length ||
+      (request.actor && request.actor.kind !== "person")) return false
+  // Reading every value would fault paged text back into memory.
+  for (const key in request)
+    if (!simpleFields.has(key) && request[key] !== undefined) return false
+  return true
+}
+
+function simpleHistory(snapshot: LiveSnapshot): boolean {
+  const control = snapshot.control
+  return !snapshot.base && !snapshot.baseSource && !snapshot.baseCoveredBlocks && snapshot.baseLiveStart === undefined &&
+    !snapshot.nativeAgents && !snapshot.permissions.length &&
+    (!control || (control.bindings.length === 1 && !control.merges.length && !control.transfers.length &&
+      Object.keys(control).every(key => ["bindings", "activeBindingId", "merges", "transfers"].includes(key)))) &&
+    snapshot.requests.every(simpleRequest) &&
+    personPromptedAt(snapshot.requests) === personPromptedAt(snapshot.requests.slice(-RECENT_REQUESTS))
+}
+
+// Compare both persisted orders. Missing, split, steered or repeated prompts and
+// provider turns must all fail closed. No transcript bodies are read here.
+function orderedPrompts(db: DatabaseSync, requests: LiveRequest[]): boolean {
+  const ids = JSON.stringify(requests.map(request => request.id))
+  return db.prepare("SELECT json_group_array(id) AS ids FROM (SELECT id FROM requests ORDER BY rowid)").get()?.ids === ids &&
+    db.prepare(`SELECT json_group_array(prompt) AS ids FROM
+      (SELECT CASE WHEN type='user' AND steering=0 AND message IS NULL THEN request END AS prompt FROM turn_index ORDER BY id)`).get()?.ids === ids
 }
 
 /** Whether the journal at `path` has a whole turn index: its cold open then needs no reader's walk. */
@@ -2869,6 +2922,7 @@ const TURN_ROWS = `SELECT id, json_extract(value,'$.type') AS type, json_extract
  * Reading a 122 MB journal in whole took 1.8 s and 50 to 100 MB of heap, all of it paged out again 15 s later.
  */
 export class ColdJournal {
+  readonly requestBoundary?: number
   readonly snapshot: LiveSnapshot
   readonly length: number
   /** Its file as compaction names it (`journalOpened`): a cold view holds it, so nothing compacts it meanwhile. */
@@ -2882,7 +2936,8 @@ export class ColdJournal {
   #chars = 0
   readonly #stamp?: string
 
-  private constructor(db: DatabaseSync, key: string, snapshot: LiveSnapshot, length: number, appended: ReadonlyMap<number, number>, turns?: z.infer<typeof TurnRowSchema>[], stamp?: string) {
+  private constructor(db: DatabaseSync, key: string, snapshot: LiveSnapshot, length: number, appended: ReadonlyMap<number, number>, turns?: z.infer<typeof TurnRowSchema>[], stamp?: string, requestBoundary?: number) {
+    this.requestBoundary = requestBoundary
     this.#stamp = stamp
     this.#db = db
     this.#turns = turns
@@ -2900,7 +2955,7 @@ export class ColdJournal {
   }
 
   /** `open` as `Steps`, its requests parsed `ROWS_PER_STEP` at a time: a long Fin's 793 held the loop 73 ms at once. */
-  static *opening(root: string, id: string, scanned?: ColdScan, passive = false): Steps<ColdJournal | undefined> {
+  static *opening(root: string, id: string, scanned?: ColdScan, passive = false, pageRequests = false): Steps<ColdJournal | undefined> {
     const path = join(root, `${id}.sqlite`)
     if (!existsSync(path)) return undefined
     const key = join(realpathSync(root), `${id}.sqlite`)
@@ -2921,8 +2976,15 @@ export class ColdJournal {
       const revision = ProgressSchema.safeParse(db.prepare("SELECT revision FROM progress WHERE id=1").get()).data?.revision ?? 0
       // What a reader thread read of every block stands while the journal is at the revision it read; one written
       // since is read here, as every one was.
-      const scan = scanned?.revision === revision ? scanned : readTurnIndex(db)
-      const counted = scan ?? BlockCountSchema.parse(db.prepare("SELECT count(*) AS count, max(id) AS last FROM blocks").get())
+      // Keep the latest 32 for recent activity even when a single answer fills the page.
+      const boundary = pageRequests && !passive && !scanned && stored.session.status === "ready" &&
+        db.prepare("SELECT 1 FROM progress WHERE id=3 AND revision=?").get(revision) && turnIndexed(db)
+        ? db.prepare("SELECT id FROM turn_index ORDER BY id DESC LIMIT 1 OFFSET ?").get(RECENT_REQUESTS - 1)?.id : undefined
+      const requestBoundary = boundary === undefined ? undefined : RequestBoundarySchema.parse(boundary)
+      const scan = requestBoundary !== undefined ? undefined : scanned?.revision === revision ? scanned : readTurnIndex(db)
+      const counted = scan ?? BlockCountSchema.parse(db.prepare(requestBoundary !== undefined
+        ? "SELECT coalesce(max(id)+1,0) AS count, max(id) AS last FROM blocks"
+        : "SELECT count(*) AS count, max(id) AS last FROM blocks").get())
       // A passive read can merge a whole, covered record without starting a writer. A fork needs its parent's
       // history, a span may need an older capture, and a hand-off or recovery needs the resident's own checks.
       const source = stored.baseSource
@@ -2940,7 +3002,8 @@ export class ColdJournal {
         ColdJournal.#end(db)
         return undefined
       }
-      const { requests, order } = yield* requestRowSteps(db)
+      const { requests, order } = requestBoundary === undefined ? yield* requestRowSteps(db)
+        : { requests: promptRequests(db, requestBoundary, counted.count), order: undefined }
       if (order) inOrder(requests, order)
       const harnessTurns = db.prepare("SELECT value FROM harness_turns ORDER BY rowid").all()
         .map((row) => HarnessTurnSchema.parse(JSON.parse(RowSchema.parse(row).value)))
@@ -2958,7 +3021,7 @@ export class ColdJournal {
         blocks: [],
         requests,
       }
-      return new ColdJournal(db, key, snapshot, counted.count, appended, scan?.turns, stamp)
+      return new ColdJournal(db, key, snapshot, counted.count, appended, scan?.turns, stamp, requestBoundary)
     } catch (error) {
       ColdJournal.#end(db)
       throw error
@@ -3024,6 +3087,11 @@ export class ColdJournal {
    * (`isTurnStart`), and the requests whose prompt is among them, as `historyPage` counts them over an array.
    */
   before(index: number, covered: number): PageCounts {
+    if (this.requestBoundary !== undefined && !covered) {
+      const row = RowSchema.parse(this.#db.prepare("SELECT json_group_array(request) AS value FROM (SELECT request FROM turn_index WHERE id<? ORDER BY id)").get(index))
+      const earlierRequests = KeyListSchema.parse(JSON.parse(row.value))
+      return { turnStart: earlierRequests.length, earlierRequests }
+    }
     let turnStart = 0
     const earlierRequests: string[] = []
     for (const row of this.#turnRows()) {
@@ -3067,8 +3135,15 @@ export class ColdJournal {
     ColdJournal.#end(this.#db)
   }
 
+  /** Only rows not already in the newest suffix, from the same pinned transaction. */
+  earlierPrompts(start: number, end: number): LiveRequest[] {
+    const stop = Math.min(end, this.requestBoundary ?? 0)
+    return start < stop ? promptRequests(this.#db, start, stop) : []
+  }
+
   #turnRows(): z.infer<typeof TurnRowSchema>[] {
     if (this.#turns) return this.#turns
+    if (this.requestBoundary !== undefined) return this.#turns = readTurnIndex(this.#db)!.turns
     // One scan of the blocks, whatever order a row's keys are in: a probe for that first was a second whole scan, about
     // 40 ms more a call on a 117 MB journal (pr-review, 2026-11-16).
     const rows = this.#db.prepare(`${TURN_ROWS} ${TURN_ROWS_WHERE}`).all()

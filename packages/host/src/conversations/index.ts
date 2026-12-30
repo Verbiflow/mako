@@ -1605,7 +1605,7 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
     const restoring = restored(id)
     if (restoring) await restoring
     const frame = await readPeerChunk(deps.peerHistory, id, input, (published, grant, scope) =>
-      history.read(id, input, () => live.windowSnapshot(id), (passive) => live.coldView(id, { passive }),
+      history.read(id, input, () => live.windowSnapshot(id), (passive, pageRequests) => live.coldView(id, { passive, pageRequests }),
         (view, known) => artifacts.offer(id, view, known), published, grant, scope))
     return pack ? packHistoryChunk(frame, input, pack, historyKey(hostClient(), id, input), packedFor) : frame
   })

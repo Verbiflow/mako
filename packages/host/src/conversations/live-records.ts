@@ -134,6 +134,7 @@ interface ForkFacts {
 export type ColdRefusal = { kind: "busy" } | { kind: "structural"; why: string; record?: { path: string; harness: string } }
 
 export interface ColdOptions {
+  pageRequests?: boolean
   releasing?: boolean
   refused?: (why: ColdRefusal) => void
   passive?: boolean
@@ -619,7 +620,7 @@ export class LiveRecords {
    * read (a cold journal's opening is `journalOpened`, which keeps a releasing journal from tidying it); a window's
    * view waits for the release instead.
    */
-  async cold(id: string, { releasing, refused, passive }: ColdOptions = {}): Promise<{ journal: ColdJournal; snapshot: LiveSnapshot; still: () => boolean } | undefined> {
+  async cold(id: string, { releasing, refused, passive, pageRequests }: ColdOptions = {}): Promise<{ journal: ColdJournal; snapshot: LiveSnapshot; still: () => boolean } | undefined> {
     const listed = this.recovered.get(id)
     const readable = () => !!listed && this.recovered.get(id) === listed && !this.stopping() && !this.residents.has(id) && !this.reading.has(id) && (releasing || !this.releasing.has(id))
     // Why it isn't read cold, for a search: what's under way passes, what the journal is doesn't.
@@ -632,7 +633,7 @@ export class LiveRecords {
       const path = join(this.dependencies.root, `${id}.sqlite`)
       const scanned = turnIndexWhole(path) ? undefined : await this.readers.scan(path).catch(() => undefined)
       if (!readable()) return busy()
-      journal = await inSlices(ColdJournal.opening(this.dependencies.root, id, scanned, passive), undefined, () => this.stopping())
+      journal = await inSlices(ColdJournal.opening(this.dependencies.root, id, scanned, passive, pageRequests), undefined, () => this.stopping())
     } catch (error) {
       // Cut by the host's stop: the opening closed what it opened, and nothing's wrong with the journal.
       if (error instanceof StepsStopped) return busy()

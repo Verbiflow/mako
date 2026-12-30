@@ -1,3 +1,4 @@
+import type { LiveAction } from "@/lib/types"
 import type { LiveAcpConversation } from "./acp-state"
 import { ProjectDraftSchema } from "./project-draft"
 import { RecoverySchema } from "./send-recovery"
@@ -43,12 +44,20 @@ export function messageRequestId(files: MessageFiles): string {
   return composerRequests.get(files) ?? crypto.randomUUID()
 }
 
+/**
+ * A steer the host has answered and kept (`steerTo`): its words reached the turn, or may have. One still on its way
+ * stays in the outbox until it's answered, and one refused goes on as a message, kept until that is taken.
+ */
+export function steerTaken(action: LiveAction): boolean {
+  return action.state.kind !== "dispatching" && action.state.kind !== "not-accepted"
+}
+
 /** The same receipt settles both the transport and any notes in its recovery copy. */
-export function hasMessageReceipt(live: LiveAcpConversation, id: string): boolean {
-  const action = live.control?.actions?.find(entry => entry.input.id === id)
-  return Boolean(live.requests?.some(request => request.id === id) ||
+export function hasMessageReceipt(live: Pick<LiveAcpConversation, "requests" | "control" | "history" | "releasedReceipts">, id: string): boolean {
+  return Boolean(live.releasedReceipts?.includes(id) || (live.history?.pagedRequests && live.history.earlierRequests.includes(id)) ||
+    live.requests?.some(request => request.id === id) ||
     live.control?.transfers.some(entry => entry.input.id === id) ||
-    (action && action.state.kind !== "not-accepted" && action.state.kind !== "dispatching"))
+    live.control?.actions?.some(action => action.input.id === id && steerTaken(action)))
 }
 
 export function durableAttachments(attachments: z.infer<typeof PromptAttachmentSchema>[]) {

@@ -7,7 +7,7 @@ import { reconcileRoster } from "@/lib/native-roster"
 import { acknowledgeComposerSettings } from "@/state/composer-settings"
 import { playFeedback } from "@/state/feedback"
 import { getMako, hasBridge } from "@/lib/bridge"
-import type { ContinuationResolution, LiveAction, LiveBatch, LiveSnapshot, LiveSummary } from "@/lib/types"
+import type { ContinuationResolution, LiveBatch, LiveSnapshot, LiveSummary } from "@/lib/types"
 import type { LivePermissionRequest } from "@mako/host/contracts/providers-acp"
 import { acpStore, admitAcpConversations, awaitingPeerHistory, carriedFailureSeen, removeAcpConversation, replaceAcpConversation, updateAcpConversation, type AcpConversation, type LiveAcpConversation } from "@/state/acp-state"
 import { ACTION_TOAST_MS } from "@/lib/toast-duration"
@@ -20,7 +20,7 @@ import { projectAcp, projectLive, shownBlocks } from "@/state/live-projection"
 import { windowShown } from "@/lib/window-shown"
 import { reloadSelection } from "@/lib/reload-selection"
 import { toast } from "sonner"
-import { settleMessage } from "@/state/message-outbox"
+import { hasMessageReceipt, settleMessage, steerTaken } from "@/state/message-outbox"
 import { listedDraftKey } from "@/state/drafts"
 import { createHook, createStore } from "@/state/store"
 import { openListed, openWhenListed } from "@/state/open-when-listed"
@@ -350,24 +350,6 @@ function dropsLoadedHistory(existing: AcpConversation | undefined, snapshot: Liv
   return reachesEarlier(held, incoming) && (!covers || reachesEarlier(held, covers))
 }
 
-/**
- * A steer the host has answered and kept (`steerTo`): its words reached the turn, or may have. One still on its way
- * stays in the outbox until it's answered, and one refused goes on as a message, kept until that is taken.
- */
-function steerTaken(action: LiveAction): boolean {
-  return action.state.kind !== "dispatching" && action.state.kind !== "not-accepted"
-}
-
-/**
- * Whether what a conversation holds already shows the prompt `id` the window staged: as its request, a transfer that
- * carries it, or a steer the host took. Staged beside it as well, its words show twice.
- */
-export function holdsPrompt(held: Partial<Pick<LiveSnapshot, "requests" | "control">>, id: string): boolean {
-  return Boolean(held.requests?.some((request) => request.id === id) ||
-    held.control?.transfers.some((transfer) => transfer.input.id === id) ||
-    held.control?.actions?.some((action) => action.input.id === id && steerTaken(action)))
-}
-
 /** A snapshot taken in (a read's, or an action's answer), through the door (`receiveLive`). */
 export function applyLiveSnapshot(snapshot: LiveSnapshot, replyBindingId?: string | null, covers?: LiveHistoryCursor, fresh = false): void {
   receiveLive(snapshot.session.id, { from: "answer" }, () => takeSnapshot(snapshot, replyBindingId, covers, fresh))
@@ -375,6 +357,7 @@ export function applyLiveSnapshot(snapshot: LiveSnapshot, replyBindingId?: strin
 
 function takeSnapshot(snapshot: LiveSnapshot, replyBindingId?: string | null, covers?: LiveHistoryCursor, fresh = false): void {
   restoredLive(snapshot.session.id)
+  if (snapshot.history?.pagedRequests) for (const id of snapshot.history.earlierRequests) settleMessage(id, true)
   for (const request of snapshot.requests) settleMessage(request.id, true)
   for (const transfer of snapshot.control?.transfers ?? []) settleMessage(transfer.input.id, true)
   for (const action of snapshot.control?.actions ?? []) if (steerTaken(action)) settleMessage(action.input.id, true)
@@ -401,7 +384,7 @@ function takeSnapshot(snapshot: LiveSnapshot, replyBindingId?: string | null, co
     if (narrower || (stale && acpStore.get().activeKey === id && !existing?.hydrated)) rereadLive(id, narrower ? "narrower" : "stale")
     return
   }
-  const pendingPrompts = existing?.pendingPrompts?.filter((prompt) => !holdsPrompt(snapshot, prompt.id))
+  const pendingPrompts = existing?.pendingPrompts?.filter((prompt) => !hasMessageReceipt(snapshot, prompt.id))
   const observedChange = existing?.kind === "live" && sameEpoch(existing, snapshot) &&
     pending.get(id)?.some(batch => sameEpoch(batch, snapshot) && batch.revision > (existing.revision ?? 0) && batch.revision <= snapshot.revision)
   snapshot = retainLiveDetails(snapshot)
@@ -516,7 +499,7 @@ function takeSnapshot(snapshot: LiveSnapshot, replyBindingId?: string | null, co
 function takeView(existing: Extract<AcpConversation, { kind: "live" }>, snapshot: LiveSnapshot): void {
   const since = mergedSince.get(existing.key)
   const view = snapshot.history
-  if (!existing.history || !view || since === undefined || since > snapshot.revision || view.token === existing.history.token ||
+  if (!existing.history || !view || existing.history.pagedRequests || view.pagedRequests || since === undefined || since > snapshot.revision || view.token === existing.history.token ||
       (existing.base && (!snapshot.base || snapshot.base.start > existing.base.start)))
     return
   updateAcpConversation(existing.key, (current) => current.kind === "live" && current.history
@@ -913,6 +896,7 @@ function releaseTranscript(id: string, current: LiveAcpConversation): void {
     base: undefined,
     baseCoveredBlocks: undefined,
     history: undefined,
+    releasedReceipts: current.requests && current.history?.pagedRequests ? current.history.earlierRequests : undefined,
     projection: undefined,
     behind: undefined,
     releasedTurns: undefined,
@@ -1038,6 +1022,10 @@ function unmerged(current: AcpConversation | undefined, batch: LiveBatch, unread
   if (!current?.hydrated || current.kind !== "live") return "unhydrated"
   if (!sameEpoch(current, batch)) return "epoch"
   if (unread) return "unread-form"
+  // A replacement queue can drop or reorder old rows. A change to an unloaded
+  // request has no local position. In both cases read the new authoritative view.
+  if (current.history?.pagedRequests && (batch.requests || batch.requestChanges?.some(row =>
+      current.history?.earlierRequests.includes(row.id) && !current.requests?.some(request => request.id === row.id)))) return "unread-form"
   if (batch.historyChanged) return "history-changed"
   if (current.releasedTurns?.length && batch.updates.length &&
       (batch.changedFrom === undefined || current.releasedTurns.some(turn => batch.changedFrom! < turn.blocks.end))) return "released-turns"
@@ -1157,6 +1145,7 @@ function applyBatch(batch: LiveBatch, heard: HeardLiveBatch, unread: boolean): v
       harnessTurns: batch.harnessTurns ?? current.harnessTurns,
       spentThrough: batch.spentThrough === undefined ? current.spentThrough : (batch.spentThrough ?? undefined),
       requests: requests ?? current.requests,
+      releasedReceipts: batch.requests ? undefined : current.releasedReceipts,
       // What waits behind the turn moves with the requests, as on a held Session: kept as it was let go with, a turn's
       // end never counted as the last, and its "finished" was never said (`noteLiveOutcome`).
       queued: requests ? requests.filter((request) => request.status === "queued" || request.status === "held") : current.queued,
@@ -1203,7 +1192,7 @@ function applyBatch(batch: LiveBatch, heard: HeardLiveBatch, unread: boolean): v
   const changedRequests = requestsAfter(current.requests, batch)
   const requests = changedRequests ?? current.requests
   const pendingPrompts = changedRequests || batch.control
-    ? current.pendingPrompts?.filter((prompt) => !holdsPrompt({ requests, control: batch.control ?? current.control }, prompt.id))
+    ? current.pendingPrompts?.filter((prompt) => !hasMessageReceipt({ requests, history, control: batch.control ?? current.control }, prompt.id))
     : current.pendingPrompts
   // Nothing a projection reads moved: it stands as it is, shown or not.
   const unchanged =

@@ -263,7 +263,7 @@ function shownRequest(request: ShownRequest): ShownRequest {
  */
 const shownAt = new WeakMap<ShownRequest[], number[]>()
 
-function shownRequests(requests: ShownRequest[]): ShownRequest[] {
+export function shownRequests(requests: ShownRequest[]): ShownRequest[] {
   let at = shownAt.get(requests)
   if (!at) {
     at = []

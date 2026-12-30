@@ -61,6 +61,8 @@ export const LiveHistoryReadSchema = z.lazy(() => z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("snapshot"), wide: z.literal(true).optional(), passive: PassivePage.optional(), via: FinPath.optional(),
     // A selection in this window may use the desktop's watched view. Removed before forwarding.
     opening: z.literal(true).optional(),
+    // Opt in to receiving completed requests with their prompt pages. Older hosts ignore this.
+    pageRequests: z.literal(true).optional(),
     // The reader may acknowledge two recently saved shows from this owner. Neither digest grants a read.
     outputs: z.union([z.literal(true), z.array(z.string().regex(/^[a-f0-9]{64}$/)).max(2)]).optional(),
     // Only an authenticated direct passive head can certify the live prefix of a prior view.
@@ -99,11 +101,14 @@ export interface LiveHistoryWindow {
    * native base now shows it or its page is not loaded. They are on screen
    * even though no delivered block carries their id. */
   earlierRequests: string[]
+  /** Every earlier id is an exact receipt. Its completed request travels with its prompt. */
+  pagedRequests?: true
   before: LiveHistoryCursor | null
 }
 
 /** Earlier pages carry content only, never a second copy of old controls. */
 export interface LiveHistoryPage {
+  promptRows?: LiveSnapshot["requests"]
   blocks: Entry[]
   base: ThreadPage | null
   history: LiveHistoryWindow
