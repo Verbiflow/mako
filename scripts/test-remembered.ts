@@ -259,6 +259,23 @@ try {
       assert.doesNotMatch(lines["rules:you"]!, /stale/)
       assert.match(lines["rules:you-folder"]!, /Account: short reports in app\./)
       assert.match(lines["rules:folder"]!, /Account: npm run lint before every push\.$/, "and the project's")
+      const caller = { kind: "agent" as const, session: store.journalPlacement(web.conversation)!.session }
+      const recalled = async (query: string) => {
+        const answer = await machine.recall(caller, { query })
+        assert.ok(!("refused" in answer))
+        return answer.memories.map(item => [item.scope, item.lesson])
+      }
+      machine.saveMemory({ scope: "folder", folder, topic: " Deploy ", lesson: "Use the release job." })
+      machine.saveMemory({ scope: "you-folder", folder, topic: "reports", lesson: "Lead with the decision." })
+      assert.deepEqual(await recalled("deploy"), [["folder", "Use the release job."]])
+      assert.deepEqual((await recalled("reports")).map(([scope]) => scope).sort(), ["you", "you-folder"])
+      answer.memories[0]!.confirmedAt = now()
+      answer.memories.pop()
+      await rules.read(folder)
+      assert.deepEqual(await recalled("deploy"), [["folder", "Ship with npm run ship."]])
+      assert.deepEqual(await recalled("reports"), [["you-folder", "Lead with the decision."]])
+      assert.deepEqual(machine.personLayers(folder).memories.map(item => item.lesson).sort(), ["Lead with the decision.", "Use the release job."])
+      assert.deepEqual(machine.standing(web.conversation, new Set()), lines, "snapshot edits leave standing rules unchanged")
     } finally {
       server.close()
     }
