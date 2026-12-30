@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto"
 import { z } from "zod"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js"
-import { AFTER_START, AGENT_TOOLS, type AgentsAnswered, type AgentsApexes, type AgentsShiver, type AgentsListResult, type AgentsSent, type AgentsStarted, type AgentsWaitResult, type AgentToolDefinition } from "@mako/host/contracts/agent-tools"
+import { AFTER_START, AGENT_TOOLS, type AgentsAnswered, type AgentsApexes, type AgentsShiver, type AgentsListResult, type AgentsSent, type AgentsStarted, type AgentToolDefinition } from "@mako/host/contracts/agent-tools"
 import type { JsonValue } from "@mako/host/contracts/json"
 import { registerAgentTools, type AgentAnswer } from "@mako/host/conversations/agent-tools"
 import { registerThreadTools, ThreadMoveAnswerSchema } from "@mako/host/conversations/thread-move-tool"
@@ -142,10 +142,7 @@ export function stubAnswer(tool: string, args: ToolArgs, started: AgentsStarted[
     const answered: AgentsAnswered = { child: randomUUID(), name: (answer.to ?? "child").replace(/^fin:/, ""), answered: answer.person ? "person" : answer.allow === undefined ? "question" : "approval" }
     return { ...answered }
   }
-  if (tool === "agents_wait") {
-    const waited: AgentsWaitResult = { reports: [], cursor: 0, timedOut: true }
-    return { ...waited }
-  }
+  if (tool === "wait" && args["action"] === "hold") return { outcome: "held", reports: [], cursor: 0, timedOut: true }
   return { ok: true }
 }
 
@@ -167,20 +164,23 @@ const FAMILY_ANSWERS = new Map<string, string>([
   ["app_status", "address: http://thread.localhost:20540\nprocesses: web stopped, api stopped\nrecipe: ready (web on 20540, api on 20541); checks quick, full"],
   ["app_start", "Started web on 20540 and api on 20541: http://thread.localhost:20540 answers 200."],
   ["app_stop", "Stopped web and api."],
-  ["app_restart", "Restarted web and api: http://thread.localhost:20540 answers 200."],
   ["app_logs", "web: ready in 812 ms on http://thread.localhost:20540"],
-  ["app_probe", "listens: 20540 (web), 20541 (api)\nconnects: none outside this Thread\nleft behind: nothing"],
   ["app_check", "quick: passed in 41 s"],
   ["app_own_packages", "node_modules is now this checkout's own copy."],
-  ["recipe_guide", "A recipe says how every Thread installs, starts and checks the app. Save a draft with recipe_save: processes (name, command, port), checks, carry."],
   ["recipe_save", "Saved a draft recipe for this Thread."],
   ["recipe_publish", "Published the recipe for every Thread."],
   ["port_holder", "Port 3000 is held by pid 4121 (node vite), started by another Thread's app (Thread \"Settings polish\"). Don't stop it; this Thread's app runs on 20540-20549."],
-  ["thread_history", "No earlier turns match."],
   ["thread_search", "No earlier turns match."],
   ["thread_read", "Turns 1–3 of 3."],
   ["environment_variables", "No variables are set for this project. Ask for what you need with request: the person types each value on a secure card."],
 ])
+
+function familyAnswer(name: string, args: ToolArgs): string {
+  if (name === "app_start" && args["restart"] === true) return "Restarted web and api: http://thread.localhost:20540 answers 200."
+  if (name === "app_status" && args["probe"] === true) return "listens: 20540 (web), 20541 (api)\nconnects: none outside this Thread\nleft behind: nothing"
+  if (name === "recipe_save" && args["guide"] !== undefined) return "A recipe says how every Thread installs, starts and checks the app. Save a draft with recipe_save: processes (name, command, port), checks, carry."
+  return FAMILY_ANSWERS.get(name) ?? "Done."
+}
 
 /** Registers Mako's own tools as the host does, with each call recorded and answered from `FAMILY_ANSWERS`. */
 function familyTools(record: (conversation: string, tool: string, args: ToolArgs) => void, answers: (conversation: string) => Map<string, string> | undefined): MakoTools[] {
@@ -194,7 +194,7 @@ function familyTools(record: (conversation: string, tool: string, args: ToolArgs
     const plain = server.registerTool.bind(server) as Register
     const stubbed = (name: string, config: Parameters<McpServer["registerTool"]>[1]) => plain(name, config, async (args) => {
       record(conversationId(), name, ToolArgs.parse(args))
-      return { content: [{ type: "text" as const, text: answers(conversationId())?.get(name) ?? FAMILY_ANSWERS.get(name) ?? "Done." }] }
+      return { content: [{ type: "text" as const, text: answers(conversationId())?.get(name) ?? familyAnswer(name, args) }] }
     })
     // SAFETY: the register functions call `registerTool(name, config, handler)` only, which `stubbed` takes, dropping the handler.
     server.registerTool = stubbed as McpServer["registerTool"]

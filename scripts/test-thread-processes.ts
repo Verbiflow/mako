@@ -29,6 +29,7 @@ import { ThreadWorktreeService } from "@mako/host/workspaces/thread-worktrees"
 import { TraceRefresh } from "@mako/host/workspaces/app-probe"
 import { reapApps } from "./lib/reap-apps.ts"
 
+const textContent = z.array(z.object({ text: z.string() }))
 const gitRunner = new Git()
 
 const traces = new TraceRefresh()
@@ -479,7 +480,7 @@ process.exit(body.port === Number(process.env.PORT) ? 0 : 1)
   rmSync(projectFile, { force: true })
 
   // Over the same loopback MCP server and per-conversation token every agent gets.
-  const grants = await startConversationMcp({ authorizeAgent: () => {} }, async () => null, [(server, id) => registerEnvironmentTools(server, tools, id)])
+  const grants = await startConversationMcp({ authorizeAgent: () => {} }, async () => null, [(server, id) => registerEnvironmentTools(server, tools, id)], undefined, undefined, () => join(root, "answers"))
   cleanups.push(async () => grants.close())
   const connect = async (id: string, query = "") => {
     const grant = grants.mint("binding", id)
@@ -498,16 +499,13 @@ process.exit(body.port === Number(process.env.PORT) ? 0 : 1)
   assert.match(listedTools.find((tool) => tool.name === "recipe_save")?.description ?? "", /in the same turn as any change of yours that alters how the project installs, starts or is checked/)
   assert.match(JSON.stringify(await agent.callTool({ name: "app_status", arguments: {} })), /running on port/)
   const probed = await agent.callTool({ name: "app_status", arguments: { probe: true } })
-  const probeText = z.array(z.object({ text: z.string() })).parse(probed.content)[0]!.text
+  const probeText = textContent.parse(probed.content)[0]!.text
   assert.doesNotMatch(probeText, /^\s*\{/, "the probe answers in YAML")
   const probe = z.object({ running: z.boolean(), listening: z.record(z.string(), z.string()) }).parse(parseYaml(probeText))
   assert.equal(probe.running, true)
   assert.match(probe.listening[String(toolBase)] ?? "", /^pid \d+$/, "the probe sees the app's own port, inside this Thread's block")
-  // The old name, which a session listed before the merge, probes as it did.
-  assert.equal(z.array(z.object({ text: z.string() })).parse((await agent.callTool({ name: "app_probe", arguments: {} })).content)[0]!.text, probeText)
   // recipe_save's guide gives an overview with a section index; each section, and the whole guide, comes when asked.
   const overview = JSON.stringify(await agent.callTool({ name: "recipe_save", arguments: { guide: "index" } }))
-  assert.equal(JSON.stringify(await agent.callTool({ name: "recipe_guide", arguments: {} })), overview, "recipe_guide, merged into it, still answers")
   assert.match(overview, /Setting up this project's recipe/)
   assert.match(overview, /- save: 4\. Save the recipe \(an example recipe/, "the index names each section")
   assert.match(overview, /- try: 5\. Try it with the tools \(app_start, app_check/, "a tool's name in the index stays as the tool is named")
@@ -518,8 +516,11 @@ process.exit(body.port === Number(process.env.PORT) ? 0 : 1)
   assert.ok(JSON.parse(overview).content[0].text.startsWith(ENVIRONMENT_GUIDE.slice(0, opening).trimEnd()), "the overview opens with the guide's opening")
   assert.equal(sections.join("\n\n"), ENVIRONMENT_GUIDE.slice(opening).trimEnd(), "the sections hold everything after it, nothing lost")
   assert.match(sections[GUIDE_SECTIONS.findIndex(({ name }) => name === "save")]!, /^## 4\. Save the recipe/)
-  const guide = JSON.stringify(await agent.callTool({ name: "recipe_save", arguments: { guide: "all" } }))
-  assert.equal(JSON.parse(guide).content[0].text, ENVIRONMENT_GUIDE, "all is the whole guide")
+  const whole = await agent.callTool({ name: "recipe_save", arguments: { guide: "all" } })
+  const preview = textContent.parse(whole.content)[0]!.text
+  const retained = preview.match(/All of it is in (.+): read the part/)?.[1]
+  const guide = retained ? readFileSync(retained, "utf8") : preview
+  assert.equal(guide, ENVIRONMENT_GUIDE, "all delivers the whole guide, even when retained")
   assert.equal((await agent.callTool({ name: "recipe_save", arguments: { guide: "nope" } })).isError, true, "a section the guide lacks is refused")
   assert.match(guide, /verify\.run\): only a command the project already has/, "an agent writes what to see as a check rather than a script of its own for verify")
   assert.match(guide, /A desktop or mobile app beside a web app or a server it loads is such a project/, "a desktop app beside its web app gets targets")

@@ -1,3 +1,4 @@
+import { DesktopProject } from "@/components/project/desktop-project"
 import { loadMediaTypes } from "@/lib/media-types"
 import { gitOnFocus } from "@/lib/focus-refresh"
 import { HostConnectionNotice } from "./host-connection-notice"
@@ -216,6 +217,7 @@ export function AppShell() {
                 <InboxView />
                 <AutomationsView />
                 <PullsPageView />
+                <DesktopProject />
               </div>
             )}
           </div>

@@ -97,6 +97,7 @@ setPref("railPins", [])
 listLive([{ ...first, revision: 2, rail: { project: { folder } } }])
 const project = rail("project")
 assert.match(project, /data-project-name="orchard"/)
+assert.match(project, /aria-description="Studio" title="orchard · Studio"/, "a device hint remains accessible when the rail cannot fit it")
 assert.match(parentRow(project), />4d</)
 const palette = catalogItems([], new Set(), threadTitle, selectAcpPresence(acpStore.get())).find((item) => item.id === "thread:" + remote)!
 assert.equal(palette.at, ago(5_800), "the latest Fin start wins even in the middle of the roster")

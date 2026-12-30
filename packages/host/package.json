@@ -18,6 +18,8 @@
     "./conversations/*": "./dist/conversations/*.js",
     "./control": "./dist/control/index.js",
     "./control/*": "./dist/control/*.js",
+    "./create-host": "./dist/create-host.js",
+    "./host-config": "./dist/host-config.js",
     "./mako-host": "./dist/mako-host.js",
     "./git": "./dist/git/index.js",
     "./git/*": "./dist/git/*.js",

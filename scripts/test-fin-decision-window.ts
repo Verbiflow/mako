@@ -81,7 +81,7 @@ interface Fixture {
 }
 
 /** An Apex on `harness` with one Fin, "tests", that finished and is idle; `onDecision` is the Apex's turn on a digest. */
-async function fixture(name: string, harness: string, onDecision?: (turn: ScriptedTurn) => Promise<void> | void): Promise<Fixture> {
+async function fixture(name: string, harness: string, onDecision?: (turn: ScriptedTurn) => Promise<void> | void, loseSteerAck = false): Promise<Fixture> {
   const timers = new Timers()
   const heard: string[] = []
   let fin = ""
@@ -90,6 +90,7 @@ async function fixture(name: string, harness: string, onDecision?: (turn: Script
     root: join(root, name),
     later: timers.later,
     heard: (input) => {
+      if (loseSteerAck && input.kind === "steer") throw new Error("Lost acknowledgement")
       if (input.conversation !== fin && input.text.includes(FROM_AGENTS) && input.text.includes("decision")) heard.push(input.text)
     },
     script: async (turn) => {
@@ -209,6 +210,25 @@ try {
     await f.world.close()
   }
   console.log("steering harness: heard mid-turn, its minute started at the steer")
+
+  {
+    const f = await fixture("unconfirmed", "claude", undefined, true)
+    try {
+      await f.holdApex()
+      const report = await f.decide()
+      await until("the uncertain steer to leave the outbox", () =>
+        f.world.live.snapshot(f.apex.conversation)?.control?.actions?.at(-1)?.state.kind === "uncertain" &&
+        !f.world.store.undeliveredReports().some(item => item.report.id === report))
+      assert.equal(f.world.store.reportDeliveredAt(report), undefined)
+      assert.equal(f.timers.waits.length, 1)
+      assert.ok(f.timers.waits[0]! > APEX_ANSWER_MS, "the minute to answer requires confirmation")
+      f.timers.fire()
+      await until("the unheard decision to reach the person at its deadline", () => on(f) === "person")
+    } finally {
+      f.world.release(f.apex.conversation)
+      await f.world.close()
+    }
+  }
 
   // Both times survive a restart: the next host reads them from what was kept.
   {

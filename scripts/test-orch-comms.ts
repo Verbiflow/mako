@@ -723,6 +723,7 @@ async function manyReports(): Promise<void> {
     },
     steer: () => false,
     assign: () => {},
+    unconfirmed: () => assert.fail("unexpected unconfirmed steer"),
     delivered: () => {},
     counts: () => "70 ended.",
   })

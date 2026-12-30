@@ -19,7 +19,7 @@ import type { ProjectAppSetup, ProjectRecipeState, RecipeProcessView, RecipeProo
 import { applyThreadEnvironment, type FolderApp } from "./thread-environment.js"
 import type { ProjectVariables } from "./project-variables.js"
 import { CheckoutBorrowing } from "./checkout-borrowing.js"
-import { GUIDE_CHOICES, GUIDE_READS, type GuideSection } from "./environment-guide-choices.js"
+import { GUIDE_READS, type GuideSection } from "./environment-guide-choices.js"
 import { carryReport, holdsCredentials, isSpareCheckout, linkedCarry, linkedEntries, linkReach, ownPackages } from "./worktree-carry.js"
 import { ago, toolText, when } from "../base/tool-text.js"
 import { cleanOutput, OUTPUT_BUDGET, presentOutput } from "./run-output.js"
@@ -2914,15 +2914,6 @@ export function registerEnvironmentTools(server: McpServer, tools: EnvironmentTo
     ({ processes }) => reply(() => tools.stop(conversationId(), processes))
   )
   server.registerTool(
-    "app_restart",
-    {
-      description: "Stop and restart this Thread's app after startup, configuration or dependency changes.",
-      inputSchema: aimed,
-      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
-    },
-    ({ processes, target }) => reply(() => tools.restart(conversationId(), processes, target))
-  )
-  server.registerTool(
     "app_logs",
     {
       description: "Read stdout and stderr for one process or check. Only a check takes step. Long replies link retained logs when available.",
@@ -2931,22 +2922,13 @@ export function registerEnvironmentTools(server: McpServer, tools: EnvironmentTo
         check: z.enum(["quick", "full"]).optional(),
         step: z.string().min(1).max(32).optional().describe("One of the check's named steps, such as lint."),
         lines: z.number().int().min(1).max(1_000).default(100),
+        jsonl: z.boolean().optional().describe("For large replies, return a local scratch file of {line,text} rows to search. Only the requested log tail."),
       }).strict()
         .refine((input) => (input.process === undefined) !== (input.check === undefined), "Name a process or a check, not both")
         .refine((input) => input.step === undefined || input.check !== undefined, "A step belongs to a check: name the check too"),
       annotations: { readOnlyHint: true, openWorldHint: false },
     },
     ({ process, check, step, lines }) => reply(() => tools.logs(conversationId(), process === undefined ? (step === undefined ? { check: check! } : { check: check!, step }) : { process }, lines))
-  )
-  server.registerTool(
-    "app_probe",
-    {
-      description:
-        "Call while running and after app_stop to diagnose conflicts. Shows ports, services, owners, remote hosts, file writes, leftovers and app state changes.",
-      inputSchema: z.object({}).strict(),
-      annotations: { readOnlyHint: true, openWorldHint: false },
-    },
-    () => reply(() => tools.probe(conversationId()))
   )
   server.registerTool(
     "app_own_packages",
@@ -2971,16 +2953,6 @@ export function registerEnvironmentTools(server: McpServer, tools: EnvironmentTo
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
     },
     ({ tier, target, steps }) => reply(() => tools.check(conversationId(), tier, target, steps))
-  )
-  server.registerTool(
-    "recipe_guide",
-    {
-      description:
-        "Read before setting up or repairing a recipe or looking up fields. Returns an index. Pass section for details. For small edits use app_status and recipe_save.",
-      inputSchema: z.object({ section: z.enum(GUIDE_CHOICES).optional() }).strict(),
-      annotations: { readOnlyHint: true, openWorldHint: false },
-    },
-    ({ section }) => reply(() => tools.guide(conversationId(), section))
   )
   server.registerTool(
     "recipe_save",

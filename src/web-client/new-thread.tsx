@@ -75,7 +75,7 @@ export function StartSheet({ open, onDismiss, onStarted, adding }: { open: boole
  * over the engraving, and the composer at the pane's foot, which the keyboard lifts. Its bar keeps Close, a finger's
  * way out where the desk has Escape.
  */
-export function StartPane({ onDismiss, onStarted }: { onDismiss: () => void; onStarted: (started: Started, where: string) => void }) {
+export function StartPane({ onDismiss, onStarted, startIn }: { startIn?: StartIn; onDismiss: () => void; onStarted: (started: Started, where: string) => void }) {
   return (
     <section aria-label="New thread" className="web-start-pane flex min-h-0 flex-1 flex-col bg-surface">
       <header className="web-bar flex shrink-0 items-center gap-1 pr-1.5 pl-5">
@@ -89,7 +89,7 @@ export function StartPane({ onDismiss, onStarted }: { onDismiss: () => void; onS
         <div className="min-h-0 flex-1 overflow-y-auto">
           <Welcome />
         </div>
-        <StartForm onStarted={onStarted} />
+        <StartForm startIn={startIn} onStarted={onStarted} />
       </div>
     </section>
   )

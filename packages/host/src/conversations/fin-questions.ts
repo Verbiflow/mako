@@ -465,7 +465,7 @@ export class FinQuestions {
     const carriers = requests.filter((request) => (request.status !== "canceled" || request.joinedInto !== undefined) && request.digest?.notices.some((notice) => notice.id === id))
     // One folded into another turn reached it when that turn was handed over.
     const went = (request: LiveRequest): boolean => handedOver(request.joinedInto === undefined ? request : requests.find((each) => each.id === request.joinedInto) ?? request)
-    return carriers.length ? carriers.some(went) : !this.store()!.undeliveredReports().some((waiting) => waiting.report.id === report.id)
+    return carriers.length ? carriers.some(went) : this.store()?.reportDeliveredAt(report.id) !== undefined
   }
 
   private async answerOnce(by: Answerer, edge: ThreadParent, op: string, input: Pick<AgentsAnswerInput, "answer" | "allow" | "person" | "ask">, decision?: { fingerprint: string; reserve: () => boolean }): Promise<AgentsAnswered | AgentRefused> {

@@ -541,11 +541,12 @@ A tool that was only a mode of another is that tool's mode, so a listing pays fo
 | `recipe_guide` | `recipe_save` with `guide` (`index`, a section or `all`) |
 | `thread_history` | `thread_search` for `action: "search"`; `thread_read` for the rest, picked by what the call names: nothing or `index: true` for `turns`, `turns` for `read`, `ref` for `payload`, `export: true`, `thread: "project"` for `list`, `sessions` for `batch`; `read` without `turns`, the newest turn, is `turns: "last"` |
 
-No listing names the old tools (`hideMergedTools`), and each still answers a call as it did: a harness session
-listed before an update, or a model that read an old name in its transcript, may call one. They go once the link
-version reaches `MERGED_TOOLS_KEPT_UNTIL_LINK`, and `test-merged-tools.ts` fails then until they're removed. A mode
-that does what a read-only tool did asks nobody, at any access, as that tool didn't (`readsOnly`, read by
-`asksNobody` and agy's `readOnlyMakoOption`).
+At link 46 the host retired all six old names. Saved transcripts still show them. Stale callers
+must list tools again. A held wait goes through `mako:turn-wait`. Already armed waits keep their
+keys and pending actions keep their original owners.
+
+Read-only modes still ask nobody at any access (`readsOnly`). Restarting, saving a recipe and
+changing the look retain their usual access checks.
 
 Simulator replies put the JSON on one line so indentation in a console or
 accessibility tree doesn't push a complete reading out of the reply.
@@ -561,6 +562,18 @@ a smaller object, with any refusal line still in front. `overflow.chars`
 counts the original text including that line. Read `overflow.file` for the
 complete text. If storage failed or the Thread has no scratch folder,
 `overflow.unkept` says why. No operation runs again to recover its answer.
+
+A scoped `agents_read`, `thread_read` or `thread_search` never creates an automatic overflow file.
+The grant is checked again before returning. Large report replies keep the report ID when
+available. Reduce `maxChars` or use `select` to read the original field. Explicit history
+exports still require their own authorization.
+
+For exploratory local logs, `app_logs` with `jsonl: true` leaves short replies inline.
+A successful reply over the limit replaces its usual preview and file with one local
+scratch file and a receipt giving its size and SHA-256. Each JSON line contains `line`
+(one-based) and `text` from the cleaned, scrubbed tail, including empty lines.
+Search that file on the same host. It describes only the returned lines, may disappear
+with scratch cleanup and grants no right to run a command or settle work.
 
 The object keeps outcomes and references first. Long explanations show
 their beginning and end. `overflow.counts` gives row counts, including

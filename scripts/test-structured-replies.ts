@@ -191,8 +191,8 @@ try {
         child: "00000000-0000-4000-8000-" + String(i).padStart(12, "0"), name: "inspect-workspace-" + i,
         at: 1760212101000 + i, status: i === 121 ? "needs-input" : "done", line: i === 121 ? "Which branch?" : "x".repeat(160),
       }))
-      reply = { reports, cursor: reports.at(-1)!.at, timedOut: false }
-      const wait = await check("agents_wait", {})
+      reply = { outcome: "held", reports, cursor: reports.at(-1)!.at, timedOut: false }
+      const wait = await check("wait", { action: "hold" })
       assert.deepEqual(wait.overflow.reportStatus, { done: 121, "needs-input": 1 })
       assert.equal(wait.timedOut, false)
       assert.equal(wait.cursor, reply.cursor)

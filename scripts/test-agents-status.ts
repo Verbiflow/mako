@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { mkdtempSync, readFileSync, rmSync } from "node:fs"
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs"
 import { mock } from "node:test"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -216,6 +216,13 @@ for (const role of AGENT_TOOL_ROLES) {
     const overflow = z.object({ overflow: z.object({ file: z.string(), chars: z.number() }) })
     for (const name of ["agents_status", "agents_list", "agents_read"]) {
       const result = await read(http, name)
+      if (name === "agents_read") {
+        assert.equal(result.unconfirmed, unconfirmed)
+        assert.equal(result.truncated, true)
+        assert.ok(!readdirSync(join(folder, "tool-output")).some(file => file.startsWith(name)))
+        assert.deepEqual(await read(sdk, name), result)
+        continue
+      }
       const { file, chars } = overflow.parse(result).overflow
       assert.ok(file.startsWith(join(folder, "tool-output", name)))
       const saved = readFileSync(file, "utf8")
@@ -226,9 +233,6 @@ for (const role of AGENT_TOOL_ROLES) {
         assert.deepEqual(result.spend, { usd: 29.5, threads: 118, unread: 5, basis: STATUS_SPEND_BASIS })
         assert.deepEqual(DoorStatus.parse(JSON.parse(saved)).list, full.list)
         assert.ok(!saved.includes("@example.com"))
-      } else if (name === "agents_read") {
-        assert.equal(result.unconfirmed, unconfirmed)
-        assert.deepEqual(JSON.parse(saved), reading)
       } else {
         assert.deepEqual(JSON.parse(saved), { children })
       }

@@ -18,6 +18,7 @@ import { listedUnderApex, ORCHESTRATION_VERSION, PlacedRulesSchema, type AgentCa
 import type { AgentsMoveResult, AgentsReadResult, AgentsSendResult, AgentsStarted, AgentsStartInput, AgentsStartResult, AgentsStopResult } from "@mako/host/contracts/agent-tools"
 import { gatewayHostCalls, sendWithRepeats } from "@mako/host/contracts/gateway-host-calls"
 import { RuntimeDisconnectedError, ThreadFencedError } from "@mako/host/contracts/host-connection"
+import { hostCallSchema } from "@mako/host/contracts/host-call-inputs"
 import { decodeRuntimeValue } from "@mako/host/contracts/runtime-value"
 import { OUTBOX_JOB, type PlaceDevice, type PlaceLink } from "@mako/host/conversations/agent-places"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
@@ -70,6 +71,7 @@ assert.equal(tree("@mako/host/contracts/host-connection"), tree("@mako/host/conv
   "the host's contracts and conversations load from different trees: run this as npm run test:fins-placed does, with plain tsx")
 const root = mkdtempSync(join(tmpdir(), "mako-fins-placed-"))
 const REMOTE = "git@github.com:acme/app.git"
+const LegacyPeerSchema = z.object({ to: z.string(), text: z.string() })
 /** What a placement carries of its rules, read from the call as it left. */
 const PlacementRulesSchema = z.object({ rules: PlacedRulesSchema })
 /** What a placement carries of its API run's binding, read from the call as it left. */
@@ -442,6 +444,8 @@ async function retainedQuestionCapability(): Promise<void> {
     await until("the retained question on the Apex's device", () => mac.world.store.openReportAsks(fin.child!).some((ask) => ask.id === report.id))
     const calls = () => cloud.sent.filter((call) => ["mako:agents-read", "mako:agents-answer", "mako:agents-respond", "mako:agents-send"].includes(call.channel)).length
     let before = calls()
+    const local = mac.world.agents.selectReports(apex.caller, { child: fin.name, report: report.id, select: {} })
+    assert.ok("results" in local && local.results.every(row => "refused" in row && row.refused === "unsupported"))
     const exact = await mac.world.agents.read(apex.caller, { child: fin.name, report: report.id })
     assert.ok("refused" in exact && exact.refused === "unsupported")
     const page = await mac.world.agents.read(apex.caller, { child: fin.name, afterAsk: report.id })
@@ -1641,6 +1645,91 @@ async function finsOnTwoDevicesTalk(): Promise<void> {
   }
 }
 
+/** A placed sender gets an outbox receipt. Only the receiving harness can confirm a steer. */
+async function peerIntent(): Promise<void> {
+  const cloud = account()
+  const hold: Script = async turn => {
+    if (isBrief(turn.text)) await turn.world.hold(turn.conversation)
+    return "Noted."
+  }
+  const lead = await device(cloud, "Lead", hold)
+  const source = await device(cloud, "Source", hold)
+  const target = await device(cloud, "Target", hold, { steering: { claude: { lands: "step", holds: true } } })
+  try {
+    const apex = await lead.world.apex("codex", "full")
+    const start = async (name: string, place?: string) => started(await lead.world.agents.start(apex.caller, { brief: { objective: `Check ${name}` }, harness: "claude", name, clientKey: name, cwd: lead.world.root, place }))
+    const local = await start("local")
+    const remote = await start("remote", "device:Target")
+    const sender = await start("sender", "device:Source")
+    await until("three running siblings", () => [lead, source, target].every(on => on.world.prompts.some(prompt => isBrief(prompt.text))))
+    const here = local.conversation!
+    const there = conversationOf(target, remote.child!)
+    const caller = source.world.caller(conversationOf(source, sender.child!))
+    const send = (name: string, text: string, deliver?: "steer" | "interrupt") => source.world.agents.send(caller, { to: `fin:${name}`, text, clientKey: text, deliver, reply: "none" })
+    assert.equal(refused(await send("local", "Stop.", "interrupt")).refused, "conflict")
+    const began = Date.now()
+    const queued = await send("local", "Afterwards.")
+    assert.ok(!("refused" in queued))
+    const requested = Date.now()
+    const correction = await send("local", "Use v2.", "steer")
+    assert.ok(!("refused" in correction) && correction.delivery === "queued")
+    assert.match(correction.hears, /older device/)
+    const repeat = await send("local", "Use v2.", "steer")
+    assert.ok(!("refused" in repeat) && repeat.deduped && repeat.request === correction.request)
+    await until("the correction during work", () => lead.world.steers.length === 1)
+    const steer = lead.world.steers[0]!
+    assert.match(steer.text, /from fin:sender[\s\S]*Use v2\./)
+    const rows = () => lead.world.live.snapshot(here)!.requests
+    await until("both local messages", () => rows().some(row => row.id === namedUuid(`peer:${queued.request}`)))
+    for (const sent of [queued, correction]) assert.equal(rows().find(row => row.id === namedUuid(`peer:${sent.request}`))?.notification, true)
+    assert.ok(!lead.world.prompts.some(prompt => prompt.text.includes("Afterwards.")))
+
+    // An older relay reads only the original two handoff fields. The same words still queue.
+    const sent = cloud.sent.find(call => call.channel === "mako:agents-notice" && JSON.stringify(call.args).includes(correction.request))!
+    const [old] = hostCallSchema("mako:agents-notice").parse(sent.args)
+    old.report.id += "-legacy"
+    old.id += "-legacy"
+    const invalid = { ...old, report: { ...old.report, handoff: { ...old.report.handoff, deliver: "interrupt" } } }
+    await assert.rejects(lead.methods.invoke(sent.channel, [invalid]), /deliver/)
+    old.report.handoff = LegacyPeerSchema.parse(old.report.handoff)
+    assert.deepEqual(decodeRuntimeValue(await lead.methods.invoke(sent.channel, [old])), { heard: true })
+    const legacy = () => rows().find(row => row.id === namedUuid(`peer:${old.report.id}`))
+    await until("legacy queue", () => Boolean(legacy()))
+    assert.equal(legacy()?.notification, undefined)
+    assert.equal(legacy()?.status, "queued")
+
+    lead.offline()
+    const late = await send("remote", "Wrong file.", "steer")
+    assert.ok(!("refused" in late))
+    await source.world.restart()
+    const handoff = source.world.store.reportsOf(sender.child!).find(report => report.id === late.request)?.handoff
+    assert.deepEqual(handoff, { to: "remote", text: "Wrong file.", deliver: "steer", reply: "none" })
+    await lead.online()
+    lead.world.agents.knock()
+    await until("the remote harness to decline the held steer", () => target.world.answerSteer(there, { kind: "not-accepted", reason: "Too late." }))
+    const onward = () => cloud.sent.filter(call => call.channel === "mako:agents-send" && JSON.stringify(call.args).includes(`peer:peer:${late.request}`))
+    assert.equal(onward().length, 1)
+    const notice = cloud.sent.find(call => call.channel === "mako:agents-notice" && JSON.stringify(call.args).includes(late.request))!
+    const replay = await lead.methods.invoke(notice.channel, [...notice.args])
+    assert.deepEqual(decodeRuntimeValue(replay), { heard: true, deduped: true })
+    assert.equal(onward().length, 1)
+    assert.equal(target.world.steers.length, 0)
+    assert.equal(target.world.live.snapshot(there)!.requests.at(-1)?.notification, true)
+    assert.ok(!target.world.prompts.some(prompt => prompt.text.includes("Wrong file.")))
+    const released = Date.now()
+    lead.world.release(here)
+    target.world.release(there)
+    await until("both queued turns", () => lead.world.prompts.some(prompt => prompt.text.includes("Afterwards.")) && target.world.prompts.some(prompt => prompt.text.includes("Wrong file.")))
+    assert.equal(target.world.prompts.filter(prompt => prompt.text.includes("Wrong file.")).length, 1)
+    assert.equal(lead.world.steers.length, 1)
+    const heard = lead.world.prompts.find(prompt => prompt.text.includes("Afterwards."))!.at
+    assert.ok(heard >= released && steer.at <= released)
+    console.log(`peer intent: steer ${steer.at - requested} ms, queue ${heard - began} ms (${heard - released} ms after release), one fallback`)
+  } finally {
+    await Promise.all([source.close(), target.close(), lead.close()])
+  }
+}
+
 /**
  * Files to a Fin on another device: a brief's, a message's and the person's own go inside the call, their bytes kept
  * there; what's too big, or a device from before files, is refused with what to do instead, and nothing is sent.
@@ -1959,8 +2048,9 @@ async function forgedPlacementsAreRefused(): Promise<void> {
     const finConversation = conversationOf(studio, fin)
     const finSession = studio.world.store.journalPlacement(finConversation)!.session
     const asFin = { kind: "apex", device: randomUUID(), thread: fin, session: finSession, access: "full" }
+    // The retired wait channel must stay unreachable even to a named caller.
+    await assert.rejects(studio.methods.invoke("mako:agents-wait", [named, { timeoutMs: 1 }]), /Unknown Mako host method/)
     const ungranted: [string, Json[]][] = [
-      ["mako:agents-wait", [named, { timeoutMs: 1 }]],
       ["mako:agents-status", [named, {}]],
       ["mako:agents-report", [asFin, { status: "done", summary: "Forged.", clientKey: "forged" }]],
       ["mako:agents-settle", [named, { to: "grid", report: randomUUID(), version: 1, target: { ref: "forged", version: "1" }, disposition: { kind: "resolve", evidence: "Forged." }, clientKey: "forged" }]],
@@ -2589,6 +2679,7 @@ const CASES = {
   "placed-account": placedFinAccounts,
   "lead-model": placedFinRunsOnItsLeadsModel,
   peers: finsOnTwoDevicesTalk,
+  "peer-intent": peerIntent,
   files: filesCross,
 } satisfies Record<string, () => Promise<void> | void>
 

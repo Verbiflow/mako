@@ -68,6 +68,7 @@ export async function checkProjectHistory(own: LiveSnapshot, store: ReturnType<T
     snapshot: async () => assert.fail("must not hydrate a journal"),
     catalog,
     project: {
+      projectKey: async () => project,
       local: async (id) => {
         assert.equal(id, copy.conversation, "must not read an unrelated journal")
         return { record: randomUUID(), offset: 0, next: null, data: "null" }
@@ -219,6 +220,31 @@ export async function checkProjectHistory(own: LiveSnapshot, store: ReturnType<T
     older = undefined
     assert.deepEqual(calls, [], "a revoked device or changed generation never reads the owner")
   }
+  // The other host's pointer is data. Only current placement, project and grant allow the read.
+  const hash = (...parts: unknown[]) => createHash("sha256").update(JSON.stringify(parts)).digest("hex")
+  const pointer = { kind: "evidence" as const, project: hash(project), thread: peer.thread,
+    artifact: peer.session, revision: hash("text", undefined, "MCP newest", false) }
+  const readSource = () => ask({ action: "read", sources: [pointer, { ...pointer, end: 3 }] })
+  assert.match(await readSource(), /MCP newest/)
+  assert.deepEqual(calls, ["device snapshot"], "two ranges share a page")
+  const valid = pointer.revision
+  pointer.revision = "0".repeat(64)
+  assert.match(await readSource(), /incomplete/, "an older page may hold this entry")
+  pointer.revision = valid
+  calls.length = 0
+  pointer.artifact = foreign.session
+  assert.match(await readSource(), /denied/)
+  pointer.artifact = peer.session
+  assert.equal(calls.length, 0)
+  duringRead = () => { throw new OwnerUnavailableError(false) }
+  assert.match(await readSource(), /offline/)
+  duringRead = () => { trust.revokes.push(revoked) }
+  assert.deepEqual(JSON.parse(await readSource()), { status: "denied" })
+  duringRead = () => {}
+  assert.match(await readSource(), /denied/)
+  assert.equal(calls.length, 2)
+  trust.revokes.pop()
+  calls.length = 0
   const first = Batch.parse(JSON.parse(await batch(peer.session)))
   assert.match(JSON.stringify(first), /newest/)
   const cursor = first.results[0]!.next!

@@ -87,6 +87,24 @@ const go: LiveUpdate = { kind: "user", text: "Fix the redirect", at: at(0) }
   assert.doesNotMatch(html, /data-work-log[^>]*border-l/, "the steps are not indented on a rail")
 }
 
+// A steer is part of the turn. A command still running before it stays visible until the harness returns it.
+{
+  const updates: LiveUpdate[] = [
+    { ...go, requestId: "turn" },
+    ...[1, 2, 3].map((id) => tool(`read-${id}`, "Read", { file_path: `/p/src/file-${id}.ts` })),
+    tool("test", "Bash", { command: "npm test" }, "in_progress", { at: at(1) }),
+    { kind: "user", text: "Check the parser too", steeringFor: "turn", requestId: "more", at: at(65) },
+  ]
+  const render = () => draw(exchangesOf(updates, true).at(-1)!, { streaming: true })
+  const active = render()
+  assert.deepEqual(sweeps(liveStepOf(active)), ["Running npm test"])
+  assert.doesNotMatch(active, /Ran a command/, "the summary counts only finished calls")
+  updates.push({ kind: "user", text: "And the CLI", steeringFor: "turn", requestId: "again", at: at(70) })
+  assert.deepEqual(sweeps(render()), ["Running npm test"], "one live call across consecutive steers")
+  updates.push(tool("test", "Bash", { command: "npm test" }, "completed", { endedAt: at(72) }))
+  assert.deepEqual(sweeps(liveStepOf(render())), ["Working"])
+}
+
 // Between steps, the live row says "Working" with the ellipsis, the one mark for work in progress; no heartbeat.
 {
   const waiting = draw(exchangesOf([go, tool("read", "Read", { file_path: "/p/src/guard.ts" })], true).at(-1)!, { streaming: true })

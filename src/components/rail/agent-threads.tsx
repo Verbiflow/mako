@@ -109,7 +109,7 @@ import {
   selectSessionOwners,
 } from "@/state/acp-presence"
 import { useWorkspaceFocus } from "@/components/stage/workspace-focus-context"
-import { useWindowRoutes } from "@/state/window-routes"
+import { useWindowRoutes, windowRoutesStore } from "@/state/window-routes"
 import { prefsStore, setPref, toggleApexOpen, toggleGroupCollapsed, usePrefs } from "@/state/prefs"
 import { openProjectSettings } from "@/state/project-settings"
 import { SlidersHorizontalIcon } from "lucide-react"
@@ -136,7 +136,7 @@ import { FirstProject } from "@/components/rail/first-project"
 import { FolderDrop } from "@/components/shell/folder-drop"
 import { openProjectPalette } from "@/state/open-project"
 import { CustomizeItems, RailTop } from "@/components/rail/rail-top"
-import { standalonePage, useInboxView } from "@/state/inbox-view"
+import { inboxView, standalonePage, useInboxView } from "@/state/inbox-view"
 import { archivedLive, archivedThread, useThreadArchives } from "@/state/thread-lifecycle"
 import { RailSkeleton } from "@/components/rail/rail-activity"
 import { ProjectAvatar } from "@/components/rail/rail-avatars"
@@ -276,8 +276,10 @@ function foldByKey(event: ReactKeyboardEvent<HTMLElement>): void {
     toggleApexOpen(row.dataset.threadId, open)
     return
   }
-  const header = event.target.closest<HTMLElement>("[data-folder-toggle]")
-  if (header === event.target) {
+  const header = event.target.matches("[data-open-project]")
+    ? event.target.parentElement?.querySelector<HTMLElement>("[data-folder-toggle]")
+    : event.target.closest<HTMLElement>("[data-folder-toggle]")
+  if (header) {
     event.preventDefault()
     if ((header.getAttribute("aria-expanded") === "true") !== open) header.click()
   }
@@ -907,7 +909,7 @@ export function AgentThreads() {
           ) : null}
           {!loaded && matched.length === 0 && unboundLiveAgents.length === 0 ? (
             <RailSkeleton />
-          ) : (searchActive ? !results.length : !matched.length && !unboundLiveAgents.length) ? (
+          ) : (searchActive ? !results.length : !matched.length && !unboundLiveAgents.length && !(unfiltered && folders.length)) ? (
             searchActive ? (
               // What the rail lists matched nothing; the index holds every Thread, of any age, and their words.
               <IndexedSearchResults needle={needle} shown={NO_THREADS} archived={grouping === "archived"} empty={
@@ -1587,18 +1589,31 @@ const FolderSection = memo(function FolderSection({
     <FolderMenuItems folder={project} closed={closed} hidden={hidden} movable={movable} onToggle={onToggle} onNew={onNew} onPin={onPin} onHide={(next) => hideProject(project, next)} />
   ) : null
 
+  const selected = useInboxView(state => state.project?.cwd === cwd)
+  const openProject = () => {
+    if (!project) return onToggle()
+    const routes = windowRoutesStore.get().routes
+    const anchor = folder.rows.find(row => rowThread(row, threadOf))
+    const thread = anchor && rowThread(anchor, threadOf)
+    if (routes) {
+      if (thread) routes.project?.(thread)
+      else onToggle()
+      return
+    }
+    inboxView.project({ cwd: project.cwd, name: project.name, remote: project.remote })
+  }
   const header = (
-    <div data-flip-key={`folder:${folder.key}`} data-folder-hidden={hidden || undefined} className="rail-folder rail-calm group/folder relative flex h-7 w-full items-center transition-colors duration-100 hover:bg-fill-hover data-[state=open]:bg-fill-hover">
+    <div data-flip-key={`folder:${folder.key}`} data-current={selected || undefined} data-folder-hidden={hidden || undefined} className="data-[current]:bg-fill-selected rail-folder rail-calm group/folder relative flex h-7 w-full items-center transition-colors duration-100 hover:bg-fill-hover data-[state=open]:bg-fill-hover">
       <button
         type="button"
         ref={toggleButton}
         data-folder-toggle={folder.key}
-        onPointerDown={movable && project ? (event) => startProjectDrag(event, { key: folder.key, name: folder.name, folder: project.cwd }) : undefined}
+        aria-label={`${closed ? "Expand" : "Collapse"} ${folder.name}`}
         data-tip={[folder.remote ? folder.name : folder.cwd ?? folder.name, head ? (head.kind === "branch" ? `On ${checkoutSentence(head)}` : checkoutSentence(head)) : undefined, folder.pinned ? "Pinned" : undefined].filter(Boolean).join("\n")}
         aria-expanded={!closed}
         aria-controls={contentId}
         onClick={onToggle}
-        className={cn("flex min-w-0 flex-1 items-center gap-2 self-stretch px-2 text-left", hidden && "opacity-55")}
+        className={cn("flex shrink-0 items-center self-stretch px-2", hidden && "opacity-55")}
       >
         {/* The project's avatar turns into the disclosure chevron under the
             pointer, so the row carries one leading mark instead of two. */}
@@ -1615,9 +1630,22 @@ const FolderSection = memo(function FolderSection({
             )}
           />
         </span>
-        <span className={cn("rail-fade min-w-8 flex-1 text-ui font-medium", folder.current ? "text-foreground" : "text-foreground/80")}>
-          {folder.name}
-          {hint && <span className="ml-2 text-label font-normal text-muted-foreground">{hint}</span>}
+      </button>
+      <button
+        type="button"
+        data-open-project={project ? folder.key : undefined}
+        aria-description={hint}
+        title={hint ? `${folder.name} · ${hint}` : folder.name}
+        aria-label={folder.name}
+        aria-current={selected ? "page" : undefined}
+        onClick={openProject}
+        onPointerDown={movable && project ? (event) => startProjectDrag(event, { key: folder.key, name: folder.name, folder: project.cwd }) : undefined}
+        className={cn("flex min-w-0 flex-1 items-center self-stretch text-left", hidden && "opacity-55")}
+      >
+        {/* Keep one line. A hint that cannot fit wraps entirely out of view. */}
+        <span className="flex h-5 min-w-0 flex-1 flex-wrap items-center gap-x-2 overflow-clip">
+          <span className={cn("max-w-full truncate text-ui font-medium leading-5", folder.current ? "text-foreground" : "text-foreground/80")}>{folder.name}</span>
+          {hint && <span aria-hidden className="shrink-0 whitespace-nowrap text-label font-normal leading-5 text-muted-foreground">{hint}</span>}
         </span>
         {/* Folded away, a project says only that something inside needs the person. */}
         {closed && (folder.needsInput || folder.failed) ? <span data-folder-needs aria-label="Something here needs you" className="rail-attention-dot shrink-0" /> : null}

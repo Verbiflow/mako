@@ -74,6 +74,7 @@ const ApexMadeSchema = z.object({ thread: z.string() }).loose()
 const ApexFolderSchema = z.object({ cwd: z.string() }).loose()
 /** The conversation or the Apex's Thread a call names first. */
 const NamedFirstSchema = z.string()
+const ProjectThreadSchema = z.object({ threadId: z.string() })
 
 /** A running js call's steps as its owner relays them (`SessionReport`'s `#relaySteps`); `steps: null` once it answered. */
 const ToolStepsEventSchema = z.object({
@@ -199,6 +200,14 @@ export class WebConversations {
       const promoting = APEX_BY_CONVERSATION.has(channel) ? NamedFirstSchema.safeParse(args[0]).data : undefined
       if (promoting && this.#row(promoting)) return this.#answerFor(promoting, channel, args)
       if (BELONGING.has(channel)) return this.#belongingCall(channel, args)
+      if (channel === "mako:project-coordination" || channel === "mako:project-coordinate") {
+        const { threadId } = ProjectThreadSchema.parse(args[0])
+        const list = accountListStore.get()
+        const row = list.rows.find(each => each.thread === threadId && !each.capture && !each.move && each.state !== "moving")
+        if (!row || list.accountId !== this.#account || (row.runsOn.kind === "device" && this.#isOff(row.runsOn.deviceId)))
+          throw new Error("Reconnect this Thread to read its project.")
+        return this.call(row.conversation, channel, args, row)
+      }
       if (channel === "mako:project-board") return this.#board(args)
       if (channel === "mako:board-pull" || channel === "mako:board-issue") return this.#boardPull(channel, args)
       // What only the computer a conversation runs on knows is asked there, though the call may name no conversation

@@ -11,6 +11,23 @@ const MACHINE_AGENT_FD_ENV = "MAKO_MACHINE_AGENT_FD"
 
 /** What a host is started with: where it keeps its data, where clients reach it, and what it may launch. */
 export interface HostConfig {
+  /** Optional trusted verifier for local staging. No desk or repository can install it. */
+  projectResults?: import("./git/index.js").ProjectResults
+  /** Only a trusted host owner supplies enrollment. An unsigned device is a separate scope. */
+  project?: {
+    scope: { owner: string } | { localOnly: true }
+    projectId: string
+    integration?: {
+      queue: import("./git/index.js").IntegrationQueue
+      destination: string
+      /** The trusted destination owner alone gets this capability. Omit it for a read-only mirror. */
+      dispatch?: {
+        worker: import("./git/index.js").IntegrationWorker
+        permits(threadId: string): boolean
+        connect(run: (threadId: string, action: "run" | "reconcile") => Promise<{ outcome: string; recorded: boolean }>, signal: AbortSignal): void
+      }
+    }
+  }
   /**
    * One data directory per instance. The host's lock is per data directory
    * (`./base/host-lock.js`), so a source checkout that shared the installed app's

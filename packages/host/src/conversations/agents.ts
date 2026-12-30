@@ -1,6 +1,6 @@
 import { pendingReportAction } from "../contracts/report-actions.js"
 import type { ReminderCadence } from "./control-cadence.js"
-import type { AgentToolRole, AgentOperations, AgentsLinkInput, AgentsLinkResult, AgentsListInput, AgentsListResult, AgentsStatusInput, AgentsStatusResult, AgentsReadInput, AgentsReadResult, AgentsReportInput, AgentsSettleInput, AgentsSettleResult, AgentsReportResult, AgentsAnswerInput, AgentsAnswerResult, AgentsMoveInput, AgentsMoveResult, AgentsSendInput, AgentsSendResult, AgentsSent, AgentsStartInput, AgentsStartResult, AgentsStopInput, AgentsStopResult, AgentsWaitInput, AgentsWaitResult, ThreadSpend } from "../contracts/agent-tools.js"
+import type { AgentToolRole, AgentOperations, AgentsLinkInput, AgentsLinkResult, AgentsListInput, AgentsListResult, AgentsStatusInput, AgentsStatusResult, AgentsReadCall, AgentsReadInput, AgentsReadResult, AgentsReportInput, AgentsSettleInput, AgentsSettleResult, AgentsReportResult, AgentsAnswerInput, AgentsAnswerResult, AgentsMoveInput, AgentsMoveResult, AgentsSendInput, AgentsSendResult, AgentsSent, AgentsStartInput, AgentsStartResult, AgentsStopInput, AgentsStopResult, ThreadSpend } from "../contracts/agent-tools.js"
 import type { PriorityClass } from "../contracts/leases.js"
 import { MergeChecks } from "./fin-requirements.js"
 import type { MoveTree, TreePlace } from "@mako/protocol/moves"
@@ -321,6 +321,7 @@ export class Agents implements AgentOperations, ConversationChildren {
         this.store()?.assignWake(reports.filter(stored), request)
         for (const id of reports) if (id.startsWith(HELD_PREFIX)) this.queue.heldIn(id.slice(HELD_PREFIX.length), request)
       },
+      unconfirmed: report => this.store()?.markReportUnconfirmed(report),
       delivered: (reports, at) => {
         this.store()?.markReportsDelivered(reports.filter(stored), at)
         for (const id of reports) if (id.startsWith(HELD_PREFIX)) this.queue.dropHeld(id.slice(HELD_PREFIX.length))
@@ -1657,10 +1658,6 @@ export class Agents implements AgentOperations, ConversationChildren {
     this.finWaits.woke()
   }
 
-  wait(caller: AgentCaller, input: AgentsWaitInput): Promise<AgentsWaitResult> {
-    return this.finWaits.wait(caller, input)
-  }
-
   // ── Stopping (`FinEnds`) ──
 
   archived(conversation: string): Promise<boolean> {
@@ -1741,6 +1738,10 @@ export class Agents implements AgentOperations, ConversationChildren {
 
   threadSpend(conversation: string): Promise<ThreadSpend | null> {
     return this.views.threadSpend(conversation)
+  }
+
+  selectReports(caller: AgentCaller, input: AgentsReadCall) {
+    return this.views.selectReports(caller, input)
   }
 
   read(caller: AgentCaller, input: AgentsReadInput): Promise<AgentsReadResult> {

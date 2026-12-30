@@ -497,6 +497,28 @@ test("New lists one project folder of several repositories as one project on eve
   assert.equal(setUpOf("set-up:not json"), undefined)
 })
 
+test("project calls go to the listed owner and never fall back to a sleeping device's copy", async t => {
+  const own = row(1, { runsOn: { kind: "device", deviceId: STUDIO } })
+  const before = accountListStore.get()
+  const gateway = new Gateway({ origin: "https://example.test", connect: async () => { throw Error("No network") } })
+  try {
+    accountListStore.set({ accountId: uuid(2), rows: [own], quiet: new Map() })
+    const web = new WebConversations({ gateway, deviceId: uuid(7), account: uuid(2), row: id => id === own.conversation ? own : undefined })
+    const calls = t.mock.method(web, "call", async () => undefined)
+    const request = { threadId: own.thread }
+    await web.bridge.projectCoordination(request)
+    assert.deepEqual(calls.mock.calls[0]?.arguments, [own.conversation, "mako:project-coordination", [request], own])
+    accountListStore.set({ quiet: new Map([[STUDIO, at(3)]]) })
+    await assert.rejects(web.bridge.projectCoordinate({ ...request, change: { kind: "release", id: "file", expectedVersion: 1 } }), /Reconnect/)
+    accountListStore.set({ accountId: uuid(3), quiet: new Map() })
+    await assert.rejects(web.bridge.projectCoordination(request), /Reconnect/)
+    assert.equal(calls.mock.callCount(), 1)
+  } finally {
+    accountListStore.set(before)
+    gateway.close()
+  }
+})
+
 test("opening beside a Thread keeps its own worktree and refuses a change during placement", async (t) => {
   const project = { folder: "/code/shop" }
   const runsOn = { kind: "device" as const, deviceId: STUDIO }

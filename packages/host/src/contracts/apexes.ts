@@ -158,7 +158,7 @@ const APEX_BOOKKEEPING = new Set(["list", "get", "plan", "plan_write", "plan_edi
  * What a tree says inside itself through Mako's tools, which nobody approves either: a Fin's report to its Apex, and
  * reading how the Fins stand. Starting, moving, stopping and answering Fins ask as before.
  */
-const WITHIN_THE_TREE = new Set(["agents_report", "agents_list", "agents_read", "agents_wait", "agents_status"])
+const WITHIN_THE_TREE = new Set(["agents_report", "agents_list", "agents_read", "agents_status"])
 
 /** The part of a Mako tool call's input that says whether it asks: an `apex` action, an `agents_send` addressee. */
 export const AskedCallSchema = z.lazy(() => z.object({ action: z.string().optional(), to: z.string().optional(), clientKey: z.string().optional() }).loose())
@@ -169,7 +169,7 @@ type AskedCall = z.infer<typeof AskedCallSchema>
  * person approved the refused call, so its retry under the same key (with `proceed` or `after`) isn't asked again.
  */
 export function asksNobody(tool: string, call: AskedCall, retries?: readonly string[]): boolean {
-  // A merged tool's read-only mode asks no more than the read-only tool it replaced (`MERGED_TOOLS`).
+  // A merged tool's read-only mode asks no more than the read-only tool it replaced.
   if (tool === "memory_save" || tool === "memory_recall" || WITHIN_THE_TREE.has(tool) || readsOnly(tool, ReadModeFieldsSchema.catch({}).parse(call))) return true
   if (tool === "agents_start") return call.clientKey !== undefined && retries?.includes(call.clientKey) === true
   // A message is agents talking, to a Fin or another Apex alike, bounded by its own limits: no access mode asks for it.
