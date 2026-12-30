@@ -471,7 +471,8 @@ Thread again every 8 minutes for days, each time as a new call (`CloudConversati
     a decision in it (`digestAsks`) goes past a spent budget at most every
     `ASK_EVERY_MS`, and what's asked meanwhile joins it, so a Fin asking during each
     Apex turn gathers into one wake and doesn't loop. One joining a digest the budget
-    holds takes that digest along. Otherwise a question could outwait the minute its
+    holds takes that digest along. If a regular slot opens first, the question uses it.
+    Otherwise a question could outwait the minute its
     Apex has to answer (`APEX_ANSWER_MS`), and the person would be asked first.
 
 15. **A crashed digest fails closed on unknown receipt.** The digest itself goes
@@ -494,7 +495,8 @@ Thread again every 8 minutes for days, each time as a new call (`CloudConversati
    for the turn or for its burst's window (one ahead of it too); one tried before
    (sent, or resting after a limit) goes again alone, by its own retry. Each is admitted after it, each still
    admitted at the handoff, with no attachments, grants, pause, edit, hold,
-   continuation or command, and the same `notification`, within `JOINED_MAX` and
+   continuation or command, and the same `notification`. A silent forward and an FYI
+   stay separate because only the FYI preserves questions. Each group fits within `JOINED_MAX` and
    `JOINED_CHARS` (`foldQueued`). The person's message is never folded into
    another's: it carries the turn, its words first, and the rest follow under a
    line each saying who and when. Without it the first that isn't Fins' news

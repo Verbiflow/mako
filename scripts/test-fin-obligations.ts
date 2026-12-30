@@ -344,14 +344,19 @@ try {
     assert.equal(kept(await cohort.agents.report(cohort.caller(workers[0]!.conversation!), input(0))).deduped, true)
     assert.equal(kept(await cohort.agents.report(cohort.caller(workers[0]!.conversation!), { ...input(0), artifacts: [{ kind: "commit", ref: "f".repeat(40) }] })).deduped, true)
     assert.equal(cohort.store.reportsOf(workers[0]!.child!).find((report) => report.id === reports[0]!.id)?.artifacts?.[0]?.ref, targets.get(reports[0]!.id), "replaying the same report ID cannot replace its original target")
-    // A message to one worker instead of an answer closes every question of that worker's, and no other worker's.
+    // The same worker can hear news without losing decisions, then receive direction that closes them.
     const own = cohort.store.openReportAsks(workers[0]!.child!).map((report) => report.id).sort()
     const informed = kept(await cohort.agents.send(apex.caller, { to: workers[0]!.name, text: "Informational context.", reply: "none", clientKey: "information-only" }))
-    assert.deepEqual([...(informed.closes ?? [])].sort(), own)
+    assert.equal(informed.closes, undefined)
     for (const worker of workers) kept(await cohort.agents.read(apex.caller, { child: worker.name }))
     await cohort.settle(100)
     assert.equal(cohort.prompts.filter((turn) => turn.conversation === apex.conversation).length, before, "duplicate reports/resolutions and reads do not form a wake loop")
-    assert.deepEqual(workers.flatMap((worker) => cohort.store.openReportAsks(worker.child!)).map((report) => report.id).sort(), expected.filter((id) => !own.includes(id)))
+    const stillOpen = () => workers.flatMap((worker) => cohort.store.openReportAsks(worker.child!)).map((report) => report.id).sort()
+    assert.deepEqual(stillOpen(), expected, "an FYI preserves every question")
+    const directed = kept(await cohort.agents.send(apex.caller, { to: workers[0]!.name, text: "Leave the reviews and check the docs.", clientKey: "direction" }))
+    assert.deepEqual([...(directed.closes ?? [])].sort(), own)
+    await cohort.settle(100)
+    assert.deepEqual(stillOpen(), expected.filter((id) => !own.includes(id)))
     console.log("fin obligations: ten delivered/read reports, two exact resolutions, eight original IDs after quiet narration/handoff/restart; duplicate receipts stay quiet; a message closes only its own Fin's questions")
   } finally { await cohort.close(); rmSync(dir, { recursive: true, force: true }) }
 }

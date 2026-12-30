@@ -666,7 +666,7 @@ export function digest(notices: readonly Notice[], counts: string, facts?: (noti
       lines.push(`    ask: ${report.id}`)
     }
     lines.push("  agents_answer {to, answer, clientKey} answers each (with ask, its report's ID, when a Fin asks several), or person: true leaves it to the person.")
-    lines.push("  A message with agents_send closes it instead, and the Fin is told; left alone, it goes to the person.")
+    lines.push("  Ordinary agents_send closes it and tells the Fin. An FYI leaves it open to reach the person.")
   }
   if (persons.length) {
     lines.push(`${persons.length} ${persons.length === 1 ? "waits" : "wait"} on the person:`)

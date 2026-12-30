@@ -525,7 +525,7 @@ export interface AgentsSent {
   hears: string
   /**
    * The Fin's open questions this message closes once it takes it, by report ID: it goes on from this message, so
-   * they leave the person's Needs you (`AskAside`). agents_answer with one's `ask` still answers it, as a message.
+   * they leave the person's Needs you (`AskAside`). agents_answer with one's `ask` still answers it unless the Fin withdraws it.
    */
   closes?: string[]
   deduped?: true
@@ -1253,7 +1253,7 @@ export const AGENT_TOOLS: readonly AgentToolDefinition[] = [
         `Answer a ${FIN_WORD} question at any access. Include ask for multiple pending questions.`,
         ANSWER_FIELDS,
         "Approvals require full access.",
-        "Use person: true for their decisions. One you leave alone for a minute goes to the person too. A message with agents_send closes its questions instead, and the Fin is told.",
+        "Use person: true for their decisions. One you leave alone for a minute goes to the person too. Ordinary agents_send closes heard questions and tells the Fin. FYIs leave them open.",
       ].join(" "),
       fields: {
         to: `The ${FIN_WORD}'s name (fin:<name>) or Thread ID.`,
@@ -1290,7 +1290,7 @@ export const AGENT_TOOLS: readonly AgentToolDefinition[] = [
         task: "handoff: the task's reference as you were given it (github:org/app#412, automation:…).",
         by: "ask: when you need the answer, an ISO time or a span such as 2h. Absent: within 4 hours.",
         why: `For steer to an ${APEX_WORD} or named Thread, say what in its current work breaks yours.`,
-        reply: "For FYI use none. No completion wake. Failures and questions still reach you.",
+        reply: "For FYIs use none. No completion wake. Questions stay open unless you forward or interrupt. Failures and questions still reach you.",
         expects: `answer: you're waiting on the ${FIN_WORD}'s reply itself, not only a result; it's reminded once if it doesn't.`,
         context: "As [{ thread }]: Threads it refers to, by ref, ID or Fin's name.",
         files: "Paths on this computer that go with the message.",

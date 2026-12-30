@@ -234,6 +234,12 @@ function apexMessagesNeverFold(): void {
   const message = (id: string, text: string, order: number): LiveRequest => ({ id, text, attachments: [], status: "queued", actor, admissionOrder: order })
   const plain = [message("a", "First.", 1), message("b", "Second.", 2)]
   assert.ok(foldQueued(plain, plain[0]!), "plain messages from one sender fold")
+  const notes = plain.map((row): LiveRequest => ({ ...row, notification: true, preserveQuestions: true }))
+  assert.ok(foldQueued(notes, notes[0]!), "one sender's FYIs can share a turn")
+  const forward: LiveRequest = { ...plain[1]!, notification: true }
+  assert.equal(foldQueued([notes[0]!, forward], notes[0]!), undefined, "a silent forward still gives direction")
+  const peer = { ...notes[1]!, actor: { ...actor, session: SessionIdSchema.parse(randomUUID()) } }
+  assert.equal(foldQueued([notes[0]!, peer], notes[0]!), undefined, "distinct senders keep their own turns")
   const fromApex = [message("a", `${apexNote("t-1")}\n\nFirst.`, 1), message("b", `${apexNote("t-1")}\n\nSecond.`, 2)]
   assert.equal(foldQueued(fromApex, fromApex[0]!), undefined, "messages from another Apex each go as their own turn")
   const mixed = [message("a", "First.", 1), message("b", `${apexNote("t-1")}\n\nSecond.`, 2)]
