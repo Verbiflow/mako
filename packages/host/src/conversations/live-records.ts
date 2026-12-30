@@ -631,7 +631,7 @@ export class LiveRecords {
       // A journal with a whole turn index is opened from it, here: a few pages. One without is walked on a reader's
       // thread first, which leaves the index; without that answer the opening reads every block here.
       const path = join(this.dependencies.root, `${id}.sqlite`)
-      const scanned = turnIndexWhole(path) ? undefined : await this.readers.scan(path).catch(() => undefined)
+      const scanned = turnIndexWhole(path, pageRequests && !passive) ? undefined : await this.readers.scan(path).catch(() => undefined)
       if (!readable()) return busy()
       journal = await inSlices(ColdJournal.opening(this.dependencies.root, id, scanned, passive, pageRequests), undefined, () => this.stopping())
     } catch (error) {

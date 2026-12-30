@@ -80,9 +80,18 @@ by `history.pagedRequests`. It keeps every earlier request ID as a receipt even 
 Earlier pages carry the missing rows in `promptRows` from the same read transaction. Newer rows already
 held by the window win. A change to a missing row or a replacement queue calls for a fresh snapshot.
 
-A ready journal commit checks that simple requests match the turn index one for one in stored order.
-It records the revision in row 3 of `progress` alongside the journal and turn index revisions. All three must
-agree. Existing journals without proof keep sending the full list until a qualifying indexed write.
+Review also gets every earlier request with changed files, plus checkpoint rows whose file counts
+are still unknown. This keeps the oldest changed turn, its prompt, file counts and position available
+before scrolling. The usage popover counts omitted settled turns and their journal positions from
+`history.omittedSettled`. As earlier pages load, their own counts take over. A count that settles on
+an unloaded request causes a fresh read.
+
+At 1,000 requests the journal builds `prompt_facts` once. Subsequent writes update changed requests
+inside their journal transaction. At open, the owner checks eligibility and matches the compact IDs
+against the turn index in stored order. Journal, turn index and request facts revisions (rows 1, 2 and
+4 of `progress`) must agree. A reader worker can rebuild missing or stale facts on upgrade, rechecking
+the revision before committing. A failed proof falls back to full requests. Ordinary model settings,
+mode and turn change records are supported. A pending change count on a completed turn is safe.
 Pending or interrupted work, steers, split prompts, grants, attachments, transfers, forks and native bases
 keep the full list. So do agent reads, shared and passive views, and older readers. An older owner ignores
 the optional hint. The two kinds of reader get separate view tokens, even at the same revision.

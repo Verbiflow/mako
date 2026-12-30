@@ -103,6 +103,7 @@ export interface LiveHistoryWindow {
   earlierRequests: string[]
   /** Every earlier id is an exact receipt. Its completed request travels with its prompt. */
   pagedRequests?: true
+  omittedSettled?: { count: number; through: number }
   before: LiveHistoryCursor | null
 }
 

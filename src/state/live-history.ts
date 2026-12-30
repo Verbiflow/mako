@@ -142,13 +142,25 @@ export function prependLiveHistory<T extends Pick<LiveSnapshot, "blocks" | "base
   } : current.base
   // A batch may already have supplied a newer row. Never replace it with the pinned one.
   let requests = current.requests
+  let omittedSettled = current.history?.omittedSettled
   if (current.history?.pagedRequests && requests && page.promptRows?.length) {
-    const held = new Set(requests.map(request => request.id))
-    requests = [...page.promptRows.filter(request => !held.has(request.id)), ...requests]
+    const held = new Map(requests.map(request => [request.id, request]))
+    const earlier = new Set(page.history.earlierRequests)
+    const arriving = new Set(page.promptRows.map(request => request.id))
+    // Older Review rows stay ahead of this page. Keep a settled row if it
+    // changed since the pinned view and subtract only newly arrived counts.
+    const incoming = page.promptRows.map(request => {
+      const newer = held.get(request.id)
+      if (!newer && omittedSettled && request.changes?.state === "settled")
+        omittedSettled = { count: omittedSettled.count - 1, through: omittedSettled.through - request.changes.through }
+      return newer ?? request
+    })
+    requests = [...requests.filter(request => earlier.has(request.id)), ...incoming,
+      ...requests.filter(request => !earlier.has(request.id) && !arriving.has(request.id))]
   }
   return { ...current, base, blocks: [...page.blocks, ...current.blocks],
     ...requests && { requests },
-    history: { ...current.history, blockStart: page.history.blockStart, turnStart: page.history.turnStart, before: page.history.before } }
+    history: { ...current.history, omittedSettled, blockStart: page.history.blockStart, turnStart: page.history.turnStart, before: page.history.before } }
 }
 
 /** A page can begin halfway through an answer. Copy reads its missing prefix

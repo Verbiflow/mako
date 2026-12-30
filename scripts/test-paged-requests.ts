@@ -9,6 +9,9 @@ import { LiveHistoryReader } from "@mako/host/conversations/live-history-reader"
 import { LiveJournal } from "@mako/host/conversations/live-journal"
 import { LiveHistoryReadSchema, readHistoryParts, type LiveHistoryPage, type LiveHistoryRead } from "@mako/host/contracts/live-history"
 import { compactLiveBatch, expandLiveBatch, type LiveSnapshot } from "@mako/host/contracts/live-conversations"
+import { TURN_CHANGES_VERSION, type TurnChanges } from "@mako/host/contracts/turn-changes"
+import { changedTurnRows, turnChoices } from "../src/state/review-turns"
+import { settledTurns } from "../src/state/thread-changes"
 import { auditSnapshot } from "./performance-audit-fixtures.ts"
 import { prependLiveHistory } from "../src/state/live-history"
 import { applyLiveSnapshot, unloadLive } from "../src/state/live-recovery"
@@ -59,7 +62,7 @@ try {
   agent?.journal.close()
 
   // Fail after updating rows. Both the previous requests and their proof must survive.
-  db.exec("CREATE TRIGGER fail_proof BEFORE INSERT ON progress WHEN NEW.id=3 BEGIN SELECT RAISE(ABORT,'fixture'); END")
+  db.exec("CREATE TRIGGER fail_proof BEFORE INSERT ON progress WHEN NEW.id=4 BEGIN SELECT RAISE(ABORT,'fixture'); END")
   const edited = { ...source, revision: 2, requests: [{ ...first, text: "edited" }, ...source.requests.slice(1)] }
   assert.throws(() => writer.commit(edited, source))
   db.exec("DROP TRIGGER fail_proof")
@@ -97,10 +100,70 @@ try {
     const snapshot = await open()
     if (variant === source) {
       assert.ok(snapshot.history?.pagedRequests)
-      db.exec("UPDATE progress SET revision=revision-1 WHERE id=3")
-      assert.deepEqual((await open()).requests, source.requests)
+      db.exec("UPDATE progress SET revision=revision-1 WHERE id=4")
+      assert.ok((await open()).history?.pagedRequests, "the reader migrates a stale proof")
     } else assert.deepEqual(snapshot.requests, next.requests)
     previous = next
+  }
+  // A journal born empty gets both indexes without needing an intervening read.
+  reader.loaded(id)
+  const growing = auditSnapshot(4000, "fixture", 10, 10)
+  growing.session.status = "ready"
+  growing.control = { activeBindingId: id, bindings: [{ id, provider: "fixture", includesBase: false, coveredBlocks: 0 }],
+    merges: [], transfers: [], session: undefined }
+  const none = { files: 0, added: 0, removed: 0 }
+  function changes(turn: string, file: boolean): TurnChanges {
+    return { version: TURN_CHANGES_VERSION, state: "settled", thread: id, turn, own: file ? { files: 1, added: 2, removed: 0 } : none,
+      maybe: none, others: none, more: 0, journal: id, through: 7, at: 100,
+      files: file ? [{ path: "/work/a", relative: "a", root: "repo", kind: "create", own: { added: 2, removed: 0 },
+        before: null, after: null, entries: { first: 1, last: 2 } }] : [] }
+  }
+  for (const [index, request] of growing.requests.entries()) {
+    request.status = "completed"
+    request.mode = "fixture"
+    request.tuning = { model: "fixture" }
+    request.changes = index === 1 ? { version: TURN_CHANGES_VERSION, state: "pending" } : changes(request.id, index === 0 || index === 500)
+  }
+  const folder = join(root, "growing")
+  const fresh = new LiveJournal(folder, id)
+  let last: LiveSnapshot = { ...growing, blocks: [], requests: [] }
+  fresh.commit(last)
+  const owner = new LiveConversations({ appPath: folder, root: folder, driver: () => undefined, emit: () => {}, history: async () => null })
+  const window = new LiveHistoryReader()
+  function page<T>(input: LiveHistoryRead): Promise<T> {
+    return readHistoryParts(input, part => window.read(id, part, async () => assert.fail("cold"),
+      (passive, pageRequests) => owner.coldView(id, { passive, pageRequests })))
+  }
+  try {
+    for (let count = 1; count <= 4000; count++) {
+      const next = { ...growing, revision: last.revision + 1, requests: growing.requests.slice(0, count), blocks: growing.blocks.slice(0, 3 * count) }
+      fresh.commit(next, last)
+      last = next
+      if (![999, 1000, 1001, 4000].includes(count)) continue
+      const snapshot = await page<LiveSnapshot>({ kind: "snapshot", pageRequests: true })
+      assert.equal(!!snapshot.history?.pagedRequests, count >= 1000)
+      const review = changedTurnRows(id, snapshot.requests, "/work")
+      assert.equal(review, changedTurnRows(id, last.requests, "/work"))
+      assert.equal(turnChoices(review).at(-1)?.scope.requestId, first.id)
+      assert.equal(settledTurns(snapshot.requests, snapshot.history?.omittedSettled), settledTurns(last.requests))
+      window.loaded(id)
+    }
+    const second = last.requests[1]!
+    const settled = { ...last, revision: last.revision + 1, requests: last.requests.with(1, { ...second, changes: changes(second.id, true) }) }
+    fresh.commit(settled, last)
+    fresh.commit({ ...settled, revision: settled.revision + 1 }, settled)
+    let view = await page<LiveSnapshot>({ kind: "snapshot", pageRequests: true })
+    assert.ok(view.history?.pagedRequests)
+    assert.equal(turnChoices(changedTurnRows(id, view.requests, "/work")).length, 3)
+    while (view.history?.before) {
+      view = prependLiveHistory(view, await page<LiveHistoryPage>({ kind: "earlier", token: view.history.token, before: view.history.before }))
+      assert.equal(settledTurns(view.requests, view.history?.omittedSettled), settledTurns(settled.requests))
+    }
+    assert.deepEqual(view.requests, settled.requests)
+  } finally {
+    window.loaded(id)
+    await owner.stop()
+    fresh.close()
   }
   assert.equal(live.held(id), undefined)
   console.log("PASS: completed requests stay ordered, pinned, recoverable and scoped to the reader")

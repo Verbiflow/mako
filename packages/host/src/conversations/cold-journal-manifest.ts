@@ -45,6 +45,8 @@ function entries(db: DatabaseSync, table: "blocks" | "base_entries") {
 export function coldJournalManifest(db: DatabaseSync, binding: string, revision: number) {
   const schema = db.prepare("SELECT type, name, sql FROM sqlite_schema WHERE name NOT GLOB 'sqlite_*' ORDER BY name").all()
   const tables = new Set<string>([...RETAINED, "blocks", "base_entries"])
+  const facts = schema.some(row => row.name === "prompt_facts" && row.type === "table")
+  if (facts) tables.add("prompt_facts")
   // The optional range table is empty after settlement. Permit only its
   // exact layout and cleanup triggers and include them in the schema digest.
   // The base row's header (`base_header`) is permitted whole or not at all, and its rows stay in place like the base's.
@@ -57,7 +59,7 @@ export function coldJournalManifest(db: DatabaseSync, binding: string, revision:
     throw new Error("Unknown journal layout")
   const header = Header.parse(JSON.parse(String(db.prepare("SELECT value FROM base WHERE id=1").get()?.value)))
   const retained = createHash("sha256").update(JSON.stringify(schema))
-  for (const table of headers.length ? [...RETAINED, "base_header" as const] : RETAINED) {
+  for (const table of [...RETAINED, ...facts ? ["prompt_facts"] : [], ...headers.length ? ["base_header"] : []]) {
     retained.update(table)
     for (const row of db.prepare(`SELECT rowid AS position, * FROM ${table} ORDER BY rowid`).iterate())
       retained.update(JSON.stringify(row))

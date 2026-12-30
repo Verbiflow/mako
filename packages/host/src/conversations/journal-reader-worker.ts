@@ -32,12 +32,10 @@ parentPort?.on("message", (message) => {
       const indexed = readTurnIndex(db)
       const scan = indexed ?? coldScan(db)
       db.exec("COMMIT")
-      if (!indexed) {
-        try {
-          db.exec("PRAGMA query_only=OFF")
-          buildTurnIndex(db, scan)
-        } catch { /* walked again at its next cold open */ }
-      }
+      try {
+        db.exec("PRAGMA query_only=OFF")
+        buildTurnIndex(db, scan)
+      } catch { /* walked again at its next cold open */ }
       // Closed before the answer goes: the opening that waits on it reads the file at once, and a connection still
       // closing here (the last one checkpoints and removes the log) would have it find the file locked.
       db.close()

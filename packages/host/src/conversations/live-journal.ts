@@ -48,10 +48,10 @@ import { entriesFromMessages } from "@mako/sessions/entry-sink"
 import type { DecodedEntry, ThreadPage } from "@mako/sessions"
 import { ToolGrowthSchema, changedEntryStart, continues, growTool, type ToolGrowth } from "@mako/sessions/live-content"
 import { RunSnapshotsSchema, type RunSnapshots } from "../contracts/workspace-snapshots.js"
-import { RequestChangesSchema } from "../contracts/turn-changes.js"
+import { countedChanges, RequestChangesSchema } from "../contracts/turn-changes.js"
 import { TurnUndoneSchema } from "../contracts/turn-review.js"
 import { ACCOUNT_SWITCH_WAITS, INTERRUPTION_REASONS, JOINED_MAX, MAX_INTERRUPTED_CALLS, savedReason, type LiveRequest, type LiveSnapshot, type LiveSummary } from "../contracts/live-conversations.js"
-import { cutLast, workTakenAt, type CutFacts, type WorkFacts } from "../contracts/turn-continuation.js"
+import { cutLast, savedContinuation, workTakenAt, type CutFacts, type WorkFacts } from "../contracts/turn-continuation.js"
 import { BILLING_UNITS } from "../contracts/usage-ledger.js"
 import { ActorSchema } from "../contracts/thread-identity.js"
 import { laterPrompt, personPromptedAt, type PromptedRequest } from "../contracts/worked-at.js"
@@ -1046,6 +1046,8 @@ export class LiveJournal implements Sleeper {
   private settling = false
   /** Whether the turn index holds every block (`turnIndexed`): then each commit says so again at its revision. */
   private indexed = false
+  private facts = false
+  private completeTurns = false
   /** Log events `streamed` found while it looked whether a flush could go to the writer: the commit that follows writes them. */
   private carried?: readonly MakoLogEvent[]
   private readonly path: string
@@ -1163,6 +1165,7 @@ export class LiveJournal implements Sleeper {
       this.moved = this.movedKept = activity.at
       this.activityReady = activity.ready
       this.indexed = turnIndexed(connection)
+      this.facts = this.indexed && factsCurrent(connection)
       for (const value of this.db
         .prepare(
           "SELECT block_id, count(*) AS count FROM block_appends GROUP BY block_id"
@@ -1882,7 +1885,7 @@ export class LiveJournal implements Sleeper {
           .run(JSON.stringify({ ...metadata, session: { ...session, failureEvidence: session.failureEvidence && storedFailureEvidence(session.failureEvidence) }, nativeAgents: providerRoster(metadata.nativeAgents), control: controlRow(metadata.control), base: undefined, activityAt: undefined, nativeActivity: undefined, side: undefined, turnWait: undefined, suggestion: undefined, historyFailure: undefined, spentThrough: undefined }))
       this.kept("INSERT OR REPLACE INTO progress VALUES (1, ?)").run(next.revision)
       // A full rewrite populates every line, even if this journal had no index before it.
-      const indexed = this.indexed || (!previous && next.session.status === "ready" && requests.length >= PAGE_REQUESTS_AT)
+      const indexed = this.indexed || ((!previous || this.completeTurns) && requests.length >= PAGE_REQUESTS_AT)
       if (indexed) this.kept(TURN_INDEX_THROUGH).run(next.revision)
       // An unread base stays unread here: Mako's own blocks can follow it
       // meanwhile, and nothing reaches its harness until it is read.
@@ -1934,6 +1937,8 @@ export class LiveJournal implements Sleeper {
         for (const index of this.appends.keys())
           if (index >= blocks.length) counts.set(index, 0)
       }
+      const facts = indexed && requests.length >= PAGE_REQUESTS_AT
+      const incremental = facts && previous && this.facts
       if (requests !== previous?.requests) {
         // Most commits change a request or two where it is: the two lists are walked side by side, and a request is
         // looked up by its ID only where they part. Built for every commit, the map, the set and the order's JSON of
@@ -1954,12 +1959,14 @@ export class LiveJournal implements Sleeper {
           } else if (was === undefined && byId?.get(request.id) === request) continue
           this.pager.detachRequest(request.id, request)
           upsertRequest.run(request.id, requestRow(request))
+          if (incremental) writeFact(this.kept(PUT_FACT), request)
         }
         if (!previous || !aligned) {
           const kept = new Set(requests.map((request) => request.id))
           if (!previous || before.some((request) => !kept.has(request.id))) {
             this.pager.detachRequestsBut(kept)
             this.db.prepare("DELETE FROM requests WHERE id NOT IN (SELECT value FROM json_each(?))").run(JSON.stringify([...kept]))
+            if (incremental) this.db.exec("DELETE FROM prompt_facts WHERE id NOT IN (SELECT id FROM requests)")
           }
         }
         // The kept order changes only when a request came, moved or went: one changed where it is leaves it as it was.
@@ -1989,16 +1996,17 @@ export class LiveJournal implements Sleeper {
         const difference = makoLogDifference(this.makoLog(), makoFacts(next))
         if (difference) throw new Error(`Mako's log lost a change to ${next.session.id}'s facts. ${difference}`)
       }
-      // Row 3 certifies a one-to-one correspondence at this revision only. A streaming
-      // writer or an older host advancing row 1 alone automatically invalidates it.
-      if (indexed && next.session.status === "ready" && requests.length >= PAGE_REQUESTS_AT &&
-          !this.ordered && simpleHistory(next) && orderedPrompts(this.db, requests))
-        this.kept("INSERT OR REPLACE INTO progress VALUES (3, ?)").run(next.revision)
-      else if (indexed && (!previous || previous.revision === next.revision))
-        this.kept("DELETE FROM progress WHERE id=3").run()
+      // A new journal crosses the threshold once. Thereafter only changed rows
+      // touch the index, even when a count settles long after its turn.
+      if (facts && !this.ordered) {
+        if (!incremental) rebuildFacts(this.db, requests)
+        this.kept(FACTS_THROUGH).run(next.revision)
+      } else if (this.facts || !previous) this.kept("DELETE FROM progress WHERE id=4").run()
       const rows = timed === undefined ? 0 : performance.now()
       this.db.exec("COMMIT")
+      if (!previous) this.completeTurns = true
       this.indexed = indexed
+      this.facts = facts && !this.ordered
       this.moved = this.movedKept = moved
       this.activityReady = true
       if (timed !== undefined) journalCommits.publish({ conversation: next.session.id, running: next.session.status === "running", beginMs: begun - timed, rowsMs: rows - begun, commitMs: performance.now() - rows, background: this.checkpoints?.active() ?? false })
@@ -2790,15 +2798,17 @@ function turnIndexed(db: DatabaseSync): boolean {
 
 const PAGE_REQUESTS_AT = 1000
 const RECENT_REQUESTS = 32
+const OmittedSchema = z.lazy(() => z.object({ count: z.number(), through: z.number() }))
 const RequestBoundarySchema = z.lazy(() => z.number().int().nonnegative())
 const simpleFields = new Set([
   "id", "text", "attachments", "status", "createdAt", "dispatchedAt", "admissionOrder", "actor",
   "nativeDelivery", "nativePrompt", "nativeRun", "inputDigest", "ruleLines", "usageFrom", "spend", "context",
+  "changes", "mode", "tuning", "snapshots",
 ])
 
 // Dispatch clears optional fields in place. Only fields that would survive a journal write matter.
 function simpleRequest<Request extends LiveRequest>(request: Request): boolean {
-  if (request.status !== "completed" || request.attachments.length || request.context?.length ||
+  if (request.status !== "completed" || request.attachments.length || request.context?.length || savedContinuation(request.text) ||
       (request.actor && request.actor.kind !== "person")) return false
   // Reading every value would fault paged text back into memory.
   for (const key in request)
@@ -2806,31 +2816,68 @@ function simpleRequest<Request extends LiveRequest>(request: Request): boolean {
   return true
 }
 
-function simpleHistory(snapshot: LiveSnapshot): boolean {
+function simpleHistory(snapshot: Pick<LiveSnapshot, "control" | "baseSource" | "baseCoveredBlocks" | "baseLiveStart" | "nativeAgents" | "permissions">): boolean {
   const control = snapshot.control
-  return !snapshot.base && !snapshot.baseSource && !snapshot.baseCoveredBlocks && snapshot.baseLiveStart === undefined &&
+  return !snapshot.baseSource && !snapshot.baseCoveredBlocks && snapshot.baseLiveStart === undefined &&
     !snapshot.nativeAgents && !snapshot.permissions.length &&
     (!control || (control.bindings.length === 1 && !control.merges.length && !control.transfers.length &&
-      Object.keys(control).every(key => ["bindings", "activeBindingId", "merges", "transfers"].includes(key)))) &&
-    snapshot.requests.every(simpleRequest) &&
-    personPromptedAt(snapshot.requests) === personPromptedAt(snapshot.requests.slice(-RECENT_REQUESTS))
+      Object.entries(control).every(([key, value]) => value === undefined ||
+        ["bindings", "activeBindingId", "merges", "transfers"].includes(key))))
 }
 
-// Compare both persisted orders. Missing, split, steered or repeated prompts and
-// provider turns must all fail closed. No transcript bodies are read here.
-function orderedPrompts(db: DatabaseSync, requests: LiveRequest[]): boolean {
-  const ids = JSON.stringify(requests.map(request => request.id))
-  return db.prepare("SELECT json_group_array(id) AS ids FROM (SELECT id FROM requests ORDER BY rowid)").get()?.ids === ids &&
-    db.prepare(`SELECT json_group_array(prompt) AS ids FROM
-      (SELECT CASE WHEN type='user' AND steering=0 AND message IS NULL THEN request END AS prompt FROM turn_index ORDER BY id)`).get()?.ids === ids
+// Match the request table's persisted order even when a restore overwrites an
+// existing journal in a different order. Updating a request preserves its rowid.
+const PUT_FACT = `INSERT INTO prompt_facts (rowid, id, eligible, review, settled, admitted)
+  SELECT rowid, id, ?, ?, ?, ? FROM requests WHERE id=?
+  ON CONFLICT(id) DO UPDATE SET eligible=excluded.eligible, review=excluded.review, settled=excluded.settled, admitted=excluded.admitted`
+const FACTS_THROUGH = "INSERT OR REPLACE INTO progress VALUES (4, ?)"
+
+function factsCurrent(db: DatabaseSync): boolean {
+  return !!db.prepare("SELECT 1 FROM progress p JOIN progress f ON p.revision=f.revision WHERE p.id=1 AND f.id=4 AND EXISTS (SELECT 1 FROM sqlite_master WHERE type='table' AND name='prompt_facts')").get()
+}
+
+function writeFact(put: StatementSync, request: LiveRequest): void {
+  const changes = countedChanges(request.changes)
+  // Review needs the full record and words before a person scrolls to the turn.
+  const review = changes ? changes.files.length > 0 : !!request.snapshots
+  put.run(Number(simpleRequest(request)), Number(review),
+    changes?.state === "settled" ? changes.through : null, request.createdAt ?? null, request.id)
+}
+
+function rebuildFacts(db: DatabaseSync, requests: LiveRequest[]): void {
+  db.exec(`CREATE TABLE IF NOT EXISTS prompt_facts (id TEXT PRIMARY KEY, eligible INTEGER, review INTEGER, settled INTEGER, admitted INTEGER);
+    DELETE FROM prompt_facts`)
+  const put = db.prepare(PUT_FACT)
+  for (const request of requests) writeFact(put, request)
+}
+
+// Compare the two compact indexes at read time. Any missing, repeated, split,
+// steered or out-of-order prompt defeats the proof, as does a provider turn.
+function requestStart(db: DatabaseSync): number | undefined {
+  if (!factsCurrent(db) || !turnIndexed(db) || db.prepare("SELECT 1 FROM request_order").get()) return undefined
+  const row = db.prepare(`SELECT id FROM turn_index WHERE
+    (SELECT count(*) FROM prompt_facts) >= ? AND
+    NOT EXISTS (SELECT 1 FROM prompt_facts WHERE NOT eligible) AND
+    (SELECT max(admitted) FROM prompt_facts) IS (SELECT max(admitted) FROM
+      (SELECT admitted FROM prompt_facts ORDER BY rowid DESC LIMIT ?)) AND
+    (SELECT json_group_array(id) FROM (SELECT id FROM prompt_facts ORDER BY rowid)) =
+    (SELECT json_group_array(prompt) FROM
+      (SELECT CASE WHEN type='user' AND steering=0 AND message IS NULL THEN request END AS prompt FROM turn_index ORDER BY id))
+    ORDER BY id DESC LIMIT 1 OFFSET ?`).get(PAGE_REQUESTS_AT, RECENT_REQUESTS, RECENT_REQUESTS - 1)
+  return row && RequestBoundarySchema.parse(row.id)
+}
+
+function needsFacts(db: DatabaseSync): boolean {
+  return !!db.prepare("SELECT 1 FROM prompted WHERE requests>=?").get(PAGE_REQUESTS_AT) &&
+    !factsCurrent(db) && !db.prepare("SELECT 1 FROM request_order").get()
 }
 
 /** Whether the journal at `path` has a whole turn index: its cold open then needs no reader's walk. */
-export function turnIndexWhole(path: string): boolean {
+export function turnIndexWhole(path: string, pageRequests = false): boolean {
   try {
     const db = new DatabaseSync(path, { readOnly: true })
     try {
-      return Boolean(db.prepare("SELECT 1 AS found FROM sqlite_master WHERE type='table' AND name='turn_index'").get()) && turnIndexed(db)
+      return Boolean(db.prepare("SELECT 1 AS found FROM sqlite_master WHERE type='table' AND name='turn_index'").get()) && turnIndexed(db) && (!pageRequests || !needsFacts(db))
     } finally {
       db.close()
     }
@@ -2859,6 +2906,9 @@ export function readTurnIndex(db: DatabaseSync): ColdScan | undefined {
  */
 export function buildTurnIndex(db: DatabaseSync, scan: ColdScan): boolean {
   if (scan.last !== (scan.count === 0 ? null : scan.count - 1)) return false
+  // Decode the upgrade outside the writer lock. The revision check below
+  // rejects this walk if a writer moved while the reader was preparing it.
+  const upgrade = needsFacts(db) ? atOnce(requestRowSteps(db)).requests : undefined
   db.exec("BEGIN IMMEDIATE")
   try {
     const revision = ProgressSchema.safeParse(db.prepare("SELECT revision FROM progress WHERE id=1").get()).data?.revision
@@ -2866,10 +2916,16 @@ export function buildTurnIndex(db: DatabaseSync, scan: ColdScan): boolean {
       db.exec("ROLLBACK")
       return false
     }
-    db.exec(`${TURN_INDEX_TABLE}; DELETE FROM turn_index`)
-    const put = db.prepare(TURN_INDEX_PUT)
-    for (const turn of scan.turns) put.run(turn.id, turn.type, turn.steering, turn.request, turn.message)
-    db.prepare(TURN_INDEX_THROUGH).run(scan.revision)
+    if (upgrade) {
+      rebuildFacts(db, upgrade)
+      db.prepare(FACTS_THROUGH).run(scan.revision)
+    }
+    if (!turnIndexed(db)) {
+      db.exec(`${TURN_INDEX_TABLE}; DELETE FROM turn_index`)
+      const put = db.prepare(TURN_INDEX_PUT)
+      for (const turn of scan.turns) put.run(turn.id, turn.type, turn.steering, turn.request, turn.message)
+      db.prepare(TURN_INDEX_THROUGH).run(scan.revision)
+    }
     db.exec("COMMIT")
     return true
   } catch (error) {
@@ -2977,10 +3033,8 @@ export class ColdJournal {
       // What a reader thread read of every block stands while the journal is at the revision it read; one written
       // since is read here, as every one was.
       // Keep the latest 32 for recent activity even when a single answer fills the page.
-      const boundary = pageRequests && !passive && !scanned && stored.session.status === "ready" &&
-        db.prepare("SELECT 1 FROM progress WHERE id=3 AND revision=?").get(revision) && turnIndexed(db)
-        ? db.prepare("SELECT id FROM turn_index ORDER BY id DESC LIMIT 1 OFFSET ?").get(RECENT_REQUESTS - 1)?.id : undefined
-      const requestBoundary = boundary === undefined ? undefined : RequestBoundarySchema.parse(boundary)
+      const requestBoundary = pageRequests && !passive && stored.session.status === "ready" && simpleHistory(stored)
+        ? requestStart(db) : undefined
       const scan = requestBoundary !== undefined ? undefined : scanned?.revision === revision ? scanned : readTurnIndex(db)
       const counted = scan ?? BlockCountSchema.parse(db.prepare(requestBoundary !== undefined
         ? "SELECT coalesce(max(id)+1,0) AS count, max(id) AS last FROM blocks"
@@ -3133,6 +3187,17 @@ export class ColdJournal {
   close(): void {
     if (!this.#db.isOpen) return
     ColdJournal.#end(this.#db)
+  }
+
+  /** Preserve earlier Review choices and the usage popover's settlement totals. */
+  reviewBefore(start: number) {
+    const stop = Math.min(start, this.requestBoundary ?? 0)
+    const totals = OmittedSchema.parse(this.#db.prepare(`SELECT count(f.settled) AS count, total(f.settled) AS through
+      FROM turn_index t JOIN prompt_facts f ON t.request=f.id WHERE t.id<? AND NOT f.review`).get(stop))
+    const requests = this.#db.prepare(`SELECT r.value FROM turn_index t JOIN prompt_facts f ON t.request=f.id
+      JOIN requests r ON t.request=r.id WHERE t.id<? AND f.review ORDER BY t.id`).all(stop)
+      .map(row => StoredRequestSchema.parse(JSON.parse(RowSchema.parse(row).value)))
+    return { requests, totals }
   }
 
   /** Only rows not already in the newest suffix, from the same pinned transaction. */

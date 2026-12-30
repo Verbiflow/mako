@@ -419,7 +419,9 @@ export class LiveHistoryReader {
     const history = captured.history
     if (!history || view.cold?.requestBoundary === undefined) return captured
     const earlier = shownRequests(view.cold.earlierPrompts(history.blockStart, history.blockEnd))
-    return { ...captured, history: { ...history, pagedRequests: true }, requests: [...earlier, ...captured.requests] }
+    const review = view.cold.reviewBefore(history.blockStart)
+    return { ...captured, history: { ...history, pagedRequests: true, omittedSettled: review.totals },
+      requests: [...shownRequests(review.requests), ...earlier, ...captured.requests] }
   }
 
   async read(id: string, input: LiveHistoryRead, snapshot: () => Promise<LiveSnapshot | null>, coldOpen?: ColdOpener, offer?: OutputOffer, published?: SessionPublication, grant?: FinGrant, scope?: string): Promise<LiveHistoryChunk> {
