@@ -53,6 +53,15 @@ export interface NativeSpawnTools {
    * (agy's `send_message` to `fin:payments`): each call is refused naming `agents_send` (`messageRefusal`).
    */
   messages?: { tools: readonly string[]; send: string }
+  /** A mixed scheduler may also inspect or stop jobs. Only calls that schedule work move to Mako. */
+  schedules?: { create: string; tools: Readonly<Record<string, (input: JsonObject) => boolean>> }
+}
+
+/** Read the provider's arguments only for a scheduler it declared. */
+export function scheduleRefusal(spawns: NativeSpawnTools, tool: string, input: JsonObject): string | undefined {
+  const schedules = spawns.schedules
+  if (!schedules || !Object.hasOwn(schedules.tools, tool) || !schedules.tools[tool]?.(input)) return undefined
+  return `For recurring work call ${schedules.create} with action "list" for the definition guide, then propose "create" for approval. For a delay in this Thread use wait. If unavailable, report the restriction.`
 }
 
 /** A harness's call as a native spawn, or undefined for a tool that starts no agent, or a call of one that starts none. */

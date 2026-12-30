@@ -5,7 +5,7 @@ import type { LayerCapabilities } from "../contracts/mako-layer.js"
 import { carriedBlocks } from "../contracts/primer.js"
 import { launchBlocks, type ProviderStartOptions } from "./live-driver.js"
 import { MAKO_COMPUTER_SERVER, MAKO_THREAD_SERVER } from "../contracts/mcp-reach.js"
-import type { CallRoute, CallThread } from "../contracts/native-calls.js"
+import type { CallThread, LaunchCalls } from "../contracts/native-calls.js"
 
 /** A grant authorizes calls. Handing it to the harness doesn't prove its model saw the tools. */
 type Registration = "offered" | "unconfirmed" | "unavailable"
@@ -22,9 +22,9 @@ export class ToolDelivery {
   private readonly threadGranted: boolean
   private readonly computerGranted: boolean
 
-  constructor(tools: { makoUrl?: string; computerUrl: string } | undefined) {
+  constructor(tools: { makoUrl?: string; computerUrl: string; computerUnavailable?: true } | undefined) {
     this.threadGranted = Boolean(tools?.makoUrl)
-    this.computerGranted = Boolean(tools?.computerUrl)
+    this.computerGranted = Boolean(tools?.computerUrl && !tools.computerUnavailable)
     this.thread = this.threadGranted ? "offered" : "unavailable"
     this.computer = this.computerGranted ? "offered" : "unavailable"
   }
@@ -114,14 +114,4 @@ function threadLimit(state: Exclude<Registration, "offered">): string {
   return reason + " Keep the same approvals and restrictions. Never substitute native agents or commands for Mako-only actions. Report any blocked work."
 }
 
-export interface LaunchCalls extends CallThread {
-  limit?: string
-}
-
-/** A missing tool changes the guidance, never a refusal into permission. */
-export function deliveredRoute(thread: LaunchCalls, route: CallRoute): CallRoute {
-  if (!thread.limit || route.kind === "allow" || route.family === "build") return route
-  if (route.kind === "deny") return { ...route, message: thread.limit }
-  if (route.family === "browser" && thread.computer) return { ...route, message: "The js tool on mako-computer handles browser and device work." }
-  return { kind: "allow" }
-}
+export { deliveredRoute, type LaunchCalls } from "../contracts/native-calls.js"

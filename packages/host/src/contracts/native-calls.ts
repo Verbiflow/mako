@@ -481,7 +481,7 @@ interface Finding {
  */
 export function routeShellCall(thread: CallThread, call: { command: string; cwd?: string; background?: boolean; shell?: CallShell }, names: ToolNames = bareNames): CallRoute {
   const shell = call.shell ?? thread.shell
-  const line = shellLine(call.command, call.cwd, shell)
+  const line = shellLine(call.command, call.cwd ?? thread.folder ?? thread.worktree, shell)
   const findings: Finding[] = []
   const n = names
   const overridden = line.segments.some((segment) => segment.env.MAKO_NATIVE === "1")
@@ -644,6 +644,11 @@ function sleepPollMessage(read: ShellSegment, n: ToolNames): string {
 function segmentFinding(thread: CallThread, segment: ShellSegment, line: ShellLine, n: ToolNames, timer: boolean): Finding | undefined {
   const { argv } = segment
   const program = basename(argv[0]!)
+  // Help before the end of options describes a command. After it the same word can be a prompt.
+  const end = argv.indexOf("--")
+  const options = end < 0 ? argv : argv.slice(0, end)
+  if ((program === "git" || program === "gh" || program === "crontab" || AGENT_CLIS.has(program)) &&
+      (options.includes("--help") || options.includes("-h"))) return undefined
   if (program === "git") {
     const git = gitCommand(argv, segment.cwd)
     if (!git) return undefined
@@ -732,7 +737,10 @@ function segmentFinding(thread: CallThread, segment: ShellSegment, line: ShellLi
     if (program === "open" && (argv.includes("-a") || argv.some((word) => /\.app\/?$/.test(word))))
       return { kind: "warn", family: "browser", rule: "open-app", message: "Use the js tool on the mako-computer server to open and drive a Mac app: it reads the app back to you and shares targets and recordings with the person's view of this Thread." }
   }
-  if ((program === "crontab" && !argv.includes("-l")) || (program === "launchctl" && argv.some((word) => /^(load|bootstrap|submit)$/.test(word))))
+  if (program === "crontab" && !options.some(word => ["-l", "-r", "-T", "-n", "-V", "--version"].includes(word)))
+    return { kind: "deny", family: "automation", rule: program, message: `Call ${n("automation")} with action "list" for the definition guide, then propose recurring work with action "create" for the person to approve. If unavailable, report the restriction.` }
+  // Service loading can also be ordinary app maintenance.
+  if (program === "launchctl" && /^(load|bootstrap|submit)$/.test(argv[1] ?? ""))
     return { kind: "warn", family: "automation", rule: program, message: `Recurring work in Mako is an automation: ${exactCall(n, "automation", { action: "create", definition: "<its prompt and trigger>", why: "<a sentence>", clientKey: "<key>" })} proposes one the person approves, which then runs as a Thread they can open. A ${program} job runs where nobody sees it.` }
   if (thread.builds && thread.builds.holders.length >= thread.builds.slots && heavySuite(program, argv.slice(1)))
     return { kind: "warn", family: "build", rule: "build-slots-full", message: `Every build slot on this machine is in use (${thread.builds.holders.join("; ")}), so a suite run now runs beside them and slows every Fin here. ${n("app_check")} waits its turn for one and starts the moment one frees.` }
@@ -753,7 +761,7 @@ export interface NativeTool {
   server?: string
 }
 
-const BROWSER_SERVERS = /^(claude-in-chrome|claude[_-]browser|computer-use|playwright|puppeteer|chrome-devtools|browser-?use|browsermcp|cursor-ide-browser|cursor-browser-extension|node_repl|cua_repl)$/i
+const BROWSER_SERVERS = /^(claude-in-chrome|claude[_-]browser|computer-use|playwright|puppeteer|chrome-devtools|browser-?use|browsermcp|cursor-ide-browser|cursor-browser-extension|cua_repl)$/i
 
 /** The route of a harness's own tool: its worktree and browser tools are Mako's where Mako's own are there. */
 export function routeNativeTool(thread: CallThread, call: NativeTool, names: ToolNames = bareNames): CallRoute {
@@ -793,4 +801,16 @@ function heavySuite(program: string, args: readonly string[]): boolean {
     return script !== undefined && HEAVY_SCRIPTS.has(script.split(":")[0]!)
   }
   return false
+}
+
+export interface LaunchCalls extends CallThread {
+  limit?: string
+}
+
+/** A missing tool changes the guidance, never a refusal into permission. */
+export function deliveredRoute(thread: LaunchCalls, route: CallRoute): CallRoute {
+  if (!thread.limit || route.kind === "allow" || route.family === "build") return route
+  if (route.kind === "deny") return { ...route, message: thread.limit }
+  if (route.family === "browser" && thread.computer) return { ...route, message: "The js tool on mako-computer handles browser and device work." }
+  return { kind: "allow" }
 }
