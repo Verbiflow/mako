@@ -6,6 +6,12 @@ This page holds prompt-driven recurring work run as Threads. It was a section of
 
 The list, templates, editor and automation details start at the same left gutter on a wide desk. Run comparisons can use the full page width while the brief and editor stay narrower.
 
+The desk filters and orders the whole reading before drawing rows. It computes each distinct schedule once for the
+sort and refreshes the order on a new reading or minute. Large lists keep pages near the viewport mounted along with
+the first page, the keyboard selection, focus and any open review. Other pages keep their space so the scrollbar
+still reaches the last automation. Arrow keys and range selection follow the complete filtered order. Select All
+includes every enabled match, even off screen. A changed revision loses its check before Turn off can act on it.
+
 An automation is a stored `agents_start` plus triggers (`contracts/automations.ts`): its brief, start (harness,
 model, access, place, worktree with a branch template), `thread: new|standing`, triggers (`schedule` with a
 timezone, `commit`, `manual` here; GitHub, Slack, Linear, Sentry and webhook ones the cloud fires once it registers
