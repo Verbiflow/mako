@@ -105,11 +105,16 @@ const LONG = 2_000
 const cases = {
   "commands and predicates follow the same routes before any item starts": async () => {
     const thread = await threadAt("full")
+    // Use absent executables so even a broken gate cannot launch a real tool.
+    const delegate = "./absent/codex exec check"
+    const install = "./absent/crontab jobs"
+    const worktree = "./absent/git worktree add ../test-routing"
+    await assert.rejects(remote.call(thread.conversation, "studio", { action: "exec", cmd: delegate, cwd: root }, new AbortController().signal), /agents_start/)
     for (const on of [
-      { run: "git worktree add ../test-routing" },
-      { passes: "git worktree add ../test-routing" },
-      { run: "codex exec check", device: "studio" },
-      { passes: "crontab jobs", device: "studio" },
+      { run: worktree },
+      { passes: worktree },
+      { run: delegate, device: "studio" },
+      { passes: install, device: "studio" },
     ]) {
       const result = refused(await wait(thread, { description: "Route", on: [{ run: step([`touch ${at("never-started")}`]) }, on] }))
       assert.match(result.why, /worktree_move|agents_start|automation/)
