@@ -16,7 +16,8 @@ import { scratchHostHome, standInHostHome } from "./scratch-harness-home.ts"
 import { activeSeal, allowed } from "./lib/harness-seal.mjs"
 import { scriptedModel, type ScriptedReply } from "./scripted-model.ts"
 import type { JsonObject } from "@mako/host/contracts/json"
-import { isHostReconnectingError } from "@mako/host/contracts/host-connection"
+import type { RuntimeValue } from "@mako/host/contracts/runtime"
+import { isHostReconnectingError, RuntimeDisconnectedError } from "@mako/host/contracts/host-connection"
 import { holdHostLease } from "@mako/host/base/host-idle"
 import { openCodeStandIn } from "./scripted-harness-env.ts"
 
@@ -208,10 +209,40 @@ const { values } = parseArgs({
      * machines to reach.
      */
     "stand-in": { type: "boolean", default: false },
+    /**
+     * With `--spawn-host`: a desktop window on its host once it's signed in, for whoever records the proof, and with
+     * `--carried` a pause while the Thread is in the cloud (`--pause <seconds>`, or until the data root's `continue` file).
+     */
+    desk: { type: "boolean", default: false },
+    pause: { type: "string" },
+    /**
+     * A Thread of this harness moved to the cloud and left there, for another device to take (`--take`): prints `LEFT
+     * <conversation> <token>`, the token being the line its first turn wrote.
+     */
+    leave: { type: "string" },
+    /**
+     * `<conversation>:<token>`, a Thread another device left in the cloud (`--leave`), taken here: into a worktree of
+     * this run's project, its first turn's file with it, and a turn here after remembers the token.
+     */
+    take: { type: "string" },
+    /**
+     * A Thread of this harness whose commit holds `Readme` beside `README`, which a Windows or macOS disk holds as one
+     * file: moved, the machine holds both; the way back must write nothing here that loses either.
+     */
+    "twin-names": { type: "string" },
+    /**
+     * A Thread of this harness working when this run's host goes off, killed as a lost power supply kills it: prints
+     * `OFF <conversation> <token>`, waits for the data root's `back` file (another device continued it in the cloud
+     * meanwhile, `--continue`), starts the host again on the same data root, and brings the Thread home with what it wrote.
+     */
+    "off-mid-turn": { type: "string" },
+    /** `<conversation>:<token>`, a Thread whose device went off mid-turn (`--off-mid-turn`): continued in the cloud from here. */
+    continue: { type: "string" },
   },
 })
 // With `--handoff` or `--fork-burst` alone, only that runs.
-const HARNESSES = values.harness?.length ? values.harness : values["stand-in"] ? ["opencode"] : values.handoff || values["fork-burst"] || values.entropy || values.carried || values["project-gone"] || values.archive || values["every-kind"]?.length || values.several || values.private || values.unreadable ? [] : ["claude", "codex", "cursor", "opencode", "grok", "devin"]
+const ALONE = values.leave || values.take || values["twin-names"] || values["off-mid-turn"] || values.continue
+const HARNESSES = values.harness?.length ? values.harness : ALONE ? [] : values["stand-in"] ? ["opencode"] : values.handoff || values["fork-burst"] || values.entropy || values.carried || values["project-gone"] || values.archive || values["every-kind"]?.length || values.several || values.private || values.unreadable ? [] : ["claude", "codex", "cursor", "opencode", "grok", "devin"]
 if (values["stand-in"] && HARNESSES.some((harness) => harness !== "opencode")) throw new Error("--stand-in answers OpenCode alone: its host holds no sign-in for another harness")
 if (values["stand-in"] && !values["spawn-host"]) throw new Error("--stand-in needs --spawn-host: the host it starts is the one with no sign-ins")
 const dataRoot = proofDataRoot(values["data-root"], "the moves proof", { standIn: values["stand-in"] })
@@ -224,13 +255,17 @@ const socket = () => runtimeLocation(dataRoot).socket
 const client = randomUUID()
 /** How the host this run spawned ended, once it has: a call it drops then says so, not only that it disconnected. */
 let hostEnded: Promise<string> | undefined
-const call = async (channel: string, args: unknown[]) => {
-  try {
-    return await invokeRuntime(socket(), client, channel, args)
-  } catch (error) {
-    const ended = hostEnded && (await Promise.race([hostEnded, new Promise<undefined>((done) => setTimeout(done, 3_000))]))
-    if (ended) throw new Error(`the proof host ended (${ended}) during ${channel}; its output is in ${join(dataRoot, "logs", "host-output.log")}`, { cause: error })
-    throw error
+const call = async (channel: string, args: unknown[]): Promise<RuntimeValue> => {
+  // A call the host never received (its pipe refused it: on Windows, while a held loop draws no new pipe instance) is
+  // asked again for a minute while the host runs; one it may have received isn't.
+  for (const deadline = Date.now() + 60_000; ; await new Promise((resolve) => setTimeout(resolve, 500))) {
+    try {
+      return await invokeRuntime(socket(), client, channel, args)
+    } catch (error) {
+      const ended = hostEnded && (await Promise.race([hostEnded, new Promise<undefined>((done) => setTimeout(done, 3_000))]))
+      if (ended) throw new Error(`the proof host ended (${ended}) during ${channel}; its output is in ${join(dataRoot, "logs", "host-output.log")}`, { cause: error })
+      if (!(error instanceof RuntimeDisconnectedError) || error.unconfirmed || Date.now() > deadline) throw error
+    }
   }
 }
 /** The main proof's move's target past its hand-off, when it's one of the person's own machines (`--to-device`). */
@@ -239,6 +274,13 @@ const run = promisify(execFile)
 
 /** `--stand-in`'s scripted model, started with the host it answers for. */
 let movesStandIn: ScriptedStandIn | undefined
+/** `--desk`'s window: the desktop app on the run's own host, its home and data root. */
+let deskCommand: { executable: string; env: NodeJS.ProcessEnv } | undefined
+/**
+ * Starts the run's own host (`--spawn-host`) on its data root and waits until it listens; `stop` ends it as a crash or a
+ * lost power supply does, with no word to the account, and waits for it to be gone.
+ */
+let startHost: (() => Promise<{ stop(): Promise<void> }>) | undefined
 // A host of its own, when asked: screenless, so its sign-in opens nothing on this Mac, sharing sign-ins as access alone,
 // held up by this run's lease (a profile host stops once nothing holds it) and stopped when the run ends. It runs in a
 // scratch home in its data root, kept with it, so a Thread left in the cloud comes back into the same harness stores.
@@ -262,29 +304,49 @@ if (values["spawn-host"]) {
     movesStandIn = await scriptedStandIn((heard) => moveScript(heard))
     await mkdir(join(home, ".config", "opencode"), { recursive: true })
     await writeFile(join(home, ".config", "opencode", "opencode.json"), `${JSON.stringify(openCodeStandIn(movesStandIn.base, "mako-moves-proof"), null, 2)}\n`)
+    // A machine runs a harness only with a sign-in its account holds: OpenCode's login here is the stand-in's own key, no
+    // one's account, which the host shares as it shares a person's, so the moved Thread's OpenCode can start there.
+    const data = join(env.XDG_DATA_HOME ?? join(home, ".local", "share"), "opencode")
+    await mkdir(data, { recursive: true })
+    await writeFile(join(data, "auth.json"), `${JSON.stringify({ anthropic: { type: "api", key: "mako-moves-proof" } })}\n`, { mode: 0o600 })
   }
   // A host of its own keeps no harness builds: the folder of copies the run names (`MAKO_HARNESS_BUILDS`), as a host finds it.
   const harnessBuilds = process.env.MAKO_HARNESS_BUILDS ? { MAKO_HARNESS_BUILDS: process.env.MAKO_HARNESS_BUILDS } : {}
   // Windows keeps the host's pipe under its home's local application data: this process reads it from the same place.
   if (process.platform === "win32") Object.assign(process.env, { APPDATA: env.APPDATA, LOCALAPPDATA: env.LOCALAPPDATA })
-  const command = hostCommand({ executable: electron, args: [process.cwd()], env: { ...env, ...values.private && privateGit(), ...harnessBuilds, MAKO_DATA_ROOT: dataRoot, MAKO_WEB_SOCKET: socket(), MAKO_CLOUD_URL: values.cloud, MAKO_SCREENLESS: "1" } })
+  if (values.desk) deskCommand = { executable: electron, env: { ...env, ...harnessBuilds, MAKO_DATA_ROOT: dataRoot, MAKO_WEB_SOCKET: socket(), MAKO_CLOUD_URL: values.cloud } }
   // What it says before its own log opens (a refusal, a crash) goes beside that log, as a host `ensureRuntime` starts.
   await mkdir(join(dataRoot, "logs"), { recursive: true })
-  const output = openSync(join(dataRoot, "logs", "host-output.log"), "a")
-  const host = spawn(command.executable, command.args, { env: command.env, stdio: ["ignore", output, output] })
-  closeSync(output)
-  let exited: string | undefined
-  hostEnded = new Promise((ended) => host.once("exit", (code, signal) => ended((exited = signal ?? `exit ${code}`))))
-  process.once("exit", () => host.kill("SIGTERM"))
-  for (const deadline = Date.now() + 60_000; !(await runtimeInfo(socket()).catch(() => null)); ) {
-    const logs = `its output is in ${join(dataRoot, "logs", "host-output.log")} and its log in ${join(dataRoot, "logs", "host.log")}`
-    if (exited) throw new Error(`the host at ${dataRoot} ended as it started (${exited}); ${logs}`)
-    if (Date.now() > deadline) throw new Error(`the host at ${dataRoot} didn't start within a minute; ${logs}`)
-    await new Promise((resolve) => setTimeout(resolve, 250))
+  startHost = async () => {
+    const command = hostCommand({ executable: electron, args: [process.cwd()], env: { ...env, ...values.private && privateGit(), ...harnessBuilds, MAKO_DATA_ROOT: dataRoot, MAKO_WEB_SOCKET: socket(), MAKO_CLOUD_URL: values.cloud, MAKO_SCREENLESS: "1" } })
+    const output = openSync(join(dataRoot, "logs", "host-output.log"), "a")
+    const host = spawn(command.executable, command.args, { env: command.env, stdio: ["ignore", output, output] })
+    closeSync(output)
+    let exited: string | undefined
+    const ended = new Promise<string>((done) => host.once("exit", (code, signal) => done((exited = signal ?? `exit ${code}`))))
+    hostEnded = ended
+    const atExit = () => host.kill("SIGTERM")
+    process.once("exit", atExit)
+    for (const deadline = Date.now() + 60_000; !(await runtimeInfo(socket()).catch(() => null)); ) {
+      const logs = `its output is in ${join(dataRoot, "logs", "host-output.log")} and its log in ${join(dataRoot, "logs", "host.log")}`
+      if (exited) throw new Error(`the host at ${dataRoot} ended as it started (${exited}); ${logs}`)
+      if (Date.now() > deadline) throw new Error(`the host at ${dataRoot} didn't start within a minute; ${logs}`)
+      await new Promise((resolve) => setTimeout(resolve, 250))
+    }
+    const release = await holdHostLease(runtimeLocation(dataRoot).directory)
+    process.once("beforeExit", () => void release())
+    return {
+      stop: async () => {
+        process.off("exit", atExit)
+        // Killed, not asked to quit: a host that quits sends the account a going-away note, and this is the PC losing power.
+        host.kill("SIGKILL")
+        await ended
+        await release()
+      },
+    }
   }
-  const release = await holdHostLease(runtimeLocation(dataRoot).directory)
-  process.once("beforeExit", () => void release())
 }
+let spawned = await startHost?.()
 
 /**
  * Git on this Mac reaching a private repository as the person's does, for a host in a scratch home, whose keychain
@@ -312,6 +374,12 @@ for (const deadline = Date.now() + 10 * 60_000; !(account.state.status === "sign
   account = AccountSchema.parse(await call("mako:cloud-account", []))
 }
 console.log("signed in with the cloud")
+if (deskCommand) {
+  // The window attaches to the host already running at the data root, as the app does, and goes as the run ends.
+  const desk = spawn(deskCommand.executable, [process.cwd()], { env: deskCommand.env, stdio: "ignore" })
+  process.once("exit", () => desk.kill())
+  console.log(`a desktop window on this run's host (pid ${desk.pid ?? "unknown"})`)
+}
 /**
  * Git in a Thread's worktree, waiting out another Git process's lock as Git asks: a harness runs `git status` as its
  * turn ends, which takes the index's lock for a moment.
@@ -399,6 +467,17 @@ const PlanTimingsSchema = z.object({ phase: z.string(), cloudThread: z.string(),
 const ReadyFileSchema = z.object({ threads: z.record(z.string(), z.object({ cloudThread: z.string(), folder: z.string(), cloudFolder: z.string().optional() }).loose()) }).loose()
 const TuningModelsSchema = z.object({ models: z.array(z.object({ id: z.string() }).loose()).default([]) }).loose()
 const OfferedToolsSchema = z.object({ tools: z.array(z.unknown()).optional() }).loose()
+/** A checkout's state as a window reads it (`mako:git-status`): where it is, and each changed file. */
+const GitStatusSchema = z.object({ cwd: z.string(), root: z.string().optional(), files: z.array(z.object({ path: z.string(), status: z.string(), staged: z.boolean() }).loose()) }).loose()
+const GitLogSchema = z.array(z.object({ subject: z.string() }).loose())
+/** A project's recipe as its card reads it (`mako:project-app-setup`): a committed one waiting for the person's approval. */
+const RecipeSetupSchema = z.object({ recipe: z.object({ approval: z.object({ project: z.string(), fingerprint: z.string() }).loose().optional() }).loose() }).loose()
+/** What this host shares of each harness's sign-in with its account (`mako:cloud-sign-ins`). */
+const SignInsSchema = z.object({ harnesses: z.array(z.object({ harness: z.string(), status: z.string() }).loose()) }).loose()
+/** A file as a window reads it (`mako:read-file`). */
+const FileReadSchema = z.object({ contents: z.string(), withheld: z.string().optional() }).loose()
+/** A return's outcome whatever its kind, every field it says kept (a fix asked of the cloud among them). */
+const AnyReturnSchema = z.object({ kind: z.string(), reason: z.string().optional() }).loose()
 /** One folder as this computer names it: Windows' in any case and with either slash. */
 const sameFolderHere = (left: string, right: string) => process.platform === "win32" ? resolve(left).toLowerCase() === resolve(right).toLowerCase() : resolve(left) === resolve(right)
 
@@ -522,11 +601,12 @@ async function prove(harness: string, project: string): Promise<Proved> {
     return `${folder.replace(/^.*[\\/]worktrees[\\/]/, "…/worktrees/")}, mode ${mode ?? "its one"}`
   }))) return proved()
 
-  // 2. A commit and a staged file beside the agent's untracked one.
+  // 2. A commit, a staged file and a change left unstaged beside the agent's untracked one: every kind a move carries.
   await timed("commit and stage beside it", async () => {
     await writeFile(join(folder, "committed.txt"), `${committed}\n`)
     await git(folder, "add", "committed.txt")
     await git(folder, "-c", "user.name=Mako proof", "-c", "user.email=proof@mako.local", "commit", "-q", "-m", `move proof ${committed}`)
+    await writeFile(join(folder, "committed.txt"), `${committed}\nchanged, not staged\n`)
     await writeFile(join(folder, "staged.txt"), `${staged}\n`)
     await git(folder, "add", "staged.txt")
     return (await git(folder, "status", "--short")).replaceAll("\n", ", ")
@@ -609,7 +689,38 @@ async function prove(harness: string, project: string): Promise<Proved> {
     if (!read.includes("BUSY-DONE")) throw new Error(`the machine's history doesn't hold the turn that finished here before the move (${showed})`)
     return "both turns from before the move, read on the machine"
   })
-  // 6. Conversations begun in the cloud: a new tab of the Thread's and a fork of it, each a turn on the machine.
+  // The machine's checkout as a window opened on the moved Thread reads it, its calls going to the machine: at the
+  // cloud's path, holding every kind of change, and nothing else changed (a line ending or a file mode would be).
+  await call("mako:boot", [])
+  await call("mako:set-cwd", [folder, id])
+  await timed("its checkout on the machine", async () => {
+    const status = GitStatusSchema.parse(await call("mako:git-status", []))
+    const root = status.root ?? status.cwd
+    if (!root.startsWith("/home/mako/")) throw new Error(`the machine's checkout is at ${root}`)
+    const changes = status.files.map((file) => `${file.staged ? "staged " : ""}${file.status} ${file.path}`).sort()
+    const expected = ["modified committed.txt", "staged added staged.txt", "untracked move-proof.txt"]
+    if (changes.join(", ") !== expected.join(", ")) throw new Error(`at ${root} it reads ${changes.join(", ") || "no change"}, not ${expected.join(", ")}`)
+    const [head] = GitLogSchema.parse(await call("mako:git-log", [3]))
+    if (head?.subject !== `move proof ${committed}`) throw new Error(`its last commit is ${head?.subject ?? "none"}`)
+    return `${root}: ${changes.join(", ")}; HEAD "${head.subject}"`
+  })
+  // An edit and a commit on the machine, made as a window there makes them (Changes' discard and commit, which a window
+  // opened on a cloud folder sends to its machine), that the way back must bring here: the unstaged change is put back
+  // as committed, and the staged file committed.
+  const cloudEdit = `cloud-edit-${randomUUID().slice(0, 8)}`
+  const editedThere = await timed("an edit and a commit there", async () => {
+    await call("mako:git-discard", [["committed.txt"]])
+    await call("mako:git-commit", [`cloud edit ${cloudEdit}`])
+    const [head] = GitLogSchema.parse(await call("mako:git-log", [3]))
+    if (head?.subject !== `cloud edit ${cloudEdit}`) throw new Error(`its last commit is ${head?.subject ?? "none"}`)
+    const status = GitStatusSchema.parse(await call("mako:git-status", []))
+    const changes = status.files.map((file) => `${file.staged ? "staged " : ""}${file.status} ${file.path}`).sort()
+    if (changes.join(", ") !== "untracked move-proof.txt") throw new Error(`after it the machine reads ${changes.join(", ")}`)
+    return `committed there: ${head.subject}; committed.txt put back`
+  })
+  await call("mako:set-cwd", [folder])
+  // 6. Conversations begun in the cloud: a new tab of the Thread's and a fork of it, each a turn on the machine. The
+  // scripted model answers this computer alone, so with `--stand-in` no turn runs there.
   const tabHarness = values["tab-harness"] ?? harness
   const tab = randomUUID()
   const fork = randomUUID()
@@ -617,7 +728,7 @@ async function prove(harness: string, project: string): Promise<Proved> {
   const tabTurn = randomUUID()
   let tabSession = ""
   const recall = `Without running anything, reply with one line starting with MEMORY: followed by the exact line you replied with first in this conversation.`
-  const tabbed = await timed("a new tab in the cloud", async () => {
+  const tabbed = !standIn && await timed("a new tab in the cloud", async () => {
     const threadId = (await snapshot(id)).threadId
     if (!threadId) throw new Error("the moved conversation names no Thread")
     tabSession = PlacementSchema.parse(await call("mako:thread-create-session", [randomUUID(), threadId])).session
@@ -654,9 +765,16 @@ async function prove(harness: string, project: string): Promise<Proved> {
     const expected = [...tabbed ? [tab] : [], ...forked ? [fork] : []]
     if (expected.some((each) => !carried.includes(each))) throw new Error(`the return carried ${carried.length} begun in the cloud, not the tab and fork`)
     const files = [(await readFile(join(folder, "move-proof.txt"), "utf8")).trim(), (await readFile(join(folder, "staged.txt"), "utf8")).trim(), await git(folder, "log", "-1", "--format=%s")]
-    if (files[0] !== token || files[1] !== staged || files[2] !== `move proof ${committed}`) throw new Error(`the worktree came back as ${JSON.stringify(files)}`)
+    const head = editedThere ? `cloud edit ${cloudEdit}` : `move proof ${committed}`
+    if (files[0] !== token || files[1] !== staged || files[2] !== head) throw new Error(`the worktree came back as ${JSON.stringify(files)}`)
+    if (editedThere && (await readFile(join(folder, "committed.txt"), "utf8")).trim() !== committed) throw new Error("committed.txt didn't come back as the machine put it back")
+    // Here as there, and nothing else: the commit there took the staged file with it.
+    const kind = async (label: string, ...args: string[]) => (await git(folder, ...args)).split("\n").filter(Boolean).map((path) => `${label} ${path}`)
+    const status = [...await kind("unstaged", "diff", "--name-only"), ...await kind("staged", "diff", "--cached", "--name-only"), ...await kind("untracked", "ls-files", "--others", "--exclude-standard")]
+    const left = [...editedThere ? [] : ["unstaged committed.txt", "staged staged.txt"], "untracked move-proof.txt"]
+    if (status.join(", ") !== left.join(", ")) throw new Error(`the worktree here reads ${status.join(", ")}, not ${left.join(", ")}`)
     const order = ["packed", "released", "applied", "claimed", "done"]
-    return order.filter((name) => name in plan.timings).map((name) => `${name} ${(plan.timings[name]! / 1000).toFixed(1)} s`).join(", ")
+    return `${status.join(", ")}; ${order.filter((name) => name in plan.timings).map((name) => `${name} ${(plan.timings[name]! / 1000).toFixed(1)} s`).join(", ")}`
   }))) return proved()
   await timed("the same return again", async () => {
     const outcome = ReturnOutcomeSchema.parse(await call("mako:thread-return", [id, back]))
@@ -1218,13 +1336,17 @@ async function carriedProof(harness: string, project: string): Promise<Proved> {
     // Ignored on this Mac alone, as a person's own exclude does: the machine's clone has no rule for it of its own.
     await writeFile(join(project, ".git", "info", "exclude"), ".env\n", { flag: "a" })
     await writeFile(join(project, ".env"), envLine(dummies[0]!), { mode: 0o600 })
-    return undefined
+    // A committed recipe runs nothing, its carried files included, until the person approves it as it's written: the
+    // proof plays the person on its card, as it does at the sign-in page, and the account keeps it for the machine too.
+    const setup = RecipeSetupSchema.parse(await call("mako:project-app-setup", [project]))
+    if (setup.recipe.approval) await call("mako:recipe-approve", [setup.recipe.approval.project, setup.recipe.approval.fingerprint])
+    return setup.recipe.approval ? `approved its recipe for ${setup.recipe.approval.project}` : undefined
   }))) return proved()
 
   if (!(await timed("start in its worktree", async () => {
     const first = randomUUID()
     const mode = widestMode(harness)
-    await call("mako:live-start", [harness, project, { conversationId: id, worktree: true, ...mode && { modeId: mode }, initialRequest: { id: first, text: "Without running anything, reply with the word READY.", attachments: [] } }])
+    await call("mako:live-start", [harness, project, { conversationId: id, worktree: true, ...mode && { modeId: mode }, ...standIn && { tuning: { model: standIn.model } }, initialRequest: { id: first, text: "Without running anything, reply with the word READY.", attachments: [] } }])
     const shot = await until(id, (current) => settled(current, first), 300_000, answered)
     folder = shot.session.cwd ?? ""
     const here = await readFile(join(folder, ".env"), "utf8")
@@ -1247,18 +1369,44 @@ async function carriedProof(harness: string, project: string): Promise<Proved> {
   }))) return proved()
 
   /** Moves the Thread, opens its folder in this run's tab, and starts its app there; answers the app's first line, or why it didn't start. */
-  const moveAndStart = async (): Promise<{ problems: string[]; line: string }> => {
+  /**
+   * Moves the Thread and opens its folder in this run's tab; answers `.env` as a window there reads it on the machine,
+   * which may withhold a secret's contents from another computer and then says why.
+   */
+  const moveThere = async (): Promise<{ contents: string; withheld?: string }> => {
     const outcome = OutcomeSchema.parse(await call("mako:thread-move", [id, randomUUID()]))
     if (outcome.kind !== "moved") throw new Error(`the move: ${outcome.kind}: ${outcome.reason}`)
     // This run's own tab, opened on the moved folder: its app calls go to the machine, as a window's do.
     if (!booted) booted = Boolean(await call("mako:boot", []))
     await call("mako:set-cwd", [folder, id])
+    // A file the person removed from the cloud isn't there at all: the app's start says so, which is what's proved then.
+    return call("mako:read-file", [".env"]).then(
+      (answer) => FileReadSchema.parse(answer),
+      (error: Error) => {
+        if (!/No file named/.test(error.message)) throw error
+        return { contents: "" }
+      },
+    )
+  }
+  const moveAndStart = async (): Promise<{ problems: string[]; line: string }> => {
+    await moveThere()
+    return startThere()
+  }
+  const startThere = async (): Promise<{ problems: string[]; line: string }> => {
     // A start the recipe's named secrets refuse throws, saying which; the proof reads it as the window shows it.
     const started = await call("mako:thread-app-start", [folder]).then(
       (answer) => z.object({ problems: z.array(z.string()) }).parse(answer).problems,
       (error: Error) => [error.message],
     )
-    if (started.length) return { problems: started, line: "" }
+    if (started.length) {
+      // A recipe the machine doesn't find: what its checkout holds, read there, says whether it got the file.
+      if (started.some((problem) => problem.includes("no recipe yet"))) {
+        const recipe = await call("mako:read-file", [".mako/recipe.json"]).then(() => "it reads .mako/recipe.json", (error: Error) => `it can't read .mako/recipe.json: ${error.message.slice(0, 160)}`)
+        const [head] = GitLogSchema.parse(await call("mako:git-log", [3]))
+        started.push(`on the machine ${recipe}; its HEAD is "${head?.subject ?? "none"}"`)
+      }
+      return { problems: started, line: "" }
+    }
     for (const deadline = Date.now() + 120_000; ; await new Promise((resolve) => setTimeout(resolve, 500))) {
       const output = z.object({ text: z.string() }).loose().parse(await call("mako:thread-app-output", [folder, "process:web"]))
       const line = /carry-proof (sha256 [0-9a-f]{16}|missing)/.exec(output.text)?.[0]
@@ -1275,12 +1423,23 @@ async function carriedProof(harness: string, project: string): Promise<Proved> {
     await call("mako:set-cwd", [folder])
   }
 
-  if (!(await timed("moved, its app reads .env", async () => {
-    const { problems, line } = await moveAndStart()
+  if (!(await timed("moved", async () => {
+    const there = await moveThere()
+    if (there.contents === envLine(dummies[0]!)) return "the machine's checkout has the .env the person allowed, read there"
+    // The machine links a carried file in from the account's store and keeps it out of Git, and a read from another
+    // computer is withheld: its app, which reads it there, is what shows it landed.
+    if (!there.withheld) throw new Error(`the machine's .env reads ${there.contents.length} other characters`)
+    return `its .env is withheld from this computer (${there.withheld}); the app there reads it`
+  }))) return proved()
+  // The way back is asked whatever the app did, so the Thread comes home.
+  const appRan = await timed("its app there reads .env", async () => {
+    const { problems, line } = await startThere()
     if (problems.length) throw new Error(`the app didn't start: ${problems.join("; ")}`)
     if (line !== `carry-proof sha256 ${valueHash(dummies[0]!)}`) throw new Error(`the app read another value: ${line}`)
     return line
-  }))) return proved()
+  })
+
+  if (values.pause) await pauseInCloud(Number(values.pause))
 
   if (!(await timed("back, .env unchanged", async () => {
     await back()
@@ -1289,6 +1448,8 @@ async function carriedProof(harness: string, project: string): Promise<Proved> {
     if ((await readFile(join(folder, ".env"), "utf8")) !== envLine(dummies[0]!)) throw new Error("the worktree's .env changed on the way back")
     return "the same file, the same value"
   }))) return proved()
+  // The later moves start the app again, so they say nothing more once it can't start there.
+  if (!appRan) return proved()
 
   if (!(await timed("changed here, moved again", async () => {
     await writeFile(join(project, ".env"), envLine(dummies[1]!))
@@ -1308,6 +1469,228 @@ async function carriedProof(harness: string, project: string): Promise<Proved> {
     return problems.join("; ").slice(0, 240)
   })
   return proved()
+}
+
+/** Waits while a Thread is in the cloud, for a recording: `seconds` at most, or until the data root's `continue` file. */
+async function pauseInCloud(seconds: number): Promise<void> {
+  const go = join(dataRoot, "continue")
+  console.log(`PAUSED in the cloud for up to ${seconds} s: create ${go} to go on`)
+  for (const deadline = Date.now() + seconds * 1_000; Date.now() < deadline; await new Promise((resolve) => setTimeout(resolve, 1_000))) {
+    if (await lstat(go).then(() => true, () => false)) break
+  }
+  console.log("going on")
+}
+
+/** A Thread started in a worktree of `project`, its first turn writing `file` with `token`, settled: its folder. */
+async function startWriting(harness: string, project: string, id: string, file: string, token: string, answered: string[]): Promise<string> {
+  const first = randomUUID()
+  const mode = widestMode(harness)
+  await call("mako:live-start", [harness, project, { conversationId: id, worktree: true, ...mode && { modeId: mode }, ...standIn && { tuning: { model: standIn.model } }, initialRequest: { id: first, text: `Create a file named ${file} in the current folder containing exactly one line: ${token}\nDo not commit it. Then reply with one short sentence that includes the word WRITTEN.`, attachments: [] } }])
+  const shot = await until(id, (current) => settled(current, first), 300_000, answered)
+  const folder = shot.session.cwd ?? ""
+  if ((await readFile(join(folder, file), "utf8").catch(() => "")).trim() !== token) throw new Error(`${file} in ${folder} doesn't hold the token`)
+  return folder
+}
+
+/** A Thread moved to the cloud and left there, for another device's run to take (`--leave`). */
+async function leaveProof(harness: string, project: string): Promise<Proved> {
+  const { steps, timed } = stepper("leave")
+  const id = randomUUID()
+  const token = `left-proof-${randomUUID().slice(0, 8)}`
+  await timed("moved, left in the cloud", async () => {
+    await startWriting(harness, project, id, "left-proof.txt", token, [])
+    const outcome = OutcomeSchema.parse(await call("mako:thread-move", [id, randomUUID()]))
+    if (outcome.kind !== "moved") throw new Error(`${outcome.kind}: ${outcome.reason}`)
+    console.log(`LEFT ${id} ${token}`)
+    return outcome.cloudThread
+  })
+  return { steps, conversation: id }
+}
+
+/** A Thread another device left in the cloud, taken by this one into its project (`--take <conversation>:<token>`). */
+async function takeProof(taken: string, project: string): Promise<Proved> {
+  const { steps, timed } = stepper("take")
+  const [id = "", token = ""] = taken.split(":")
+  let folder = ""
+  const took = await timed("taken from the cloud", async () => {
+    const asked = async (options: { project?: string }) => ReturnOutcomeSchema.parse(await call("mako:thread-return", [id, randomUUID(), options]))
+    let outcome = await eventually(180_000, async () => {
+      const answer = await asked({}).catch((error: Error) => (/isn't in a Thread|no such|unknown/i.test(error.message) ? undefined : Promise.reject(error)))
+      return answer
+    })
+    if (outcome.kind === "stayed" && outcome.missing) outcome = await asked({ project })
+    if (outcome.kind !== "back") throw new Error(`${outcome.kind}: ${outcome.reason}`)
+    const shot = await snapshot(id)
+    if (shot.elsewhere) throw new Error("this computer still reads it as the cloud's")
+    folder = shot.session.cwd ?? ""
+    const there = (await readFile(join(folder, "left-proof.txt"), "utf8").catch(() => "")).trim()
+    if (there !== token) throw new Error(`left-proof.txt in ${folder} reads ${JSON.stringify(there.slice(0, 60))}`)
+    return `into ${folder}, with left-proof.txt`
+  })
+  if (took) await timed("a turn here after", async () => {
+    const turn = randomUUID()
+    const before = (await snapshot(id)).blocks.length
+    await call("mako:live-prompt", [id, turn, "Without running anything, write one line starting with MEMORY: followed by the exact line you wrote into left-proof.txt earlier in this conversation, from memory.", []])
+    const shot = await until(id, (current) => settled(current, turn), 300_000, [])
+    if (shot.requests.find((request) => request.id === turn)?.status !== "completed") throw new Error(`the turn ended ${ended(shot, turn)}`)
+    if (!proseText(shot, before).includes(token)) throw new Error(`it didn't remember the token: ${proseText(shot, before).slice(0, 200)}`)
+    return "the same session: remembered the token"
+  })
+  return { steps, conversation: id }
+}
+
+/**
+ * A Thread that commits `Readme` beside `README` in the cloud, a clash its checkout here never had: the way back is
+ * refused and writes nothing here that would lose one of them. The twin goes with the move staged by Git's index, as
+ * no disk here holds both, and leaves this index once the Thread is away, so only the cloud's commit has both.
+ */
+async function twinNamesProof(harness: string, project: string): Promise<Proved> {
+  const { steps, timed } = stepper("twins")
+  const id = randomUUID()
+  const token = `twin-proof-${randomUUID().slice(0, 8)}`
+  let folder = ""
+  let twin = ""
+  let before = ""
+  if (!(await timed("Readme staged beside README", async () => {
+    folder = await startWriting(harness, project, id, "twin-proof.txt", token, [])
+    const names = (await git(folder, "ls-files")).split("\n")
+    const upper = names.find((name) => name.toLowerCase() === "readme")
+    if (!upper) throw new Error("the project has no README to set a twin beside")
+    twin = upper === "Readme" ? "README" : "Readme"
+    const blob = execFileSync("git", ["-C", folder, "hash-object", "-w", "--stdin"], { input: `${token}\n`, encoding: "utf8" }).trim()
+    await git(folder, "update-index", "--add", "--cacheinfo", `100644,${blob},${twin}`)
+    return `${twin} staged beside ${upper}; here: ${await git(folder, "status", "--short") || "clean"}`
+  }))) return { steps, conversation: id }
+  if (!(await timed("moved", async () => {
+    const outcome = OutcomeSchema.parse(await call("mako:thread-move", [id, randomUUID()]))
+    if (outcome.kind !== "moved") throw new Error(`${outcome.kind}: ${outcome.reason}`)
+    // Out of the index only: Git refuses `rm --cached` of a file staged unlike both the disk and HEAD.
+    await git(folder, "update-index", "--force-remove", "--", twin)
+    before = `${await git(folder, "rev-parse", "HEAD")} ${await git(folder, "status", "--porcelain")}`
+    return `${outcome.cloudThread}; ${twin} left this index`
+  }))) return { steps, conversation: id }
+  await call("mako:boot", [])
+  await call("mako:set-cwd", [folder, id])
+  const committed = await timed("committed with both names there", async () => {
+    await call("mako:git-commit", [`twin names ${token}`])
+    const [head] = GitLogSchema.parse(await call("mako:git-log", [3]))
+    if (head?.subject !== `twin names ${token}`) throw new Error(`its head is "${head?.subject ?? "none"}"`)
+    const status = GitStatusSchema.parse(await call("mako:git-status", []))
+    return `HEAD "${head.subject}"; changes: ${status.files.map((file) => `${file.staged ? "staged " : ""}${file.status} ${file.path}`).join(", ") || "none"}`
+  })
+  await call("mako:set-cwd", [folder])
+  if (committed) await timed("the way back refused, nothing written", async () => {
+    const outcome = AnyReturnSchema.parse(await call("mako:thread-return", [id, randomUUID()]))
+    const after = `${await git(folder, "rev-parse", "HEAD")} ${await git(folder, "status", "--porcelain")}`
+    if (after !== before) throw new Error(`${outcome.kind}: the worktree here changed (${after.slice(0, 200)}); ${JSON.stringify(outcome).slice(0, 300)}`)
+    if (outcome.kind === "back") throw new Error(`it came back over a tree this disk can't hold: ${JSON.stringify(outcome).slice(0, 300)}`)
+    return `${outcome.kind}: ${JSON.stringify(outcome).slice(0, 400)}`
+  })
+  return { steps, conversation: id }
+}
+
+/**
+ * A Thread working when its device goes off (`--off-mid-turn`): its first turn writes `off-proof.txt`, a second runs a
+ * long command, the account hears it started with the checkpoint it goes on from, and the host is killed. Another
+ * device continues it in the cloud (`--continue`) and says so with the data root's `back` file; the host starts again on
+ * its data root, joins the Thread where it went on, and brings it home to its worktree with the file.
+ */
+async function offMidTurnProof(harness: string, project: string): Promise<Proved> {
+  const { steps, timed } = stepper("off")
+  const id = randomUUID()
+  const token = `off-proof-${randomUUID().slice(0, 8)}`
+  const held = randomUUID()
+  let folder = ""
+  const logLines = async () => (await readFile(join(dataRoot, "logs", "host.log"), "utf8").catch(() => "")).split("\n")
+  if (!(await timed("working when it goes off", async () => {
+    folder = await startWriting(harness, project, id, "off-proof.txt", token, [])
+    const before = (await logLines()).length
+    await call("mako:live-prompt", [id, held, "Run the shell command `node -e \"setTimeout(() => console.log('OFF-DONE'), 900000)\"` in the foreground, then reply with the word FINISHED.", []])
+    await until(id, (current) => ["dispatching", "running"].includes(current.requests.find((request) => request.id === held)?.status ?? ""), 120_000, [])
+    // The account hears the turn started, with the checkpoint a continue goes on from (`cloud-checkpoints.ts`).
+    await eventually(120_000, async () => (await logLines()).slice(before - 1).find((line) => /a Thread's turn started: its cloud checkpoint says so/.test(line)))
+    return `${folder}: off-proof.txt written, a turn running, the account told`
+  }))) return { steps, conversation: id }
+  const stopped = await timed("off mid-turn", async () => {
+    if (!spawned) throw new Error("--off-mid-turn needs --spawn-host: it stops the host it started")
+    await spawned.stop()
+    console.log(`OFF ${id} ${token}`)
+    return "the host killed, sending the account no word, as a lost power supply does"
+  })
+  if (!stopped) return { steps, conversation: id }
+  const go = join(dataRoot, "back")
+  console.log(`WAITING for ${go}`)
+  for (const deadline = Date.now() + 45 * 60_000; !(await lstat(go).then(() => true, () => false)); await new Promise((resolve) => setTimeout(resolve, 2_000)))
+    if (Date.now() > deadline) throw new Error(`nothing said the Thread was continued elsewhere within 45 minutes (${go})`)
+  const joined = await timed("back on, joined it in the cloud", async () => {
+    const before = (await logLines()).length
+    spawned = await startHost!()
+    // The host asks the account whose the Sessions it held are, and gives up here the one continued in the cloud.
+    const given = await eventually(300_000, async () => (await logLines()).slice(before - 1)
+      .find((line) => /a Thread continued in the cloud while this Mac was off was given up here.*outcome=released/.test(line)))
+    const shot = await snapshot(id).then((current) => `it reads as ${current.elsewhere ?? "here"}; ${current.requests.map((request) => `${request.id === held ? "held turn" : request.continues ? `continued (${request.continues.reason})` : "turn"} ${request.status}`).join(", ")}`, (error: Error) => `its snapshot: ${error.message.slice(0, 200)}`)
+    return `${given.match(/elapsedMs=\d+/)?.[0] ?? "given up here"}; ${shot}`
+  })
+  if (!joined) return { steps, conversation: id }
+  await timed("brought home", async () => {
+    // A Thread goes back between turns, so the way back waits out the turn continued in the cloud. Just after the
+    // release, this computer can still read the Thread as its own for a moment; both refusals are kept for the report.
+    const started = Date.now()
+    const refusals = new Set<string>()
+    let outcome = ReturnOutcomeSchema.parse(await call("mako:thread-return", [id, randomUUID()]))
+    for (const deadline = started + 15 * 60_000; outcome.kind === "stayed" && /running a turn|runs on this computer already/.test(outcome.reason) && Date.now() < deadline;) {
+      refusals.add(outcome.reason)
+      await new Promise((resolve) => setTimeout(resolve, 5_000))
+      outcome = ReturnOutcomeSchema.parse(await call("mako:thread-return", [id, randomUUID()]))
+    }
+    if (outcome.kind !== "back") throw new Error(`the way back: ${JSON.stringify(outcome).slice(0, 400)}`)
+    const there = (await readFile(join(folder, "off-proof.txt"), "utf8").catch(() => "")).trim()
+    if (there !== token) throw new Error(`off-proof.txt in ${folder} reads ${JSON.stringify(there.slice(0, 60))}`)
+    return `into ${folder}, with off-proof.txt, after ${Math.round((Date.now() - started) / 1000)} s${refusals.size ? ` (first refused: ${[...refusals].join(" / ")})` : ""}`
+  })
+  return { steps, conversation: id }
+}
+
+const ContinueOfferAnswerSchema = z.object({ offer: z.looseObject({ offer: z.boolean(), why: z.string().optional(), checkpoint: z.unknown().optional() }), waiting: z.number() })
+const ContinueOutcomeSchema = z.looseObject({ kind: z.string(), cloudThread: z.string().optional(), reason: z.string().optional() })
+
+/** A Thread whose device went off mid-turn (`--continue <conversation>:<token>`), continued in the cloud from here. */
+async function continueProof(taken: string): Promise<Proved> {
+  const { steps, timed } = stepper("continue")
+  const [id = "", token = ""] = taken.split(":")
+  const offered = await timed("offered while its device is off", async () => {
+    // The account offers it once it marks the device quiet; until then it says why not, which is kept for the report.
+    let why = ""
+    const answer = await eventually(20 * 60_000, async () => {
+      const read = await call("mako:thread-continue-offer", [id]).then((value) => ContinueOfferAnswerSchema.parse(value), (error: Error) => {
+        why = error.message
+        return undefined
+      })
+      if (read && !read.offer.offer) why = read.offer.why ?? "not offered"
+      return read?.offer.offer ? read : undefined
+    }).catch((error: Error) => Promise.reject(new Error(`${error.message}; last: ${why.slice(0, 300)}`)))
+    return answer.offer.checkpoint ? "from its device's cloud checkpoint" : "with no checkpoint: from the branch as pushed"
+  })
+  if (!offered) return { steps, conversation: id }
+  const continued = await timed("continued in the cloud", async () => {
+    const outcome = ContinueOutcomeSchema.parse(await call("mako:thread-continue", [id, randomUUID()]))
+    if (outcome.kind !== "continued") throw new Error(`${outcome.kind}: ${outcome.reason ?? ""}`)
+    return outcome.cloudThread ?? ""
+  })
+  if (!continued) return { steps, conversation: id }
+  await timed("its checkpoint there", async () => {
+    const shot = await eventually(180_000, async () => {
+      const current = await snapshot(id).catch(() => undefined)
+      return current?.session.cwd ? current : undefined
+    })
+    await call("mako:boot", [])
+    await call("mako:set-cwd", [shot.session.cwd, id])
+    const there = FileReadSchema.parse(await call("mako:read-file", ["off-proof.txt"]))
+    if (there.contents.trim() !== token) throw new Error(`off-proof.txt on the machine reads ${JSON.stringify(there.contents.slice(0, 60))}${there.withheld ? ` (${there.withheld})` : ""}`)
+    console.log(`CONTINUED ${id}`)
+    return `at ${shot.session.cwd} with off-proof.txt; ${shot.requests.map((request) => `${request.continues ? `continued (${request.continues.reason})` : "turn"} ${request.status}`).join(", ")}`
+  })
+  return { steps, conversation: id }
 }
 
 /** A proof's steps, and the way each is taken: timed, printed as it finishes, answering whether it passed. */
@@ -1535,7 +1918,9 @@ async function scriptedStandIn(reply: (heard: string) => ScriptedReply | undefin
   // `--stand-in` without an address of its own answers this computer alone: no firewall is asked to let it listen.
   const address = at || values["stand-in"] ? "127.0.0.1" : Object.values(networkInterfaces()).flat().find((each) => each?.family === "IPv4" && !each.internal)?.address
   if (!address) throw new Error("this computer has no network address a cloud machine reaches it at")
-  const model = await scriptedModel({ reply, host: address, ...at && { port: Number(values["scripted-port"]) } })
+  // A port of its own, given: the project's committed `opencode.json` names it, so another computer's run that takes a
+  // Thread of it (`--take`) answers it at the same address.
+  const model = await scriptedModel({ reply, host: address, ...values["scripted-port"] && { port: Number(values["scripted-port"]) } })
   return { base: `${at?.replace(/\/$/, "") ?? model.url}/v1`, close: () => model.close() }
 }
 
@@ -1548,7 +1933,9 @@ async function scriptedOpenCode(cwd: string, reply: (heard: string) => ScriptedR
   const model = given ?? await scriptedStandIn(reply)
   await writeFile(join(cwd, "opencode.json"), `${JSON.stringify(openCodeStandIn(model.base, "mako-moves-proof"), null, 2)}\n`)
   await git(cwd, "add", "opencode.json")
-  await git(cwd, "-c", "user.name=Mako proof", "-c", "user.email=proof@mako.invalid", "commit", "-q", "-m", "OpenCode answered by the proof's scripted model")
+  // A model on a fixed port (`--scripted-port`) writes the file an earlier run committed: there's nothing new to commit.
+  if (await git(cwd, "diff", "--cached", "--name-only", "--", "opencode.json"))
+    await git(cwd, "-c", "user.name=Mako proof", "-c", "user.email=proof@mako.invalid", "commit", "-q", "-m", "OpenCode answered by the proof's scripted model")
   // Asked again while OpenCode offers nothing: a host just started may not have read it yet (on Windows its first
   // `--version` alone can take most of the host's eight seconds).
   let offered: string[] = []
@@ -1587,7 +1974,9 @@ function moveScript(heard: string): ScriptedReply | undefined {
   if (command) return steps([shell(command[1]!)], "FINISHED")
   const exact = /reply with exactly this line and nothing else: (\S+)/.exec(prompt)
   if (exact) return { text: exact[1]! }
-  if (/MEMORY: followed by the exact line you wrote into (\S+)/.test(prompt)) return { text: `MEMORY: ${/move-proof-[0-9a-f]{8}/.exec(heard)?.[0] ?? "nothing"}` }
+  // Each proof file's line is its name and eight hex digits: move-proof.txt holds move-proof-1a2b3c4d.
+  const recalled = /MEMORY: followed by the exact line you wrote into ([\w-]+)\.txt/.exec(prompt)?.[1]
+  if (recalled) return { text: `MEMORY: ${new RegExp(`${recalled}-[0-9a-f]{8}`).exec(heard)?.[0] ?? "nothing"}` }
   if (/MEMORY: followed by the exact line you replied with first/.test(prompt)) {
     const first = body.messages.find((message) => message.role === "assistant" && message.content.some((block) => block.type === "text" && block.text))
     return { text: `MEMORY: ${first?.content.find((block) => block.type === "text" && block.text)?.text ?? "nothing"}` }
@@ -1851,9 +2240,18 @@ if (!values.project || !existsSync(project)) await run("git", ["clone", "-q", va
 // The main proof's turns answered by the scripted model: OpenCode in the project reaches it through the project's own
 // `opencode.json`, committed there so each worktree and its machine have it too.
 const standIn = movesStandIn ? await scriptedOpenCode(project, moveScript, movesStandIn) : undefined
+// OpenCode makes its database, importing the stand-in's login, as it first runs (above): the host shares that login
+// with the account as it shares a person's, asked again until it says it sent it, so a machine can start OpenCode.
+if (standIn) {
+  const shared = await eventually(120_000, async () => {
+    const state = SignInsSchema.parse(await call("mako:cloud-sign-ins-share", [true]))
+    const row = state.harnesses.find((each) => each.harness === "opencode")
+    return row?.status === "sent" ? row : undefined
+  }).catch((error: Error) => { throw new Error(`the stand-in's OpenCode login wasn't shared with the account: ${error.message}`) })
+  console.log(`OpenCode's stand-in login shared with the account (${shared.status})`)
+}
 const report: Record<string, Awaited<ReturnType<typeof prove>>> = {}
 for (const harness of HARNESSES) report[harness] = await prove(harness, project)
-await standIn?.close()
 const places = values["full-cloud"] === undefined ? 0 : Number(values["full-cloud"])
 // Any Thread that's here again (back from the cloud, or kept here) moves no differently.
 const here = Object.values(report).find(({ steps }) => steps.some((step) => (step.step === "back to this Mac" || step.step === "runs here after the refusal") && step.ok))?.conversation
@@ -1868,6 +2266,12 @@ for (const harness of values["every-kind"] ?? []) report[`every kind: ${harness}
 if (values.several) report["several repositories"] = await severalProof(values.several)
 if (values.private) report["private repository"] = await privateProof(values.private, values["private-harness"])
 if (values.unreadable) report["unreadable there"] = await unreadableProof(values.unreadable)
+if (values.leave) report["left in the cloud"] = await leaveProof(values.leave, project)
+if (values.take) report["taken here"] = await takeProof(values.take, project)
+if (values["twin-names"]) report["twin names"] = await twinNamesProof(values["twin-names"], project)
+if (values["off-mid-turn"]) report["off mid-turn"] = await offMidTurnProof(values["off-mid-turn"], project)
+if (values.continue) report["continued here"] = await continueProof(values.continue)
+await standIn?.close()
 // A host this run started signs out as it ends: its device leaves the account, and its credential leaves the keychain.
 if (values["spawn-host"]) await call("mako:cloud-sign-out", [])
 if (values.report) await writeFile(values.report, `${JSON.stringify(report, null, 2)}\n`)
