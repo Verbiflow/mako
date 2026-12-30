@@ -89,7 +89,7 @@ export function openCodeLiveDeclared(dependencies: OpenCodeDriverDependencies & 
       coverage: "OpenCode v2 native API permission and form requests with exact session-scoped identities, answered through the same API. Decisions are retained per connection; requests pending when the server exits end with it.",
     },
     nativeAgents: { kind: "observed", via: "`subagent` task calls and the child sessions they start." },
-    nativeRouting: { kind: "per-call", via: "Mako's plugin throws on `subagent` (`task` before 2.2) before it runs, with words naming `agents_start` that the model reads as the call's error. On a launch with Mako's plugin (one routing calls).", verified: OPENCODE_ROUTING_VERIFIED, spawns: OPENCODE_SPAWNS },
+    nativeRouting: { kind: "per-call", via: "Mako requests native exclusions for Build and Plan. Its plugin also throws on `subagent` (`task` before 2.2) before it runs, with words naming `agents_start` that the model reads as the call's error. On a launch with Mako's plugin (one routing calls).", verified: OPENCODE_ROUTING_VERIFIED, spawns: OPENCODE_SPAWNS },
     layer: opencodeLayer.capabilities,
     modelRoutes: openCodeModelRoutes,
     accountContinuation: { kind: "handoff", reason: "OpenCode stores sessions alongside logins. A switch can cross the terminal and Zen databases, so the receiving account starts with the visible history." },

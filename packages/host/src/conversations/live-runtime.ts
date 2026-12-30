@@ -317,7 +317,10 @@ export function launchKeptNotes(dependencies: Pick<Dependencies, "agents">, conv
  */
 export function launchCalls(dependencies: Pick<Dependencies, "threads" | "builds" | "agents">, conversation: string, cwd: string, tools: ConversationTools | undefined, environment: ThreadEnvironment | undefined): (() => CallThread) | undefined {
   if (!tools?.makoUrl) return undefined
-  return () => callThreadOf(dependencies.threads, conversation, cwd, environment, dependencies.builds?.(), dependencies.agents?.()?.startRetries?.(conversation))
+  return () => ({
+    ...callThreadOf(dependencies.threads, conversation, cwd, environment, dependencies.builds?.(), dependencies.agents?.()?.startRetries?.(conversation)),
+    computer: Boolean(tools.computerUrl && !tools.computerUnavailable),
+  })
 }
 
 /** The Thread a conversation's calls run in, as routing reads it now: its folder, its worktree and main checkout, its recipe. */
@@ -332,7 +335,6 @@ export function callThreadOf(store: Pick<ThreadStore, "journalPlacement" | "work
     ...recipe?.kind === "ready" && { recipe: { kind: "ready" as const, processes: recipe.processes.map((process) => process.name) } },
     // A committed recipe waiting for approval isn't "no recipe": setting up another would only stand in its place.
     ...recipe?.kind === "none" && !recipe.unapproved && { recipe: { kind: "none" as const } },
-    computer: true,
     ...onWindows() && { shell: "unknown" as const },
     ...builds && { builds },
     ...startRetries?.length && { startRetries },

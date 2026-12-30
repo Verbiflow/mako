@@ -12,6 +12,7 @@ import { onWindows } from "../../base/platform.js"
 import { publishFile } from "../../base/published-files.js"
 import { MAKO_THREAD_SERVER } from "../../contracts/mcp-reach.js"
 import { foldersDown, gitRoot } from "../../tools/index.js"
+import { AGY_SPAWNS } from "./routing.js"
 import { conversationCallGate } from "../call-gate.js"
 
 /**
@@ -63,17 +64,21 @@ export function agyToolReads(name: string): boolean {
  * `scripts/test-antigravity-hooks.ts` fails on a recorded tool list that has one this neither matches nor knows as
  * reading.
  */
-export const AGY_WRITE_MATCHER = `${AGY_WRITING_TOOLS.join("|")}|mcp_.*`
+const coordinated = new Set([...Object.keys(AGY_SPAWNS.tools), ...AGY_SPAWNS.messages?.tools ?? [], ...Object.keys(AGY_SPAWNS.schedules?.tools ?? {})])
+const AGY_COORDINATION = [...coordinated].join("|")
+export const AGY_WRITE_MATCHER = `${AGY_WRITING_TOOLS.filter(tool => !coordinated.has(tool)).join("|")}|mcp_.*`
 /** The calls whose routing note Mako may give after they ran: its shell and MCP tools. */
 const AGY_ROUTED = "run_command|mcp_.*"
 
 /**
- * One command for every event (agy names the event in what it sends, `hookEventName`): post it to Mako where the
+ * One endpoint for every event (agy names the event in what it sends, `hookEventName`): post it to Mako where the
  * launch's environment says where, and print the answer, or nothing. It always succeeds, so only what Mako prints
  * decides (agy through 1.5.24 denied a call whose PreToolUse failed, and 1.5.25 lets it go on): a Mako that can't be
- * reached, or a grant that no longer holds (`-f`), prints nothing.
+ * reached, or a grant that no longer holds (`-f`), refuses only tools that can start or coordinate work. A restored
+ * workspace without a launch address must still do nothing, including in a standalone agy session.
  */
-const hookCommand = (seconds: number, query: string) => `if [ -n "$${AGY_CALLS_VARIABLE}" ]; then curl -sf -m ${seconds} -X POST --data-binary @- -H "Authorization: $${AGY_CALLS_AUTHORIZATION}" "$${AGY_CALLS_VARIABLE}${query}"; else cat >/dev/null; fi; exit 0`
+const unavailable = JSON.stringify({ decision: "deny", reason: "Mako could not check this call. Report the blocked work and keep the same restrictions until the Thread reconnects." })
+const hookCommand = (seconds: number, query: string, coordination = false) => `if [ -n "$${AGY_CALLS_VARIABLE}" ]; then curl -sf -m ${seconds} -X POST --data-binary @- -H "Authorization: $${AGY_CALLS_AUTHORIZATION}" "$${AGY_CALLS_VARIABLE}${query}"${coordination ? ` || echo '${unavailable}'` : ""}; else cat >/dev/null; fi; exit 0`
 const HOOK_COMMAND = hookCommand(8, "")
 /** What the hook before a call adds to Mako's address: it may be held that long while a build waits for room (`BuildGate`). */
 const BUILD_QUERY = buildWaitUrl("")
@@ -102,6 +107,7 @@ export const AGY_WINDOWS_HOOK_SCRIPT = [
   `if "%~1"=="build" set "query=${BUILD_QUERY}"`,
   `if not defined ${AGY_CALLS_VARIABLE} goto drain`,
   `"%SystemRoot%\\System32\\curl.exe" -sf -m %seconds% -X POST --data-binary @- -H "Authorization: %${AGY_CALLS_AUTHORIZATION}%" "%${AGY_CALLS_VARIABLE}%%query%"`,
+  `if errorlevel 1 if "%~2"=="coordinate" echo ${unavailable}`,
   "exit /b 0",
   ":drain",
   "more >nul",
@@ -113,8 +119,12 @@ export const AGY_WINDOWS_HOOK_SCRIPT = [
 export function agyHooks(windows = onWindows()) {
   const handler = [{ type: "command", command: windows ? WINDOWS_HOOK_COMMAND : HOOK_COMMAND, timeout: 10 }]
   const pre = [{ type: "command", command: windows ? WINDOWS_PRE_HOOK_COMMAND : PRE_HOOK_COMMAND, timeout: BUILD_HOOK_SECONDS + 2 }]
+  const coordinate = windows ? `${WINDOWS_PRE_HOOK_COMMAND} coordinate` : hookCommand(BUILD_HOOK_SECONDS, BUILD_QUERY, true)
   return { mako: {
-    PreToolUse: [{ matcher: AGY_WRITE_MATCHER, hooks: pre }],
+    PreToolUse: [
+      { matcher: AGY_WRITE_MATCHER, hooks: pre },
+      { matcher: AGY_COORDINATION, hooks: [{ type: "command", command: coordinate, timeout: BUILD_HOOK_SECONDS + 2 }] },
+    ],
     PostToolUse: [{ matcher: AGY_ROUTED, hooks: handler }],
     PostInvocation: handler,
     Stop: handler,
@@ -150,7 +160,11 @@ export async function prepareAgyHooks(dataRoot: string, windows = onWindows()): 
 /** Puts this launch's hook address and grant in the agy process's environment, from Mako's own server: none without it. */
 export function routeAgyCalls(servers: readonly McpServer[], env: NodeJS.ProcessEnv): void {
   const gate = conversationCallGate(servers)
-  if (!gate) return
+  if (!gate) {
+    delete env[AGY_CALLS_VARIABLE]
+    delete env[AGY_CALLS_AUTHORIZATION]
+    return
+  }
   env[AGY_CALLS_VARIABLE] = `${gate.url}/hook`
   env[AGY_CALLS_AUTHORIZATION] = gate.authorization
 }

@@ -8,9 +8,8 @@ import { ROUTED_LEAD } from "./routed-lead.js"
  * has Mako's `agents_start`: one rule for every harness and every Thread, an
  * Apex's or not, so all delegation is a Fin the person can see, place, budget
  * and read the report of. Each driver enforces it as firmly as its harness
- * allows and says how in its `nativeRouting` capability: a refusal of each
- * call that names `agents_start` (`per-call`), else the tool switched off as
- * the harness launches (`at-launch`), else Mako's instructions alone
+ * allows and says how in its `nativeRouting` capability: a launch exclusion
+ * (`at-launch`), a refusal naming `agents_start` (`per-call`) or Mako's instructions alone
  * (`instructions`). What still runs natively is observed as before
  * (`NativeAgentRoster`).
  */
@@ -53,6 +52,17 @@ export interface NativeSpawnTools {
    * (agy's `send_message` to `fin:payments`): each call is refused naming `agents_send` (`messageRefusal`).
    */
   messages?: { tools: readonly string[]; send: string }
+  /** Direct computer tools hear a suggestion only when the launch offers Control. */
+  computer?: readonly string[]
+  /** A mixed scheduler may also inspect or stop jobs. Only calls that schedule work move to Mako. */
+  schedules?: { create: string; tools: Readonly<Record<string, (input: JsonObject) => boolean>> }
+}
+
+/** Read the provider's arguments only for a scheduler it declared. */
+export function scheduleRefusal(spawns: NativeSpawnTools, tool: string, input: JsonObject): string | undefined {
+  const schedules = spawns.schedules
+  if (!schedules || !Object.hasOwn(schedules.tools, tool) || !schedules.tools[tool]?.(input)) return undefined
+  return `For recurring work call ${schedules.create} with action "list" for the definition guide, then propose "create" for approval. For a delay in this Thread use wait. If unavailable, report the restriction.`
 }
 
 /** A harness's call as a native spawn, or undefined for a tool that starts no agent, or a call of one that starts none. */
@@ -100,8 +110,8 @@ export const NATIVE_CHILD_INSTRUCTIONS = "You're a native subagent of a Mako Thr
 /**
  * How a harness's driver keeps its native spawns with Mako on every Thread that has `agents_start`, declared once and
  * as firmly as the harness allows. `per-call`: its harness asks before each call, and `spawns` names each of its tools
- * that can start an agent and how a call of it reads; each is refused with `spawnRefusal`. `at-launch`: the harness
- * takes no answer per call, so a switch its process or session takes when it starts removes the tools. `instructions`:
+ * that can start an agent and how a call of it reads; each is refused with `spawnRefusal`. `at-launch`: the launcher
+ * requests removal. A hook can still guard a call from an older session. `instructions`:
  * neither was seen to work, so Mako's instructions carry the rule (`reason` says why) and the roster shows what runs.
  * `verified` names the version it was seen to work on, as the harness's launch reads it, and how.
  */

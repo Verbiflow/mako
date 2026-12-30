@@ -36,8 +36,8 @@ import { dedicatedLease, type OpenCodeLease } from "./server-lease.js"
 import { openCodeShellEnvironment } from "./pool.js"
 import { openCodeSharesServers } from "./version.js"
 import { resolveOpenCodeInstallation, locateOpenCodeSession, verifyOpenCodeSession, OpenCodeVersions } from "./installation.js"
-import { configureOpenCodeAttachments, configureOpenCodePermissions } from "./permissions.js"
-import { applyLayerEnvironment, layerOf } from "../mako-layer.js"
+import { configureOpenCodeAttachments, configureOpenCodePermissions, excludeOpenCodeSpawns } from "./permissions.js"
+import { applyLayerEnvironment, layerOf, spawnsRemoved } from "../mako-layer.js"
 import { OPENCODE_DEFAULT_MODE, openCodeAgentForMode, openCodeLaunchAccess, openCodeModeForAgent, openCodeModes, openCodeSessionModes } from "./access.js"
 import { opencodeLayer } from "./layer.js"
 import { awaitOpenCodePlugins, loadOpenCodeCatalog, openCodeLaunchId, openCodeReportedSettings, openCodeRequestedModel, sameOpenCodeModel, type OpenCodeCatalog, type OpenCodeModelRef } from "./catalog.js"
@@ -753,16 +753,18 @@ export function createOpenCodeDriver(dependencies: OpenCodeDriverDependencies): 
       const { trace } = options
       const delivery = dependencies.toolDelivery?.get(options.conversationId)
       if (sessions.get(options.conversationId)?.closed === false) throw new Error("This OpenCode binding is already connected")
-      const { env } = options.accountLaunch
+      const env = { ...options.accountLaunch.env }
       delete env.CLAUDECODE
       delete env.CLAUDE_CODE_ENTRYPOINT
       const launchAccess = openCodeLaunchAccess(options.modeId, options.launchModeId)
       configureOpenCodePermissions(env, launchAccess)
       configureOpenCodeAttachments(env, dependencies.attachments)
+      const layer = layerOf(options)
+      // The pool keys servers by environment, so a launch without delegation never inherits this exclusion.
+      if (spawnsRemoved(layer, "opencode", "Build and Plan permissions", options.conversationId)) excludeOpenCodeSpawns(env)
       // What a shared server runs with: the account and the access tier's rules, and nothing of this conversation's.
       const shared = { ...env }
       applyLayerEnvironment(shared, {})
-      const layer = layerOf(options)
       // OpenCode needs the file before its process starts. The binding's note carries later registration failures.
       const primer = instructionText(layer)
       const conditional = primer && options.conversationTools?.makoUrl
@@ -776,7 +778,7 @@ export function createOpenCodeDriver(dependencies: OpenCodeDriverDependencies): 
       const nativePath = options.resume ? await trace.step("session-resume", () => verifyOpenCodeSession(stores, options.resume!, options.threadPath, env)) : undefined
       const cwd = requestedCwd || homedir()
       // Mako's MCP servers are prepared while the server starts, which takes them only once its plugins are active.
-      const preparing = trace.step("mcp-preparation", () => mcpServers(options, options.accountLaunch.env))
+      const preparing = trace.step("mcp-preparation", () => mcpServers(options, env))
       const rooting = dependencies.approvalRoot()
       void Promise.allSettled([preparing, rooting])
       // A place on a shared server where this OpenCode can keep conversations apart there; otherwise one of its own.

@@ -1,15 +1,22 @@
 import { BUILD_HOOK_SECONDS } from "../../contracts/build-gate.js"
 import { z } from "zod"
 import { hostLog } from "../../base/host-log.js"
-import { deliveredRoute } from "../tool-delivery.js"
-import { routeShellCall } from "../../contracts/native-calls.js"
+import { deliveredRoute, routeShellCall } from "../../contracts/native-calls.js"
 import type { JsonObject } from "../../contracts/json.js"
 import { readOnlyCommand } from "../../attribution/index.js"
 import type { AcpCallHooks } from "../acp-source.js"
+import { nativeSpawn, scheduleRefusal, SpawnArguments, spawnRefusal, WORKFLOW_INSTEAD, type NativeSpawnTools } from "../../contracts/native-routing.js"
 import { grokPersonCode } from "./person-code.js"
 
-/** Grok's shell tool, whose calls Mako routes. */
-const GROK_SHELL = "run_terminal_command"
+/** Both tools run shell commands. A monitor always wakes Grok in the background. */
+const GROK_SHELLS = ["run_terminal_command", "monitor"]
+
+const GROK_SPAWNS = {
+  start: "mako__agents_start",
+  tools: { spawn_subagent: () => ({}), workflow: () => ({ instead: WORKFLOW_INSTEAD }) },
+  schedules: { create: "mako__automation", tools: { scheduler_create: () => true } },
+} satisfies NativeSpawnTools
+
 /**
  * Grok's tools that only read or ask, which never wait for a turn's checkpoint (its tool table, 1.0.77): every other
  * call does, whatever it is. That's its shell and `monitor`, its edits and Write, its image tools, an MCP tool
@@ -56,34 +63,43 @@ export const GROK_CALL_HOOKS: AcpCallHooks = {
       // Every tool: which wait is `writes.holds`'s to say, so a tool Grok adds waits until it's known to only read.
       // A build may wait here for its slot (`BuildGate`): the hook outlasts that wait.
       pre_tool_use: [{ matcher: ".*", hookCallbackIds: ["mako-pre"], timeout: BUILD_HOOK_SECONDS }],
-      post_tool_use: [{ matcher: `^${GROK_SHELL}$`, hookCallbackIds: ["mako-post"], timeout: 10 }],
+      post_tool_use: [{ matcher: `^(${GROK_SHELLS.join("|")})$`, hookCallbackIds: ["mako-post"], timeout: 10 }],
     },
   },
   method: "_x.ai/hooks/run",
-  answer(params, thread): JsonObject {
+  answer(params, thread, spawnsOff): JsonObject {
     const run = HookRun.safeParse(params)
-    const command = run.data?.toolInput?.command
-    const shares = run.data?.toolName === GROK_SHELL ? SHARED_CALL_SHELL.test(command ?? "") : run.data?.toolName !== "read_file" && SHARED_CALL_FILE.test(run.data?.toolInput?.file_path ?? "")
-    if (run.data?.hookEventName === "pre_tool_use" && shares) {
-      hostLog("routing", "native call denied", { harness: "grok", tool: run.data.toolName, family: "files", rule: "shared-call-file", session: run.data.sessionId })
+    if (!run.success) return {}
+    const { toolName: tool = "", toolInput, hookEventName } = run.data
+    const pre = hookEventName === "pre_tool_use"
+    if (pre && (Object.hasOwn(GROK_SPAWNS.schedules.tools, tool) || (spawnsOff && Object.hasOwn(GROK_SPAWNS.tools, tool)))) {
+      const input = SpawnArguments.parse(toolInput)
+      const spawn = nativeSpawn(GROK_SPAWNS, tool, input)
+      const reason = spawn ? spawnRefusal(spawn) : scheduleRefusal(GROK_SPAWNS, tool, input)
+      if (reason) return { decision: "deny", reason: thread.limit ?? reason }
+    }
+    const command = toolInput?.command
+    const shell = GROK_SHELLS.includes(tool)
+    const shares = shell ? SHARED_CALL_SHELL.test(command ?? "") : tool !== "read_file" && SHARED_CALL_FILE.test(toolInput?.file_path ?? "")
+    if (pre && shares) {
+      hostLog("routing", "native call denied", { harness: "grok", tool, family: "files", rule: "shared-call-file", session: run.data.sessionId })
       return { decision: "deny", reason: SHARED_CALL_WORDS }
     }
-    if (!run.success || run.data.toolName !== GROK_SHELL || !command) return {}
-    const route = deliveredRoute(thread, routeShellCall(thread, { command, ...run.data.cwd && { cwd: run.data.cwd } }))
-    const pre = run.data.hookEventName === "pre_tool_use"
+    if (!shell || !command) return {}
+    const route = deliveredRoute(thread, routeShellCall(thread, { command, background: tool === "monitor" || toolInput.block_until_ms === 0, ...run.data.cwd && { cwd: run.data.cwd } }))
     if (route.kind === "deny" && pre) {
-      hostLog("routing", "native call denied", { harness: "grok", tool: GROK_SHELL, family: route.family, rule: route.rule, session: run.data.sessionId })
+      hostLog("routing", "native call denied", { harness: "grok", tool, family: route.family, rule: route.rule, session: run.data.sessionId })
       return { decision: "deny", reason: route.message }
     }
     if (route.kind === "warn" && run.data.hookEventName === "post_tool_use") {
-      hostLog("routing", "native call warned", { harness: "grok", tool: GROK_SHELL, family: route.family, rule: route.rule, session: run.data.sessionId })
+      hostLog("routing", "native call warned", { harness: "grok", tool, family: route.family, rule: route.rule, session: run.data.sessionId })
       return { additionalContext: route.message }
     }
     return {}
   },
   shell(params) {
     const run = HookRun.safeParse(params).data
-    const command = run?.toolName === GROK_SHELL ? run.toolInput?.command : undefined
+    const command = run?.toolName && GROK_SHELLS.includes(run.toolName) ? run.toolInput?.command : undefined
     return command ? { command, before: run?.hookEventName === "pre_tool_use" } : undefined
   },
   withWords: (answer, words) => ({ ...answer, additionalContext: [answer.additionalContext, words].filter(Boolean).join("\n\n") }),
@@ -95,7 +111,7 @@ export const GROK_CALL_HOOKS: AcpCallHooks = {
       const tool = run.data.toolName ?? ""
       if (GROK_READS.has(tool)) return false
       const command = run.data.toolInput?.command
-      return !(tool === GROK_SHELL && command && readOnlyCommand(command))
+      return !(GROK_SHELLS.includes(tool) && command && readOnlyCommand(command))
     },
     personCodeRuns: grokPersonCode,
   },

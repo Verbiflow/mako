@@ -4,16 +4,18 @@ import { KEPT_FIELD_WORDS } from "@mako/host/tools/compact-schema"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js"
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
-import { ORCHESTRATION_INSTRUCTIONS } from "@mako/host/contracts/agent-tools"
+import { AGENT_TOOL_ROLES, ORCHESTRATION_INSTRUCTIONS } from "@mako/host/contracts/agent-tools"
 import { ALWAYS_LOADED_TOOLS, FIELD_WORDS_PARAM, MAKO_THREAD_SERVER, withoutFieldWords, withoutInstructions } from "@mako/host/contracts/mcp-reach"
 import { carriedBlocks, MAKO_SERVER_INSTRUCTIONS, primerBlocks, primerText, serverTailBlock } from "@mako/host/contracts/primer"
 import type { LayerCapabilities } from "@mako/host/contracts/mako-layer"
 import { REPORT_FOLLOW_UP_INSTRUCTIONS } from "@mako/host/contracts/report-actions"
+import { launchCalls, launchRouting } from "@mako/host/conversations/live-runtime"
 import { makoNote } from "@mako/host/conversations/mako-note"
 import { registerAgentTools } from "@mako/host/conversations/agent-tools"
 import { registerThreadTools } from "@mako/host/conversations/thread-move-tool"
 import { antigravityAcp } from "@mako/host/harnesses/antigravity/acp"
 import { acpInstructionText, launchReach } from "@mako/host/harnesses/acp"
+import { ControlResidency } from "@mako/host/control/residency"
 import { ToolDelivery } from "@mako/host/harnesses/tool-delivery"
 import { callGateAnswer, conversationGateAnswer, PendingNotes } from "@mako/host/harnesses/call-gate"
 import { CallNotes } from "@mako/host/harnesses/call-notes"
@@ -128,6 +130,28 @@ const duplicate = layerOf({ conversationTools: { ...tools, servers: [
   { name: "mako", url: "https://example.com/other" }, { name: "mako-computer", url: "https://example.com/other" },
 ] } })
 assert.deepEqual(duplicate.servers.map(server => server.url), [tools.computerUrl, tools.makoUrl], "a duplicate can't shadow the binding's servers")
+{
+  const residency = new ControlResidency({
+    sessions: {
+      get: () => undefined, startOptional: async () => ({ unavailable: "no control" }),
+      stop: async () => {}, suspend: () => false, resume: () => false,
+    },
+    grants: () => ({ mint: () => tools, revoke() {} }),
+    browser: () => undefined, journal: () => "", notice() {},
+  })
+  const failed = await residency.tools("binding", "conversation")
+  assert.ok(failed)
+  assert.deepEqual(layerOf({ conversationTools: failed }).servers.map(server => server.name), ["mako"])
+  assert.doesNotMatch(layerOf({ conversationTools: failed }).instructions.map(block => block.text).join(" "), /mako-computer/)
+  assert.equal(new ToolDelivery(failed).computer, "unavailable")
+  assert.equal(launchCalls({}, "conversation", "/project", failed, undefined)?.().computer, false)
+  assert.equal(launchCalls({}, "conversation", "/project", tools, undefined)?.().computer, true)
+  for (const grant of [undefined, { token: tools.token, computerUrl: tools.computerUrl }]) {
+    assert.equal(launchCalls({}, "conversation", "/project", grant, undefined), undefined)
+    assert.equal(launchRouting({ agents: () => undefined }, "session", grant), undefined)
+  }
+  assert.equal(new ToolDelivery(tools).computer, "offered")
+}
 const computerOnly = layerOf({ conversationTools: { token: tools.token, computerUrl: tools.computerUrl } })
 const unchecked = launchReach(antigravityAcp.layer, { callsUnchecked: true })
 assert.equal(acpInstructionText(computerOnly, unchecked), undefined, "a computer grant alone carries no Thread instructions")
@@ -211,6 +235,22 @@ assert.equal(serverTailBlock(CLAUDE_INSTRUCTIONS_CUT), undefined, "nothing is pa
 // Over HTTP, as the harnesses connect: the plain URL serves the instructions, Codex's serves none.
 const handed: unknown[] = []
 const door = { invoke: async (_channel: string, args: unknown[]) => { handed.push(args[1]); return {} }, caller: () => ({ kind: "person" as const }), filled: () => ({}) }
+for (const role of AGENT_TOOL_ROLES) {
+  const scoped = await startConversationMcp({ authorizeAgent() {} }, async () => ({}), [
+    server => registerAgentTools(server, door, role),
+    server => registerThreadTools(server, door, role),
+  ])
+  const client = new Client({ name: "role-check", version: "1" })
+  try {
+    const grant = scoped.mint("binding", "conversation")
+    await client.connect(new StreamableHTTPClientTransport(new URL(grant.makoUrl!), { requestInit: { headers: { Authorization: `Bearer ${grant.token}` } } }))
+    const names = (await client.listTools()).tools.map(tool => tool.name)
+    for (const name of ["agents_start", "agents_send", "automation", "wait"]) assert.ok(names.includes(name), `${role} can find ${name}`)
+  } finally {
+    await client.close()
+    await scoped.close()
+  }
+}
 let active = true
 let calls = 0
 const servers = await startConversationMcp({ authorizeAgent() { if (!active) throw new Error("No active turn") } }, async () => ({ content: [] }), [

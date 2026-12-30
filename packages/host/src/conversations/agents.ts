@@ -18,7 +18,7 @@ import { AgentWakes, DIGEST_WAITS, type Notice, type ResultNeed } from "./agent-
 import { ThreadViewers } from "./thread-viewers.js"
 import { namedUuid } from "./cloud-moves.js"
 import { carriedDigest } from "../contracts/delivery-retry.js"
-import type { ConversationChildren } from "./live-runtime.js"
+import { callThreadOf, type ConversationChildren } from "./live-runtime.js"
 import { FinMoves } from "./fin-moves.js"
 import { PullFacts } from "./pull-facts.js"
 import { finPulls, readingFor } from "./fin-pulls.js"
@@ -467,6 +467,7 @@ export class Agents implements AgentOperations, ConversationChildren {
     this.waitScripts = new WaitScripts({
       waits: () => this.turnWaits,
       wait: (id) => this.store()?.turnWait(id),
+      calls: (conversation, cwd) => callThreadOf(this.store(), conversation, cwd, undefined),
       ...(deps.waitRuns && { runs: deps.waitRuns }),
       ...(deps.deviceCall && { device: deps.deviceCall }),
       tier: (conversation) => this.states.tierOfConversation(conversation),

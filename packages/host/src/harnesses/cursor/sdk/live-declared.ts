@@ -73,11 +73,11 @@ export function cursorLiveDeclared(dependencies: Pick<CursorSdkDriverDependencie
     review: { kind: "mako", reason: "Cursor's SDK has no review; Bugbot reviews pull requests on Cursor's servers." },
     promptSuggestions: { kind: "unavailable", reason: "SDK 1.2.0 has no next-prompt suggestion." },
     sessionTitle: { kind: "unavailable", reason: "SDK 1.2.0 has no call that names an agent." },
-    approvalEvidence: { kind: "no-interactive-requests", reason: "Local SDK runs expose no interactive approval request or answer method. Native tool availability and workspace hooks enforce access." },
+    approvalEvidence: { kind: "no-interactive-requests", reason: "Mako runs Agent without the SDK's optional onToolApproval callback. Native tool availability and workspace hooks enforce access." },
     planning: { via: "setting", option: CURSOR_PLAN_OPTION.id, proposal: "createPlan's `plan` argument, built by a message that asks for the implementation",
       feedback: { kind: "next-message", reason: "createPlan asks nothing, so the turn ends with the plan." } },
     nativeAgents: { kind: "observed", via: "`task` tool calls and the subagent runs they start." },
-    nativeRouting: { kind: "at-launch", via: "`disallowedTools: [\"task\"]` on the SDK's `Agent.create` and every `Agent.resume`, which removes the task tool. Cursor's SDK answers no call before it runs but the shell's, so a refusal can't name `agents_start`; the instructions do.", verified: { version: "1.2.0", how: "test:native-routing-cursor (2026-11-01), real turns asking for a subagent: a Thread switched off called no task tool and said it had none, as did that Thread resumed; one left on ran its task and its subagent was observed" } },
+    nativeRouting: { kind: "at-launch", via: "`disallowedTools: [\"task\"]` on the SDK's `Agent.create` and every `Agent.resume`, which removes the task tool. The instructions name `agents_start` in its place.", verified: { version: "1.2.0", how: "test:native-routing-cursor (2026-11-01), real turns asking for a subagent: a Thread switched off called no task tool and said it had none, as did that Thread resumed; one left on ran its task and its subagent was observed" } },
     layer: cursorLayer.capabilities,
     modelRoutes: { kind: "absent", reason: "Cursor's SDK runs its models through Cursor's own service and takes no endpoint of the person's." },
     modelTrace: {

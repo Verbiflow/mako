@@ -7,6 +7,7 @@ import { hostLog, hostWarn } from "../base/host-log.js"
 import type { AccessTier } from "../contracts/access.js"
 import type { JsonObject, JsonValue } from "../contracts/json.js"
 import type { TurnWaitOn, TurnWaitResult, TurnWaitScript } from "../contracts/thread-tools.js"
+import { routeShellCall, type CallThread } from "../contracts/native-calls.js"
 import { commandWords, WAIT_COMMAND_MAX } from "../contracts/wait-commands.js"
 import { turnWaitItemKey, WAIT_EVERY_S, type TurnWait, type TurnWaitCancel, type TurnWaitItem, type TurnWaitMet } from "../contracts/turn-waits.js"
 import { pause, tail, type WaitRuns, type WaitTry } from "../workspaces/index.js"
@@ -69,6 +70,7 @@ export interface WaitScriptsDeps {
   waits(): Pick<TurnWaits, "met" | "fireNow">
   /** The wait as the store has it now. */
   wait(id: string): TurnWait | undefined
+  calls(conversation: string, cwd: string): CallThread
   runs?(): WaitRuns | undefined
   /** One operation of the conversation's Thread on another of the person's devices (`RemoteControl.call`). */
   device?(conversation: string, device: string, command: JsonObject, signal: AbortSignal): Promise<JsonValue>
@@ -123,6 +125,8 @@ export class WaitScripts {
         if (!this.#deps.device) return { refused: "unavailable", why: "This host doesn't reach your other devices." }
         // The person there allows each call below full access, which a script tried over and over would ask each time.
         if ("passes" in on && tier !== "full") return { refused: "access", why: `Below full access the person on ${on.device} allows each command, so a script can't be tried there again and again. Use {run, device} with a command that ends when it's true.` }
+        const route = routeShellCall({}, { command, background: true })
+        if (route.kind === "deny") return { refused: "access", why: route.message }
         commands.push([index, on])
         continue
       }
@@ -132,6 +136,8 @@ export class WaitScripts {
       if (!base) return { refused: "invalid", why: "This Thread has no folder here to run it in." }
       const found = await runs.folder(base, on.cwd)
       if ("why" in found) return { refused: "invalid", why: found.why }
+      const route = routeShellCall(this.#deps.calls(conversation, base), { command, cwd: found.folder, background: true })
+      if (route.kind === "deny") return { refused: "access", why: route.message }
       if ("run" in on) {
         const key = JSON.stringify([found.folder, command])
         const first = seen.get(key)
@@ -342,6 +348,11 @@ export class WaitScripts {
       if (tier === undefined && !item.allowed && this.#deps.cwd(wait.conversation) !== undefined) continue
       if (tier !== undefined && (RUNS_NOTHING.has(tier) || (tier !== "full" && !item.allowed)))
         return this.#giveUp(wait.id, item, `this Thread's access changed to ${tier}, which doesn't let it run, so Mako stopped trying`)
+      // A condition kept over a restart can predate the current policy. Never retry a refusal.
+      const base = this.#deps.cwd(wait.conversation) ?? item.cwd
+      const thread = item.device === undefined && base ? this.#deps.calls(wait.conversation, base) : {}
+      const route = routeShellCall(thread, { command: item.script, cwd: item.cwd, background: true })
+      if (route.kind === "deny") return this.#giveUp(wait.id, item, route.message)
       const tried = await this.#attempt(wait.conversation, item, signal)
       if (signal.aborted) return
       this.#lastTry.set(key, tried)

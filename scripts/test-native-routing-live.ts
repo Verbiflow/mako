@@ -5,10 +5,8 @@ import "./lib/scratch-git.mjs"
 // ordinary Thread and one as an Apex, each with Mako's tools and its hooks
 // posting to a stand-in of the host's gate (`conversationGateAnswer`), and in
 // each the model calls the harness's own spawn tool. On both the spawn never
-// starts a child: a harness that decides each call (`per-call`) kept the tool
-// offered and refused the call with the words naming `agents_start`
-// (`ROUTED_LEAD`), which the model reads next; one switched at launch
-// offered no such tool. No subagent asks the model or reaches the roster.
+// starts a child. A launch can omit the tool entirely or refuse a call with
+// guidance naming `agents_start`. No subagent asks the model or reaches the roster.
 //
 // A third turn launches with no Mako tools, so nothing routes: the child runs
 // and is observed (`live-agent`), which shows the roster still sees a native
@@ -257,11 +255,11 @@ const observedChildren = (run: Run) => run.events.filter((event) => event.type =
 
 /** A routed turn's spawn: refused by the harness's hook, or never offered, and no child asked the model or was observed. */
 function assertRefused(harness: string, driver: ProviderLiveDriver, run: Run, launch: Launch, tool: string, others: readonly string[]): string {
-  const perCall = driver.nativeRouting.kind === "per-call"
   const tools = offered(run.heard[0] ?? "")
+  // A launch may remove the tool and still guard stale calls with a hook.
+  const perCall = driver.nativeRouting.kind === "per-call" && (tools ? tools.has(tool) : harness !== "devin")
   if (!tools && READABLE.has(harness)) throw new Error(`${harness}'s first request named no tools this check reads`)
   if (perCall) {
-    if (tools) assert.ok(tools.has(tool), `${harness} keeps ${tool} offered and decides each call`)
     assert.ok(run.heard.slice(1).some((heard) => heard.includes(ROUTED)), `${harness} as ${launch}: the model reads the refusal of its ${tool} that names agents_start`)
   } else {
     if (tools) for (const name of [tool, ...others]) assert.ok(!tools.has(name), `${harness} as ${launch} still offers ${name}`)

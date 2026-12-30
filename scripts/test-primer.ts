@@ -1,6 +1,5 @@
 import assert from "node:assert/strict"
-import { FIN_SUBAGENT, MAKO_SERVER_INSTRUCTIONS, POLICY, primerBlocks, primerText, ROUTES_LEAD, type PrimerThread } from "@mako/host/contracts/primer"
-import { CLAUDE_FIN_DEFINITION, CLAUDE_START_TOOL } from "@mako/host/harnesses/claude/routing"
+import { MAKO_SERVER_INSTRUCTIONS, POLICY, primerBlocks, primerText, ROUTES_LEAD, type PrimerThread } from "@mako/host/contracts/primer"
 import { launchInstructions } from "@mako/host/harnesses/live-driver"
 import { SHOW_MEDIA_LINE } from "@mako/sessions/turn-media"
 
@@ -14,8 +13,8 @@ for (const line of ["Prefer worktree_move", "Prefer pull_request_open", "app_sta
 assert.equal(routes.text.includes("Not `"), false)
 for (const rule of ["only when the person asks", "Never put a token", "Say what wasn't run or verified"])
   assert.ok(policy.text.includes(rule), rule)
-// Mako steers, never refuses the person: their named tool wins, and a subagent they ask for is a Fin, unexplained.
-for (const rule of ["never a reason to refuse the person", "when they name another tool or command (gh, Playwright, a script), use it", "start it without explaining", "say once that it's off here and offer the Fin"])
+// A named tool remains subject to the same permission and routing rules.
+for (const rule of ["Use the person's named tools", "within access", "agents_send for coordination", "explain the limit and offer a Fin"])
   assert.ok(policy.text.includes(rule), rule)
 // No line reads as a rule the model could cite against the person.
 for (const word of [/\bforbid/i, /\bprohibit/i, /\bnot allowed\b/i, /gh pr merge is refused/])
@@ -45,8 +44,6 @@ const tools = { token: "t", computerUrl: "http://127.0.0.1/computer", makoUrl: "
 assert.equal(launchInstructions({ conversationTools: tools, primer: false }), SHOW_MEDIA_LINE)
 assert.equal(launchInstructions({ conversationTools: tools }), primerText(thread))
 assert.equal(launchInstructions({}), undefined)
-assert.equal(CLAUDE_FIN_DEFINITION.tools[0], CLAUDE_START_TOOL)
-assert.equal(FIN_SUBAGENT.tools[0], "agents_start")
 
 const full = primerText(thread)
 console.log(`primer: routes ${routes.text.length} chars, policy ${policy.text.length}, both ${full.length}`)
