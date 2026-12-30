@@ -43,7 +43,6 @@ export async function prepareDevinMcp(
   holdsWrites = false
 ) {
   const gate = routesCalls ? conversationCallGate(servers) : undefined
-  const ownConfig = gate !== undefined
   const root = await mkdtemp(join(tmpdir(), "mako-devin-mcp-"))
   const source = env.XDG_CONFIG_HOME || join(homedir(), ".config")
   try {
@@ -64,7 +63,7 @@ export async function prepareDevinMcp(
       if (error.code === "ENOENT") return []
       throw error
     })
-    const written = new Set(["mcp_config.json", ...ownConfig ? ["config.json"] : []])
+    const written = new Set(["mcp_config.json", ...gate ? ["config.json"] : []])
     for (const entry of nativeEntries) {
       if (!written.has(entry.name))
         await linkEntry(
@@ -99,9 +98,15 @@ export async function prepareDevinMcp(
       }
     }
     await publishFile(join(directory, "mcp_config.json"), JSON.stringify(config), { mode: 0o600 })
-    if (ownConfig) {
+    if (gate) {
       const settings = DevinSettings.parse(JSON.parse(await nativeFile(join(source, "devin", "config.json"))))
-      const config = { ...settings, ...gate && { hooks: withDevinGate(settings.hooks, gate, holdsWrites) } }
+      // In 3000.18.13 ACP, disabled_tools still offered run_subagent on both new and resumed sessions.
+      // The dedicated switch removed both subagent tools. Keep the hook for builds that still offer a spawn.
+      const config = {
+        ...settings,
+        subagents_enabled: false,
+        hooks: withDevinGate(settings.hooks, gate, holdsWrites),
+      }
       await publishFile(join(directory, "config.json"), JSON.stringify(config), { mode: 0o600 })
     }
     env.XDG_CONFIG_HOME = root

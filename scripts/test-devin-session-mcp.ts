@@ -11,6 +11,8 @@ import {
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { z } from "zod"
+import { NativeStores } from "@mako/sessions/read-only-sqlite"
+import { createDevinAcpSource } from "@mako/host/harnesses/devin/acp"
 import { hookMayWrite } from "@mako/host/harnesses/call-gate"
 import { devinPersonCodeRuns } from "@mako/host/harnesses/devin/person-code"
 import { DEVIN_ROUTED_MATCHER, DEVIN_WRITE_MATCHER, DEVIN_WRITING_TOOLS, devinHoldsWrites, devinToolReads, prepareDevinMcp } from "@mako/host/harnesses/devin/session-mcp"
@@ -94,6 +96,34 @@ try {
   // The gate's hook: for the shell and the spawn tool on a launch that holds no writes, before every tool that may write on one that does.
   {
     const mako = { name: "mako", type: "http" as const, url: "http://127.0.0.1:9/c/mako", headers: [{ name: "Authorization", value: "Bearer fixture" }] }
+    const provider = createDevinAcpSource(new NativeStores(false))
+    assert.equal(provider.review.kind, "mako")
+    assert.equal(provider.review.reviewer, undefined, "the normal review prompt runs in this Thread")
+    const path = join(root, "devin", "config.json")
+    const settings = { disabled_tools: ["webfetch"], permissions: { deny: ["Write(**)"] }, hooks: { PreToolUse: [{ matcher: "read", hooks: [] }] } }
+    await writeFile(path, JSON.stringify(settings))
+    for (const resume of [undefined, "prior"]) {
+      for (const routesCalls of [false, true]) {
+        const spec = await provider.launch({ cwd: root, appPath: root, execPath: process.execPath, resume, routesCalls })
+        assert.ok(spec?.prepareMcp)
+        for (const servers of [[mako], []]) {
+          const env: NodeJS.ProcessEnv = { XDG_CONFIG_HOME: root }
+          const dispose = await spec.prepareMcp(servers, env)
+          try {
+            const written = JSON.parse(await readFile(join(env.XDG_CONFIG_HOME!, "devin", "config.json"), "utf8"))
+            if (routesCalls && servers.length) {
+              assert.equal(written.subagents_enabled, false)
+              assert.deepEqual(written.disabled_tools, settings.disabled_tools)
+              assert.deepEqual(written.permissions, settings.permissions)
+              assert.deepEqual(written.hooks.PreToolUse[0], settings.hooks.PreToolUse[0])
+            } else assert.deepEqual(written, settings)
+            assert.equal(await readFile(path, "utf8"), JSON.stringify(settings))
+          } finally {
+            await dispose()
+          }
+        }
+      }
+    }
     const hooksOf = async (holdsWrites: boolean) => {
       const env: NodeJS.ProcessEnv = { XDG_CONFIG_HOME: root }
       const cleanup = await prepareDevinMcp([mako], env, true, holdsWrites)
@@ -124,6 +154,8 @@ try {
     assert.ok(builds.length > 0)
     for (const build of builds) {
       const offered = Recorded.parse(JSON.parse(readFileSync(new URL(build, fixtures), "utf8"))).configurations.flatMap((configuration) => Object.keys(configuration.tools))
+      for (const name of ["run_subagent", "read_subagent", "exec", "read", "grep", "todo_write"])
+        assert.ok(offered.includes(name), `${build}: recorded standalone tool ${name}`)
       const unplaced = [...new Set(offered)].filter((tool) => !hooked.test(tool) && !devinToolReads(tool))
       assert.deepEqual(unplaced, [], `${build}: tools the hook neither runs for nor knows as reading`)
     }

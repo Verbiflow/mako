@@ -122,7 +122,7 @@ export const antigravityAcp: ProviderAcpSource = {
   }),
   planning: { via: "mode", mode: "plan", proposal: "A completed implementation_plan.md artifact that requests feedback.",
     feedback: { kind: "next-message", reason: "An ACP permission answer carries the selected option." } },
-  nativeRouting: { kind: "per-call", via: "The PreToolUse command hook of Mako's `hooks.json` refuses `invoke_subagent`, `swarm` `add` and `run_workflow` (its subagents', workers' and workflow agents' too) with words naming `agents_start` and the same work as its calls, and `send_message` with words naming `agents_send`, read by the model as the call's error. On a launch with Mako's hooks (one routing calls).", verified: { version: "1.5.19", how: "test:native-routing-live (2026-12-03), against the scripted model in a scratch home and a scripted Gemini endpoint: on an ordinary Thread and an Apex each of `invoke_subagent`, a `swarm` `add` of two and a `run_workflow` of two agents was refused by the hook and the model read the agents_start message next, no child agent asked the model or was observed; with no Mako tools each ran and its children were observed" }, spawns: AGY_SPAWNS },
+  nativeRouting: { kind: "per-call", via: "The PreToolUse command hook of Mako's `hooks.json` refuses `invoke_subagent`, `swarm` `add` and `run_workflow` (its subagents', workers' and workflow agents' too) with words naming `agents_start` and the same work as its calls, `send_message` with words naming `agents_send` and autonomous schedules with words naming `automation`, read by the model as the call's error. On a launch with Mako's hooks (one routing calls).", verified: { version: "1.5.19", how: "test:native-routing-live (2026-12-03), against the scripted model in a scratch home and a scripted Gemini endpoint: on an ordinary Thread and an Apex each of `invoke_subagent`, a `swarm` `add` of two and a `run_workflow` of two agents was refused by the hook and the model read the agents_start message next, no child agent asked the model or was observed; with no Mako tools each ran and its children were observed" }, spawns: AGY_SPAWNS },
   // agy 1.5.26 offers the tools of servers a client hands it over ACP only by name, reached through `call_mcp_tool`, unless
   // the session names them eager: Mako's tools then reached its model without a description, and a tool Mako's
   // `call_tool` reached sent its answer nowhere (`npx tsx scripts/probe-mako-tools-seen.ts antigravity`, 2026-12-08).
@@ -205,7 +205,11 @@ export const antigravityAcp: ProviderAcpSource = {
     const gemini = env.GEMINI_HOME || join(env.HOME || homedir(), ".gemini")
     const run = await claimAgyRunDirectory({ gemini, account: agyDataDirectory(env), resume, runsNoTurn: warmup })
     return { command, args: [...agyArgs(env, run.directory), ...hooks ? ["--add-dir", hooks] : []], accountVariables: AGY_ACCOUNT_VARIABLES,
-      configureEnvironment(launchEnv) { launchEnv.MAKO_AGY_RUN_DIRECTORY = run.directory }, ended: run.release,
+      configureEnvironment(launchEnv) {
+        // A restored workspace can still contain the hook folder. Only this launch may grant it a destination.
+        routeAgyCalls([], launchEnv)
+        launchEnv.MAKO_AGY_RUN_DIRECTORY = run.directory
+      }, ended: run.release,
       ...!env.GEMINI_API_KEY && await agyOnAgentPlatform(join(gemini, agyDataDirectory(env))) && { lifetime: AGENT_PLATFORM_LIFETIME },
       ...!hooks && { callsUnchecked: true },
       ...env?.GEMINI_API_KEY && { authenticateWith: "gemini-api-key" },

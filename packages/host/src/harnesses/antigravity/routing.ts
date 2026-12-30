@@ -38,6 +38,15 @@ export const AGY_SPAWNS: NativeSpawnTools = {
   // Its prompt teaches `send_message` to a subagent's conversation ID. With none of its own here, its model still
   // reached for it to pass the person's correction to a Fin (`fin:payments`, `eval:orch-tools:live` on 1.5.22, 2026-12-04).
   messages: { tools: ["send_message"], send: `mcp_${MAKO_THREAD_SERVER}_agents_send` },
+  // A single DurationSeconds timer holds this turn. A cron or daemon can wake the model on its own.
+  // Listing and stopping existing timers use manage_task and stay available on resume.
+  schedules: {
+    create: `mcp_${MAKO_THREAD_SERVER}_automation`,
+    tools: {
+      schedule: ({ CronExpression, IsDaemon, MaxIterations }) =>
+        Boolean(CronExpression || IsDaemon || (typeof MaxIterations === "number" && MaxIterations > 1)),
+    },
+  },
   tools: {
     invoke_subagent: () => ({}),
     swarm: (input) => {
