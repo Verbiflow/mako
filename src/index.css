@@ -3,6 +3,7 @@
 @import "tw-animate-css";
 @import "shadcn/tailwind.css";
 @import "@fontsource-variable/geist";
+@import "./components/composer/inline-controls.css";
 
 /* Local Office engines retain file-authored content colors. Their controls use
    the desk's tokens instead of the viewer library's independent blue palette. */

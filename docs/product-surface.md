@@ -192,7 +192,7 @@ beside `agents.addTools` in Skills), off by default and following the account;
 a run of removals of any kind (`RemovalHold`, shared with `skill`) waits for the
 person whatever they say. `scripts/test-config-proposals.ts` covers the kinds,
 `test:proposal-form` how a card reads each, `test:automations-ui` their cards.
-Settings › Rules & skills (`history-section.tsx`, `BackupHistory` in
+Settings › Skills & hooks (`history-section.tsx`, `BackupHistory` in
 `tools/backup-history.ts`, `mako:backups`, `mako:backup-restore`) lists what
 those backups and native config's (`<dataRoot>/backups/native-config`,
 `AuthoringFiles`) keep, newest first, by kind and where each goes back to.
@@ -402,7 +402,7 @@ where it runs and the access level drop to their glyphs first, the branch
 second, and what still overflows scrolls behind a faded edge instead of being
 cut off silently.
 
-Settings › Projects & Git is one page per project (`projects-section.tsx`, opened by `openProjectSettings`, the rail's
+Settings › Projects is one page per project (`projects-section.tsx`, opened by `openProjectSettings`, the rail's
 project menu and the palette's "Project settings: <name>"), the list grouped Active and Hidden (`hiddenProjects`).
 It shows the folder, the branch new Threads start from, the recipe's setup and run commands, its values and carried
 files, and the GitHub repository cloud Threads use (the folder's `origin`). The branch is the host's
@@ -428,7 +428,7 @@ saves with `recipe_save` runs nothing, not even in its own Thread, and can't be 
 that text, so saving can't run through Mako what the harness would ask about; what the person saves in Settings and
 what a full-access agent saves is approved as it's saved (`RecipeApprovals.vouch`), and a published version runs as
 before. The places to answer are the card above the composer (`RecipeApprovalCard`, from `ThreadAppView`'s
-`approval`) and the project's page in Settings › Projects & Git (`ProjectRecipeState`'s `approval`, its row saying "Waiting
+`approval`) and the project's page in Settings › Projects (`ProjectRecipeState`'s `approval`, its row saying "Waiting
 for approval"): every command, value and carried file, and Approve (`mako:recipe-approve`); the strip offers no setup
 meanwhile, and the primer doesn't send agents to set up another. Agents see it in `app_status` and `app_start`'s refusal; one on full access may approve
 with `recipe_approve`, since it can run any command unasked anyway, and below full access only the person approves,
@@ -519,19 +519,34 @@ set it up (`startProjectSetup`); the account builds the snapshot again as soon a
 press follows, and a snapshot behind its published version offers Build. `test-cloud-start.ts` (real repositories,
 captured and laid through the router) and `test-cloud-start-ui.mjs` cover it.
 
-Settings finds one setting, not only its section. Each section lists its settings in the order drawn
+### Settings
+
+The desk has one Settings window. Its four groups share the same search and command palette index.
+On narrow screens the section menu folds away beside search. Selecting a result brings the page into focus.
+Typing alone keeps the current page mounted so an unfinished edit stays put and a disk search costs no disk reads.
+
+| Group | Pages and controls |
+| --- | --- |
+| Agents | Accounts holds Mako, GitHub and provider sign-ins and model connections. Models holds defaults, limits and Fin selection. Usage shows quotas and costs. Rules & memory holds personal and folder instructions, lessons, Apex notes, account rules by role and cloud instruction files. Skills & hooks holds reusable instructions, commands, hooks and earlier file versions. Tools & MCP holds servers, their sign-ins and services. |
+| App | General covers the editor, privacy, background sync, notifications, sound and conversation behavior. Appearance covers theme and chat display. Shortcuts covers Appshots and keys. |
+| Work | Projects holds clone location and each project’s setup, files, variables and recipe. Git covers commit messages, attribution, cloud pull requests and worktrees. Integrations covers local browser, screen and simulator access, API keys, cloud access and UI extensions. |
+| Mako | Devices & sync covers pairing, offline reading, handoff and sharing. Storage covers disk use, retention and cleanup. Maintenance covers updates, version information and diagnostics. |
+
+Links from Changes still open Git at commit messages. Models links to the account rule editor. The old
+`rules#skills`, `integrations#mcp-servers`, `projects#git` and `maintenance#storage` links follow their controls.
+ Each section lists its settings in the order drawn
 (`SettingsSection.rows`: the name, other words for it, and an anchor where the name isn't one), and each is reached
 as `section#anchor`, the same deep link a group always had (`git#commit-messages`): the palette lists every setting
 by its name and words (`settings-items.ts`), Settings' own search lists the ones it finds under their section and
-lights the first as it's typed, and a line elsewhere names its row (`transcript#keep-awake`). A `SettingRow` carries
+opens a match on Enter, and a line elsewhere names its row (`transcript#keep-awake`). A `SettingRow` carries
 its anchor (`data-setting-row`, its name's `settingAnchor` unless given); a group drawn otherwise is found by its id
 or its heading's whole name (`findSetting`). Landing scrolls it to the middle of the pane and lights it a moment with
 the selection's tone, no border (`revealSetting`, `data-setting-reveal`), again each time it's asked for.
 `test-palette-rank.ts` and `test-settings-rows.ts` (every listed setting is drawn where its link lands) cover it.
 
 Setup is what each place a project's Threads run in has for the project:
-Settings › Projects & Git › a project › Setup, a Setup tab in a Thread's side panel
-showing that Thread's own place, and the phone's Settings › Projects & Git. A
+Settings › Projects › a project › Setup, a Setup tab in a Thread's side panel
+showing that Thread's own place, and the phone's Settings. A
 segmented control picks the place (this Mac, each device, Cloud); six parts
 follow in a fixed order (Needs you, Code, Files, Accounts and secrets, Tools,
 Services), and every row ends in one dot and a few words against its source

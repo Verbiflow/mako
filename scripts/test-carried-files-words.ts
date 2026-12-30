@@ -49,7 +49,7 @@ for (const expected of ["Git leaves out .env.local and config/dev.local.json", "
 assert.deepEqual([question.decline, question.accept], ["Move without them", "Copy and move"], "either answer moves it")
 assert.deepEqual(carriedQuestionWords([".env"]), {
   title: "Copy this file to the cloud too?",
-  detail: "Git leaves out .env, so it doesn’t go with the worktree. Mako can keep an encrypted copy in your account and give it to this project’s cloud Threads. Agents never see the values. Asked once; change it in Settings › Projects & Git.",
+  detail: "Git leaves out .env, so it doesn’t go with the worktree. Mako can keep an encrypted copy in your account and give it to this project’s cloud Threads. Agents never see the values. Asked once; change it in Settings › Projects.",
   decline: "Move without it",
   accept: "Copy and move",
 })

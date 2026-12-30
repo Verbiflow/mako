@@ -184,7 +184,7 @@ and paragraphs, a server's or a hook's settings), never a line diff.
   History with Restore.
 - **History and restore.** Every applied proposal, and every change Settings makes, keeps what it replaced in Mako's
   backups: native config already does (`<dataRoot>/backups/native-config`, `keepBackup`); skill-sync's backups move
-  there too (`<dataRoot>/backups/skills`, not `.mako-skill-backups` beside a harness's root). Settings › Rules & skills lists
+  there too (`<dataRoot>/backups/skills`, not `.mako-skill-backups` beside a harness's root). Settings › Skills & hooks lists
   them by kind and target, newest first, and Restore writes one back through the kind's `apply`, as its own change
   with a fresh fingerprint. `BackupHistory` (`tools/backup-history.ts`) is the reader.
 - **Mass deletions are held.** An agent's third removal within ten minutes, of any kind, is a proposal whatever the
@@ -210,7 +210,7 @@ and paragraphs, a server's or a hook's settings), never a line diff.
   a lesson that tells agents to install a server.
 - **Which tools.** `skill` and `mcp` write through it from the start. A rule is `memory_save {scope, lesson, rule:
   true}`: the lesson becomes a line of its scope's layer (`folder` the project's, `you-folder` and `you` the
-  person's), or replaces the line `replaces` names; taking one out stays the person's, in Settings › Rules & skills. Hooks: the
+  person's), or replaces the line `replaces` names; taking one out stays the person's, in Settings › Skills & hooks. Hooks: the
   `hook` tool lists, adds, edits and removes a harness's hooks through `native-authoring`'s preview, so the proposal
   carries the previewed diff and its `base` is the file's revision. A server on Mako's list is a project's by its
   repository's key (`project`), else everyone's. Recipes: `recipe_publish` publishes a proven recipe at once today; it becomes a proposal only
@@ -280,7 +280,7 @@ A key sent before it was recorded can still change once to the recorded one: a p
 is the same folder renamed, and its rules and lessons stay with it and go to the account under the new name. So does a
 repository's folder whose key was the repository's own before it filed under a project folder (`earlierOf`,
 `ProjectIdentities.keys`); what the account kept under the repository's key stays there for a clone of it. A folder
-that is neither stays on this device, and Settings › Rules & skills says so under its name (`Remembered.staying`). Windows folders are one folder whatever their case or `\\?\` prefix
+that is neither stays on this device, and Settings › Rules & memory says so under its name (`Remembered.staying`). Windows folders are one folder whatever their case or `\\?\` prefix
 (`projectPathKey`). A missing remote suspends sync for that folder without deleting its account entries. If the
 folder now names a different project, Mako keeps the old layers and lessons under `detached` in the same local file.
 Their authorship is uncertain, so the new project starts with its own account entries. Edits made there after this

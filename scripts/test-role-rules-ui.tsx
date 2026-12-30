@@ -53,9 +53,9 @@ const textOf = (markup: string) => markup.replace(/<textarea[^>]*>[^<]*<\/textar
 {
   const markup = renderToStaticMarkup(<RoleRulesFields target={target} />)
   assert.deepEqual(textOf(markup), [
-    "For every Fin", "Your own words, which every Fin reads before it starts.", "What every Fin reads",
-    "For every Thread that starts Fins", "Your own words, which any Thread reads before it starts a Fin, Apexes included.", "What every Thread that starts Fins reads",
-    "For every Apex", "Your own words, which every Apex you made reads beside its own rules.", "What every Apex reads",
+    "For every Fin", "Forget", "Your own words, which every Fin reads before it starts.", "What every Fin reads",
+    "For every Thread that starts Fins", "Forget", "Your own words, which any Thread reads before it starts a Fin, Apexes included.", "What every Thread that starts Fins reads",
+    "For every Apex", "Forget", "Your own words, which every Apex you made reads beside its own rules.", "What every Apex reads",
   ], "each field titled, one line under its title, and a toggle named for what an agent reads")
   for (const role of ["forFins", "forLeads", "forApexes"]) {
     const field = new RegExp(`<textarea id="role-rules-${role}"[^>]*class="([^"]*)"`).exec(markup)?.[1]

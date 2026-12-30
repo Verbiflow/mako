@@ -29,8 +29,8 @@ export interface SettingsSection {
   readonly group: SettingsGroup
   readonly icon: LucideIcon
   readonly keywords: readonly string[]
-  /** Select a destination within the section for a search result, using the trimmed, lowercase query. */
-  readonly onSearch?: (query: string) => void
+  /** Bring a row on a nested page into view before looking for its anchor. */
+  readonly onReveal?: (anchor: string) => void
   /** The section has a row per harness, so every harness's name finds it too. */
   readonly perHarness?: true
   /** Its settings one by one, in the order drawn: what a search or the palette finds and lands on (`section#anchor`). */
@@ -46,6 +46,8 @@ export interface SettingsRow {
   readonly title: string
   /** Where it's drawn, when that isn't its name's `settingAnchor` (a row whose name changes, a group's own id). */
   readonly anchor?: string
+  /** A short link above long lists for a group that is always present. */
+  readonly shortcut?: string
   readonly keywords?: readonly string[]
 }
 
@@ -69,11 +71,13 @@ function rowMatches(row: SettingsRow, term: string): boolean {
  * moved off (`appearance#open-files-with` once Editor joined General) lands where that setting is now drawn, so every
  * link written before the pages were merged still reaches its setting.
  */
-export function sectionForLink<Section extends Pick<SettingsSection, "id" | "aliases" | "rows">>(sections: readonly Section[], link: string): Section | undefined {
+export function sectionForLink<Section extends Pick<SettingsSection, "id" | "title" | "aliases" | "rows">>(sections: readonly Section[], link: string): Section | undefined {
   const [id = "", anchor] = link.split("#")
   const named = sections.find((entry) => entry.id === id || entry.aliases?.includes(id))
   if (!anchor || named?.rows?.some((row) => rowAnchor(row) === anchor)) return named
-  return sections.find((entry) => entry.rows?.some((row) => rowAnchor(row) === anchor)) ?? named
+  // Some former subheadings are now pages of their own.
+  const page = sections.find((entry) => entry.id === anchor || settingAnchor(entry.title.replace(" & ", " and ")) === anchor)
+  return sections.find((entry) => entry.rows?.some((row) => rowAnchor(row) === anchor)) ?? page ?? named
 }
 
 /** The rows of a section a search finds, named ones first, in the order drawn. */
@@ -81,7 +85,15 @@ export function matchedRows(section: SettingsSection, term: string): SettingsRow
   if (!term) return []
   const rows = section.rows ?? []
   const named = rows.filter((row) => row.title.toLowerCase().includes(term))
-  return [...named, ...rows.filter((row) => !named.includes(row) && rowMatches(row, term))]
+  const other = rows.filter((row) => !named.includes(row) && rowMatches(row, term))
+  const words = term.split(/\s+/)
+  if (words.length < 2) return [...named, ...other]
+  const title = section.title.toLowerCase()
+  const combined = rows.filter((row) => {
+    if (rowMatches(row, term) || !words.some((word) => rowMatches(row, word))) return false
+    return words.every((word) => title.includes(word) || rowMatches(row, word))
+  })
+  return [...named, ...other, ...combined]
 }
 
 /** A section's search words: its own, and every harness's names when it has a row per harness. */
@@ -108,38 +120,16 @@ export function sectionMatches(
   )
 }
 
-/** Where a search goes as it's typed, and the setting it lights. */
-interface SearchLanding {
-  readonly section: SettingsSection
-  readonly row?: SettingsRow
-}
-
-/**
- * Where Settings' search lands as `term` is typed: the open section while it has a setting the words name, or while it
- * answers at all, else the first section that does; with the first setting there the words name.
- */
-export function searchLanding(
-  sections: readonly SettingsSection[],
-  activeId: string,
-  term: string,
-  harnesses: readonly { provider: string; displayName: string }[]
-): SearchLanding | undefined {
+/** Prefer a page named explicitly, then the best row title before looser keyword matches. */
+export function enterLanding(shown: readonly SettingsSection[], activeId: string, term: string): { section: SettingsSection; row?: SettingsRow } | undefined {
   if (!term) return undefined
-  const hits = sections.filter((entry) => sectionMatches(entry, term, harnesses))
-  const section = hits.find((entry) => entry.id === activeId && matchedRows(entry, term).length) ?? hits.find((entry) => entry.id === activeId) ?? hits[0]
-  if (!section) return undefined
-  const row = matchedRows(section, term)[0]
-  return row ? { section, row } : { section }
-}
-
-/**
- * Where Enter in Settings' search goes, among the sections `shown` for `term`: the first setting found (the open
- * section's first), or the first section when no setting is.
- */
-export function enterLanding(shown: readonly SettingsSection[], activeId: string, term: string): SearchLanding | undefined {
-  if (!term) return undefined
-  const section = shown.find((entry) => entry.id === activeId && matchedRows(entry, term).length) ?? shown.find((entry) => matchedRows(entry, term).length) ?? shown[0]
-  if (!section) return undefined
-  const row = matchedRows(section, term)[0]
-  return row ? { section, row } : { section }
+  const page = shown.find((entry) => entry.title.toLowerCase() === term || entry.title.toLowerCase().startsWith(`${term} & `))
+  if (page) return { section: page }
+  const hits = shown.flatMap((section) => matchedRows(section, term).map((row) => ({ section, row })))
+  const best = hits.find(({ row }) => row.title.toLowerCase() === term)
+    ?? hits.find(({ row }) => row.title.toLowerCase().includes(term))
+    ?? hits.find(({ section }) => section.id === activeId)
+    ?? hits[0]
+  if (best) return best
+  return shown[0] ? { section: shown[0] } : undefined
 }

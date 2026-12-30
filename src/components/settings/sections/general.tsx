@@ -12,7 +12,7 @@ export const section = {
   keywords: [
     "editor", "zed", "cursor", "visual studio code", "vscode", "windsurf", "sublime", "xcode", "open file",
     "privacy", "telemetry", "analytics", "usage", "error reports", "tracking", "data", "opt out",
-    "sync", "daemon", "keep syncing", "login", "closed",
+    "when I quit", "menu bar", "quit completely", "sync", "daemon", "keep syncing", "login", "closed",
   ],
   rows: [
     { title: "Open files with", keywords: ["editor", "external editor", "vs code", "ide"] },

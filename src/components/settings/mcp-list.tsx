@@ -16,7 +16,7 @@ export function MakoServers({ servers, busy }: { servers: McpServerRecord[]; bus
   const addServers = usePrefs((state) => state.agentsAddServers)
   return (
     <section aria-label="Mako's servers" className="pt-2 pb-4">
-      <SettingRow title="Agents may add servers" description="Off: a server an agent adds, changes or removes here, for this project or for you, waits in the Inbox for your approval. A Thread's own never asks, and a run of removals always waits for you.">
+      <SettingRow title="Agents may add servers" description="When off, you review changes to your servers and project servers in the Inbox. Thread-only servers need no approval. Bulk removals always do.">
         <Toggle label="Agents may add servers" on={addServers} onChange={() => setPref("agentsAddServers", !addServers)} />
       </SettingRow>
       <div className="flex items-center justify-between pb-1">

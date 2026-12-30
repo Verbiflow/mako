@@ -360,7 +360,7 @@ function mockUtilityWork(): UtilityWorkSettings {
   const state = (task: UtilityTask): UtilityTaskState => {
     const choice = utilityChoices[task]
     const resolved = choice === "auto" ? options[0] : options.find((option) => option.id === choice)
-    return { choice, options, resolved, reason: resolved ? undefined : "Connect an API key in Settings › Projects & Git to generate commit messages." }
+    return { choice, options, resolved, reason: resolved ? undefined : "Connect an API key in Settings › Git to generate commit messages." }
   }
   return { commit: state("commit"), titles: utilityChoices.titles !== false, suggestions: utilityChoices.suggestions !== false }
 }

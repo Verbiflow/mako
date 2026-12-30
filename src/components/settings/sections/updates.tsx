@@ -10,7 +10,7 @@ export const section = {
   group: "Mako",
   icon: DownloadIcon,
   keywords: [
-    "version",
+    "version", "auto update", "automatic", "when agents are quiet", "builds and installs",
     "install",
     "download",
     "release",

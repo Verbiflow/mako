@@ -1,20 +1,20 @@
 import assert from "node:assert/strict"
 import { spawn } from "node:child_process"
-import { mkdir, writeFile } from "node:fs/promises"
+import { mkdir, realpath, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { testScratch } from "./lib/test-scratch.mjs"
 import { capturedPage } from "./lib/test-window.mjs"
 
 /**
- * Settings › Models' fields for the person's standing rules, the production section on the mock bridge, driven with
+ * Settings › Rules & memory fields for the person's standing rules, the production section on the mock bridge, driven with
  * trusted input: a rule typed and saved on blur, read back from the bridge, each Preview opened with its rough token
  * count, and dark and light captures. `node scripts/test-role-rules-window.mjs [evidence folder]`.
  */
 if (!process.versions.electron) {
   const { createServer } = await import("vite")
   const root = testScratch("mako-role-rules-ui-")
-  const server = await createServer({ cacheDir: join(root, "cache"), server: { host: "127.0.0.1", port: Number(process.env.MAKO_UI_PORT ?? 0), hmr: false } })
+  const server = await createServer({ cacheDir: join(root, "cache"), server: { fs: { allow: [process.cwd(), await realpath("node_modules/@fontsource-variable/geist")] }, host: "127.0.0.1", port: Number(process.env.MAKO_UI_PORT ?? 0), hmr: false } })
   await server.listen()
   await writeFile(join(root, "package.json"), JSON.stringify({ main: fileURLToPath(import.meta.url) }))
   const evidence = resolve(process.argv[2] ?? join(root, "evidence"))
@@ -150,8 +150,7 @@ async function checkWindow() {
     const labels = await evaluate(`[...document.querySelectorAll("[data-role-rules] label")].map((label) => label.innerText)`)
     assert.deepEqual(labels, ["For every Fin", "For every Thread that starts Fins", "For every Apex"])
     assert.equal(await evaluate(`document.querySelector(${JSON.stringify(field("forFins"))}).placeholder`), "Run the tests you touch before you report")
-    const below = await evaluate(`document.querySelector("[aria-label='Your rules for Fins']").compareDocumentPosition(document.querySelector("[data-role-rules]")) & Node.DOCUMENT_POSITION_FOLLOWING`)
-    assert.ok(below, "the fields sit under the model rules")
+    assert.equal(await evaluate('document.querySelectorAll("#account-rules [data-role-rules]").length'), 3)
 
     /* Typed and saved on blur, as a rule saves. */
     await focusField("forFins")
@@ -199,10 +198,10 @@ async function checkWindow() {
     await press(preview("forLeads"))
     await press(preview("forFins"))
     await capture("fins-preview-light.png", "[data-role-rules=forFins]")
-    await capture("fields-light.png", "[aria-label='Your rules for Fins']")
+    await capture("fields-light.png", "#account-rules")
     await theme(false)
     await press(preview("forFins"))
-    await capture("fields-dark.png", "[aria-label='Your rules for Fins']")
+    await capture("fields-dark.png", "#account-rules")
 
     /* A save that doesn't go keeps the person's words in the field, marked unsaved; leaving the field again saves them. */
     await evaluate(`window.__saveRoleRules = window.mako.saveRoleRules; window.mako.saveRoleRules = () => Promise.reject(new Error("The host refused it.")); true`)

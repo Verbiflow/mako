@@ -11,7 +11,7 @@ const { lstat, open, opendir, realpath } = diskFiles
 export class CarryError extends Error {}
 
 export function carryError(error: Error | undefined): CarryError {
-  return error instanceof CarryError ? error : new CarryError("Couldn’t refresh project files. Check In Mako Cloud under Settings → Projects & Git and reconnect before trying again.")
+  return error instanceof CarryError ? error : new CarryError("Couldn’t refresh project files. Check In Mako Cloud under Settings → Projects and reconnect before trying again.")
 }
 
 const unsafe = () => new CarryError("Check the project’s carry list. Use regular files inside the main checkout and remove links or unreadable paths.")

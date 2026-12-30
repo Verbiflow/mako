@@ -1915,8 +1915,8 @@ Thread whose agent saved it (`by`), the person's own words when they said it (`q
 topic: that one is kept with `supersededBy`, never read, and comes back if the newer is forgotten. Provenance stays on
 the Mac that knows it: the account's lessons keep their shape (`AccountMemory`, strict, so a cloud from before reads
 them), a lesson from the account in the same words keeps this Mac's provenance, and a replaced one leaves the account
-as removed while this Mac keeps it (`RulesAccount`). Settings › Rules & skills (`memory-section.tsx`) lists all of it in one place, by who reads it: the account's two
-(`fins.forFins`, `fins.forLeads`, `fins.forApexes`, the same preferences Settings › Models edits), the person's layers everywhere and in
+as removed while this Mac keeps it (`RulesAccount`). Settings › Rules & memory (`memory-section.tsx`) lists all of it in one place, by who reads it: the account rules
+(`fins.forFins`, `fins.forLeads`, `fins.forApexes`), the person's layers everywhere and in
 every folder, every lesson with the Thread whose agent saved it (`Memory.by`) and when it was saved or confirmed, and
 each notes keeper's RULES.md (its rules, then each line under "## Learned" on its own, `learnedItems`) and
 FIN-RULES.md. It reads the files the notes are made of (`mako:remembered`, `Apexes.remembered`, which lists only
@@ -1940,7 +1940,7 @@ each distinct spelling once per check, so many Fins can share a project without 
 next check reads the worktrees, folder identities and Git remotes afresh in case a folder changed hands.
 
 The person's own instruction files (each harness's for every project, `HarnessConcepts.instructions.user`) reach cloud Threads only once
-they turn on Settings › Rules & skills's "Your instruction files in the cloud": a move or a Fin carries them (`home/`), and the
+they turn on Settings › Rules & memory's "Your instruction files in the cloud": a move or a Fin carries them (`home/`), and the
 account keeps the same set, sealed under a key of the account, for Threads started in the cloud
 (`@mako/protocol/account-home`, `CloudGlobalInstructions.sync`). The Mac sends it only when its digest changed, at a
 cloud start or prepare, a move, and an edit its watch pool hears; turned off, the account's copy is deleted and the

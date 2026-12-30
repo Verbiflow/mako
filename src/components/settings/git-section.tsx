@@ -5,6 +5,7 @@ import { commitAttribution, useCommitAttribution } from "@/state/commit-attribut
 import { formatChord } from "@/extend/commands"
 import type { CommitAnalysisMode } from "@/lib/types"
 import { setPref, usePrefs } from "@/state/prefs"
+import { openSettings } from "@/lib/open-settings"
 import { git } from "@/state/git"
 import { refreshCommitModel } from "@/state/commit-model"
 import { CommitKeys } from "./model-connections"
@@ -17,7 +18,7 @@ import { GitHubForCloud } from "./github-for-cloud"
 import { cloudAccount, useCloudAccount } from "@/state/cloud-account"
 import { desktopGitHubCloud, desktopGitHubDevices } from "@/state/github-cloud"
 
-/** Settings › Projects & Git's Git part (GitHub on this Mac is on Accounts): what writes commit messages, who cloud commits and pull requests are from, and worktrees. How Changes looks is its own panel's menu. */
+/** Settings › Git covers what writes commit messages, who cloud commits and pull requests are from, and worktrees. How Changes looks is its own panel's menu. */
 export function GitSection() {
   // The repository in view, which a new GitHub token is checked against.
   const repository = useGitHub((state) => state.status?.repo)
@@ -27,6 +28,10 @@ export function GitSection() {
   const devices = !signedIn?.account.entitlements.includes("cloud")
   return (
     <div className="flex flex-col gap-8">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span className="text-ui">GitHub on this device</span>
+        <Action tone="tonal" size="xs" onClick={() => openSettings("agents#you-github")}>Manage GitHub account</Action>
+      </div>
       <CommitMessages />
       <AgentCommits />
       {signedIn ? <GitHubForCloud

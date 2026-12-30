@@ -110,7 +110,7 @@ OAuth remains provider-owned. Never send secret values over IPC, logs, tests,
 or registry snapshots.
 
 Mako keeps a list of its own (`tools/mcp-list.ts`,
-Settings › Integrations › MCP servers › Every harness): a server added there is
+Settings › Tools & MCP › MCP servers › Every harness): a server added there is
 origin provider `mako` in the registry and every harness's launch gets it
 through the same projection as another harness's portable server
 (`projectedMcpServers`), without any harness's file being written. A harness
