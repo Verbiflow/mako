@@ -1,6 +1,6 @@
 import { ExitScene } from "@/components/ui/exit"
 import { useExit } from "@/components/ui/exit-motion"
-import { Fragment, memo, useCallback, useMemo, useState, type ReactNode, type RefObject } from "react"
+import { Fragment, memo, useCallback, useMemo, useState, type ReactNode } from "react"
 import { DIGEST_HEADINGS, PLAN_NEEDS_HEADING, withoutNew } from "@mako/host/contracts/apexes"
 import { ApexHeader, NewSection, PlanNeeds, PlanSection, BetweenSection, RulesSection } from "@/components/apexes/apex-overview-parts"
 import { openPromoteApex, useApex, useApexElsewhere, useApexNews, usePlanNeedsCount, usePromoteOffered } from "@/state/apexes"
@@ -72,7 +72,6 @@ export function ApexOverview({
   thread,
   conversation,
   apexTitle,
-  scroller,
   open,
   onOpen,
 }: {
@@ -80,7 +79,6 @@ export function ApexOverview({
   /** The Thread's conversation: its host answers the asks and stops the Fins, and its composer is the one addressed. */
   conversation: string | undefined
   apexTitle: string
-  scroller: RefObject<HTMLDivElement | null>
   /** The Fin shown now, whose row is lit. */
   open?: string
   onOpen?: (agent: NativeAgent) => void
@@ -131,7 +129,6 @@ export function ApexOverview({
             conversation={conversation}
             action={source.action}
             apexTitle={apexTitle}
-            scroller={scroller}
             open={open}
             onOpen={onOpen}
             {...(deliberate && section === "working" && { label: DIGEST_HEADINGS.progress })}
@@ -235,7 +232,6 @@ const FinSection = memo(function FinSection({
   thread,
   conversation,
   apexTitle,
-  scroller,
   open,
   onOpen,
   label,
@@ -246,7 +242,6 @@ const FinSection = memo(function FinSection({
   thread: string | undefined
   conversation: string | undefined
   apexTitle: string
-  scroller: RefObject<HTMLDivElement | null>
   open?: string
   onOpen?: (agent: NativeAgent) => void
   /** A deliberate Apex's own word for the section ("In progress"). */
@@ -272,7 +267,7 @@ const FinSection = memo(function FinSection({
         // A Fin that leaves the section (answered, finished, stopped) goes and those under it come up (`exit.tsx`);
         // showing more or fewer is another view of it, and a window of many draws its rows as it scrolls.
         <ExitScene scene={opened ? "opened" : "first"} quiet={shown.length > OVERVIEW_WINDOWED}>
-          {shown.length > OVERVIEW_WINDOWED ? <WindowedFins fins={shown} scroller={scroller} row={row} /> : shown.map(row)}
+          {shown.length > OVERVIEW_WINDOWED ? <WindowedFins fins={shown} row={row} /> : shown.map(row)}
           {fins.length > OVERVIEW_SHOWN ? <OverviewMore rest={fins.length - OVERVIEW_SHOWN} opened={opened} onToggle={() => toggleOverviewOpened(key)} /> : null}
         </ExitScene>
       )}
@@ -283,9 +278,8 @@ const FinSection = memo(function FinSection({
 /**
  * One Fin: its mark, its name and how long it has stood as it does, then what it's doing, waits on or
  * ended with, in one muted line. One that needs the person lists each question with its own answers.
- * Opening it is the row; writing to it or stopping it stands inside its fill at its end, over its time, under the
- * pointer or focus. Memoized on its entry,
- * which the roster keeps while it's unchanged.
+ * The row opens it. Its menu takes the time's place on hover or focus, leaving the step below it clear.
+ * Memoized on its entry, which the roster keeps while it's unchanged.
  */
 const FinRow = memo(function FinRow({
   agent,
@@ -346,7 +340,11 @@ const FinRow = memo(function FinRow({
             <span className="flex h-5 min-w-0 items-center gap-2">
               <span className={cn("min-w-0 flex-1 truncate text-ui", needs ? "font-medium text-foreground" : group === "done" ? "text-foreground/70" : "text-foreground")}>{agent.title}</span>
               {where ? <span data-fin-place={where} className="shrink-0 text-label text-faint">{where}</span> : null}
-              {ticking || landing ? null : <ShiverElapsed agent={agent} end={!quiet} className="text-label text-faint" />}
+              {landing ? null : (
+                <span className="min-w-6 shrink-0 text-right text-label text-faint">
+                  {ticking ? null : <ShiverElapsed agent={agent} end={!quiet} />}
+                </span>
+              )}
             </span>
             {needs ? null : <span className={cn("text-label text-muted-foreground", state.kind === "queued" && state.evidence ? "wrap-anywhere" : "truncate")}>{line}</span>}
             <FinMovedLine agent={agent} />
@@ -359,7 +357,7 @@ const FinRow = memo(function FinRow({
           </span>
         </button>
       </FinContextMenu>
-      <FinRowActions agent={agent} conversation={conversation} always={quiet} />
+      <FinRowActions agent={agent} conversation={conversation} menu always={quiet || Boolean(landing)} />
       {landing ? <LandCancel agent={agent} conversation={conversation} className="mt-0.5 self-start" /> : null}
       </div>
       {questions.map((question) => (

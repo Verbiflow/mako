@@ -90,7 +90,8 @@ async function shoot() {
     assert.equal(await evaluate("document.querySelector('[data-side-rail] [aria-selected=true]')?.dataset.surfaceId"), "agents", "the Apex's rail opens on its Overview")
     assert.match(await evaluate("document.querySelector('[data-side-rail] [data-surface-id=agents]').getAttribute('aria-label')"), /^Overview(, \d+ needs? you)?$/, "and its row is named so, with what needs the person")
     await until("document.querySelectorAll('[data-overview-pull]').length === 3", "the tree's three pull requests")
-    assert.deepEqual(await headings(), ["Needs you 3", "On your list 2", "New 1", "In progress 5", "Waiting 3", "Failed 1", "Pull requests 3", "Between Apexes 3", "Plan 7", "Rules 3"], `the sections that hold something, in order: Needs you counts Fins, the plan's lines for the person are On your list (${theme})`)
+    assert.deepEqual(await headings(), ["Needs you 3", "On your list 2", "New 1", "In progress 5", "Waiting 3", "Pull requests 3", "Between Apexes 3", "Plan 7", "Rules 3"], `the sections that hold something, in order: Needs you counts Fins, the plan's lines for the person are On your list (${theme})`)
+    assert.equal(await evaluate("document.querySelectorAll('[data-digest-new=failed]').length"), 1, "the fresh failure appears once in New")
     const pulls = await evaluate("[...document.querySelectorAll('[data-overview-pull]')].map((node) => node.innerText.replace(/\\s+/g, ' ').trim())")
     assert.match(pulls.join(" | "), /#371 .+ Checks passed \| #366 .+ Checks failed \| #368 .+ Checks running/, "each with its number, title and checks, in the roster's order")
     assert.match(await evaluate("document.querySelector('[data-overview-section=waiting] [data-child-row]').innerText"), /Waiting on you\/mako#368 checks · 12m/, "a waiting Fin says what it waits on, and for how long")
@@ -100,9 +101,18 @@ async function shoot() {
     await capture(`overview-${theme}.png`)
     await capture(`overview-${theme}-panel.png`, ".companion-panel")
 
-    // Under the pointer or focus a row offers Message and Stop; the row itself opens the Fin.
+    // Keyboard focus reveals the menu beside the title without covering the current step.
     await evaluate("document.querySelector('[data-overview-section=working] [data-child-row]').focus(); true")
     await capture(`overview-${theme}-row-actions.png`, ".companion-panel")
+    const clear = await evaluate(`(() => {
+      const row = document.querySelector('[data-overview-section=working] [data-child-row]')
+      const trigger = row.parentElement.querySelector('[data-fin-actions] button')
+      const [title, step] = row.querySelectorAll('.truncate')
+      const box = trigger.getBoundingClientRect()
+      return trigger.getAttribute('aria-label')?.includes(title.textContent)
+        && box.left >= title.getBoundingClientRect().right && box.bottom <= step.getBoundingClientRect().top
+    })()`)
+    assert.ok(clear, "the named action button leaves both lines clear")
   }
   nativeTheme.themeSource = "dark"
 
@@ -138,7 +148,8 @@ async function shoot() {
   // The plain twelve: no Fin waits on a pull request and none failed, so those sections aren't drawn.
   await open("&theme=dark")
   await until("Boolean(document.querySelector('.companion-panel [data-apex-fins]'))", "the twelve's Overview")
-  assert.deepEqual(await headings(), ["Needs you 2", "On your list 2", "New 2", "In progress 5", "Waiting 3", "Done 2", "Between Apexes 3", "Plan 7", "Rules 3"], "the twelve by section")
+  assert.deepEqual(await headings(), ["Needs you 2", "On your list 2", "New 2", "In progress 5", "Waiting 3", "Between Apexes 3", "Plan 7", "Rules 3"], "the twelve by section")
+  assert.equal(await evaluate("document.querySelectorAll('[data-digest-new=done]').length"), 2, "the two fresh results appear in New")
   await capture("overview-twelve.png", ".companion-panel")
 
   // Two hundred Fins: ten a section until one is opened, and an opened one past a hundred rows mounts a screenful.
@@ -157,8 +168,14 @@ async function shoot() {
   const mounted = await rows("working")
   const total = Number(await evaluate("document.querySelector('[data-overview-section=working] [data-overview-windowed]').dataset.overviewWindowed"))
   console.log("WINDOWED", JSON.stringify({ working, total, mounted }))
-  assert.ok(total > 100 && mounted < 60, `an opened section of ${total} mounts what's in view: ${mounted}`)
+  assert.ok(total > 100 && mounted > 0 && mounted < 60, `an opened section of ${total} mounts what's in view: ${mounted}`)
   await capture("overview-200-opened.png", ".companion-panel")
+  // Returning with the section already open mounts its list and the panel that scrolls it together.
+  await evaluate("[...document.querySelectorAll('[data-thread-row]')].find((row) => !row.innerText.includes('Mobile polish'))?.click(); true")
+  await until("!document.querySelector('.companion-panel [data-apex-fins]')", "the Overview to unmount")
+  await toApex()
+  await until("Boolean(document.querySelector('[data-overview-section=working] [data-overview-windowed]'))", "the expanded section to return")
+  assert.ok((await rows("working")) > 0, "the restored section draws rows without another roster update")
   await evaluate("(() => { const el = document.querySelector('.companion-panel [data-sheet-scroll]'); el.scrollTop = el.scrollHeight; return true })()")
   await pause(400)
   assert.ok((await rows("working")) < 60, "and still a screenful at the list's end")

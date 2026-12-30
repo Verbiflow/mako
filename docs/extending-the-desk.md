@@ -46,8 +46,15 @@ queued, what a Fin waits on first), Failed, Done (newest first), Pull requests
 rail keeps, and any a Fin says it waits on: nothing is read for it), then
 Background work, the Apex's own provider's entries. A section shows ten rows
 until it's opened, and past a hundred draws the ones in view
-(`overview-window.tsx`); its heading folds it, kept for the Thread while the
-window is. Each section reads its own Fins from the roster through the rail's
+(`overview-window.tsx`). The heading folds the section. The window remembers
+both choices per Thread. On return, the list finds its enclosing
+`data-sheet-scroll` panel during layout so the first rows appear even
+before the panel's own ref attaches. A Fin's actions menu takes the place of
+its time on hover or keyboard focus. The step below keeps the full line.
+Quiet and landing rows keep the menu visible. Stop sits apart from the
+other actions in the menu.
+
+Each section reads its own Fins from the roster through the rail's
 store (`useOverviewSection`), divided once per roster, so a token streaming
 anywhere runs none of them and a Fin's step draws that Fin's row
 (`test-apex-overview.ts`; `apex-overview-screenshots.mjs` draws it). One

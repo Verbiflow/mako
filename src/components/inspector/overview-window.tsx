@@ -1,4 +1,4 @@
-import { memo, useCallback, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react"
+import { memo, useCallback, useLayoutEffect, useRef, useState, type ReactNode } from "react"
 import type { NativeAgent } from "@mako/host/contracts/native-agents"
 import { useRowRef } from "@/lib/virtual-row-ref"
 import { useVirtualRows } from "@/lib/virtual-rows"
@@ -13,19 +13,20 @@ const ROW_ESTIMATE = 48
  */
 export const WindowedFins = memo(function WindowedFins({
   fins,
-  scroller,
   row,
 }: {
   fins: readonly NativeAgent[]
-  scroller: RefObject<HTMLDivElement | null>
   /** One Fin's row; the same function while what it closes over stands, so a scroll draws only the rows coming in. */
   row: (agent: NativeAgent) => ReactNode
 }) {
   const list = useRef<HTMLDivElement>(null)
+  // The list is already in the panel when layout effects run, even on a restored section whose
+  // parent hasn't attached its scroll ref yet. Both measurements need that same panel on the first pass.
+  const getScrollElement = useCallback(() => list.current?.closest<HTMLDivElement>("[data-sheet-scroll]") ?? null, [])
   const [margin, setMargin] = useState(0)
   useLayoutEffect(() => {
     const element = list.current
-    const scrolled = scroller.current
+    const scrolled = getScrollElement()
     if (!element || !scrolled) return
     const measure = () => {
       const next = Math.round(element.getBoundingClientRect().top - scrolled.getBoundingClientRect().top + scrolled.scrollTop)
@@ -46,11 +47,11 @@ export const WindowedFins = memo(function WindowedFins({
       observer.disconnect()
       if (frame !== undefined) cancelAnimationFrame(frame)
     }
-  }, [scroller])
+  }, [getScrollElement])
   const keyOf = useCallback((index: number) => fins[index]?.nativeId ?? index, [fins])
   const { virtualizer, items, totalSize } = useVirtualRows({
     count: fins.length,
-    getScrollElement: () => scroller.current,
+    getScrollElement,
     estimateSize: () => ROW_ESTIMATE,
     overscan: 8,
     scrollMargin: margin,
