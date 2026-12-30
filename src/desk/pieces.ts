@@ -27,7 +27,7 @@ export const reviewPickerCode = chunk(() => import("@/components/composer/review
 export const runWordsCode = chunk(() => import("@/components/automations/automation-run-words"))
 /**
  * What a new Thread's start elsewhere says and reads: its cloud start's line beside the place picker
- * (`run-place-choice.tsx`), and for another device its harness and model chip (`agent-model-picker.tsx`), its line,
+ * (`run-place-choice.tsx`), and for another device its harness and model chip (`model-trigger.tsx`), its line,
  * and what a send and a start there read (`new-thread-start.ts`, `acp.ts`).
  */
 export const cloudStartCode = chunk(() => import("@/components/composer/start-elsewhere-code"))
@@ -36,6 +36,17 @@ export const cloudStartCode = chunk(() => import("@/components/composer/start-el
 export const deskWakeCode = chunk(() => import("@/desk/wake-piece").then((wake) => (wake.bindDeskWake(), wake)))
 /** The Agents panel and an Apex's Overview, the side panel's Agents tab (`builtins.tsx`). */
 export const agentsPanelCode = chunk(() => import("@/components/inspector/agents-panel"))
+/** The model button, history link and app controls stay in the desk while their choices load separately. */
+export const modelMenuCode = chunk(() => import("@/components/composer/agent-model-picker"))
+export const cloudHistoryCode = chunk(() => import("@/components/search/cloud-history"))
+export const appProbeCode = chunk(() => import("@/components/stage/app-probe"))
+/** Screen and file viewers and their side panels. The transcript keeps its preview anchor. */
+export const screenViewCode = chunk(() => import("@/components/shell/screen-view"))
+export const binaryDiffCode = chunk(() => import("@/components/inspector/binary-diff"))
+export const controlCardCode = chunk(() => import("@/components/inspector/control-preview-card"))
+export const controlPanelCode = chunk(() => import("@/components/inspector/control-preview-panel"))
+export const simulatorCode = chunk(() => import("@/components/inspector/simulator-panel"))
+export const filesCode = chunk(() => import("@/components/rail/file-tree"))
 /** The side panel's Setup tab: a Thread's place, its apps and their asks (`setup-panel.tsx`). */
 export const setupPageCode = chunk(() => import("@/components/setup/setup-page"))
 /** A Thread's Share panel in its popover (`share-dialog.tsx`). */
@@ -75,6 +86,14 @@ export const cloudMachineCode = chunk(() => import("@/components/composer/cloud-
  */
 export const backgroundWorkCode = chunk(() => import("@/components/transcript/background-work"))
 
+// These controls can be the first click on the first Thread. Read them alongside Settings
+// at the shell's first idle, ahead of the other pieces. A click and both idle passes share one read.
+const firstControls = [modelMenuCode, filesCode, controlPanelCode]
+
+export function readFirstControls(): void {
+  void Promise.allSettled(firstControls.map((code) => code.read()))
+}
+
 /**
  * Reads every piece, and those declared beside what draws them (`readOnIdle`); each one already here or on its way is
  * handed back, not read again. Once each has landed or failed it marks `mako:desk-pieces`: the slots that draw them
@@ -82,6 +101,15 @@ export const backgroundWorkCode = chunk(() => import("@/components/transcript/ba
  * (`audit-desk-performance.mjs`) starts after the mark.
  */
 export function readDeskPieces(): void {
-  const pieces = [paletteCode, inboxCode, agentAsksCode, questionFormCode, openProjectCode, identityMenuCode, apexDialogCode, automationsCode, runWordsCode, agentLoadCode, applicationDialogCode, reviewPickerCode, cloudMachineCode, threadMovePlacesCode, backgroundWorkCode, cloudStartCode, searchCode, usageDetailsCode, restoreVersionsCode, meterBarCode, elementPickCode, branchSearchCode, deskWakeCode, agentsPanelCode, setupPageCode, sharePanelCode, ...idleChunks()]
+  const pieces = [
+    paletteCode, inboxCode, agentAsksCode, questionFormCode, openProjectCode,
+    identityMenuCode, apexDialogCode, automationsCode, runWordsCode, agentLoadCode,
+    applicationDialogCode, reviewPickerCode, cloudMachineCode, threadMovePlacesCode, backgroundWorkCode,
+    cloudStartCode, searchCode, usageDetailsCode, restoreVersionsCode, meterBarCode,
+    elementPickCode, branchSearchCode, deskWakeCode, agentsPanelCode, appProbeCode,
+    cloudHistoryCode, screenViewCode, binaryDiffCode, controlCardCode,
+    simulatorCode, setupPageCode, sharePanelCode, ...firstControls,
+    ...idleChunks(),
+  ]
   void Promise.allSettled(pieces.map((code) => code.read())).then(() => performance.mark("mako:desk-pieces"))
 }

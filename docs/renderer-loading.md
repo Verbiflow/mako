@@ -148,6 +148,20 @@ is needed. Until December 2026 the boundary and the watcher imported the
 desktop's actions for "is there a bridge" and "show the report", and with them
 the whole state layer: 1.37 MB parsed before the copy could draw.
 
+The model button, Older Cloud copies link, app controls and side tabs draw
+with the desk. Their menus, results and panels load through `CodePiece`
+on demand. The first idle pass warms Models, Files and Control alongside
+Settings. The others warm after the transcript settles. Pointer entry or focus
+on the model button starts the read early. The loaded menu stays mounted
+through closing so its exit animation and keyboard focus return still run.
+The transcript keeps the live preview anchor and reads its card when it has
+something to show. A thumbnail needs just the pinch gesture to open a
+picture. The full zoom engine loads with a viewer or binary diff. Only a
+window that can't use the orb worker reads the fallback drawing engine.
+
+`node scripts/test-desk-pieces.mjs` checks the static import paths to these
+features. `npm run check:desk-start` measures the resulting production chunks.
+
 What the desk costs once loaded is `npm run audit:desk`
 (`scripts/audit-desk-performance.mjs`): the whole desk on the mock bridge
 (`scripts/desk-performance.html`), built for production, in a hidden Electron
