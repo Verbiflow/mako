@@ -770,6 +770,66 @@ async function checkWindow() {
   assert.match(await text("[data-tidy-review]"), /Review 3/)
   console.log("PASS: an Inbox result opens and closes independently of Tidy")
 
+  // A whole reading comes over the bridge. Reverse it so slicing before sorting would lose the first results.
+  await open(`${base}?mock&app=automations`)
+  await evaluate(`(async () => {
+    const reading = await window.mako.automations()
+    const project = reading.projects.find(each => each.automations.length)
+    const seed = project.automations[0]
+    project.proposals = []
+    project.automations = Array.from({length: 2000}, (_, index) => {
+      const id = 'daily-' + String(1999 - index).padStart(4, '0')
+      return {...seed, standing: 'on', issues: [], activeRun: undefined, lastRun: undefined,
+        local: {...seed.local, enabled: true, cloudIssue: undefined},
+        definition: {...seed.definition, id, name: id}}
+    })
+    window.mako.automations = async () => structuredClone({projects: [project], elsewhere: []})
+  })()`)
+  await click('[data-rail-top-row="automations"]')
+  await until(`document.querySelector('${ROW("daily-0000")}') && document.querySelector('[data-automations-summary]').innerText.includes("2000")`, "sorted full reading")
+  const mounted = () => evaluate(`document.querySelectorAll('[data-automation-row]').length`)
+  assert.ok(await mounted() < 100)
+  await evaluate(`document.querySelector('${ROW("daily-0023")}').focus()`)
+  await press("ArrowDown", 8)
+  await until(`document.activeElement.closest('${ROW("daily-0024")}') && document.querySelector('[data-list-bulk="2"]')`, "extend checks across a page")
+  await press("Escape")
+  await press("ArrowUp")
+  await press("ArrowDown")
+  await until(`document.activeElement.matches('${ROW("daily-0024")}')`, "walk across a page")
+  await press("a", MOD)
+  await until(`document.querySelector('[data-list-bulk="2000"]') !== null`, "check even unmounted rows")
+  const bottom = () => evaluate(`(() => {
+    const box = document.querySelector('[data-automations] [data-list-scroller]')
+    box.scrollTop = box.scrollHeight
+  })()`)
+  await bottom()
+  await until(`document.querySelector('${ROW("daily-1999")} [aria-checked=true]') !== null`, "last row mounts checked")
+  assert.ok(await mounted() < 150)
+  await capture("window-end.png")
+  await evaluate(`import('/src/state/automations.ts').then(async ({ applyAutomationsChanged }) => {
+    const [project] = (await window.mako.automations()).projects
+    project.automations[0].definition.name = 'aaa-first'
+    project.automations[500].fingerprint = 'changed-off-screen'
+    applyAutomationsChanged(project)
+  })`)
+  await until(`document.querySelector('[data-automation-row]')?.matches('${ROW("daily-1999")}')`, "a refreshed last row sorts first")
+  await until(`document.querySelector('[data-list-bulk="1999"]') !== null`, "a new off-screen revision drops its check")
+  await press("Escape")
+  await fill("[data-automations-search]", "daily-1998")
+  await until(`document.querySelector('${ROW("daily-1998")}') && document.querySelectorAll('[data-automation-row]').length === 1`, "search includes every row")
+  await fill("[data-automations-search]", "")
+  await bottom()
+  await until(`document.querySelector('${ROW("daily-1998")}') !== null`, "new last row")
+  await evaluate(`document.querySelector('${ROW("daily-1998")}').focus()`)
+  await press("e")
+  await until(`document.querySelector('[data-automations=edit]') !== null`, "edit the last automation")
+  await press("Escape")
+  await until(`document.querySelector('[data-automation-page="daily-1998"]') !== null`, "return to its details")
+  await press("Escape")
+  await until(`document.activeElement.matches('${ROW("daily-1998")}') && document.activeElement.getBoundingClientRect().bottom <= innerHeight`, "return to the last row in view")
+  assert.ok(await mounted() < 150)
+  console.log("PASS: a large reading keeps its order, checks, live changes, search and focus across pages")
+
   // 15. A routed window (the web desk) draws no Automations: no row, no view.
   await navigate(window, `${base}scripts/web-desk.html?app=busy`)
   await until(`document.querySelector('[data-rail-top]') !== null`, "the web desk")
