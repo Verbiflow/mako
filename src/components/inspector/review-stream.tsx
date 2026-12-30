@@ -669,8 +669,12 @@ function ReviewFiles({ files: changed, workspace, staged, scope, picker, bar, lo
       return new Map(previous).set(path, { ...read, loaded })
     })
   }))
+  // Other files can match lines in a folded diff, and Viewed needs its signature.
+  // Only a lone, explicitly folded working file can wait to be parsed.
+  const single = scope.kind === "uncommitted" && files.length === 1 ? files[0] : undefined
+  const foldedPath = single && opened.get(single.path) === false && !marks[viewedKey(workspace, single.path)] ? single.path : undefined
   // Change the source before any header asks again, even if its first read has yet to return.
-  useLayoutEffect(() => queue.use(revision, load, writers), [revision, load, writers, queue])
+  useLayoutEffect(() => queue.use(revision, load, writers, foldedPath), [revision, load, writers, foldedPath, queue])
   useLayoutEffect(() => () => queue.close(), [queue])
 
   const toggleWriters = useCallback((path: string) => {
@@ -688,20 +692,6 @@ function ReviewFiles({ files: changed, workspace, staged, scope, picker, bar, lo
     for (const [key, mark] of Object.entries(marks)) if (key.startsWith(prefix)) here.set(key.slice(prefix.length), mark)
     return here
   }, [marks, workspace])
-  // A folded file can reopen immediately within this status. Once it changes, go back to
-  // a header before it asks for another read. Viewed still needs the new body to check its mark.
-  const retained = useMemo(() => {
-    let next: Map<string, Entry> | undefined
-    for (const [path, entry] of entries) {
-      const file = byPath.get(path)
-      if (file && (entry.revision === revision || opened.get(path) !== false || marked.has(path) || file.binary || entry.loaded.kind === "binary")) continue
-      next ??= new Map(entries)
-      next.delete(path)
-    }
-    return next ?? entries
-  }, [entries, byPath, revision, opened, marked])
-  if (retained !== entries) setEntries(retained)
-
   const viewedFor = useCallback((path: string, entry: Entry | undefined) => {
     const mark = marked.get(path)
     if (mark === undefined) return false
@@ -727,6 +717,17 @@ function ReviewFiles({ files: changed, workspace, staged, scope, picker, bar, lo
     entriesRef.current = entries
     openRef.current = isOpen
   }, [byPath, entries, isOpen])
+
+  // Keep the last body visible until its replacement arrives. Forget paths that left the status.
+  useEffect(() => {
+    queueMicrotask(() => setEntries((previous) => {
+      const removed = [...previous.keys()].filter((path) => !byPath.has(path))
+      if (!removed.length) return previous
+      const next = new Map(previous)
+      for (const path of removed) next.delete(path)
+      return next
+    }))
+  }, [byPath])
 
   const onLineSelectionEnd = useCallback(() => {
     const selection = picking.current
@@ -1168,7 +1169,7 @@ function FileHeader({ file, entry, match, open, viewed, root, queue, revision, o
   onViewed: (path: string, on: boolean) => void
 }) {
   const target = useCommentTarget()
-  const due = entry ? entry.revision !== revision : open || viewed
+  const due = entry ? entry.revision !== revision || (entry.loaded.kind === "deferred" && (open || viewed)) : open || viewed
   useEffect(() => {
     if (!due) return
     queue.need(file.path)
@@ -1190,7 +1191,7 @@ function FileHeader({ file, entry, match, open, viewed, root, queue, revision, o
         ? "Generated · Load diff"
         : !open && lines !== null && lines > LARGE_LINES && !viewed
           ? `${lines.toLocaleString()} lines · Load diff`
-          : open && !loaded
+          : open && (!loaded || loaded.kind === "deferred")
             ? "Reading…"
             : loaded?.kind === "diff" && loaded.limited
               ? "Shortened"

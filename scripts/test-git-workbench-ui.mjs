@@ -556,16 +556,42 @@ async function check() {
     await evaluate(`${fold}.focus(); ${fold}.click()`)
     await until(`${fold}.ariaExpanded === 'false'`)
     for (const version of ["hidden", "latest"]) await refresh(version)
-    assert.deepEqual(await evaluate("window.reads"), ["old", "four"], "a folded body waits for reveal")
+    assert.deepEqual(await evaluate("window.reads"), ["old", "four", "hidden", "latest"], "folded headers still refresh")
     assert.equal(await evaluate(`document.activeElement === ${fold}`), true, "status keeps header focus")
     await evaluate(`${fold}.click()`)
     await until(added("latest"))
-    assert.deepEqual(await evaluate("window.reads"), ["old", "four", "latest"])
+    assert.deepEqual(await evaluate("window.reads"), ["old", "four", "hidden", "latest"], "reveal needs no extra trip")
     await evaluate("document.querySelector('[data-review-file] input').click()")
     await refresh("five")
     await until(added("five"))
     assert.equal(await evaluate("document.querySelector('[data-review-file] input').checked"), false, "different contents clear Viewed")
-    await fixture("window.mako.gitDiff = window.originalDiff; m.setPref('changesView', 'files')")
+    await fixture(`
+      m.selectProject('/fixture/moves', 2)
+      const [left] = m.store.get().git.files
+      window.mako.gitDiff = async (path) => {
+        const contents = Array.from({ length: 5 }, (_, n) => "const movedBlock" + n + " = computeValue(" + n + ")\\n").join("")
+        const side = { name: path, contents }
+        return { path, binary: false, oldFile: path === left.path ? side : null, newFile: path === left.path ? null : side }
+      }
+    `)
+    const matches = "document.querySelectorAll('[data-review-match]')"
+    await until(`${matches}.length === 2`)
+    await evaluate(`${fold}.click()`)
+    await until(`${fold}.ariaExpanded === 'false'`)
+    await refresh("moved")
+    await until(`${matches}.length === 2`)
+    await evaluate(`${matches}[1].click()`)
+    await until(`${fold}.ariaExpanded === 'true' && !!document.querySelector('[data-review-back]')`)
+    await fixture("window.mako.gitDiff = window.originalDiff; m.selectProject('/fixture/shortened', 1)")
+    const shortened = "document.querySelector('[data-review-file]')?.textContent.includes('Shortened')"
+    await until(shortened)
+    await evaluate(`${fold}.click()`)
+    await until(`${fold}.ariaExpanded === 'false'`)
+    await refresh("patch")
+    await until(shortened)
+    await evaluate(`${fold}.click()`)
+    await until(`${fold}.ariaExpanded === 'true' && ${shortened}`)
+    await fixture("m.setPref('changesView', 'files')")
     await until("!document.querySelector('[data-review-stream]')")
 
     await fixture("m.selectProject('/fixture/review', 5000)")
