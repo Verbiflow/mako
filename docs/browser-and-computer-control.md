@@ -123,6 +123,8 @@ Cancellation after dispatch can leave an unknown outcome.
 The desktop loads a spare Local Control worker only while one session uses the computer and another session
 is listening for its first call. When either group empties, the pool retires its spare. An unused spare also
 expires after ten quiet minutes. Closing the pool waits for retiring workers to exit.
+The session worker builds the browser command schema and action list on first browser use.
+Native calls and JavaScript that never uses a browser skip that work.
 
 A worker lives as long as its task, so its young generations are capped: V8 grows them as cells allocate and never
 gives the space back. The worker's main isolate starts with `--max-semi-space-size=4` (`WORKER_V8_FLAGS`) and the
@@ -508,6 +510,10 @@ background with a private DevTools port and registers it as browser
 `app:<bundle_id>`, and the `browser` object is available inside every
 computer program, so keyboard, pointer and DOM reads that never touch
 focus reach the one kind of window the pid keyboard cannot.
+After Mako sends the launch, window discovery or browser attachment can
+still fail. The app may already be running. Control reports an unknown
+launch outcome and blocks a repeat launch. Observe the exact window and
+use its handle for further input.
 
 Recordings draw their own pointer, click ripples and key hints, and cut dead time; the live view of a watched tab
 draws the same pointer with the same motion, and input waits for it to arrive while someone watches:
@@ -914,8 +920,14 @@ consumer holds a lease, a transport identity at the daemon, so its sessions,
 cursor, recordings and screenshot frames are its own and end with it: the
 person's Appshots in process, and each task's session from its worker over
 the broker's private socket with the grant `ControlSessions` gives it
-(`connectBrokeredDriver`); a worker never sees the daemon's socket. Calls
-go on connections of their own: one proxy read one call at a time, and a
+(`connectBrokeredDriver`); a worker never sees the daemon's socket. Issuing a
+grant starts the daemon in the background so startup can overlap the
+worker's own initialization. Cancelling a cold call while it waits for a lease or a
+broker connection leaves the lease available for later calls and sends no
+action. The broker also checks for cancellation before writing to the daemon.
+Once the worker sends an action, cancellation without a confirmed result
+leaves its outcome unknown. Observe before acting again. Calls go on
+connections of their own: one proxy read one call at a time, and a
 quick read waited 3.1 s behind a 3 s `verify_state` on the same connection.
 A task's calls stay in order; the Appshots lease lets its reads overlap.
 Element snapshots are each lease's own: Mako's driver (+25,
@@ -937,6 +949,201 @@ flight, the last calls' timings and the processes on the driver's side,
 never their contents. `packages/control-runtime/test/driver-broker.mjs`
 covers it against a fake daemon, `scripts/benchmark-control-driver.mjs`
 measures the topology.
+
+### Opting a local Control session into Mako CU
+
+Only a trusted host in the same process can call `broker.grantCu(task, grant)`
+and pass the returned lease to `createControlSession(lease, task, undefined,
+{ previewEnvironment })`. Close the session and call `broker.revoke(task)`
+at task teardown. The broker reserves the task and window until revocation,
+including after worker loss. There is no setting, environment switch, CLI
+argument or remote grant for this backend. The installed host continues to
+use its existing driver. No cross-build wire changes.
+
+The only accepted host grant has `scope: "synthetic"`. The trusted launcher
+must pin a synthetic adapter with no desktop access. There is no native
+scope. OPEN_EXACT_V1 checks a window identifier, but the Linux adapter can
+independently resolve an AT-SPI object by PID and title. It cannot prove
+that this object belongs to the approved XID or that its lifetime still
+matches at the final accessibility call. General reads and actions stay
+unavailable until the adapter proves both at each read and dispatch, including
+through duplicate titles and window replacement. Never label a native adapter
+as synthetic. The host supplies both the pin and scope independently of the
+worker reply.
+
+The [synthetic ownership fixture](cu-synthetic-ownership.md) adds a shared
+approval ledger and per-window lock across host processes. Before granting
+ownership, a supervisor must confirm that no prior worker can still act.
+A released lock alone cannot establish that a worker stopped.
+
+The host supplies all of the following for an isolated fixture.
+
+- `target` identifies an approved local window by PID, exact title, positive
+  safe-integer window ID, process birth ticks and a window lifetime marker.
+  The last two are nonzero unsigned 64-bit bigints. The adapter must prove
+  identity continuously, refuse duplicates and replacements, and exclude
+  secret values. A title and PID alone never suffice.
+- `launchPinnedWorker()` must launch a fresh, independently pinned worker
+  and matching adapter from private verified storage with private pipes,
+  no inherited loader settings and no request-controlled arguments. Control
+  accepts a child process only. It cannot attest the child. Use an approved
+  synthetic build supporting OPEN_EXACT_V1 (command 8, flags zero). Never
+  derive a pin from a package sent by a task.
+- `active(task, target, action?)` synchronously checks approval, exclusive
+  device ownership, continued target identity and pause or stop state.
+  It must stay true for a valid operation through receipt. Revoke on loss.
+  This authority spans brokers and processes. A broker's local reservation
+  alone cannot prove ownership.
+- Omit `input` for read-only use. Input also requires the host drive gate,
+  `input.action` with a unique button name and a label with distinct
+  before and after values, and `input.consume()` that atomically records this
+  approval as spent in durable storage. Return true only on confirmed commit.
+  Keep the operation unresolved across crashes until independently reconciled.
+  No platform distribution, authority or durable approval store is provisioned
+  here. Leave the route disabled wherever any required guarantee is missing.
+
+Use `observe` on the exact window and `dispatch` an `activate` with the
+returned ref, or raw `get_window_state` and `click` with its element token.
+Supply the exact PID and window ID on every raw call. Control checks the
+target and a fresh random token before asking the drive gate. Neither tokens
+nor SDK aliases carry over between leases. The lease retains the original
+host callbacks and invokes them with an undefined receiver. Supply strict
+functions that close over fixed synthetic fixture configuration. Keep live
+approval, pause and ownership state separate so the original callbacks see
+revocation without reading a mutable grant or input object. Never pass methods
+already bound to mutable configuration.
+The tree is flat and bounded to 1 MiB. A read replaces the previous generation.
+Only the approved button can receive a token. Only one press can be consumed.
+The worker checks the generation and both predicates, sends an accessibility
+press and verifies the changed label. The standard dispatch receipt keeps
+its existing SDK verification field. The raw success reports `verified: 1`.
+A cancellation before writing RUN sends no press. Anything short of a valid
+verified receipt after that boundary is unknown. The session retires the
+worker and never retries or falls back. A reply must contain exactly one
+frame. Extra buffered data retires the worker. Cancellation and timeout close
+the private pipes and settle the call even if another process holds stdout
+open. No foreground input, global events,
+capture, discovery, shell routing or arbitrary predicates are offered by
+this backend. Control programs remain trusted code, outside any OS sandbox.
+
+The ordinary Control runtime tests include the cold denial paths. For an
+isolated end-to-end test, set `CU_SOURCE` to the exact-binding worker sources
+with the synthetic `MD_FAKE_EXACT` adapter, use a private scratch folder and
+an assigned free `MAKO_THREAD_PORT`. Run from the Mako root with Node 24 and
+Clang. The adapter wrapper audits sends and can deliberately lose a receipt.
+Never substitute a native adapter.
+
+```sh
+set -eu
+out=$(mktemp -d "${MAKO_THREAD_SCRATCH_DIR:?}/cu-XXXXXX")
+trap 'rm -rf "$out"' EXIT
+sh "${CU_SOURCE:?}/engine/build.sh" "$out" release --with-fake
+case "$(uname -s)" in
+  Darwin) mode=-dynamiclib ;;
+  Linux) mode=-shared ;;
+  *) exit 2 ;;
+esac
+clang -std=c11 -Wall -Wextra -Werror -O3 "$mode" -fPIC -DMD_FAKE_EXACT \
+  -I"$CU_SOURCE/engine" packages/control-runtime/test/cu-local-fake.c -o "$out/md_local.so"
+npm run build -w @mako/control-runtime
+node packages/control-runtime/test/cu-local.mjs "$out"
+```
+
+The 30 timing samples cover fresh worker startup through Control observation
+and a verified press, including the loopback drive checks. They exclude
+packaging, inference and desktop work. Compare only successful tasks with
+matched independent verification. The comparable CUA release for this study
+is `0.86.1-nightly.20261225.51723782266`.
+
+### Testing the Mako CU v1 worker without a desktop
+
+The optional benchmark uses a private test daemon behind the real driver broker.
+A Control session calls `get_window_state` and `type_text` on one synthetic window.
+The test daemon translates those calls into TREE and a single RUN on the C++ worker's
+private pipes. A read supplies a single-use 64-bit generation. The worker checks the
+fake adapter's send count before and after the action. Only a verified increment
+counts. An uncertain result closes admission to the binding.
+
+Use Node 24 and Clang on macOS or Linux. Set `CU_SOURCE` to a trusted Mako CU
+source checkout at `f9ba8a76639e4ddc5efb17778b07a8a7b840b18c`. Use a short,
+absolute private scratch directory and an available assigned loopback port.
+Run from the Mako root. Only the test runner chooses the build directory.
+Never substitute a desktop adapter.
+
+```sh
+set -eu
+out=$(mktemp -d "${MAKO_THREAD_SCRATCH_DIR:?}/worker-XXXXXX")
+trap 'rm -rf "$out"' EXIT
+sh "${CU_SOURCE:?}/engine/build.sh" "$out" release --with-fake
+npm run build -w @mako/control-runtime
+node packages/control-runtime/test/cu-worker-test.mjs "$out"
+node packages/control-runtime/test/cu-benchmark.mjs "$out"
+```
+
+`MAKO_THREAD_PORT` serves the fixture's authenticated drive gate. The benchmark
+checks the final pause decision, a cancelled request, another lease, revocation,
+a different window, missing observation, unsupported input and lost delivery
+acknowledgement. The separate pipe test cancels a real outstanding WAIT.
+All durations are milliseconds. `bindMs` starts before spawn. `firstMs` starts
+at the same instant and includes listener setup, grant, lease and the first
+verified pair. Both exclude module loading. The next 200 pairs report Control
+latency and the TREE and RUN pipe intervals nested within it. Negative cases
+are outside timing. The fake's counter measures dispatch verification overhead.
+It cannot establish text delivery in an app or a speedup against a desktop driver.
+
+Production still needs a trusted, versioned worker and adapter distribution,
+a binding proven to match the authorized OS window ID across title changes
+and PID reuse, and a real postcondition for each supported action. The v1
+binding takes a PID and exact title. An accepted daemon call can outlive the
+broker caller. Revocation, pause and cancellation must reach the owner before
+dispatch, with uncertain completion held for reconciliation across lease or
+process loss. This fixture uses a synthetic host gate and no model, permission
+prompt, screenshots, or user applications. It changes no installed driver route.
+
+### Manual Linux editor benchmark
+
+For a real text delivery check, use the same clean CU revision and installed
+Mako dependencies as above. From the Mako root with Docker available, run
+`sh packages/control-runtime/test/cu-mousepad.sh`. Set `CU_SOURCE`,
+`MAKO_THREAD_SCRATCH_DIR`, `MAKO_THREAD_DATA_DIR` and `MAKO_THREAD_PORT`.
+The script prints a new evidence directory. It downloads Debian packages in a
+disposable Node 24 container, disconnects the network before copying any source,
+then builds the release worker and Linux adapter there. It mounts no home,
+desktop, socket or checkout. Only the private loopback gate uses the port.
+
+Each trial starts its own Xvfb, session bus, Openbox, two unmodified Mousepad
+processes, Node session, broker, test daemon and worker. A Python observer seeds
+two unsaved documents so the title stays stable. It checks both child PIDs,
+the active XID, each unique window's title and XRes client PID, and both GTK
+text values through a separate AT-SPI client before binding and after every
+edit. The v1 worker binds by PID and exact title with foreground access in this
+private display. After OPEN, the worker observes GTK startup events until
+one 80 ms WAIT expires without a change, within a four-second startup budget. This follows
+the CU GTK workflow. `firstMs` includes this interval, reported separately as
+`settleMs`. Each Control read checks the previous text and supplies a
+single-use generation. Each type request runs one insert with exact before and
+after text predicates. GTK can invalidate a tree mid-read. Up to four stale
+trees may be discarded within the measured read (`staleReads`). Failed input
+ends the run without retry. The same lease, pause and pre-cancellation checks
+run here, plus rejected requests for the real decoy and a final audit of both
+buffers.
+
+`summary.json` pools six numbered trials for six fresh and 120 warm pairs.
+Each input order starts three trials. It reports medians and nearest-rank p95
+(the maximum for six observations). The separate `capture-Ab` trial adds screenshots in
+`frames/` and is excluded from timing. `initial` and `samples` contain the same
+stage durations as the synthetic run, with `auditMs` measured separately after
+each pair. `firstMs` excludes editor setup, module loading and that audit.
+`resources` gives process CPU ticks and current RSS in KiB before the benchmark
+and after the last audit of measured input, before negative checks. Subtract
+the initial ticks (zero for the newly spawned worker) and divide by the clock
+rate on line one of `platform` for CPU seconds. These snapshots omit the display,
+bus and decoy processes and do not measure peak memory.
+
+This proves in-memory edits on a static desktop. The gate and daemon are test
+fixtures. The observer shares the OS accessibility service with the adapter.
+There is no atomic OS-window handoff, mid-dispatch revocation proof, saved-file
+check, production route or comparison against another driver.
 
 ## Granting computer use on a Mac: the permission card
 

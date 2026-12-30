@@ -1,3 +1,4 @@
+import { CuLease, type CuGrant } from "./cu-lease.js"
 import { randomBytes, randomUUID } from "node:crypto"
 import { chmod, rm } from "node:fs/promises"
 import { createServer, type Server, type Socket } from "node:net"
@@ -276,6 +277,7 @@ export class DriverBroker {
   private readonly recent: CallRecord[] = []
   private readonly totals = { calls: 0, errors: 0, bytes: 0, superseded: 0, leases: 0 }
   private readonly granting = new Set<{ label: string }>()
+  private readonly cu = new Map<string, CuLease>()
   private readonly grants = new Map<string, string>()
   private server: Promise<{ path: string; proof: string | undefined; server: Server; close(): Promise<void> }> | undefined
   private endpointPath: string | null = null
@@ -436,6 +438,8 @@ export class DriverBroker {
   /* Leases ------------------------------------------------------------------- */
 
   private async lease(consumer: DriverConsumer, options: { parallel?: boolean } = {}): Promise<Lease> {
+    if (consumer.kind === "agent" && this.cu.has(consumer.label))
+      throw new DriverNotDispatchedError("This task has a local CU binding.")
     const generation = await this.generation()
     const identity = leaseIdentity()
     let control: Awaited<ReturnType<typeof openDaemonLease>>
@@ -444,6 +448,10 @@ export class DriverBroker {
     } catch (error) {
       if (error instanceof DaemonUnavailableError) this.lose(generation)
       throw new DriverNotDispatchedError(`The native driver could not be reached (${error instanceof Error ? error.message : String(error)}); nothing was dispatched.`)
+    }
+    if (consumer.kind === "agent" && this.cu.has(consumer.label)) {
+      control.close()
+      throw new DriverNotDispatchedError("This task has a local CU binding.")
     }
     const lease: Lease = {
       id: randomUUID(),
@@ -518,7 +526,10 @@ export class DriverBroker {
           args: sent,
           session_id: lease.identity,
           ...(lease.generation.description.observes && { observation_origin: "mcp_proxy" as const }),
-        }, undefined, lease.generation.peer)
+        }, undefined, lease.generation.peer, () => {
+          if (lease.ended || wanted?.aborted)
+            throw new DriverNotDispatchedError("The call ended before the driver took it. Nothing was dispatched.")
+        })
         const launch = name === "launch_app" && this.options.program ? await launchable(args, () => call("list_apps", {}), this.options.program) : undefined
         const line = launch?.refusal ?? await call(name, launch?.args ?? args)
         record.bytes = line.length
@@ -526,6 +537,10 @@ export class DriverBroker {
         if (record.outcome === "ok") this.published(lease, name, args)
         return line
       } catch (error) {
+        if (error instanceof DriverNotDispatchedError) {
+          record.outcome = "cancelled"
+          throw error
+        }
         record.outcome = error instanceof DaemonUnavailableError ? "unavailable" : "closed"
         if (error instanceof DaemonUnavailableError) this.lose(lease.generation)
         throw error instanceof DaemonUnavailableError
@@ -614,6 +629,19 @@ export class DriverBroker {
     })
   }
 
+  /** A host-selected local binding. No socket, executable or grant is exposed to the task. */
+  grantCu(label: string, grant: CuGrant): CuLease {
+    if (this.closed || !label || this.cu.has(label) || [...this.grants.values()].includes(label) ||
+        [...this.granting].some(pending => pending.label === label) ||
+        [...this.leases.values()].some(lease => lease.consumer.kind === "agent" && lease.consumer.label === label) ||
+        [...this.cu.values()].some(lease => lease.target.pid === grant.target.pid && lease.target.windowId === grant.target.windowId))
+      throw new DriverNotDispatchedError("Cannot grant CU to this task.")
+    // Keep the task pinned even after a lost reply. Only task teardown releases this reservation.
+    const lease = new CuLease(label, grant)
+    this.cu.set(label, lease)
+    return lease
+  }
+
   /* Out-of-process consumers ------------------------------------------------- */
 
   /**
@@ -623,7 +651,7 @@ export class DriverBroker {
    */
   async grant(label: string, signal?: AbortSignal): Promise<BrokeredDriverEndpoint> {
     const ended = () => new DriverNotDispatchedError("This task's driver grant has ended; nothing was dispatched.")
-    if (this.closed || signal?.aborted) throw ended()
+    if (this.closed || signal?.aborted || this.cu.has(label)) throw ended()
     // A revoke while listen is pending must cancel just the requests already here.
     const pending = { label }
     this.granting.add(pending)
@@ -645,6 +673,8 @@ export class DriverBroker {
 
   /** The task ended: its grants stop working and its leases end. */
   revoke(label: string): void {
+    this.cu.get(label)?.stop()
+    this.cu.delete(label)
     for (const pending of this.granting) if (pending.label === label) this.granting.delete(pending)
     for (const [token, granted] of this.grants) if (granted === label) this.grants.delete(token)
     for (const lease of this.leases.values()) if (lease.consumer.label === label) this.end(lease)
@@ -812,6 +842,8 @@ export class DriverBroker {
   async close(): Promise<void> {
     if (this.closed) return
     this.closed = true
+    for (const lease of this.cu.values()) lease.stop()
+    this.cu.clear()
     for (const lease of this.leases.values()) this.end(lease)
     this.grants.clear()
     const current = this.connected
