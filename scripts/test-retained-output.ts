@@ -126,7 +126,7 @@ try {
       throw new ControlFault("timed-out", "Lost the reply.", "unknown")
     },
     effect: (command) => command.action === "dispatch" || command.action === "observe" ? undefined : "open fixture tab",
-    image: () => [],
+    image: () => [{ type: "image", mimeType: "image/png", data: "AA==" }],
     fault: (data) => new ControlFault(data.code, data.message, data.outcome),
   })
   const agent = controlAgent({
@@ -140,6 +140,9 @@ try {
     [(mcp) => {
       mcp.registerTool("app_logs", { inputSchema: { jsonl: z.boolean(), short: z.boolean().optional() } }, async ({ short }) =>
         ({ content: [{ type: "text", text: short ? "small" : header + "\n" + hugeLog }] }))
+      mcp.registerTool("thread_search", { inputSchema: {} }, async () => ({
+        isError: true, content: [{ type: "text", text: "Lookup failed\n" + long + "\nPASSWORD=" + marker + "\nUse a smaller page." }],
+      }))
       mcp.registerTool("thread_read", { inputSchema: {} }, async () => {
         revoked = true
         return { content: [{ type: "text", text: long }] }
@@ -223,6 +226,54 @@ try {
     }
     const [success] = texts(await computer.callTool({ name: "js", arguments: { code: "'x'.repeat(35000)" } }))
     assert.ok(success!.includes(`All of it is in ${join(folders.get("http")!, "tool-output", "js-")}`))
+    // Adjacent prints join upstream. A picture between them leaves two separate text blocks.
+    const prints = async (middle: string) => computer.callTool({ name: "js", arguments: {
+      code: `console.log("a".repeat(28993)+"end one"); ${middle} console.log("b".repeat(28993)+"end two")`,
+    } })
+    const joined = texts(await prints(""))
+    assert.equal(joined.length, 1)
+    assert.match(joined[0]!, /All of it is in/)
+    const output = join(folders.get("http")!, "tool-output")
+    const before = await readdir(output)
+    const split = await prints('emitImage("fixture");')
+    const [left, picture, right] = contentOf(split.content)
+    assert.deepEqual(picture, { type: "image", mimeType: "image/png", data: "AA==" })
+    assert.equal(z.object({ status: z.literal("completed") }).parse(split._meta?.[JS_REPORT_META]).status, "completed")
+    const path = /JSON array index 0 in (.+)/.exec(left!.text!)?.[1]
+    assert.ok(path && left!.text!.endsWith("end one") && right!.text!.endsWith("end two"))
+    assert.ok(right!.text!.includes("index 1 in " + path))
+    assert.ok(left!.text!.length + right!.text!.length < 4_000)
+    assert.deepEqual((await readdir(output)).filter(name => !before.includes(name)), [basename(path)])
+    assert.deepEqual(JSON.parse(await readFile(path, "utf8")), ["a".repeat(28993) + "end one", "b".repeat(28993) + "end two"])
+
+    const oversized = await computer.callTool({ name: "js", arguments: {
+      code: 'console.log("x".repeat(33000)); emitImage("fixture"); console.log("y".repeat(25000))',
+    } })
+    const [large, , other] = texts(oversized)
+    const bundle = /JSON array index 0 in (.+)/.exec(large!)![1]!
+    assert.ok(other!.includes("index 1 in " + bundle))
+    assert.deepEqual(JSON.parse(await readFile(bundle, "utf8")), ["x".repeat(33_000), "y".repeat(25_000)])
+
+    const repeated = { type: "text", text: "界🧪".repeat(6_000) }
+    const mixed = { content: [repeated, { type: "text", text: "notice" }, repeated], structuredContent: { ok: true } }
+    for (const unavailable of [undefined, path]) assert.deepEqual(await retainedAnswer(mixed, unavailable, "js"), mixed)
+    const compact = z.object({ content: Content, structuredContent: z.json() }).parse(await retainedAnswer(mixed, scratch, "js"))
+    assert.deepEqual(compact.structuredContent, mixed.structuredContent)
+    assert.deepEqual(compact.content[1], mixed.content[1])
+    assert.deepEqual(compact.content[0], compact.content[2])
+    const copy = /JSON array index 0 in (.+)/.exec(compact.content[0]!.text!)![1]!
+    assert.deepEqual(JSON.parse(await readFile(copy, "utf8")), [repeated.text])
+    const boundary = { content: [repeated, { type: "text", text: "x".repeat(14_000) }] }
+    assert.equal(await retainedAnswer(boundary, scratch, "js"), boundary)
+
+    for (const client of [inProcess, overHttp]) {
+      const failure = await client.callTool({ name: "thread_search", arguments: {} })
+      assert.equal(failure.isError, true)
+      const [message] = texts(failure)
+      assert.ok(message!.includes("Lookup failed") && message!.endsWith("Use a smaller page."))
+      assert.ok(message!.includes("PASSWORD=…") && !message!.includes(marker) && message!.length < 2_500)
+      assert.match(message!, /no scratch folder/)
+    }
     await assert.rejects(inProcess.callTool({ name: "thread_read", arguments: {} }), /Grant ended/)
     await assert.rejects(inProcess.callTool({ name: "thread_read", arguments: {} }), /Grant ended/)
     assert.ok(!(await readdir(join(folders.get("sdk")!, "tool-output"))).some(file => file.startsWith("thread_read")))

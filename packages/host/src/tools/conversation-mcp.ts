@@ -9,14 +9,14 @@ import { z } from "zod"
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import type { ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js"
 import { COMPUTER_MANIFEST } from "./computer-manifest.js"
-import { runExcerpt, scrubRun } from "../base/diagnostic-output.js"
+import { part, runExcerpt, scrubRun } from "../base/diagnostic-output.js"
 import { configuredListenPort } from "../base/listen-port.js"
 import { heavy } from "../base/heavy-packages.js"
 import { MAKO_SERVER_INSTRUCTIONS } from "../contracts/primer.js"
 import { FIELD_WORDS_PARAM, INSTRUCTIONS_PARAM } from "../contracts/mcp-reach.js"
 import { hostLog } from "../base/host-log.js"
 import { compactToolLists } from "./compact-schema.js"
-import { fitsReply, retainLogLines, retainText } from "../base/retained-output.js"
+import { fitsReply, RETAINED, RETAINED_PREVIEW, retainLogLines, retainText, saveOutput } from "../base/retained-output.js"
 import { retainMakoReply } from "./retained-json.js"
 import type { HandedStdio, McpProxy } from "./mcp-proxy.js"
 import { OAUTH_CALLBACK_PATH } from "./mcp-oauth.js"
@@ -508,6 +508,25 @@ const TextContent = z.lazy(() => z.object({ type: z.literal("text"), text: z.str
 const LogReceipt = z.lazy(() => z.object({ params: z.object({ arguments: z.object({ jsonl: z.literal(true) }) }) }))
 const ToolCall = z.lazy(() => z.object({ method: z.literal("tools/call"), params: z.object({ name: z.string() }) }))
 
+/** Images split a cell's printed text. Keep one copy of each large string and leave short notices in place. */
+async function retainSplitPrints(content: readonly JsonValue[], texts: readonly (z.infer<typeof TextContent> | undefined)[], folder: string) {
+  const indices = new Map<string, number>()
+  for (const block of texts) {
+    if (block && block.text.length > 2_048 && !indices.has(block.text)) indices.set(block.text, indices.size)
+  }
+  if (!indices.size) return undefined
+  const saved = await saveOutput(JSON.stringify([...indices.keys()]), folder, "js")
+  // Fall back to the original per-block handling if storage fails.
+  if ("unkept" in saved) return undefined
+  return content.map((block, index) => {
+    const item = texts[index]
+    if (!item || !indices.has(item.text)) return block
+    const text = item.text
+    const where = `Full text (${text.length} characters) at JSON array index ${indices.get(text)} in ${saved.file}`
+    return { ...item, text: `${where}\n${part(text, 512)}\n${part(text, 512, true)}` }
+  })
+}
+
 /**
  * A tools/call result's content with each text past `RETAINED` (32,000 characters) kept whole in `folder` and replaced
  * by a JSON receipt or a text excerpt with the file's path, so no answer of Mako's floods an agent's context or meets a
@@ -516,6 +535,15 @@ const ToolCall = z.lazy(() => z.object({ method: z.literal("tools/call"), params
 async function retainedContent(content: readonly JsonValue[], folder: string | undefined, tool: string, mako?: { failed: boolean; jsonl: boolean }): Promise<JsonValue[] | undefined> {
   const texts = content.map((block) => TextContent.safeParse(block).data)
   const run = ["app_logs", "app_check", "app_start", "recipe_publish"].includes(tool)
+  if (!mako && tool === "js" && folder && texts.length > 1) {
+    // Charge only the usual preview for blocks that would already go to disk.
+    let inline = 0
+    for (const item of texts) if (item) inline += fitsReply(item.text) ? item.text.length : RETAINED_PREVIEW
+    if (inline > RETAINED.chars) {
+      const split = await retainSplitPrints(content, texts, folder)
+      if (split) return split
+    }
+  }
   if (!run && texts.every((text) => text === undefined || fitsReply(text.text))) return undefined
   return Promise.all(content.map(async (block, index) => {
     const text = texts[index]

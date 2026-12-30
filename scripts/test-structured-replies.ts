@@ -74,7 +74,11 @@ try {
       assert.ok(text.length <= RETAINED_PREVIEW)
       const summary = overflow.parse(JSON.parse(text.slice(prefix.length)))
       assert.equal(summary.overflow.chars, original.length)
-      if (storage === "saved") {
+      if (name === "agents_read") {
+        assert.equal(summary.overflow.file, undefined)
+        assert.match(summary.overflow.unkept!, /Scoped read/)
+        assert.equal(summary.truncated, true)
+      } else if (storage === "saved") {
         assert.equal(await readFile(summary.overflow.file!, "utf8"), original)
       } else {
         assert.equal(summary.overflow.file, undefined)
