@@ -26,11 +26,27 @@ if (process.versions.electron) {
     outfile: join(root, "desk-snapshot.js"),
     logLevel: "warning",
   })
+  // Drive the real release loop against a boot and an open Thread we can advance one frame at a time.
+  const state = join(root, "stores.js")
+  await writeFile(state, `
+    const listeners = new Set()
+    export const store = { get: () => window.boot, subscribe(fn) { listeners.add(fn); return () => listeners.delete(fn) } }
+    export const acpStore = { ...store, get: () => window.threads }
+    window.changed = () => listeners.forEach(fn => fn())
+  `)
+  await build({
+    entryPoints: [resolve("src/desk/desk-snapshot-release.ts")],
+    alias: { "@/state/session": state, "@/state/acp-state": state, "@/lib/idle": resolve("src/lib/idle.ts") },
+    bundle: true,
+    format: "iife",
+    globalName: "release",
+    outfile: join(root, "release.js"),
+  })
   // The scroller is half the window tall, so the end it was left at depends on the window's height.
   const page = (sheet) => `<!doctype html><html><head><link rel="stylesheet" href="${sheet}"><style>
     body { margin: 0 } #desk-snapshot { position: fixed; inset: 0; background: white }
     .scroller { height: 50vh; overflow: auto } .tall { height: 3000px }</style></head>
-    <body><div id="root"></div><script src="desk-snapshot.js"></script></body></html>`
+    <body><div id="root"></div><script src="desk-snapshot.js"></script><script src="release.js"></script></body></html>`
   await writeFile(join(root, "a.html"), page("a.css"))
   await writeFile(join(root, "b.html"), page("b.css"))
   await writeFile(join(root, "a.css"), "")
@@ -72,7 +88,7 @@ async function check() {
   await open("a.html")
   const left = await evaluate(`(() => {
     document.getElementById("root").innerHTML = \`<main>
-      <div class="scroller"><div class="tall">Turn</div></div>
+      <div class="scroller" data-transcript-viewport><div class="tall">Turn</div></div>
       <button onclick="alert(1)">Press</button>
       <input type="password" value="pasted-key">
       <img src="blob:file:///gone">
@@ -101,8 +117,80 @@ async function check() {
   await resized(600)
   assert.equal(await evaluate(`document.querySelector("#desk-snapshot .scroller").scrollTop`), left, "fitted to the screen, the copy is where it was left")
 
+  await resized(500)
+  const fromEnd = await evaluate(`(() => {
+    const viewport = document.querySelector("#desk-snapshot .scroller")
+    return viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop
+  })()`)
+  assert.equal(fromEnd, 0, "the newest turn stays in view even when the saved offset falls short")
   await evaluate("deskSnapshot.releaseDeskSnapshot()")
   assert.equal(await evaluate(`document.getElementById("desk-snapshot")`), null, "released, the copy is gone")
+
+  const handoff = await evaluate(`(async () => {
+    window.mako = {}
+    window.boot = { phase: "ready" }
+    const live = { kind: "live", blocks: [] }
+    window.threads = { activeKey: "a", conversations: { a: live } }
+    deskSnapshot.showDeskSnapshot()
+    const copy = document.getElementById("desk-snapshot")
+    copy.firstElementChild.setAttribute("data-changes-header", "")
+    const root = document.getElementById("root")
+    root.innerHTML = '<div data-rail style="width:200px"></div><div data-git-loading="changes"></div>' +
+      '<div data-transcript-viewport class="scroller"><div class="tall"></div></div><textarea class="composer-input"></textarea>'
+    const viewport = root.querySelector(".scroller")
+    const input = root.querySelector("textarea")
+    input.value = "draft"
+    input.focus()
+    const stop = release.bindDeskSnapshot()
+    const frame = () => new Promise(resolve => requestAnimationFrame(resolve))
+    await frame()
+    await frame()
+    const reading = copy.isConnected
+    live.hydrated = true
+    window.changed()
+    await frame()
+    await frame()
+    const loading = copy.isConnected
+    root.querySelector("[data-git-loading]").remove()
+    await frame()
+    root.firstElementChild.style.width = "240px"
+    await frame()
+    const resized = copy.isConnected
+    viewport.scrollTop = 400
+    await frame()
+    const scrolled = copy.isConnected
+    viewport.setAttribute("data-preserve-scroll", "")
+    await frame()
+    await frame()
+    const restoring = copy.isConnected
+    viewport.removeAttribute("data-preserve-scroll")
+    input.setAttribute("data-composer", "")
+    input.inert = true
+    await frame()
+    await frame()
+    const opening = copy.isConnected
+    input.inert = false
+    input.focus()
+    await frame()
+    live.hydrated = false
+    window.changed()
+    await frame()
+    const changed = copy.isConnected
+    live.readRefusal = "offline"
+    window.changed()
+    for (let i = 0; i < 4; i++) {
+      root.dataset.progress = String(i)
+      await frame()
+    }
+    stop()
+    return { reading, loading, resized, scrolled, restoring, opening, changed, released: !copy.isConnected,
+      focused: document.activeElement === input, draft: input.value, top: viewport.scrollTop }
+  })()`)
+  assert.deepEqual(handoff, {
+    reading: true, loading: true, resized: true, scrolled: true, restoring: true,
+    opening: true, changed: true, released: true,
+    focused: true, draft: "draft", top: 400,
+  })
 
   await open("b.html")
   assert.equal(await evaluate("deskSnapshot.showDeskSnapshot()"), false, "another build's stylesheet draws no copy")

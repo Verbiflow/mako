@@ -37,7 +37,6 @@ import { AGENTS_LABEL, useAgentsLabel, useAgentsOffered } from "@/state/agents-o
 import { ApexMark } from "@/components/ui/apex-mark"
 import { OutputPanel } from "@/components/inspector/output-lazy"
 import { installToolKindViews } from "@/desk/tool-kind-views"
-import { whenIdle } from "@/lib/idle"
 
 /**
  * The desk's own contributions, registered through exactly the same public
@@ -47,7 +46,6 @@ import { whenIdle } from "@/lib/idle"
 
 export function installBuiltins(): () => void {
   const disposers = [
-    whenIdle(() => void import("@/components/inspector/changes-panel"), { timeout: 1_000 }),
     registerSurface({
       id: "changes",
       label: "Changes",

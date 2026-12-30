@@ -17,7 +17,7 @@ import { z } from "zod"
 const KEY = "mako:desk-snapshot"
 /** The layer the copy is drawn in, over the page. */
 export const SNAPSHOT_LAYER = "desk-snapshot"
-/** Marks a scrolled box in the copy with its offset (`top,left`), put back once it's drawn. */
+/** Marks a scrolled box in the copy with its offset (`top,left` or `end,left`), put back once it's drawn. */
 const SCROLLED = "data-snapshot-scroll"
 /** A copy larger than this isn't kept: reading it back would cost the start more than it saves. */
 const MAX_CHARS = 2_000_000
@@ -49,7 +49,11 @@ export function keepDeskSnapshot(): void {
   const scrolled: Element[] = []
   for (const element of root.querySelectorAll("*")) {
     if (element.scrollTop || element.scrollLeft) {
-      element.setAttribute(SCROLLED, `${element.scrollTop},${element.scrollLeft}`)
+      // The copy lays out even the skipped turns above the reader. Their heights can put the newest
+      // turn thousands of pixels beyond the saved offset. Keep a transcript at its end through resize.
+      const atEnd = element.hasAttribute("data-transcript-viewport") &&
+        Math.abs(element.scrollHeight - element.clientHeight - element.scrollTop) <= 1
+      element.setAttribute(SCROLLED, `${atEnd ? "end" : element.scrollTop},${element.scrollLeft}`)
       scrolled.push(element)
     }
   }
@@ -119,9 +123,9 @@ export function showDeskSnapshot(): boolean {
 
 function restoreScroll(layer: HTMLElement): void {
   for (const element of layer.querySelectorAll<HTMLElement>(`[${SCROLLED}]`)) {
-    const [top = 0, left = 0] = (element.getAttribute(SCROLLED) ?? "").split(",").map(Number)
-    element.scrollTop = top
-    element.scrollLeft = left
+    const [top, left] = (element.getAttribute(SCROLLED) ?? "").split(",")
+    element.scrollTop = top === "end" ? element.scrollHeight : Number(top)
+    element.scrollLeft = Number(left ?? 0)
   }
 }
 
