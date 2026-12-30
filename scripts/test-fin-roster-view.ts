@@ -131,6 +131,11 @@ test("saved Fins share the catalog search and keep the first Session until it le
     const before = reads
     for (const agent of agents.slice(2)) assert.equal(finOpening(state, agent), undefined)
     assert.equal(reads, before, "other rows reuse the catalog lookup")
+    const renamed = { ...second, title: "New name" }
+    threadsStore.set({ threads: [renamed, first] })
+    assert.deepEqual(finOpening(state, child), { kind: "saved", ref: renamed })
+    threadsStore.set({ threads: [] })
+    assert.equal(finOpening(state, child), undefined)
     threadsStore.set({ threads: [second] })
     assert.deepEqual(finOpening(state, child), { kind: "saved", ref: second })
   } finally {

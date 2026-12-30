@@ -2,7 +2,7 @@ import type { ReactNode } from "react"
 import { CornerUpLeftIcon } from "lucide-react"
 import type { NativeAgent } from "@mako/host/contracts/native-agents"
 import { ContextMenu, ContextMenuContent, ContextMenuTrigger, MenuItem } from "@/components/ui/menu"
-import { useAcp } from "@/state/acp-state"
+import { useRailAcp } from "@/state/acp-state"
 import { apexConversation } from "@/state/apex-fins"
 import { releaseFromApex } from "@/state/apexes"
 import { useWindowRoutes } from "@/state/window-routes"
@@ -12,14 +12,14 @@ import { useWindowRoutes } from "@/state/window-routes"
  * conversation is here, not another device's), run as a Session of its own (never a harness's own subagent, which
  * lives in its Apex's process), and not placed on another device, whose record it is.
  */
-function useRemovable(agent: NativeAgent, apex: { thread?: string; conversation?: string }): boolean {
+function useRemovableFrom(agent: NativeAgent, apex: { thread?: string; conversation?: string }): string | undefined {
   const routed = useWindowRoutes((state) => state.routes !== null)
-  const here = useAcp((state) => {
-    const led = apex.conversation ? state.conversations[apex.conversation] : apex.thread ? apexConversation(state, apex.thread) : undefined
-    return led !== undefined && !led.elsewhere
-  })
   const child = agent.child
-  return !routed && here && child !== undefined && child.origin !== "discovered" && (!child.place || child.place === "here")
+  return useRailAcp(state => {
+    if (routed || !child || child.origin === "discovered" || (child.place && child.place !== "here")) return undefined
+    const led = apex.conversation ? state.conversations[apex.conversation] : apex.thread ? apexConversation(state, apex.thread) : undefined
+    return led && !led.elsewhere ? apex.thread ?? led.threadId : undefined
+  })
 }
 
 /**
@@ -36,10 +36,9 @@ export function FinContextMenu({ agent, apex, apexTitle, nested = false, childre
   nested?: boolean
   children: ReactNode
 }) {
-  const removable = useRemovable(agent, apex)
-  const thread = useAcp((state) => apex.thread ?? (apex.conversation ? state.conversations[apex.conversation]?.threadId : undefined))
+  const thread = useRemovableFrom(agent, apex)
   const fin = agent.child?.thread
-  if (nested || !removable || !fin || !thread) return children
+  if (nested || !fin || !thread) return children
   return (
     <ContextMenu modal={false}>
       <ContextMenuTrigger asChild>{children}</ContextMenuTrigger>

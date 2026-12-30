@@ -1,3 +1,4 @@
+import type { ThreadsState } from "@/state/thread-state"
 import type { ThreadGroup } from "@mako/host/contracts/thread-groups"
 import type { ThreadRef } from "@/lib/types"
 import type { AcpPresence } from "@/state/acp-presence"
@@ -16,6 +17,14 @@ export interface FoldedThread {
   lead: string
   /** The Thread's rows in tab order, the lead first. */
   members: readonly FoldRow[]
+}
+
+/** Select the final highlight so opening or closing the viewer wakes only the rows that change. */
+export function railRowLit(state: ThreadsState, draftOpen: boolean, onScreen: boolean, folded?: FoldedThread, path?: string): boolean {
+  if (draftOpen) return true
+  const shown = state.opening?.ref.path ?? state.viewing?.ref.path
+  if (shown === undefined) return onScreen
+  return folded ? folded.members.some(member => member.kind === "native" && member.ref.path === shown) : path === shown
 }
 
 export interface ThreadFold {

@@ -1,5 +1,7 @@
 import { railResting, restActivity } from "../src/state/rail-resting"
-import { EMPTY_FOLD } from "../src/lib/thread-fold"
+import { threadsStore } from "../src/state/thread-store"
+import type { ThreadsState } from "../src/state/thread-state"
+import { EMPTY_FOLD, railRowLit, type FoldedThread } from "../src/lib/thread-fold"
 import assert from "node:assert/strict"
 import { randomUUID } from "node:crypto"
 import { test } from "node:test"
@@ -250,4 +252,29 @@ test("text said ahead of its batch, sixty times a second on an open conversation
   assert.equal(watched.seen.live, 60, "the transcript's readers hear each")
   assert.equal(watched.seen.rail, 0, "the rail's hear none")
   assert.equal(railAcpStore.get().conversations, before)
+})
+
+test("only the rows gaining and losing the viewer highlight change, including a live lead with saved Sessions", () => {
+  const refs = Array.from({ length: 160 }, (_, i) => ({ harness: "codex", nativeId: String(i), title: String(i), path: "/mock/" + i }))
+  const state = { ...threadsStore.get(), opening: null, viewing: null }
+  const loading = { ...state, opening: { kind: "loading" as const, ref: refs[53]! } }
+  const failed = { ...state, opening: { kind: "failed" as const, ref: refs[72]!, error: "Unavailable" } }
+  const highlights = (snapshot: ThreadsState) =>
+    refs.flatMap((ref, i) => railRowLit(snapshot, false, i === 0, undefined, ref.path) ? [i] : [])
+  assert.deepEqual(highlights(state), [0])
+  assert.deepEqual(highlights(loading), [53])
+  assert.deepEqual(highlights(failed), [72])
+  const folded: FoldedThread = {
+    thread: "group",
+    lead: "live",
+    members: [
+      { kind: "live", key: "live", presence: { key: "live", harness: "codex", status: "ready", createdAt: T, cwd: "/mock" } },
+      { kind: "native", key: "saved", ref: refs[53]! },
+    ],
+  }
+  assert.equal(railRowLit(loading, false, false, folded), true)
+  assert.equal(railRowLit(failed, false, true, folded), false)
+  assert.equal(railRowLit(failed, true, false, folded), true)
+  assert.equal(railRowLit(state, false, true, folded), true)
+  assert.equal(railRowLit(loading, false, true), false)
 })
