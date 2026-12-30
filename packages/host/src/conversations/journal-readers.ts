@@ -76,7 +76,7 @@ export class JournalReaders {
   }
 
   /** What a cold opening reads of every block of `path` (`ColdScan`), read on a reader's thread. */
-  scan(path: string): Promise<ColdScan> {
+  scan(path: string, factsRevision?: number): Promise<ColdScan> {
     if (this.stopped) return Promise.reject(new Error("The journal readers are stopped."))
     const reader = this.reader()
     const id = (this.next += 1)
@@ -88,7 +88,7 @@ export class JournalReaders {
       const timer = setTimeout(() => this.settle(id, { error: "it took too long" }), READ_TIMEOUT_MS)
       timer.unref?.()
       this.asked.set(id, { resolve: () => reject(new Error("The reader answered a scan with rows.")), scanned, reject, reader, timer, base: [], blocks: [] })
-      reader.worker.postMessage({ id, path, withLog: false, scan: true })
+      reader.worker.postMessage({ id, path, withLog: false, scan: true, factsRevision })
     })
   }
 

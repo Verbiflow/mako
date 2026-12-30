@@ -2753,8 +2753,9 @@ export function listJournal(root: string, id: string): ListedJournal {
   }
 }
 
-function promptRequests(db: DatabaseSync, start: number, end: number): LiveRequest[] {
+function promptRequests(db: DatabaseSync, start: number, end: number, missingOnly = false): LiveRequest[] {
   return db.prepare(`SELECT r.value FROM turn_index t JOIN requests r ON r.id=t.request
+    ${missingOnly ? "JOIN prompt_facts f ON f.id=t.request AND NOT f.review" : ""}
     WHERE t.id>=? AND t.id<? ORDER BY t.id`).all(start, end)
     .map(row => StoredRequestSchema.parse(JSON.parse(RowSchema.parse(row).value)))
 }
@@ -2796,7 +2797,7 @@ function turnIndexed(db: DatabaseSync): boolean {
   return through !== undefined && through === rows.find((row) => row.id === 1)?.revision
 }
 
-const PAGE_REQUESTS_AT = 1000
+export const PAGE_REQUESTS_AT = 1000
 const RECENT_REQUESTS = 32
 const OmittedSchema = z.lazy(() => z.object({ count: z.number(), through: z.number() }))
 const RequestBoundarySchema = z.lazy(() => z.number().int().nonnegative())
@@ -2836,11 +2837,17 @@ function factsCurrent(db: DatabaseSync): boolean {
   return !!db.prepare("SELECT 1 FROM progress p JOIN progress f ON p.revision=f.revision WHERE p.id=1 AND f.id=4 AND EXISTS (SELECT 1 FROM sqlite_master WHERE type='table' AND name='prompt_facts')").get()
 }
 
+// Only a pair of usable checkpoints offers a Review choice before accounting
+// finishes. A visible turn still gets its complete request for rewind.
+function reviewRequest(request: LiveRequest): boolean {
+  const changes = countedChanges(request.changes)
+  return changes ? changes.files.length > 0 :
+    request.snapshots?.before?.kind === "ready" && request.snapshots.after?.kind === "ready"
+}
+
 function writeFact(put: StatementSync, request: LiveRequest): void {
   const changes = countedChanges(request.changes)
-  // Review needs the full record and words before a person scrolls to the turn.
-  const review = changes ? changes.files.length > 0 : !!request.snapshots
-  put.run(Number(simpleRequest(request)), Number(review),
+  put.run(Number(simpleRequest(request)), Number(reviewRequest(request)),
     changes?.state === "settled" ? changes.through : null, request.createdAt ?? null, request.id)
 }
 
@@ -2856,7 +2863,7 @@ function rebuildFacts(db: DatabaseSync, requests: LiveRequest[]): void {
 function requestStart(db: DatabaseSync): number | undefined {
   if (!factsCurrent(db) || !turnIndexed(db) || db.prepare("SELECT 1 FROM request_order").get()) return undefined
   const row = db.prepare(`SELECT id FROM turn_index WHERE
-    (SELECT count(*) FROM prompt_facts) >= ? AND
+    (SELECT count(*) >= ? AND 2 * sum(review) <= count(*) FROM prompt_facts) AND
     NOT EXISTS (SELECT 1 FROM prompt_facts WHERE NOT eligible) AND
     (SELECT max(admitted) FROM prompt_facts) IS (SELECT max(admitted) FROM
       (SELECT admitted FROM prompt_facts ORDER BY rowid DESC LIMIT ?)) AND
@@ -2873,11 +2880,11 @@ function needsFacts(db: DatabaseSync): boolean {
 }
 
 /** Whether the journal at `path` has a whole turn index: its cold open then needs no reader's walk. */
-export function turnIndexWhole(path: string, pageRequests = false): boolean {
+export function turnIndexWhole(path: string): boolean {
   try {
     const db = new DatabaseSync(path, { readOnly: true })
     try {
-      return Boolean(db.prepare("SELECT 1 AS found FROM sqlite_master WHERE type='table' AND name='turn_index'").get()) && turnIndexed(db) && (!pageRequests || !needsFacts(db))
+      return Boolean(db.prepare("SELECT 1 AS found FROM sqlite_master WHERE type='table' AND name='turn_index'").get()) && turnIndexed(db)
     } finally {
       db.close()
     }
@@ -2904,15 +2911,16 @@ export function readTurnIndex(db: DatabaseSync): ColdScan | undefined {
  * Writes the turn index from a walk (`scan`) and marks it whole, when the journal is still as the walk found it and
  * its blocks are numbered from the first with none missing. Returns whether it did.
  */
-export function buildTurnIndex(db: DatabaseSync, scan: ColdScan): boolean {
+export function buildTurnIndex(db: DatabaseSync, scan: ColdScan, factsRevision?: number): boolean {
   if (scan.last !== (scan.count === 0 ? null : scan.count - 1)) return false
   // Decode the upgrade outside the writer lock. The revision check below
   // rejects this walk if a writer moved while the reader was preparing it.
-  const upgrade = needsFacts(db) ? atOnce(requestRowSteps(db)).requests : undefined
+  if (factsRevision !== undefined && (factsRevision !== scan.revision || !needsFacts(db))) return false
+  const upgrade = factsRevision !== undefined ? atOnce(requestRowSteps(db)).requests : undefined
   db.exec("BEGIN IMMEDIATE")
   try {
     const revision = ProgressSchema.safeParse(db.prepare("SELECT revision FROM progress WHERE id=1").get()).data?.revision
-    if (revision !== scan.revision) {
+    if (revision !== scan.revision || (upgrade && factsCurrent(db))) {
       db.exec("ROLLBACK")
       return false
     }
@@ -3189,6 +3197,24 @@ export class ColdJournal {
     ColdJournal.#end(this.#db)
   }
 
+  /** A full read has already decoded these rows. Check them before asking
+   * a worker to migrate anything, including on the first read after upgrade. */
+  canBuildFacts(): boolean {
+    const { requests, session } = this.snapshot
+    const turns = this.#turns
+    if (!this.#db.isOpen || this.requestBoundary !== undefined || session.status !== "ready" ||
+        turns?.length !== requests.length ||
+        !simpleHistory(this.snapshot) || !needsFacts(this.#db)) return false
+    let retained = 0
+    for (const [index, request] of requests.entries()) {
+      const turn = turns[index]
+      if (turn.type !== "user" || turn.steering || turn.message !== null || turn.request !== request.id ||
+          !simpleRequest(request)) return false
+      if (reviewRequest(request) && ++retained * 2 > requests.length) return false
+    }
+    return personPromptedAt(requests) === personPromptedAt(requests.slice(-RECENT_REQUESTS))
+  }
+
   /** Preserve earlier Review choices and the usage popover's settlement totals. */
   reviewBefore(start: number) {
     const stop = Math.min(start, this.requestBoundary ?? 0)
@@ -3200,10 +3226,11 @@ export class ColdJournal {
     return { requests, totals }
   }
 
-  /** Only rows not already in the newest suffix, from the same pinned transaction. */
-  earlierPrompts(start: number, end: number): LiveRequest[] {
+  /** Captures include every visible request. Earlier pages only fill the
+   * gaps between Review rows already supplied by that same transaction. */
+  earlierPrompts(start: number, end: number, missingOnly = false): LiveRequest[] {
     const stop = Math.min(end, this.requestBoundary ?? 0)
-    return start < stop ? promptRequests(this.#db, start, stop) : []
+    return start < stop ? promptRequests(this.#db, start, stop, missingOnly) : []
   }
 
   #turnRows(): z.infer<typeof TurnRowSchema>[] {

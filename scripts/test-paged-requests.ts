@@ -6,18 +6,21 @@ import { DatabaseSync } from "node:sqlite"
 import { withHostClient } from "@mako/host/base/host-client"
 import { LiveConversations } from "@mako/host/conversations/live-conversations"
 import { LiveHistoryReader } from "@mako/host/conversations/live-history-reader"
-import { LiveJournal } from "@mako/host/conversations/live-journal"
+import { mock } from "node:test"
+import { JournalReaders } from "@mako/host/conversations/journal-readers"
+import { LiveJournal, readTurnIndex, buildTurnIndex } from "@mako/host/conversations/live-journal"
 import { LiveHistoryReadSchema, readHistoryParts, type LiveHistoryPage, type LiveHistoryRead } from "@mako/host/contracts/live-history"
-import { compactLiveBatch, expandLiveBatch, type LiveSnapshot } from "@mako/host/contracts/live-conversations"
+import { compactLiveBatch, expandLiveBatch, type LiveRequest, type LiveSnapshot } from "@mako/host/contracts/live-conversations"
 import { TURN_CHANGES_VERSION, type TurnChanges } from "@mako/host/contracts/turn-changes"
 import { changedTurnRows, turnChoices } from "../src/state/review-turns"
 import { settledTurns } from "../src/state/thread-changes"
-import { auditSnapshot } from "./performance-audit-fixtures.ts"
+import { auditSnapshot, auditId } from "./performance-audit-fixtures.ts"
 import { prependLiveHistory } from "../src/state/live-history"
 import { applyLiveSnapshot, unloadLive } from "../src/state/live-recovery"
 import { acpStore } from "../src/state/acp-state"
 import { hasMessageReceipt } from "../src/state/message-outbox"
 
+const scans = mock.method(JournalReaders.prototype, "scan")
 const root = mkdtempSync(join(tmpdir(), "mako-paged-requests-"))
 const source = auditSnapshot(1001, "fixture", 50, 50)
 const id = source.session.id
@@ -68,7 +71,11 @@ try {
   db.exec("DROP TRIGGER fail_proof")
   assert.equal((await open()).history?.pagedRequests, true)
   const updated = { ...source, revision: 2, requests: [changed, ...source.requests.slice(1)] }
+  const stale = readTurnIndex(db)!
   writer.commit(updated, source)
+  db.exec("DELETE FROM progress WHERE id=4")
+  assert.equal(buildTurnIndex(db, stale, stale.revision), false)
+  assert.equal(db.prepare("SELECT 1 FROM progress WHERE id=4").get(), undefined)
   assert.deepEqual((await open()).requests, updated.requests)
 
   // The earlier reader still sees its pinned revision. It must never overwrite a newer local row.
@@ -101,7 +108,14 @@ try {
     if (variant === source) {
       assert.ok(snapshot.history?.pagedRequests)
       db.exec("UPDATE progress SET revision=revision-1 WHERE id=4")
-      assert.ok((await open()).history?.pagedRequests, "the reader migrates a stale proof")
+      reader.loaded(id)
+      assert.deepEqual((await open()).requests, next.requests)
+      await new Promise<void>(resolve => setImmediate(resolve))
+      const migration = scans.mock.calls.findLast(call => call.arguments[1] === next.revision)
+      assert.ok(migration)
+      await migration.result
+      reader.loaded(id)
+      assert.ok((await open()).history?.pagedRequests, "the next read uses the migrated facts")
     } else assert.deepEqual(snapshot.requests, next.requests)
     previous = next
   }
@@ -151,7 +165,8 @@ try {
     const second = last.requests[1]!
     const settled = { ...last, revision: last.revision + 1, requests: last.requests.with(1, { ...second, changes: changes(second.id, true) }) }
     fresh.commit(settled, last)
-    fresh.commit({ ...settled, revision: settled.revision + 1 }, settled)
+    let prior = { ...settled, revision: settled.revision + 1 }
+    fresh.commit(prior, settled)
     let view = await page<LiveSnapshot>({ kind: "snapshot", pageRequests: true })
     assert.ok(view.history?.pagedRequests)
     assert.equal(turnChoices(changedTurnRows(id, view.requests, "/work")).length, 3)
@@ -160,6 +175,51 @@ try {
       assert.equal(settledTurns(view.requests, view.history?.omittedSettled), settledTurns(settled.requests))
     }
     assert.deepEqual(view.requests, settled.requests)
+    const checkpoint = (index: number) => ({ kind: "ready" as const,
+      snapshot: { id: auditId(index), scope: "/work", files: 1, createdAt: 1 } })
+    for (const kind of ["half", "mixed", "pending", "all", "attachment"]) {
+      window.loaded(id)
+      const requests = settled.requests.map<LiveRequest>((row, index) => {
+        const ready = kind === "pending" && index % 2 === 0 || kind === "mixed" && index % 4 === 1
+        if (ready || kind === "pending" || kind === "mixed" && index % 4 === 3)
+          return { ...row, changes: { version: TURN_CHANGES_VERSION, state: "pending" as const },
+            snapshots: ready ? { before: checkpoint(2 * index), after: checkpoint(2 * index + 1) }
+              : { before: { kind: "unavailable" as const, reason: "Skipped" } } }
+        return { ...row, changes: changes(row.id, kind === "all" || index % (kind === "mixed" ? 4 : 2) === 0),
+          attachments: kind === "attachment" && index === 2 ? [{ name: "a.txt", mimeType: "text/plain", data: "YQ==" }] : [] }
+      })
+      const next = { ...prior, revision: prior.revision + 1, requests }
+      fresh.commit(next, prior)
+      prior = next
+      const full = kind === "all" || kind === "attachment"
+      if (full) {
+        const file = new DatabaseSync(join(folder, id + ".sqlite"))
+        file.exec("DELETE FROM progress WHERE id=4")
+        file.close()
+      }
+      view = await page<LiveSnapshot>({ kind: "snapshot", pageRequests: true })
+      assert.equal(view.requests.length, full ? 4000 : 2016)
+      const choices = changedTurnRows(id, view.requests, "/work")
+      assert.equal(choices, changedTurnRows(id, requests, "/work"))
+      assert.equal(turnChoices(choices).at(-1)?.scope.requestId, first.id)
+      if (full) {
+        await new Promise<void>(resolve => setImmediate(resolve))
+        assert.ok(!scans.mock.calls.some(call => call.arguments[1] === next.revision))
+        continue
+      }
+      const initial = new Set(view.requests.map(row => row.id))
+      // A settlement can arrive while earlier pages still describe the checkpoints.
+      const oldest = view.requests[0]!
+      const expected = kind === "pending" ? requests.with(0, { ...oldest, changes: changes(oldest.id, true) }) : requests
+      if (kind === "pending") view = { ...view, requests: view.requests.with(0, expected[0]!) }
+      while (view.history?.before) {
+        const earlier = await page<LiveHistoryPage>({ kind: "earlier", token: view.history.token, before: view.history.before })
+        assert.ok(!earlier.promptRows?.some(row => initial.has(row.id)))
+        view = prependLiveHistory(view, earlier)
+        assert.equal(settledTurns(view.requests, view.history?.omittedSettled), settledTurns(expected))
+      }
+      assert.deepEqual(view.requests, expected)
+    }
   } finally {
     window.loaded(id)
     await owner.stop()

@@ -145,18 +145,23 @@ export function prependLiveHistory<T extends Pick<LiveSnapshot, "blocks" | "base
   let omittedSettled = current.history?.omittedSettled
   if (current.history?.pagedRequests && requests && page.promptRows?.length) {
     const held = new Map(requests.map(request => [request.id, request]))
-    const earlier = new Set(page.history.earlierRequests)
-    const arriving = new Set(page.promptRows.map(request => request.id))
-    // Older Review rows stay ahead of this page. Keep a settled row if it
-    // changed since the pinned view and subtract only newly arrived counts.
-    const incoming = page.promptRows.map(request => {
-      const newer = held.get(request.id)
-      if (!newer && omittedSettled && request.changes?.state === "settled")
+    // The proof gives one request per turn, in order. The page fills gaps
+    // between retained Review rows, including a page straddling the recent suffix.
+    const ids = current.history.earlierRequests.slice(page.history.turnStart, current.history.turnStart)
+    for (const request of page.promptRows) {
+      if (held.has(request.id)) continue
+      held.set(request.id, request)
+      if (omittedSettled && request.changes?.state === "settled")
         omittedSettled = { count: omittedSettled.count - 1, through: omittedSettled.through - request.changes.through }
-      return newer ?? request
-    })
-    requests = [...requests.filter(request => earlier.has(request.id)), ...incoming,
-      ...requests.filter(request => !earlier.has(request.id) && !arriving.has(request.id))]
+    }
+    const earlier = new Set(page.history.earlierRequests)
+    const arriving = new Set(ids)
+    requests = [...requests.filter(request => earlier.has(request.id)),
+      ...ids.map(id => {
+        const row = held.get(id)
+        if (!row) throw new Error("The earlier history page did not match this conversation view.")
+        return row
+      }), ...requests.filter(request => !earlier.has(request.id) && !arriving.has(request.id))]
   }
   return { ...current, base, blocks: [...page.blocks, ...current.blocks],
     ...requests && { requests },
