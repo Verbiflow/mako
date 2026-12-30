@@ -4,7 +4,7 @@ import { dirname, join } from "node:path"
 import { AGY_CLI_DATA, AGY_RUNS } from "@mako/sessions"
 import { onWindows } from "../../base/platform.js"
 import { entryAt, linkFile } from "../../base/links.js"
-import { withFileLock } from "../../base/file-lock.js"
+import { withQueuedFileLock } from "../../base/file-lock.js"
 
 import { SIGN_IN_FILE } from "./sign-in-file.js"
 export { SIGN_IN_FILE }
@@ -27,7 +27,7 @@ export async function accountRuns(gemini: string, account: string): Promise<stri
 // Windows file comparisons and replacements, but never hold this lock while agy runs.
 export async function preparing<T>(gemini: string, account: string, work: () => Promise<T>): Promise<T> {
   if (!onWindows()) return work()
-  return withFileLock(join(await accountRuns(gemini, account), ".prepare"), work)
+  return withQueuedFileLock(join(await accountRuns(gemini, account), ".prepare"), work)
 }
 
 // A hard link shares writes, but replacing either name by rename separates them. Record the
