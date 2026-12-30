@@ -32,13 +32,16 @@ that stays off is said (`layoutOffWhy`, `layoutOffSaying`).
 
 The stage's surfaces — Changes, Files, Output, Control, Agents —
 are all registered through `registerSurface` on exactly the same footing as
-anything a plugin would add. Agents is one surface with two names
+anything a plugin would add. The tooltip includes the status even when the bar has no room for a count. Agents is one surface with two names
 (`useLabel`): for a Thread that leads Fins it is the **Overview**
 (`ApexOverview` in `inspector/apex-overview.tsx`), and an Apex's right rail
 opens on it, over whatever the rail last showed, until the person picks
 another surface while that Thread is on screen; the pick is that Thread's
 (`apexCompanions` in the prefs, `shownCompanion` in `state/stage.ts`), and a
-Thread with no Fins keeps the tab's own surface. The Overview's sections draw
+Thread with no Fins keeps the tab's own surface. Once the Overview lists more
+than ten Fins, Find Fin searches their names and status, including folded rows.
+Enter opens the match just like its row. Escape returns to the button. Neither
+changes which sections are open. The Overview's sections draw
 only while they hold something, in this order: Needs you (each ask in a line,
 with the Shiver card's own answer buttons), Working, Waiting (the idle and the
 queued, what a Fin waits on first), Failed, Done (newest first), Pull requests

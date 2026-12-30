@@ -503,11 +503,19 @@ async function check() {
     const stagesBefore = await fixture("return m.calls.stages")
     await click(`[data-change-path=${JSON.stringify(unstagedPath)}] [role=checkbox]`)
     await until(`import('/src/dev/git-workbench-check.tsx').then(m => m.calls.stages > ${stagesBefore})`)
-    // The header: the change's size, its sentence in the tip; under the pointer Stage all and Review every change instead.
+    // Stage and expand stay reachable without displacing the counts.
     assert.match(await evaluate("document.querySelector('[data-changes-counts]').getAttribute('title')"), /^12 changes · \d+ staged$/)
     await hover("[data-branch-chip]")
-    await until("Boolean(document.querySelector('[data-changes-header] [aria-label=\"Review every change\"]')?.offsetParent) && !document.querySelector('[data-changes-counts]').offsetParent")
+    await until("Boolean(document.querySelector('[data-changes-header] [aria-label=\"Review every change\"]')?.offsetParent) && Boolean(document.querySelector('[data-changes-counts]').offsetParent)")
     assert.equal(await evaluate("Boolean(document.querySelector('[data-changes-header] [aria-label$=\"everything\"]')?.offsetParent)"), true, "Stage all under the pointer")
+    for (const layout of ["review", "files"]) {
+      const selector = `[aria-label="Changes layout"] button:${layout === "files" ? "first" : "last"}-child`
+      await evaluate(`document.querySelector('${selector}').focus()`)
+      for (const type of ["keyDown", "keyUp"])
+        page.sendInputEvent({ type, keyCode: "Space" })
+      await until(`document.querySelector('${selector}').getAttribute('aria-pressed') === 'true'`)
+      assert.equal(await evaluate(`document.activeElement.matches('${selector}')`), true, "switching layout keeps keyboard focus")
+    }
     // A thirteenth file folds the list into the tree.
     await evaluate("import('/src/dev/git-workbench-check.tsx').then(m => m.store.set({git: {...m.store.get().git, files: [...m.store.get().git.files.map((file, index) => file.path.startsWith('src/') ? file : ({...file, path: `src/${index % 2 ? 'a' : 'b/c'}/${file.path}`})), {path: 'src/a/extra.ts', status: 'added', staged: false, insertions: 4, deletions: 0, binary: false}]}}))")
     await until("document.querySelectorAll('[data-change-list] button[aria-expanded]').length > 0 && document.querySelectorAll('[data-change-folder]').length === 0")
@@ -571,6 +579,17 @@ async function check() {
     assert.equal(await evaluate("document.querySelectorAll('[data-change-list]').length"), 0, "Review has no staging tree")
     assert.equal(await evaluate("document.querySelectorAll('[data-commit-box]').length"), 1)
     await capture("review-stream.png", true)
+    await evaluate("document.querySelector('aside').style.width = '340px'")
+    const narrow = await evaluate(`(() => {
+      const tools = document.querySelector('[data-review-tools]')
+      const name = document.querySelector('[data-review-name]')
+      return {
+        fits: tools.scrollWidth <= tools.clientWidth,
+        readable: name.clientWidth > 0 && name.scrollWidth <= name.clientWidth,
+      }
+    })()`)
+    assert.deepEqual(narrow, { fits: true, readable: true }, "the narrow rail keeps the file name and all review actions")
+    await evaluate("document.querySelector('aside').style.removeProperty('width')")
     const scroller = "[...document.querySelectorAll('[data-review-stream] *')].find(node => node.scrollHeight > node.clientHeight + 4 && getComputedStyle(node).overflowY !== 'visible')"
     await evaluate("document.querySelector('[data-review-stream]').focus()")
     for (const type of ["keyDown", "keyUp"])

@@ -8,8 +8,8 @@ import { cn } from "@/lib/utils"
 /**
  * One tab of the right panel's bar. On the desk (and a laptop's browser) it's the surface's icon, 16px, with a small
  * count after it where one asks for the eye; the open tab says its name after its icon too, and no other tab ever does.
- * As the bar narrows the open tab's name goes, then the counts (`useTabBarFit`). The tooltip names the tab and its key,
- * and what the count stands for is in its accessible name, never a sentence on screen. A touch sheet's tab is its word
+ * As the bar narrows the open tab's name goes, then the counts (`useTabBarFit`). The tooltip says the tab’s name, count and key,
+ * including what the count means. A touch sheet's tab is its word
  * and the count. The open tab sits on a quiet fill; the rest are muted with a hover fill.
  */
 export function SideTab({ label, active, icon: Icon, keys, reading, touch = false, className, ...rest }: Omit<ComponentProps<"button">, "children" | "ref"> & {
@@ -79,7 +79,7 @@ export function SideTab({ label, active, icon: Icon, keys, reading, touch = fals
     <Tooltip>
       <TooltipTrigger asChild>{tab}</TooltipTrigger>
       <TooltipContent side="bottom" data-tab-tooltip className="gap-2">
-        <span>{label}</span>
+        <span>{named}</span>
         {keys?.length ? <Keys keys={keys} inverted /> : null}
       </TooltipContent>
     </Tooltip>
@@ -88,7 +88,7 @@ export function SideTab({ label, active, icon: Icon, keys, reading, touch = fals
 
 /**
  * A tab's reading: its count after the icon (and the open tab's name) or word, or a dot where it has no number (a live control), until the bar
- * is too narrow for it. Its words ("2 need you") go only to the tab's accessible name: on screen the count says it.
+ * is too narrow for it. Its words ("2 need you") go to the tab's accessible name and tooltip: on screen the count says it.
  */
 export function TabReading({ words, count, attention = false, live = false }: {
   words: string

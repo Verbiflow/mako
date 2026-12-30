@@ -12,6 +12,7 @@ import type { NativeAgent } from "@mako/host/contracts/native-agents"
 import { WindowedFins } from "@/components/inspector/overview-window"
 import { harnessLabel } from "@/components/rail/harness-meta"
 import { FinMark } from "@/components/stage/child-tabs"
+import { SearchSelect } from "@/components/ui/search-select"
 import { ApexMark } from "@/components/ui/apex-mark"
 import { useTickingText } from "@/components/ui/second-clock"
 import { ShiverElapsed } from "@/components/viewer/shiver-card"
@@ -102,7 +103,11 @@ export function ApexOverview({
     <section data-apex-fins={counts.total} data-fin-counts={rollupLabel(counts)} data-deliberate-apex={deliberate ? "" : undefined} aria-label={`${apexTitle}'s ${FIN_WORD}s`} className="mb-1">
       {deliberate ? <ApexHeader apex={deliberate} /> : null}
       <div data-apex-counts className="flex h-7 items-center gap-1.5 px-2 text-label text-faint">
-        <span className="tabular min-w-0 shrink truncate">{finsWord(counts.total)} · {rollupLine(counts)}</span>
+        <span className="tabular min-w-0 flex-1 truncate text-muted-foreground" title={rollupLabel(counts)}>
+          <span className="font-medium text-foreground">{finsWord(counts.total)}</span>
+          {counts.total ? ` · ${rollupLine(counts)}` : null}
+        </span>
+        {onOpen && source.rows > OVERVIEW_SHOWN ? <FindFin thread={thread} conversation={conversation} onOpen={onOpen} /> : null}
         {stoppable && source.action ? (
           <button
             type="button"
@@ -145,6 +150,37 @@ export function ApexOverview({
       {keeper ? <PlanSection apex={keeper} /> : null}
       {keeper ? <RulesSection apex={keeper} /> : null}
     </section>
+  )
+}
+
+/** Only follow individual steps while searching. Folded and windowed rows stay where the person left them. */
+function FindFin({ thread, conversation, onOpen }: {
+  thread: string | undefined
+  conversation: string | undefined
+  onOpen: (agent: NativeAgent) => void
+}) {
+  const [searching, setSearching] = useState(false)
+  const fins = useOverviewChildren(searching ? thread : undefined, searching ? conversation : undefined)
+  const options = useMemo(() => fins.map((agent) => {
+    const state = childStateOf(agent)
+    const step = agent.child?.landing ? landingLine(agent.child.landing) : finLine(state)
+    return { value: agent.nativeId, label: agent.title, detail: [childWord(state), step].filter(Boolean).join(" · ") }
+  }), [fins])
+  return (
+    <SearchSelect
+      label="Find a Fin"
+      placeholder="Find Fin"
+      searchPlaceholder="Search by name or status"
+      emptyMessage="No matching Fins."
+      className="h-6 shrink-0 bg-transparent px-1.5 text-label text-muted-foreground"
+      value=""
+      options={options}
+      onOpenChange={setSearching}
+      onChange={(id) => {
+        const fin = fins.find((agent) => agent.nativeId === id)
+        if (fin) onOpen(fin)
+      }}
+    />
   )
 }
 
@@ -199,13 +235,13 @@ export function OverviewHeading({ id, label, count, folded, attention, onToggle 
       data-child-group={id}
       aria-expanded={!folded}
       onClick={onToggle}
-      className="pressable group/heading flex h-7 w-full items-center gap-1.5 px-2 text-left text-label text-faint hover:bg-fill-hover"
+      className="pressable flex h-7 w-full items-center gap-1.5 px-2 text-left text-label text-faint hover:bg-fill-hover"
     >
       <span className={cn("font-medium", attention ? "text-attention" : "text-muted-foreground")}>{label}</span>
       <span className="tabular">{count}</span>
       <ChevronRightIcon
         aria-hidden
-        className={cn("ml-auto size-3 shrink-0 opacity-0 transition-[opacity,transform] duration-150 ease-[var(--ease-out)] group-hover/heading:opacity-100 group-focus-visible/heading:opacity-100", folded ? "opacity-100" : "rotate-90")}
+        className={cn("ml-auto size-3 shrink-0 transition-transform duration-150 ease-[var(--ease-out)]", !folded && "rotate-90")}
       />
     </button>
   )
