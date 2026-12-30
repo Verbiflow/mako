@@ -688,6 +688,20 @@ function ReviewFiles({ files: changed, workspace, staged, scope, picker, bar, lo
     for (const [key, mark] of Object.entries(marks)) if (key.startsWith(prefix)) here.set(key.slice(prefix.length), mark)
     return here
   }, [marks, workspace])
+  // A folded file can reopen immediately within this status. Once it changes, go back to
+  // a header before it asks for another read. Viewed still needs the new body to check its mark.
+  const retained = useMemo(() => {
+    let next: Map<string, Entry> | undefined
+    for (const [path, entry] of entries) {
+      const file = byPath.get(path)
+      if (file && (entry.revision === revision || opened.get(path) !== false || marked.has(path) || file.binary || entry.loaded.kind === "binary")) continue
+      next ??= new Map(entries)
+      next.delete(path)
+    }
+    return next ?? entries
+  }, [entries, byPath, revision, opened, marked])
+  if (retained !== entries) setEntries(retained)
+
   const viewedFor = useCallback((path: string, entry: Entry | undefined) => {
     const mark = marked.get(path)
     if (mark === undefined) return false
@@ -713,17 +727,6 @@ function ReviewFiles({ files: changed, workspace, staged, scope, picker, bar, lo
     entriesRef.current = entries
     openRef.current = isOpen
   }, [byPath, entries, isOpen])
-
-  // Keep the last body visible until its replacement arrives. Forget paths that left the status.
-  useEffect(() => {
-    queueMicrotask(() => setEntries((previous) => {
-      const removed = [...previous.keys()].filter((path) => !byPath.has(path))
-      if (!removed.length) return previous
-      const next = new Map(previous)
-      for (const path of removed) next.delete(path)
-      return next
-    }))
-  }, [byPath])
 
   const onLineSelectionEnd = useCallback(() => {
     const selection = picking.current

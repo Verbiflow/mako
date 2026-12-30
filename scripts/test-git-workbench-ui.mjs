@@ -552,6 +552,15 @@ async function check() {
     const added = (text) => `[...document.querySelectorAll('[data-review-stream] diffs-container')].some(node => [...node.shadowRoot.querySelectorAll('[data-line]')].some(line => line.textContent.includes(${JSON.stringify(text)})))`
     await until(added("four"))
     assert.deepEqual(await evaluate("window.reads"), ["old", "four"])
+    const fold = "document.querySelector('[data-review-file] button[aria-expanded]')"
+    await evaluate(`${fold}.focus(); ${fold}.click()`)
+    await until(`${fold}.ariaExpanded === 'false'`)
+    for (const version of ["hidden", "latest"]) await refresh(version)
+    assert.deepEqual(await evaluate("window.reads"), ["old", "four"], "a folded body waits for reveal")
+    assert.equal(await evaluate(`document.activeElement === ${fold}`), true, "status keeps header focus")
+    await evaluate(`${fold}.click()`)
+    await until(added("latest"))
+    assert.deepEqual(await evaluate("window.reads"), ["old", "four", "latest"])
     await evaluate("document.querySelector('[data-review-file] input').click()")
     await refresh("five")
     await until(added("five"))
