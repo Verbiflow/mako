@@ -1,4 +1,4 @@
-import type { Theme } from "./appearance"
+import type { Theme } from "./appearance.js"
 
 // Keep the ink and paper related to the water even when the accent comes from the sky.
 function palette(name: string, hue: number, tint: number, accent: number, strength: number): Theme {
