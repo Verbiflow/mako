@@ -1,6 +1,5 @@
 import { useEffect, useRef } from "react"
 import { observeVisibleAnimation } from "@/lib/visible-animation"
-import engraving from "/artwork/mako-ocean-engraving.webp?url"
 
 type Scene = {
   name: string
@@ -55,9 +54,95 @@ function oval(ctx: Brush, x: number, y: number, w: number, h: number, color: str
 
 const horizon = 540
 
+// Silhouettes sit on the shoreline. Keep the center of the sky clear for the launcher.
+function shoreline(ctx: Brush, name: string, ink: string, gold: string, glow: string, random: () => number) {
+  function silhouette(path: string, color = ink) {
+    ctx.fillStyle = color
+    ctx.fill(new Path2D(path))
+  }
+  ctx.save()
+  switch (name) {
+    case "Ink":
+      for (let i = 0; i < 7; i++) {
+        ctx.save()
+        ctx.translate(300 + i * 112, 165 + Math.abs(3 - i) * 38 + random() * 55)
+        const size = 0.36 + random() * 0.72
+        ctx.scale(size, size)
+        silhouette("M-75 -42 Q-28 -42 0 -4 Q31 -29 64 -14 Q26 -12 0 9 Q-30 -27 -75 -42")
+        ctx.restore()
+      }
+      break
+    case "Dusk":
+      // A chain of lit paper lanterns lifting off the headland.
+      for (let i = 0; i < 29; i++) {
+        const x = 820 + random() * 385 - i * 14
+        const y = 450 - i * 13 + random() * 34
+        const r = 4 + random() ** 3 * 17
+        oval(ctx, x, y, r * 2, r * 2, gold, 0.17)
+        oval(ctx, x, y, r, r * 1.34, glow)
+        oval(ctx, x, y + r * 0.3, r * 0.84, r, gold)
+        oval(ctx, x, y + r, r * 0.56, r * 0.24, ink)
+      }
+      break
+    case "Coral":
+      silhouette("M0 154 L83 183 128 238 247 267 274 306 383 332 424 448 468 477 481 540H375 Q317 500 309 413 C302 343 195 342 183 411 L157 497 195 540H0Z")
+      silhouette("M0 154 L83 183 128 238 247 267 274 306 383 332 424 448 361 351 295 333 232 282 117 250 77 195Z", glow)
+      break
+    case "Honey":
+      silhouette("M261 514 Q356 522 457 511 L427 537H293Z M366 277H370V524H366Z")
+      silhouette("M357 297 Q314 416 246 496 Q297 485 357 502Z M379 321 L472 498 Q422 485 379 505Z", gold)
+      break
+    case "Kelp":
+      silhouette("M0 414 L147 407 189 373 319 375 344 417 437 461 465 519 536 540H0Z")
+      silhouette("M196 374 L211 223H278L296 374Z M201 219V208H289V219Z M210 171L243 139 280 171Z")
+      silhouette("M220 177H269V205H220Z M261 232H276L290 373H260Z", gold)
+      oval(ctx, 244, 189, 66, 54, gold, 0.22)
+      break
+    case "Lagoon":
+      silhouette("M0 466 Q236 453 412 540H0Z M58 487 Q85 263 273 213 Q122 289 98 490Z")
+      ctx.translate(262, 219)
+      for (const tilt of [-0.94, -0.44, 0.09, 0.52, 1.09, 2.89, 3.42, 3.97]) {
+        ctx.save()
+        if (tilt > 2) ctx.scale(1, -1)
+        ctx.rotate(tilt)
+        silhouette("M0 0 Q109 -111 214 18 Q163 -12 126 -12 L130 -28 116 -12 81 -11 86 -27 68 -11 Q22 -10 0 0")
+        ctx.restore()
+      }
+      break
+    case "Fern":
+      for (let i = 0; i < 18; i++) {
+        const x = i * 20
+        const h = 145 + random() * 246 - i * 8
+        ctx.fillStyle = ink
+        ctx.fillRect(x, horizon - h, 6, h)
+        for (let j = 1; j <= 13; j++) {
+          const y = horizon - h + j * h / 14
+          const w = 10 + j * 4
+          silhouette(`M${x} ${y - 42} l${w} 53 -${w} -12 -${w} 12Z`)
+        }
+      }
+      break
+    case "Orchid":
+      silhouette("M0 21 Q200 221 531 128 Q378 205 203 162 Q248 241 361 259 Q238 261 160 158 L0 119Z")
+      for (let i = 0; i < 64; i++) {
+        const x = random() * 525
+        const y = 127 + Math.sin(x / 180) * 48 + (random() - 0.56) * 165
+        const r = random() * 28 + 7
+        for (let j = 0; j < 5; j++) {
+          const a = i + j * Math.PI * 0.4
+          oval(ctx, x + Math.cos(a) * r, y + Math.sin(a) * r, r, r * 0.64, j < 3 ? glow : gold, 0.92, a)
+        }
+        oval(ctx, x, y, r * 0.35, r * 0.35, ink)
+      }
+      break
+  }
+  ctx.restore()
+}
+
 function paint(ctx: Brush, front: Brush, fin: Brush, { name, style, light }: Omit<Scene, "motion">, aspect: number) {
   const coast = byName.get(name) ?? coasts.Mako
-  const { land, sun } = coast
+  const { land } = coast
+  const sun = style === "painted" ? 1200 - coast.sun : coast.sun
   let seed = coast.seed
   function random() {
     seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0
@@ -69,9 +154,9 @@ function paint(ctx: Brush, front: Brush, fin: Brush, { name, style, light }: Omi
   const bare = land === "empty"
   const [sky, glow, sea, ink, gold] = (light ? coast.day : coast.night).split(" ").map(hex => "#" + hex)
   const paper = bare ? gold : print ? "#ffe4ac" : "#fffcef"
-  const height = print ? 249 : painted ? 404 : 450 - seed % 130
-  const radius = print ? 68 : painted ? 48 : light ? 31 : 24
-  const disc = print ? (light ? "#df482c" : paper) : gold
+  const height = print ? 249 : painted ? 298 : 450 - seed % 130
+  const radius = painted ? 113 : print ? 68 : bare ? 44 : light ? 31 : 24
+  const disc = bare ? (light ? ink : gold) : print ? (light ? "#df482c" : paper) : gold
   ctx.fillStyle = wash(ctx, 0, horizon, sky, sky, glow)
   ctx.fillRect(0, 0, 1200, horizon)
   if (!light && !bare) {
@@ -80,10 +165,37 @@ function paint(ctx: Brush, front: Brush, fin: Brush, { name, style, light }: Omi
       oval(ctx, random() * 1200, random() * 400, r / aspect, r, paper, random() * 0.85)
     }
   }
+  if (painted && !bare) {
+    // Bands of wet paint follow the same long curves with a different brush on each pass.
+    for (let row = 0; row < 28; row++) {
+      for (let x = -90; x < 1300; x += small ? 38 : 17) {
+        const angle = x / 172 + row / 11 + coast.seed
+        const y = row * 22 + Math.sin(angle) * 81 + random() * 18
+        const color = row % 9 < 2 ? gold : row % 9 < 6 ? sea : glow
+        oval(ctx, x, y, random() * 74 + 40, random() * 19 + 7, color, 0.14 + random() * 0.48, Math.cos(angle) * 0.44)
+      }
+    }
+  }
+  if (name === "Iris") {
+    for (let x = 0; x < 1200; x += print ? 8 : 3) {
+      const y = 265 + Math.sin(x / 113) * 93 + Math.cos(x / 62) * 36
+      ctx.fillStyle = wash(ctx, y - 241, y, gold + "00", gold + "ae")
+      ctx.fillRect(x, y - 241, print ? 5 : 4, 241 + random() * 9)
+    }
+  }
   ctx.save()
   ctx.translate(sun, height)
   ctx.scale(1 / aspect, 1)
-  if (!print && !bare) {
+  if (name === "Honey") {
+    ctx.globalAlpha = print ? 0.37 : 0.23
+    ctx.fillStyle = gold
+    for (let i = 0; i < 32; i++) {
+      ctx.rotate(Math.PI / 16)
+      ctx.fill(new Path2D("M0 0 L1500 -60V60Z"))
+    }
+    ctx.globalAlpha = 1
+  }
+  if (!print && !bare && !painted) {
     const halo = ctx.createRadialGradient(0, 0, radius, 0, 0, 405)
     halo.addColorStop(0, gold + "df")
     halo.addColorStop(0.18, gold + "62")
@@ -92,12 +204,12 @@ function paint(ctx: Brush, front: Brush, fin: Brush, { name, style, light }: Omi
     ctx.fillRect(-410, -410, 820, 820)
   }
   oval(ctx, 0, 0, radius, radius, disc)
-  if (bare) oval(ctx, -radius * 0.28, -radius * 0.14, radius * 0.96, radius * 0.96, light ? ink : sky)
+  if (bare) oval(ctx, -radius * 0.28, -radius * 0.14, radius * 0.96, radius * 0.96, sky)
   ctx.restore()
 
   if (!bare) {
     // Skim the clouds with short strokes, leaving a rim along the sunward edge.
-    for (let i = 0; i < (print ? 3 : 12); i++) {
+    for (let i = 0; i < (painted || name === "Iris" ? 0 : print ? 3 : 12); i++) {
       seed = coast.seed * 19 + i * 3191
       const x = random() * 1200
       const y = 90 + random() * 345
@@ -116,14 +228,14 @@ function paint(ctx: Brush, front: Brush, fin: Brush, { name, style, light }: Omi
         const a = size * (1 - Math.abs(u)) * random()
         const cx = x + u * size * 3
         const cy = y - a * 0.4
-        oval(ctx, cx, cy, size, a * 0.65, glow, painted ? 0.56 : 0.11)
+        oval(ctx, cx, cy, size, a * 0.65, glow, 0.11)
         for (let n = 0; n < (small ? 6 : 24); n++) {
           const t = random() * 2 - 1
-          oval(ctx, cx + t * size, cy - a * Math.sqrt(1 - t * t) * 0.64 + random() * 6, size * random() * 0.5, painted ? 4 : 1, gold, (painted ? 0.26 : 0.07) * (small ? 2 : 1), painted ? -0.28 : 0)
+          oval(ctx, cx + t * size, cy - a * Math.sqrt(1 - t * t) * 0.64 + random() * 6, size * random() * 0.5, 1, gold, small ? 0.14 : 0.07)
         }
       }
     }
-    const layers = print ? 3 : 5
+    const layers = print || painted ? 3 : 5
     for (let layer = 0; layer < layers; layer++) {
       seed = coast.seed * 173 + layer * 851
       const depth = layer / layers
@@ -141,9 +253,9 @@ function paint(ctx: Brush, front: Brush, fin: Brush, { name, style, light }: Omi
         } else if (land === "dunes") {
           return base - distance * (165 + Math.sin(x / 120 + phase) * 86)
         }
-        return base - relief + rock * Math.min(1, distance * 4)
+        return base - relief * (painted ? 1.46 : 1) + (painted ? 0 : rock * Math.min(1, distance * 4))
       }
-      const step = painted ? 10 : small ? 6 : print ? 4 : 2
+      const step = painted ? 24 : small ? 6 : print ? 4 : 2
       const path = new Path2D()
       path.moveTo(0, horizon)
       for (let x = 0; x <= 1200; x += step) path.lineTo(x, ridge(x))
@@ -169,9 +281,9 @@ function paint(ctx: Brush, front: Brush, fin: Brush, { name, style, light }: Omi
         ctx.fill()
       }
       ctx.restore()
-      if (print) {
-        ctx.strokeStyle = paper
-        ctx.lineWidth = 1.6
+      if (print || painted) {
+        ctx.strokeStyle = painted ? gold : paper
+        ctx.lineWidth = painted ? 5 : 1.6
         ctx.stroke(path)
       }
       if (land === "pines" || land === "needles") {
@@ -194,6 +306,7 @@ function paint(ctx: Brush, front: Brush, fin: Brush, { name, style, light }: Omi
     }
   }
 
+  shoreline(ctx, name, ink, gold, glow, random)
   seed = coast.seed * 917
   ctx.fillStyle = wash(ctx, horizon, 755, sea, ink)
   ctx.fillRect(0, horizon, 1200, 260)
@@ -284,19 +397,14 @@ const movement = `
   26% { transform: translate(-4%, -4%) rotate(2deg); }
   50% { transform: translate(7%, 2%) rotate(-1deg); }
   76% { transform: translate(1%, -2%) rotate(1deg); }
-}
-@keyframes mako-sunlight {
-  from { transform: translateX(-12%); opacity: .2; }
-  to { transform: translateX(12%); opacity: .85; }
 }`
 
 export function NaturalScene(props: Scene) {
   const { name, style, light, motion } = props
   const root = useRef<HTMLDivElement>(null)
-  const classic = name === "Mako" && style === "cinematic"
   useEffect(() => {
     const element = root.current
-    if (!element || classic) return
+    if (!element) return
     const [back, fin, front] = Array.from(element.querySelectorAll("canvas"))
     const resize = new ResizeObserver(([{ contentRect: { width, height } }]) => {
       if (!width || !height) return
@@ -324,7 +432,7 @@ export function NaturalScene(props: Scene) {
       visibility.disconnect()
       resize.disconnect()
     }
-  }, [classic, name, style, light])
+  }, [name, style, light])
   useEffect(() => {
     if (motion) return observeVisibleAnimation(root.current)
   }, [motion])
@@ -335,18 +443,9 @@ export function NaturalScene(props: Scene) {
   return (
     <div ref={root} aria-hidden="true" style={{ position: "absolute", inset: 0, overflow: "hidden", pointerEvents: "none" }}>
       {motion && <style>{movement}</style>}
-      {classic ? (
-        <>
-          <img src={engraving} alt="" style={{ width: "100%", height: "100%", filter: light ? "sepia(.18)" : "invert(1) sepia(.45)" }} />
-          {motion && <div style={{ position: "absolute", inset: "54% 0 0", background: "radial-gradient(ellipse at 70% 45%, #ffc78354, transparent 38%)", ...animation("mako-sunlight 6s ease-in-out infinite alternate") }} />}
-        </>
-      ) : (
-        <>
-          <canvas style={{ position: "absolute", width: "100%", height: "100%" }} />
-          <canvas style={{ position: "absolute", width: "28%", height: "25%", top: "62%", left: "57%", ...animation("mako-surface 14s ease-in-out infinite") }} />
-          <canvas style={{ position: "absolute", width: "110%", height: "25%", top: "78%", left: "-5%", ...animation("mako-surge 5s ease-in-out infinite alternate") }} />
-        </>
-      )}
+      <canvas style={{ position: "absolute", width: "100%", height: "100%" }} />
+      <canvas style={{ position: "absolute", width: "28%", height: "25%", top: "62%", left: "57%", ...animation("mako-surface 14s ease-in-out infinite") }} />
+      <canvas style={{ position: "absolute", width: "110%", height: "25%", top: "78%", left: "-5%", ...animation("mako-surge 5s ease-in-out infinite alternate") }} />
     </div>
   )
 }
