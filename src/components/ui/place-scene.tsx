@@ -104,6 +104,7 @@ function startWater(image: HTMLImageElement, line: number, x: number, y: number)
     image.after(canvas)
     resize.observe(image)
     let lastInput = performance.now()
+    let lastFrame = lastInput
     let start = lastInput
     const idle = 30_000
     const draw = () => {
@@ -112,17 +113,29 @@ function startWater(image: HTMLImageElement, line: number, x: number, y: number)
         timer = undefined
         return
       }
+      lastFrame = now
       gl.uniform1f(time, (now - start) / 1000)
       gl.drawArrays(gl.TRIANGLES, 0, 3)
       timer = window.setTimeout(draw, 1000 / 30)
     }
-    const wake = () => {
-      const now = performance.now()
-      if (timer === undefined) start += now - lastInput - idle
-      lastInput = now
-      if (timer === undefined) draw()
+    // Keep the last frame and context. Input can arrive in bursts, including non-bubbling
+    // scroll events from a programmatic change anywhere in the desk.
+    const pause = () => {
+      if (timer === undefined) return
+      clearTimeout(timer)
+      timer = undefined
     }
-    for (const event of ["pointerdown", "pointermove", "wheel", "keydown"]) window.addEventListener(event, wake, { signal, passive: true })
+    const wake = (event: PointerEvent) => {
+      if (event.type === "pointermove" && (event.buttons || event.pointerType === "touch")) return
+      lastInput = performance.now()
+      if (timer !== undefined) return
+      start += lastInput - lastFrame
+      timer = window.setTimeout(draw, 1000 / 30)
+    }
+    const options = { signal, passive: true, capture: true }
+    for (const event of ["keydown", "beforeinput", "input", "compositionstart", "wheel", "scroll"]) window.addEventListener(event, pause, options)
+    window.addEventListener("pointerdown", wake, options)
+    window.addEventListener("pointermove", wake, options)
     draw()
     return dispose
   } catch {

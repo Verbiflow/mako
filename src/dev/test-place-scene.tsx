@@ -48,6 +48,7 @@ export async function testPlaceScene() {
     still()
     paint(first, true)
     const initial = await layer()
+    await checkInputPause(host, initial)
     paint(second, true)
     still(initial)
     const swapped = await layer()
@@ -65,5 +66,24 @@ export async function testPlaceScene() {
     root.unmount()
     host.remove()
     setWindowCovered(null)
+  }
+}
+
+async function checkInputPause(host: HTMLElement, gl: WebGL2RenderingContext) {
+  const draw = gl.drawArrays.bind(gl)
+  let frames = 0
+  gl.drawArrays = (mode, first, count) => {
+    frames++
+    draw(mode, first, count)
+  }
+  // Non-bubbling, synthetic events exercise the window's capture listeners.
+  for (const type of ["keydown", "beforeinput", "input", "wheel", "scroll"]) {
+    host.dispatchEvent(new Event(type))
+    const frozen = frames
+    await new Promise((resolve) => window.setTimeout(resolve, 100))
+    if (frames !== frozen) throw new Error("Water kept moving after " + type)
+    host.dispatchEvent(new PointerEvent("pointermove"))
+    await new Promise((resolve) => window.setTimeout(resolve, 100))
+    if (frames === frozen || gl.isContextLost()) throw new Error("Water failed to reuse its context after " + type)
   }
 }
