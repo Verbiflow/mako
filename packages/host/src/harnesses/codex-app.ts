@@ -230,9 +230,11 @@ export function createCodexEngine(context: Pick<HarnessContext, "dataRoot" | "st
     const id = options.conversationId
     const workingDir = cwd || homedir()
     const mcpSnapshot = await trace.step("mcp-preparation", () => options.mcpSnapshot?.() ?? Promise.resolve({ cwd: workingDir, generatedAt: Date.now(), servers: [], providers: [] }))
-    const { env, account: configuredAccount } = options.accountLaunch
+    const { account: configuredAccount } = options.accountLaunch
+    const env = { ...options.accountLaunch.env }
     if (options.conversationTools)
       env.MAKO_CONVERSATIONS_TOKEN = options.conversationTools.token
+    else delete env.MAKO_CONVERSATIONS_TOKEN
     applyLayerEnvironment(env, options)
     const executable = await trace.step("runtime-discovery", () => resolveCodexExecutable(env, executables))
     if (!executable) throw new Error("Codex is not installed")

@@ -5,7 +5,6 @@ import { MAKO_THREAD_SERVER } from "../../contracts/mcp-reach.js"
 import type { AdmittedStartOptions } from "../live-driver.js"
 import { applyLayerEnvironment, layerOf } from "../mako-layer.js"
 import { claudeLayer } from "./layer.js"
-import { CLAUDE_FIN_AGENT, CLAUDE_FIN_DEFINITION } from "./routing.js"
 import { ClaudeModeSchema, ClaudeTuningSchema } from "./input.js"
 import { claudeRuntime } from "./runtime.js"
 import type { ProviderLaunchTrace } from "../provider-launch.js"
@@ -25,7 +24,8 @@ export async function claudeSdkOptions(
   trace: ProviderLaunchTrace,
   attachments?: string
 ): Promise<ClaudeSdkConfiguration> {
-  const { env, account } = input.accountLaunch
+  const { account } = input.accountLaunch
+  const env = { ...input.accountLaunch.env }
   applyLayerEnvironment(env, input)
   const runtime = trace.sync("runtime-discovery", () => claudeRuntime(env))
   if (env.CLAUDE_CODE_EXECUTABLE && !runtime)
@@ -118,7 +118,7 @@ export async function claudeSdkOptions(
     settingsDelivery: "argv",
     settingSources: ["user", "project", "local"],
     systemPrompt: { type: "preset", preset: "claude_code", ...appended && { append: appended } },
-    ...primer && tools?.makoUrl && { agents: { [CLAUDE_FIN_AGENT]: CLAUDE_FIN_DEFINITION } },
+    ...layer.disallowedTools.length && { disallowedTools: layer.disallowedTools },
     mcpServers,
     ...plugin && { plugins: [{ type: "local" as const, path: plugin, skipMcpDiscovery: true }] },
     // Over stdin, in the initialize request: on the command line (`--mcp-config`) every user of the machine could read

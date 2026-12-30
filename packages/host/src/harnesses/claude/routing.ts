@@ -1,49 +1,47 @@
 import { z } from "zod"
-import type { AgentDefinition, HookCallback, PreToolUseHookInput, SyncHookJSONOutput } from "@anthropic-ai/claude-agent-sdk"
-import { FIN_SUBAGENT } from "../../contracts/primer.js"
+import type { HookCallback, PreToolUseHookInput, SyncHookJSONOutput } from "@anthropic-ai/claude-agent-sdk"
 import { hostLog } from "../../base/host-log.js"
+import { replacement, type MakoLayer } from "../../contracts/mako-layer.js"
 import { MAKO_THREAD_SERVER } from "../../contracts/mcp-reach.js"
-import { NATIVE_CHILD_INSTRUCTIONS, nativeSpawn, SpawnArguments, spawnRefusal, WORKFLOW_INSTEAD, type NativeSpawn, type NativeSpawnTools, type SpawnTool } from "../../contracts/native-routing.js"
+import { NATIVE_CHILD_INSTRUCTIONS, nativeSpawn, SpawnArguments, spawnRefusal, WORKFLOW_INSTEAD, type NativeSpawn, type NativeSpawnTools } from "../../contracts/native-routing.js"
 import type { CallNotes } from "../call-notes.js"
 import type { JsonObject } from "../../contracts/json.js"
 import { AskedCallSchema, asksNobody } from "../../contracts/apexes.js"
 import { deliveredRoute, type LaunchCalls } from "../tool-delivery.js"
 import { mcpToolName, routeNativeTool, routeShellCall, type CallRoute, type CallThread } from "../../contracts/native-calls.js"
 
-/** What routing reads of an `Agent` call (`AgentInput` in the SDK's tool types): its type; any other input reads as none. */
-const ClaudeAgentInput = z.lazy(() => z.object({ subagent_type: z.string() }).partial().catch({}))
+/** Mako's tools as Claude names an MCP server's tool. */
+const claudeNames = (tool: string) => `mcp__${MAKO_THREAD_SERVER}__${tool}`
+export const CLAUDE_START_TOOL = claudeNames("agents_start")
 
-/** Mako's `agents_start` as Claude names an MCP server's tool. */
-export const CLAUDE_START_TOOL = `mcp__${MAKO_THREAD_SERVER}__agents_start`
-
-/** Mako's own subagent type on Claude (`FIN_SUBAGENT`). Its one tool is `agents_start`, so spawning it starts a Fin. */
-export const CLAUDE_FIN_AGENT = FIN_SUBAGENT.name
-
-/** The `fin` agent Mako declares beside the person's own agents, which still load from their settings. */
-export const CLAUDE_FIN_DEFINITION = {
-  description: FIN_SUBAGENT.description,
-  prompt: FIN_SUBAGENT.prompt,
-  tools: [CLAUDE_START_TOOL],
-  omitClaudeMd: true,
-} satisfies AgentDefinition
-
-/**
- * An `Agent` call (`Task` before Claude Code 2.1) as a spawn, whatever it carries: in the background or the turn,
- * `Explore` or any other type, in a worktree, remote, or a named teammate. But Mako's own `fin`, whose work is starting
- * a Fin.
- */
-const claudeAgent: SpawnTool = (input) => ClaudeAgentInput.parse(input).subagent_type === CLAUDE_FIN_AGENT ? undefined : {}
-
-/**
- * Claude's tools that start agents: `Agent`, `Task` as it was named before, and `Workflow`, which runs a script of
- * them. Its compaction, side questions and the like run no tool of the model's, so nothing here touches them.
- */
+// Old transcripts can still name Task or a fin agent. No subtype can opt into native isolation.
 export const CLAUDE_SPAWNS: NativeSpawnTools = {
   start: CLAUDE_START_TOOL,
-  tools: { Agent: claudeAgent, Task: claudeAgent, Workflow: () => ({ instead: WORKFLOW_INSTEAD }) },
+  tools: { Agent: () => ({}), Task: () => ({}), Workflow: () => ({ instead: WORKFLOW_INSTEAD }) },
 }
 
-/** A Claude tool call as a native spawn (`CLAUDE_SPAWNS`), or undefined for any other tool and for Mako's `fin`. */
+const coordination = new Map([
+  ["ListAgents", "agents_list"], ["ListPeers", "agents_list"], ["SendMessage", "agents_send"],
+  ["TeamCreate", "agents_start"], ["TeamDelete", "agents_stop"],
+])
+
+// Keep inspection and cancellation of schedules left by an earlier session.
+const schedules = new Map([
+  ["CronCreate", "automation"], ["ScheduleWakeup", "wait"],
+])
+const worktrees = new Map([
+  ["EnterWorktree", "worktree_move"], ["ExitWorktree", "worktree_status"],
+])
+
+export function claudeExclusions(layer: MakoLayer): string[] {
+  return [
+    ...replacement(layer, "spawn-subagent") === "remove" ? Object.keys(CLAUDE_SPAWNS.tools) : [],
+    ...replacement(layer, "agent-team") === "remove" ? coordination.keys() : [],
+    ...replacement(layer, "schedule-work") === "remove" ? schedules.keys() : [],
+    ...replacement(layer, "worktree") === "remove" ? worktrees.keys() : [],
+  ]
+}
+
 export function claudeSpawn(tool: string, input: JsonObject): NativeSpawn | undefined {
   return nativeSpawn(CLAUDE_SPAWNS, tool, input)
 }
@@ -58,16 +56,17 @@ export interface ClaudeRouting {
   notes?: CallNotes
 }
 
-/** Mako's tools as Claude names an MCP server's tool. */
-const claudeNames = (tool: string) => `mcp__${MAKO_THREAD_SERVER}__${tool}`
+const RemoteAction = z.lazy(() => z.object({ action: z.enum(["create", "update", "run", "create_webhook_trigger"]) }))
 
-const BashInput = z.lazy(() => z.object({ command: z.string(), run_in_background: z.boolean() }).partial().catch({}))
+const ShellInput = z.lazy(() => z.object({ command: z.string(), run_in_background: z.boolean() }).partial().catch({}))
 
-/** A Claude tool call's route among Mako's tools: Bash by its command, `mcp__<server>__<tool>` by its server. */
+/** A Claude tool call's route among Mako's tools: shell tools by command, `mcp__<server>__<tool>` by its server. */
 function claudeCallRoute(thread: CallThread, input: PreToolUseHookInput): CallRoute {
-  if (input.tool_name === "Bash") {
-    const { command, run_in_background: background } = BashInput.parse(input.tool_input)
-    return command ? routeShellCall(thread, { command, cwd: input.cwd, shell: "posix", ...background && { background } }, claudeNames) : { kind: "allow" }
+  if (input.tool_name === "Bash" || input.tool_name === "Monitor" || input.tool_name === "PowerShell") {
+    const { command, run_in_background: background } = ShellInput.parse(input.tool_input)
+    if (!command) return { kind: "allow" }
+    const shell = input.tool_name === "PowerShell" ? "powershell" : "posix"
+    return routeShellCall(thread, { command, cwd: input.cwd, shell, background: input.tool_name === "Monitor" || background }, claudeNames)
   }
   const mcp = mcpToolName(input.tool_name)
   return routeNativeTool(thread, { tool: input.tool_name, ...mcp && { server: mcp.server } }, claudeNames)
@@ -91,17 +90,21 @@ export function claudeRoutedCall(routing: ClaudeRouting, input: PreToolUseHookIn
   const mako = mcpToolName(input.tool_name)
   const thread = routing.calls?.()
   if (mako?.server === MAKO_THREAD_SERVER && !thread?.limit && asksNobody(mako.tool, AskedCallSchema.catch({}).parse(input.tool_input), thread?.startRetries)) return { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "allow" } }
-  // Only honor the fin subtype when its sole tool, agents_start, has a route.
-  const spawn = claudeSpawn(input.tool_name, thread?.limit ? {} : SpawnArguments.parse(input.tool_input))
+  // A configured older build or a stale transcript may still try an excluded tool.
+  if (!routing.spawns && !thread) return undefined
+  const peer = routing.spawns && coordination.get(input.tool_name)
+  const remote = input.tool_name === "RemoteTrigger" && RemoteAction.safeParse(input.tool_input).success
+  const instead = peer || (remote ? "automation" : schedules.get(input.tool_name) ?? worktrees.get(input.tool_name))
+  if (instead) return { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: thread?.limit ?? `Use ${claudeNames(instead)} for this Thread instead of ${input.tool_name}.` } }
+  const spawn = routing.spawns && claudeSpawn(input.tool_name, SpawnArguments.parse(input.tool_input))
   if (!spawn) return thread && claudeNativeCall(routing, input, thread)
-  if (!routing.spawns) return undefined
   hostLog("routing", "native spawn denied", { harness: "claude", tool: spawn.tool, conversation: routing.conversation, toolUse: input.tool_use_id, ...(input.agent_id && { inAgent: input.agent_id }) })
   return { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: thread?.limit ?? spawnRefusal(spawn) } }
 }
 
-/** SubagentStart: every native subagent starts with Mako's paragraph for native children, but Mako's `fin`, whose work is starting one. */
+/** SubagentStart: even a native child restored by an older build gets the Thread's instructions. */
 export const claudeSubagentStart: HookCallback = async (input) =>
-  input.hook_event_name === "SubagentStart" && input.agent_type !== CLAUDE_FIN_AGENT ? { hookSpecificOutput: { hookEventName: "SubagentStart", additionalContext: NATIVE_CHILD_INSTRUCTIONS } } : {}
+  input.hook_event_name === "SubagentStart" ? { hookSpecificOutput: { hookEventName: "SubagentStart", additionalContext: NATIVE_CHILD_INSTRUCTIONS } } : {}
 
 /**
  * Stop: a Fin whose turn would end with no report that stands is sent back to call `agents_report`, once a turn, with
