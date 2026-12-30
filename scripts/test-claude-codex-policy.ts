@@ -24,7 +24,8 @@ const managed = ["CronCreate", "ScheduleWakeup", "EnterWorktree", "ExitWorktree"
 const excluded = [...agents, ...managed]
 const kept = ["AskUserQuestion", "EnterPlanMode", "ExitPlanMode", "Read", "Write", "Edit", "NotebookEdit", "Glob", "Grep", "Bash", "Monitor", "TaskStop", "TaskCreate", "Skill", "ToolSearch", "CronList", "CronDelete"]
 
-const claude = storedDefinitions("claude").at(-1)!
+const claudeRecords = storedDefinitions("claude")
+const claude = claudeRecords.at(-1)!
 assert.equal(claude.version, CLAUDE_VERSIONS.tested)
 await sandboxed("policy", "claude", async ({ project, home }) => {
   for (const { name: modeId } of claude.configurations) for (const launch of starts) for (const role of roles) {
@@ -56,6 +57,16 @@ await sandboxed("policy", "claude", async ({ project, home }) => {
     session_id: "session", transcript_path: join(home, "transcript"), cwd: project,
   }, "id", { signal })
   const denial = z.object({ hookSpecificOutput: z.object({ permissionDecision: z.literal("deny"), permissionDecisionReason: z.string() }) })
+  // Replay names only. Historical schemas say nothing about this launch's model visibility.
+  for (const record of claudeRecords) {
+    const tools = new Set(record.configurations.flatMap(config => Object.keys(config.tools)))
+    assert.ok(tools.has("Agent") && tools.has("Bash"), record.version)
+    for (const tool of tools) {
+      const decision = await pre(tool, {})
+      if (excluded.includes(tool)) denial.parse(decision)
+      else assert.deepEqual(decision, {}, `${record.version} keeps ${tool}`)
+    }
+  }
   for (const tool of excluded) {
     const denied = denial.parse(await pre(tool, { subagent_type: "fin", isolation: "worktree" }))
     assert.match(denied.hookSpecificOutput.permissionDecisionReason, /mcp__mako__/)
@@ -104,14 +115,24 @@ await sandboxed("policy", "codex", async ({ project, home }) => {
   }
 })
 
-const codex = storedDefinitions("codex").at(-1)!
+const codexRecords = storedDefinitions("codex")
+const codex = codexRecords.at(-1)!
+const group = new Set(["spawn_agent", "followup_task", "send_message", "interrupt_agent", "list_agents", "wait_agent", "list_agent_models"])
+for (const record of codexRecords) {
+  assert.ok(record.configurations.some(config => Object.hasOwn(config.tools, "spawn_agent")), record.version)
+  // Two early captures have only the positive control.
+  for (const config of record.configurations.filter(each => each.name.endsWith(", lead"))) {
+    const names = Object.keys(config.tools)
+    assert.deepEqual(names.filter(name => group.has(name)), [], record.version)
+    assert.ok(names.includes("exec") || names.includes("exec_command"), record.version)
+  }
+}
 assert.equal(codex.version, CODEX_VERSIONS.tested)
 const routed = codex.configurations.filter(config => config.name.endsWith(", lead"))
 assert.ok(routed.length)
 for (const config of routed) {
   const baseline = codex.configurations.find(each => each.name === config.name.slice(0, -", lead".length))!
   // This build bundles list_agent_models with delegation. Everything else must survive.
-  const group = new Set(["spawn_agent", "followup_task", "send_message", "interrupt_agent", "list_agents", "wait_agent", "list_agent_models"])
   assert.deepEqual(Object.keys(config.tools).sort(), Object.keys(baseline.tools).filter(tool => !group.has(tool)).sort())
 }
 console.log(`Claude Code ${claude.version} launch and hook policy, Codex ${codex.version} recorded inventories and app-server config passed`)

@@ -487,7 +487,10 @@ continue to run.
 inventories. `npm run test:native-calls` checks commands that must proceed and
 commands that must be refused. A launch request or SDK schema cannot prove what
 a model received. Diagnostics only count a control as verified on the version
-recorded in its evidence.
+recorded in its evidence. The adapter notes distinguish launch controls from
+observed results for [Claude Code and Codex](claude-codex-tools.md),
+[Grok, Cursor and OpenCode](grok-cursor-opencode-routing.md) and
+[Devin and Antigravity](devin-antigravity-routing.md).
 
 A move starts the destination’s refresh alongside checkout preparation. It waits for the
 definitions before warming harnesses. If either host reports a refresh failure, a worktree

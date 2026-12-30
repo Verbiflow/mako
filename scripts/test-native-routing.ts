@@ -203,7 +203,7 @@ assert.match("run_subagent", new RegExp(DEVIN_WRITE_MATCHER))
     const env: NodeJS.ProcessEnv = { XDG_CONFIG_HOME: root }
     const dispose = await prepareDevinMcp([mako], env, true)
     const written = JSON.parse(await readFile(join(env.XDG_CONFIG_HOME!, "devin", "config.json"), "utf8"))
-    assert.equal(written.subagents_enabled, undefined, "Devin keeps its subagent tool, refused per call")
+    assert.equal(written.subagents_enabled, false, "Devin disables subagents in the temporary config")
     assert.deepEqual(written.disabled_tools, ["webfetch"], "the person's settings stay")
     assert.equal(written.hooks.PreToolUse.at(-1).matcher, DEVIN_ROUTED_MATCHER)
     assert.equal(JSON.parse(await readFile(join(root, "devin", "config.json"), "utf8")).hooks, undefined, "the person's own file is unchanged")

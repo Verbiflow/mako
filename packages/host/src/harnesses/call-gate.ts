@@ -101,13 +101,15 @@ export async function gateBuild(builds: GateBuilds | undefined, event: "pre" | "
 }
 
 /** A hooked call's route: a shell tool by its command, an MCP tool (`mcp__<server>__<tool>`) by its server. */
-function hookRoute(call: HookCall, thread: CallThread): CallRoute {
+function hookRoute(call: HookCall, thread: CallThread, spawns?: NativeSpawnTools): CallRoute {
   const command = hookShellLine(call)
   if (command) {
     const cwd = call.tool_input?.workdir ?? call.cwd ?? thread.folder
     // Words given apart were joined here, quoted for `sh`; a line is the harness's own shell's.
     return routeShellCall(thread, { command, background: call.tool_input?.background === true, ...cwd && { cwd }, ...Array.isArray(call.tool_input?.command) && { shell: "posix" as const } })
   }
+  if (call.tool_name && spawns?.computer?.includes(call.tool_name))
+    return routeNativeTool(thread, { tool: call.tool_name, computer: true })
   const mcp = mcpToolName(call.tool_name ?? "")
   return mcp ? routeNativeTool(thread, { tool: call.tool_name!, server: mcp.server }) : { kind: "allow" }
 }
@@ -151,7 +153,7 @@ export function callGateAnswer(event: "pre" | "post" | "before", call: HookCall 
   // An Apex's own bookkeeping and a tree's talk within itself through Mako's tools ask nobody, whatever the access (`asksNobody`).
   const mako = mcpToolName(call.tool_name ?? "")
   if (!thread.limit && event !== "post" && mako?.server === MAKO_THREAD_SERVER && asksNobody(mako.tool, AskedCallSchema.catch({}).parse(call.tool_input), thread.startRetries)) return { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "allow" } }
-  const route = deliveredRoute(thread, hookRoute(call, thread))
+  const route = deliveredRoute(thread, hookRoute(call, thread, spawns))
   if (route.kind === "deny" && event !== "post") {
     hostLog("routing", "native call denied", { tool: call.tool_name, conversation, family: route.family, rule: route.rule })
     return gateRefusal(route.message)

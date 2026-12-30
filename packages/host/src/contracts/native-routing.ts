@@ -52,6 +52,8 @@ export interface NativeSpawnTools {
    * (agy's `send_message` to `fin:payments`): each call is refused naming `agents_send` (`messageRefusal`).
    */
   messages?: { tools: readonly string[]; send: string }
+  /** Direct computer tools hear a suggestion only when the launch offers Control. */
+  computer?: readonly string[]
   /** A mixed scheduler may also inspect or stop jobs. Only calls that schedule work move to Mako. */
   schedules?: { create: string; tools: Readonly<Record<string, (input: JsonObject) => boolean>> }
 }

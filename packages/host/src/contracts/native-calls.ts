@@ -757,6 +757,8 @@ function segmentFinding(thread: CallThread, segment: ShellSegment, line: ShellLi
 export interface NativeTool {
   /** `EnterWorktree`, `mcp__claude-in-chrome__navigate`, `computerUse`. */
   tool: string
+  /** A direct browser or computer tool declared by its adapter. */
+  computer?: boolean
   /** The MCP server, for a tool one serves. */
   server?: string
 }
@@ -767,7 +769,7 @@ const BROWSER_SERVERS = /^(claude-in-chrome|claude[_-]browser|computer-use|playw
 export function routeNativeTool(thread: CallThread, call: NativeTool, names: ToolNames = bareNames): CallRoute {
   if (call.tool === "EnterWorktree")
     return { kind: "deny", family: "worktree", rule: "native-worktree", message: `Mako doesn't see the harness's own worktrees: its Changes panel, pull request, app and checks follow only this Thread's checkouts. Call ${names("worktree_move")} to work on this Thread's own branch, or ${names("agents_start")} with a workspace for parallel work on a branch of its own.` }
-  if (thread.computer && call.server !== undefined && BROWSER_SERVERS.test(call.server))
+  if (thread.computer && (call.computer || (call.server !== undefined && BROWSER_SERVERS.test(call.server))))
     return { kind: "warn", family: "browser", rule: "native-browser", message: `Use the js tool on the mako-computer server for browser and computer use in this Thread: it shares targets, sign-ins and recordings with the person's view of the Thread. Another browser is fine when it fails or the person asked for it.` }
   return { kind: "allow" }
 }

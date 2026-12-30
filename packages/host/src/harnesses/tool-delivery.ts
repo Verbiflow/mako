@@ -12,6 +12,8 @@ type Registration = "offered" | "unconfirmed" | "unavailable"
 
 /** One launch, even when a resume reuses the binding. Keep no credentials or provider error text here. */
 export class ToolDelivery {
+  /** The binding can serve hooks before the first live session snapshot. */
+  launch?: { provider: string; cwd: string }
   thread: Registration
   computer: Registration
   private opening?: ReadonlyMap<string, string>
