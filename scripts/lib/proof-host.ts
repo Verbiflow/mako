@@ -38,11 +38,18 @@ const Listed = z.object({ ready: z.boolean(), threads: z.array(z.object({ path: 
  */
 export async function assertOwnHarnessStores(call: (channel: string, args: unknown[]) => Promise<RuntimeValue>, dataRoot: string): Promise<void> {
   const theirs = harnessStoreRoots().flatMap(({ roots }) => roots)
-  for (const deadline = Date.now() + 60_000; ; await new Promise((resolve) => setTimeout(resolve, 500))) {
-    const listed = Listed.parse(await call("mako:threads", []))
+  for (const deadline = Date.now() + 180_000; ; await new Promise((resolve) => setTimeout(resolve, 500))) {
+    // A host's first start from a fresh build can still be loading its domains when it answers (on Windows, a scan of
+    // every new file it loads): asked again until the deadline.
+    const answer = await call("mako:threads", []).catch((error: Error) => {
+      if (/domain is still loading/.test(error.message) && Date.now() < deadline) return undefined
+      throw error
+    })
+    if (answer === undefined) continue
+    const listed = Listed.parse(answer)
     const shared = listed.threads.find(({ path }) => theirs.some((root) => path === root || path.startsWith(`${root}/`) || path.startsWith(`${root}\\`)))
     if (shared) throw new Error(`the host at ${dataRoot} lists ${shared.path}: it runs in the person's own home, where its harnesses would write a proof's sessions into their stores. Start it in a scratch home (scratchHostHome, as PackagedApp does)`)
     if (listed.ready) return
-    if (Date.now() > deadline) throw new Error(`the host at ${dataRoot} hasn't read its catalog within a minute`)
+    if (Date.now() > deadline) throw new Error(`the host at ${dataRoot} hasn't read its catalog within three minutes`)
   }
 }
