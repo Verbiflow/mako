@@ -977,20 +977,21 @@ function ReviewFiles({ files: changed, workspace, staged, scope, picker, bar, lo
         navigation.back()
       }}
     >
-      <div className="flex h-8 shrink-0 items-center gap-2 pr-1.5 pl-1.5 text-label">
-        {picker}
-        {counts ? (
-          <TurnCounts files={counts.files} insertions={counts.insertions} deletions={counts.deletions} unsure={counts.unsure} />
-        ) : (
-          <>
-            <span role="status" className="tabular min-w-0 truncate text-muted-foreground">
-              {`${changed.length} ${changed.length === 1 ? "file" : "files"}`}
-              {staged > 0 ? <span className="text-faint">{` · ${staged} staged`}</span> : null}
-            </span>
-            {counted ? <LineCounts insertions={insertions} deletions={deletions} /> : null}
-          </>
-        )}
-        <div className="ml-auto flex items-center text-faint">
+      <div data-review-tools className="flex shrink-0 flex-wrap items-center gap-x-2 px-1.5 text-label">
+        <div className="flex h-8 min-w-0 items-center gap-2">
+          {picker}
+          {counts ? (
+            <TurnCounts files={counts.files} insertions={counts.insertions} deletions={counts.deletions} unsure={counts.unsure} />
+          ) : (
+            <>
+              <span role="status" className="tabular min-w-0 truncate text-muted-foreground">
+                {staged > 0 ? `${staged} of ${changed.length} staged` : `${changed.length} ${changed.length === 1 ? "file" : "files"}`}
+              </span>
+              {counted ? <LineCounts insertions={insertions} deletions={deletions} /> : null}
+            </>
+          )}
+        </div>
+        <div className="ml-auto flex h-8 items-center text-muted-foreground">
           <ReviewBack {...navigation} />
           <span
             className="contents"
@@ -1009,7 +1010,7 @@ function ReviewFiles({ files: changed, workspace, staged, scope, picker, bar, lo
               placeholder={navigation.back ? "Jump" : "Jump to…"}
               searchPlaceholder="Jump to file"
               emptyMessage="No changed file matches."
-              className={cn("h-6 bg-transparent text-label text-faint ring-0", navigation.back ? "w-16 px-1" : "w-24")}
+              className={cn("h-6 bg-transparent text-label text-muted-foreground ring-0", navigation.back ? "w-16 px-1" : "w-24")}
             />
           </span>
           <IconAction label={anyOpen ? "Fold every file" : "Unfold every file"} size="xs" onClick={() => setAll(!anyOpen)}>
@@ -1172,7 +1173,7 @@ function FileHeader({ file, entry, match, open, viewed, root, queue, revision, o
     return () => queue.drop(file.path)
   }, [due, file.path, queue, revision])
   const slash = file.path.lastIndexOf("/")
-  const folder = slash > 0 ? file.path.slice(0, slash + 1) : ""
+  const folder = slash > 0 ? file.path.slice(0, slash) : ""
   const name = file.path.slice(slash + 1)
   const loaded = entry?.loaded
   const lines = loaded?.kind === "diff" ? loaded.lines : changedLines(file)
@@ -1193,7 +1194,7 @@ function FileHeader({ file, entry, match, open, viewed, root, queue, revision, o
               ? "Shortened"
               : null
   return (
-    <div data-review-file={file.path} className="flex h-8 items-center gap-1 border-b border-hairline bg-surface pr-3 pl-2 text-label select-none">
+    <div data-review-file={file.path} className="flex h-8 items-center gap-1 bg-surface pr-3 pl-2 text-label select-none">
       <button
         type="button"
         aria-expanded={loaded?.kind === "binary" ? undefined : open}
@@ -1204,12 +1205,12 @@ function FileHeader({ file, entry, match, open, viewed, root, queue, revision, o
       >
         <ChevronRightIcon className={cn("size-3 shrink-0 text-faint transition-transform duration-150 ease-[var(--ease-out)] motion-reduce:transition-none", open && "rotate-90")} />
         <FileIcon path={file.path} className="ml-0.5 size-3.5 shrink-0 text-faint/80" />
-        <span className="min-w-0 truncate text-ui">
-          <span className="text-faint">{folder}</span>
-          <span className={file.status === "deleted" ? "text-faint line-through decoration-faint/60" : viewed ? "text-muted-foreground" : "text-foreground"}>{name}</span>
+        <span className="flex min-w-0 items-baseline gap-1.5">
+          <span data-review-name className={cn("max-w-full shrink-0 truncate text-row", file.status === "deleted" ? "text-faint line-through decoration-faint/60" : viewed ? "text-muted-foreground" : "text-foreground")}>{name}</span>
+          {folder ? <span className="min-w-0 truncate text-faint [direction:rtl]"><bdi dir="ltr">{folder}</bdi></span> : null}
         </span>
         {loaded?.kind === "binary" ? <ImageThumbs diff={loaded.diff} /> : null}
-        {note ? <span className="shrink-0 truncate text-faint" title={loaded?.kind === "unavailable" ? loaded.reason : undefined}>{note}</span> : null}
+        {note ? <span className="max-w-[45%] truncate text-faint" title={loaded?.kind === "unavailable" ? loaded.reason : undefined}>{note}</span> : null}
         <span className="ml-auto flex shrink-0 items-center gap-2">
           <LineCounts insertions={file.insertions} deletions={file.deletions} />
           {unsure !== undefined ? <UnsureCount unsure={unsure && unsure.added + unsure.removed ? { lines: unsure.added + unsure.removed, files: 0 } : { lines: 0, files: 1 }} /> : null}

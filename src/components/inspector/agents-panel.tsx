@@ -222,7 +222,7 @@ function AgentRoster({
 }) {
   useHarnessIdentity()
   const capability = useThreads((state) => descriptorFor(state, provider)?.capabilities.nativeAgents)
-  const [scroller, scrollerRef] = useScrollEdges<HTMLDivElement>()
+  const [, scrollerRef] = useScrollEdges<HTMLDivElement>()
   const agents = useMemo(() => ordered((roster?.agents ?? []).filter(isProviderWork)), [roster])
   const foldedKey = foldKey(thread ?? conversation, "background")
   const folded = useOverviewFolds((state) => Boolean(state.folded[foldedKey]))
@@ -289,7 +289,7 @@ function AgentRoster({
     <div className="flex h-full min-h-0 flex-col">
       {apex ? null : summary}
       <div ref={scrollerRef} data-sheet-scroll className="rail-scroll min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 pb-2">
-        {apex ? <ApexOverview thread={thread} conversation={conversation} apexTitle={apexTitle} scroller={scroller} open={litChild} onOpen={onOpenChild} /> : null}
+        {apex ? <ApexOverview thread={thread} conversation={conversation} apexTitle={apexTitle} open={litChild} onOpen={onOpenChild} /> : null}
         {apex && (agents.length || unnamed) ? (
           <div data-overview-section="background">
             <OverviewHeading id="background" label="Background work" count={agents.length + unnamed} folded={folded} onToggle={() => toggleOverviewFold(foldedKey)} />

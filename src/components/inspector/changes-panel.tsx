@@ -3,7 +3,7 @@ import { toast } from "sonner"
 import { ACTION_TOAST_MS } from "@/lib/toast-duration"
 import { MultiFileDiff, Virtualizer } from "@pierre/diffs/react"
 import type { SelectedLineRange } from "@pierre/diffs"
-import { Action, Blank, IconAction, MendLine } from "@/components/ui/kit"
+import { Action, Blank, IconAction, MendLine, Segmented } from "@/components/ui/kit"
 import { causeText, mend, type Mend } from "@/lib/mend"
 import { selectedCheckout, useWorkspaceGit } from "@/components/stage/workspace-git"
 import { CommitBox } from "@/components/inspector/commit-box"
@@ -26,7 +26,7 @@ import { GitDiffPreviewView } from "@/components/inspector/git-diff-preview"
 import { ChangeList } from "@/components/inspector/change-list"
 import { FoldedTests } from "@/components/inspector/folded-tests"
 import { ReviewStream } from "@/components/inspector/review-stream"
-import { requestedTurn, useReviewScope } from "@/state/review-scope"
+import { releaseReviewTurn, requestedTurn, useReviewScope } from "@/state/review-scope"
 import { useReviewComments, useDraftView } from "@/components/inspector/comment-target"
 import { DIFF_THEME } from "@/lib/diff-theme"
 import { HighlightPool } from "@/lib/highlight-pool"
@@ -441,7 +441,7 @@ function WorkspaceChanges({ inline = false }: { inline?: boolean }) {
       <div className={cn("flex min-h-0 flex-col", inline ? "flex-1" : "h-full")}>
         {peer ? null : <WorktreeReview />}
         {/* The stream counts its own files; the line above it is only the branch, its history and push. */}
-        <ChangesHeader files={files} staged={staged} staging={staging} counts={false} onPickFile={pickCommitFile} onPickCommit={pickCommit} />
+        <ChangesHeader files={files} staged={staged} staging={staging} reviewing reviewingTurn={reviewingTurn} onPickFile={pickCommitFile} onPickCommit={pickCommit} />
         <ReviewStream away={peer} files={files} workspace={workspace} staged={staged} onReviewInCenter={openWorkingTree} />
         {peer ? null : <ReviewBar workspace={workspace} />}
         {!inline && !peer ? <CommitBox staged={staged} total={files.length} /> : null}
@@ -700,7 +700,7 @@ function DirRow({
         ) : null}
       </button>
       <DiscardAction label={`Discard changes in ${row.label}`} onDiscard={() => onDiscard(row.paths)} />
-      {row.collapsed ? <LineCounts insertions={row.insertions} deletions={row.deletions} className="group-hover:hidden group-focus-within:hidden" /> : null}
+      {row.collapsed ? <LineCounts insertions={row.insertions} deletions={row.deletions} /> : null}
       <StageCell
         state={state}
         busy={busy}
@@ -717,7 +717,7 @@ function DirRow({
 function DiscardAction({ label, onDiscard }: { label: string; onDiscard: () => void }) {
   if (useWorkspaceFocus().peer) return null
   return (
-    <IconAction label={label} size="xs" onClick={onDiscard} className="hidden text-faint group-hover:flex group-focus-within:flex focus-visible:flex">
+    <IconAction label={label} size="xs" onClick={onDiscard} className="invisible text-faint group-hover:visible group-focus-within:visible">
       <Undo2Icon />
     </IconAction>
   )
@@ -775,7 +775,7 @@ function FileRow({
         {folder ? <span data-change-folder className="min-w-0 truncate text-left text-label text-faint/80 [direction:rtl]"><bdi dir="ltr">{folder}</bdi></span> : null}
       </button>
       {!conflicted ? <DiscardAction label={`Discard changes to ${file.path}`} onDiscard={() => onDiscard([file.path])} /> : null}
-      <LineCounts insertions={file.insertions} deletions={file.deletions} className="group-hover:hidden group-focus-within:hidden" />
+      <LineCounts insertions={file.insertions} deletions={file.deletions} />
       <StageCell
         state={file.staged ? "on" : "off"}
         mark={conflicted ? MARK[file.status] : undefined}
@@ -796,15 +796,14 @@ function flatRows(files: readonly GitFile[]): TreeRow[] {
 /**
  * The Changes view's one header line. On the left, the branch the work is on and how far ahead it is; it opens what's
  * not pushed, the next step for it (push, open or update the pull request) and the branch's history. On the right,
- * the size of the change, with the count of files and what's staged in its tip; under the pointer Stage all and
- * Review every change take its place.
+ * the totals stay beside the actions. The layout buttons keep their place and focus across both views.
  */
-function ChangesHeader({ files, staged, staging, counts = true, onStageAll, onExpand, onPickFile, onPickCommit }: {
+function ChangesHeader({ files, staged, staging, reviewing = false, reviewingTurn = false, onStageAll, onExpand, onPickFile, onPickCommit }: {
   files: readonly GitFile[]
   staged: number
   staging: boolean
-  /** Off where the view below counts the change itself (the Review stream): the line is then the branch alone. */
-  counts?: boolean
+  reviewing?: boolean
+  reviewingTurn?: boolean
   onStageAll?: () => void
   onExpand?: () => void
   onPickFile: (hash: string, path: string) => void
@@ -820,39 +819,47 @@ function ChangesHeader({ files, staged, staging, counts = true, onStageAll, onEx
   }, [files])
   const sentence = `${files.length} ${files.length === 1 ? "change" : "changes"}${staged > 0 ? ` · ${staged} staged` : ""}`
   const { peer } = useWorkspaceFocus()
-  const actions = counts && files.length > 0 && onStageAll && onExpand
+  const actions = !reviewing && files.length > 0 && onStageAll && onExpand
   return (
-    <div data-changes-header className="group/head flex h-9 shrink-0 items-center gap-1 pr-2 pl-2 text-label">
-      <BranchChip onPickFile={onPickFile} onPickCommit={onPickCommit} />
-      <span className="flex-1" />
-      {actions ? (
-        <span className="hidden items-center text-faint group-hover/head:flex group-focus-within/head:flex">
-          {peer ? null : <IconAction label={staged === files.length ? "Unstage everything" : "Stage everything"} size="xs" onClick={onStageAll}>
-            {staged === files.length ? <MinusIcon /> : <PlusIcon />}
-          </IconAction>}
-          <IconAction label="Review every change" size="xs" onClick={onExpand}>
-            <Maximize2Icon />
-          </IconAction>
-        </span>
-      ) : null}
-      <ChangesViewMenu />
-      {counts && files.length > 0 ? (
-        // The counts already project pending checkbox intent, so a stage write in flight only marks the reading busy.
-        <span role="status" aria-label={sentence} aria-busy={staging || undefined} title={sentence} data-changes-counts className={cn("flex items-center pr-1", actions && "group-hover/head:hidden group-focus-within/head:hidden")}>
-          {sized.counted && (sized.insertions || sized.deletions) ? <LineCounts insertions={sized.insertions} deletions={sized.deletions} /> : <span className="tabular text-faint">{`${files.length} ${files.length === 1 ? "file" : "files"}`}</span>}
-        </span>
-      ) : null}
+    <div data-changes-header className="flex min-h-9 shrink-0 flex-wrap items-center gap-0.5 px-1.5 py-1 text-label">
+      <div className="flex min-w-0 flex-auto items-center">
+        <BranchChip onPickFile={onPickFile} onPickCommit={onPickCommit} />
+        {!reviewing && files.length > 0 ? (
+          // The counts already project pending checkbox intent, so a stage write in flight only marks the reading busy.
+          <span role="status" aria-label={sentence} aria-busy={staging || undefined} title={sentence} data-changes-counts className="flex shrink-0 items-center pr-1">
+            {sized.counted && (sized.insertions || sized.deletions) ? <LineCounts insertions={sized.insertions} deletions={sized.deletions} /> : <span className="tabular text-faint">{`${files.length} ${files.length === 1 ? "file" : "files"}`}</span>}
+          </span>
+        ) : null}
+        {actions ? (
+          <span className="flex shrink-0 items-center text-muted-foreground">
+            {peer ? null : <IconAction label={staged === files.length ? "Unstage everything" : "Stage everything"} size="xs" onClick={onStageAll}>
+              {staged === files.length ? <MinusIcon /> : <PlusIcon />}
+            </IconAction>}
+            <IconAction label="Review every change" size="xs" onClick={onExpand}>
+              <Maximize2Icon />
+            </IconAction>
+          </span>
+        ) : null}
+      </div>
+      <div className="ml-auto flex shrink-0 items-center gap-0.5">
+        {files.length > 0 || reviewing ? (
+          <Segmented<"files" | "review">
+            label="Changes layout"
+            value={reviewing ? "review" : "files"}
+            options={[{ value: "files", label: "Files" }, { value: "review", label: "Review" }]}
+            onChange={(layout) => {
+              setPref("changesView", layout)
+              if (reviewingTurn && layout === "files") releaseReviewTurn()
+            }}
+          />
+        ) : null}
+        <ChangesViewMenu />
+      </div>
     </div>
   )
 }
 
-/**
- * How the panel lays out the working tree, beside it rather than in Settings: Files (a list with staging, a diff as a
- * tab) or Review (every diff in one scroll), whether the list is a folded tree or each folder once, and whether test
- * files are listed or folded out of it (`lib/test-files.ts`).
- */
 function ChangesViewMenu() {
-  const layout = usePrefs((prefs) => prefs.changesView)
   const filesView = usePrefs((prefs) => prefs.filesView)
   const foldTests = usePrefs((prefs) => prefs.foldTestFiles)
   return (
@@ -863,12 +870,6 @@ function ChangesViewMenu() {
         </IconAction>
       </MenuTrigger>
       <MenuContent align="end" className="w-56">
-        <MenuLabel>Layout</MenuLabel>
-        <MenuRadioGroup value={layout} onValueChange={(next) => { if (next === "files" || next === "review") setPref("changesView", next) }}>
-          <MenuRadioItem value="files" data-changes-layout="files">Files, a diff as a tab</MenuRadioItem>
-          <MenuRadioItem value="review" data-changes-layout="review">Review, every diff in one scroll</MenuRadioItem>
-        </MenuRadioGroup>
-        <MenuSeparator />
         <MenuLabel>Files list</MenuLabel>
         <MenuRadioGroup value={filesView} onValueChange={(next) => { if (next === "tree" || next === "folders") setPref("filesView", next) }}>
           <MenuRadioItem value="tree" data-changes-files="tree">A folded tree</MenuRadioItem>
@@ -921,7 +922,7 @@ function BranchChip({ onPickFile, onPickCommit }: {
           data-repository={root}
           aria-label={spoken}
           title={spoken}
-          className="pressable flex h-7 min-w-0 items-center gap-1.5 px-1.5 text-label text-muted-foreground transition-colors duration-100 hover:bg-fill-hover hover:text-foreground aria-expanded:bg-raised aria-expanded:text-foreground"
+          className="pressable mr-auto flex h-7 min-w-0 items-center gap-1.5 px-1.5 text-label text-muted-foreground transition-colors duration-100 hover:bg-fill-hover hover:text-foreground aria-expanded:bg-raised aria-expanded:text-foreground"
         >
           <GitBranchIcon className="size-3.5 shrink-0 text-faint" />
           <span className="min-w-0 truncate">{label}</span>

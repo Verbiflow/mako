@@ -32,13 +32,16 @@ that stays off is said (`layoutOffWhy`, `layoutOffSaying`).
 
 The stage's surfaces — Changes, Files, Output, Control, Agents —
 are all registered through `registerSurface` on exactly the same footing as
-anything a plugin would add. Agents is one surface with two names
+anything a plugin would add. The tooltip includes the status even when the bar has no room for a count. Agents is one surface with two names
 (`useLabel`): for a Thread that leads Fins it is the **Overview**
 (`ApexOverview` in `inspector/apex-overview.tsx`), and an Apex's right rail
 opens on it, over whatever the rail last showed, until the person picks
 another surface while that Thread is on screen; the pick is that Thread's
 (`apexCompanions` in the prefs, `shownCompanion` in `state/stage.ts`), and a
-Thread with no Fins keeps the tab's own surface. The Overview's sections draw
+Thread with no Fins keeps the tab's own surface. Once the Overview lists more
+than ten Fins, Find Fin searches their names and status, including folded rows.
+Enter opens the match just like its row. Escape returns to the button. Neither
+changes which sections are open. The Overview's sections draw
 only while they hold something, in this order: Needs you (each ask in a line,
 with the Shiver card's own answer buttons), Working, Waiting (the idle and the
 queued, what a Fin waits on first), Failed, Done (newest first), Pull requests
@@ -46,8 +49,15 @@ queued, what a Fin waits on first), Failed, Done (newest first), Pull requests
 rail keeps, and any a Fin says it waits on: nothing is read for it), then
 Background work, the Apex's own provider's entries. A section shows ten rows
 until it's opened, and past a hundred draws the ones in view
-(`overview-window.tsx`); its heading folds it, kept for the Thread while the
-window is. Each section reads its own Fins from the roster through the rail's
+(`overview-window.tsx`). The heading folds the section. The window remembers
+both choices per Thread. On return, the list finds its enclosing
+`data-sheet-scroll` panel during layout so the first rows appear even
+before the panel's own ref attaches. A Fin's actions menu takes the place of
+its time on hover or keyboard focus. The step below keeps the full line.
+Quiet and landing rows keep the menu visible. Stop sits apart from the
+other actions in the menu.
+
+Each section reads its own Fins from the roster through the rail's
 store (`useOverviewSection`), divided once per roster, so a token streaming
 anywhere runs none of them and a Fin's step draws that Fin's row
 (`test-apex-overview.ts`; `apex-overview-screenshots.mjs` draws it). One
