@@ -471,6 +471,19 @@ The proposals carry that notice, so the run itself stays silent. Only a person c
 Threads Done. This can start cleanup on their owning device. Undo can stop pending cleanup and
 reopen Threads but cannot restore removed files.
 
+Marking a Thread Done yourself also clears its outstanding suggestion. Both actions request
+eligible cleanup once, even when scheduling is off. The desk shows the owner's reply while
+the next listing is on its way. Maintenance keeps the review open for results and Undo
+after the last suggestion clears.
+
+The desktop review matches cleanup results to the exact Done request. Refresh reads the
+local records without starting cleanup. An unavailable owner, an incomplete or capped listing,
+or even an ended Fin still on the listing can hold an unclaimed request. The owner can
+reconsider it on startup or after sync. A failed claim leaves the files alone. A claim
+without a readable result is unconfirmed and never runs again. A kept result stays final
+even if a fresh inspection now passes. Review protected files before making a new decision.
+Worktree and scratch outcomes are separate. Neither measures space recovered.
+
 The switch follows the account. Each device runs its own six-hour schedule and keeps
 its own history and limits. After time away it checks once for the latest slot. The optional
 `execution: "per-device"` applies to local manual and scheduled definitions with no fallback. It leaves existing
@@ -478,10 +491,16 @@ definitions and fingerprints unchanged. The account never receives these schedul
 slot to another device. A machine host has no personal defaults.
 
 Tidy uses the scheduler's approval, overlap and daily limits. The host reads eligible Threads directly. No shell
-gate, agent Thread or tool runs. The only action a review can take is to propose Done for a person to review.
+gate, agent Thread or tool runs. A review can suggest Done and separately surface a verified set of local benchmark copies from an
+already Done family. Neither suggestion authorizes removal. Storage measurements and ownership stay
+on the device and out of the classification prompt. The Inbox can show an informational review of large families with held files, even when no
+Thread needs a status change and no files can go. From that review or Maintenance a person can
+preview and retire one verified closed Fin’s checkout on its owning device. This separate choice
+doesn’t mark anything Done. Silent delivery keeps it on the automation page. See [storage](storage.md#tidy-storage-review).
 
 A Thread first qualifies after one third of the worktree retention period, between six hours and three days.
-Review alternates between newly eligible work and the oldest backlog. A pass reads up to twelve local histories
+The largest recently measured eligible family gets the first read. Review then alternates between the
+oldest backlog and newly eligible work. A pass reads up to twelve local histories
 while agent work is idle. A direct confirmation can qualify without a model. Missing evidence, unfinished goals,
 unresolved requests and known blockers never qualify. Long or attachment-dependent requests are left alone.
 

@@ -88,7 +88,7 @@ try {
     const held = new ColdCheckpoints(join(root, "held"), () => undefined)
     service.followColdCheckpoints((sha256, file) => held.read(sha256, file))
     const cold = new ColdWorktrees({
-      root: join(root, "worktrees"), worktrees: () => world.store.worktrees(), closedFinished: () => true,
+      root: join(root, "worktrees"), worktrees: () => world.store.worktrees(),
       settings: async () => ({ days: 7, kept: [], finishedFins: true }),
       quietAt: () => Date.now() - 10 * DAY, leadsOpenFins: () => false, title: () => "Cold work",
       using: async () => [], openFiles: async () => [], account: () => held,

@@ -7,7 +7,7 @@ import { localVerdict, quietEnough, quietHours, TIDY_EVIDENCE_BYTES as LIMIT, ti
 
 // Immutable SQLite skips WAL and its shared memory. Check the file on both sides
 // of the read so a checkpoint in progress cannot supply evidence.
-function checkpoint<T>(path: string, read: (db: DatabaseSync) => T): T {
+export function checkpoint<T>(path: string, read: (db: DatabaseSync) => T): T {
   const version = () => {
     const stat = lstatSync(path, { bigint: true })
     if (!stat.isFile() || !stat.size || realpathSync(path) !== resolve(path)) throw new Error("Missing checkpoint")

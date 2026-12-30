@@ -35,6 +35,14 @@ try {
       },
     }),
   }
+  const order: string[] = []
+  await reviewFinishedWork({
+    ...input, file: join(root, "ranked.json"), sizes: new Map([["incomplete", 50], ["new", 100]]),
+    evidence: async candidate => { order.push(candidate.thread); return null },
+  })
+  assert.equal(order[0], "incomplete")
+  assert.ok(!order.includes("new"), "size never waives quiet time")
+  assert.equal(suggestions.length, 0, "size never supplies completion evidence")
   assert.equal(await reviewFinishedWork({ ...input, idle: () => false }), undefined)
   assert.equal(reads, 0)
   assert.equal((await reviewFinishedWork(input))?.proposals, 2)

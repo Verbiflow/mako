@@ -136,12 +136,12 @@ test("quiet selection previews only eligible rows and Undo follows confirmed, un
   const before = Object.getOwnPropertyDescriptor(globalThis, "window")
   const marks = threadMarksStore.get()
   const calls: string[] = []
-  const ids = ["ok", "busy", "recent", "read", "review", "failed", "again", "new", "later", "replayed", "blocked"]
+  const ids = ["ok", "busy", "recent", "read", "review", "failed", "again", "new", "later", "replaced", "replayed", "blocked"]
   const clocks = new Map(ids.map(id => [id, id === "recent" ? Date.now() : 1]))
   clocks.delete("busy")
   const release = offerDone(key => clocks.get(key))
   const clean = ids.map(key => offerPick({ key, thread: key, target: { kind: "live", id: key }, archiveBlocked: key === "blocked" }))
-  const done = (thread: string): ThreadMarkEntry => ({ thread, status: "done", by: "person", statusAt: 50, unreadAt: null })
+  const done = (thread: string): ThreadMarkEntry => ({ thread, status: "done", by: "person", statusAt: 50, doneRequest: crypto.randomUUID(), unreadAt: null })
   Object.defineProperty(globalThis, "window", { configurable: true, value: { mako: {
     markThread: async (_id: string, thread: string, change: { status: string | null }) => {
       calls.push(thread)
@@ -160,17 +160,18 @@ test("quiet selection previews only eligible rows and Undo follows confirmed, un
   try {
     applyThreadMarks([{ ...done("review"), status: "in-review" }, { ...done("read"), status: null, unreadAt: 1 }])
     assert.equal(selectQuietThreads(ids), "ok")
-    assert.deepEqual(railSelectionStore.get().picked.map(row => row.key), ["ok", "failed", "again", "new", "later", "replayed"])
+    assert.deepEqual(railSelectionStore.get().picked.map(row => row.key), ["ok", "failed", "again", "new", "later", "replaced", "replayed"])
     assert.deepEqual(calls, [])
     clocks.set("again", 2)
     await markPickedDone()
-    assert.deepEqual(calls, ["ok", "failed", "new", "later", "replayed"])
+    assert.deepEqual(calls, ["ok", "failed", "new", "later", "replaced", "replayed"])
     assert.equal(threadMarksStore.get().byThread.failed, undefined)
     const { action } = undoToast.parse(toast.getHistory().at(-1))
-    applyThreadMarks([{ ...done("new"), status: "backlog" }])
+    // Another explicit request can share the first request's millisecond.
+    applyThreadMarks([{ ...done("new"), status: "backlog" }, done("replaced")])
     clocks.set("later", 3)
     await action.onClick()
-    assert.deepEqual(calls, ["ok", "failed", "new", "later", "replayed", "ok"])
+    assert.deepEqual(calls, ["ok", "failed", "new", "later", "replaced", "replayed", "ok"])
     assert.equal(threadMarksStore.get().byThread.replayed?.statusAt, 200)
     assert.equal(threadMarksStore.get().byThread.new?.status, "backlog")
     assert.equal(threadMarksStore.get().byThread.later?.status, "done")

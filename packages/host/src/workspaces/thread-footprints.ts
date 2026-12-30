@@ -244,8 +244,8 @@ export class ThreadFootprints {
   }
 
   /** The footprint as a reader sees it: the line is its agent's alone. */
-  #footprint(entry: Entry): ThreadFootprint {
-    const title = this.#deps.title?.(entry.thread)
+  #footprint(entry: Entry, titles = true): ThreadFootprint {
+    const title = titles ? this.#deps.title?.(entry.thread) : undefined
     const { thread, bytes, parts, largest, measuredAt, step, partial, logical, lengths, sharing } = entry
     return { thread, bytes, parts, largest, measuredAt, step, partial, logical, lengths, sharing, ...title !== undefined && { title } }
   }
@@ -279,13 +279,19 @@ export class ThreadFootprints {
     this.#dirty.add(thread)
   }
 
+  /** Recheck the largest cached entries before highlighting them in Tidy. */
+  async current(thread: ThreadId): Promise<boolean> {
+    const entry = (await this.#load()).get(thread)
+    return !!entry?.stamp && !this.#dirty.has(thread) && entry.stamp === await stamp(this.#deps.roots(thread), entry.largest)
+  }
+
   /** Every measured Thread's footprint, biggest first. */
-  async list(): Promise<ThreadFootprint[]> {
+  async list(titles = true): Promise<ThreadFootprint[]> {
     const state = await this.#load()
     const now = this.#now()
     return [...state.values()]
       .filter((entry) => !this.#dirty.has(entry.thread) && !expired(entry, now))
-      .map((entry) => this.#footprint(entry))
+      .map((entry) => this.#footprint(entry, titles))
       .sort((a, b) => b.bytes - a.bytes)
   }
 }

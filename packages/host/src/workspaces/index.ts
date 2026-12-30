@@ -1,6 +1,7 @@
+import { TidyStorageReview } from "./tidy-storage.js"
 import { declareDoneMethods } from "./done-methods.js"
 import { inspectDoneScratch } from "./done-scratch.js"
-import { inspectDone } from "./done-checkout.js"
+import { checkoutRecovery, inspectDone } from "./done-checkout.js"
 import { DoneRetirement } from "./done-retirement.js"
 import type { ThreadMarkEntry } from "../contracts/thread-marks.js"
 import type { PullRequest } from "../contracts/git-workspace-search.js"
@@ -187,6 +188,7 @@ export interface Workspaces {
   threadData: ThreadScratch | null
   /** Each Thread's own files here (scratch, data, worktree), measured while it works. */
   footprints: ThreadFootprints | null
+  tidyStorage?: TidyStorageReview
   done?: DoneRetirement
   /** Historical build totals only. */
   doneBuilds: string | undefined
@@ -233,7 +235,8 @@ interface WorkspacesDeps {
   inUse(path: string): Promise<string[]>
   /** Fail-closed terminal/provider reading for automatic retirement. */
   retirementUsers?(path: string, thread?: ThreadId): Promise<string[]>
-  currentMark?(thread: ThreadId): ThreadMarkEntry | undefined
+  checkoutOwner?(thread: ThreadId): ThreadMarkEntry | undefined
+  currentMark?(thread: ThreadId, held?: (mark: ThreadMarkEntry, reason: string) => void): ThreadMarkEntry | undefined
   settleJournals?(): Promise<void>
   archived?(conversation: string): boolean | undefined
   scratchOwner?(thread: ThreadId): { quietAt: number; finishedAt?: number } | undefined
@@ -297,6 +300,7 @@ export function openWorkspaces(deps: WorkspacesDeps): Workspaces {
   const buildCaches = shared ? join(shared, "build-cache") : undefined
   let scratch: ThreadScratch | null = null
   let threadData: ThreadScratch | null = null
+  let tidyStorage: TidyStorageReview | undefined
   let footprints: ThreadFootprints | null = null
   let appData: AppDataRetention | null = null
   const environments = store && shared
@@ -407,10 +411,9 @@ export function openWorkspaces(deps: WorkspacesDeps): Workspaces {
   }
 
   // A handle opened after the first inspection follows the checkout into its private holding folder.
-  const checkoutGuard = (path: string, thread: ThreadId, activity: () => number | undefined, finalCheck?: () => Promise<void>) => {
+  const checkoutGuard = (path: string, thread: ThreadId, activity: () => number | undefined) => {
     const at = activity()
     return async (hold: string) => {
-      await finalCheck?.()
       if (at === undefined || !deps.retirementUsers || (await openFiles(hold)).some(file => pathInside(hold, file) || pathInside(path, file)) ||
         (await deps.retirementUsers(path, thread)).length || (await deps.retirementUsers(hold, thread)).length || activity() !== at)
         throw new Error("The Thread resumed or its checkout is open. Its files were kept.")
@@ -441,20 +444,26 @@ export function openWorkspaces(deps: WorkspacesDeps): Workspaces {
     repository: (worktree, refresh) => worktrees.retirementRepository(worktree, refresh),
     fetch: (common) => worktrees.retirementFetch(common),
     openFiles,
-    remove: async (path, finished, person) => {
+    remove: async (path, finished, person, check) => {
       const member = store.worktrees().find((row) => worktreeCheckout(row) === path)
       if (!member) throw new Error("The checkout is no longer registered.")
       // Read again as it goes: a Fin opened since, or a Thread brought back, is no longer one whose worktree is Mako's
       // to retire by itself.
       if (finished && !person && !closedFinished(store.edges().of(member.thread)) && !threadArchived(store, deps.archived, member.thread))
         throw new Error("The Fin was opened again or the Thread brought back; its checkout was kept.")
-      await worktrees.remove(member.path, finished ? "finished" : true, undefined, checkoutGuard(path, member.thread, () => deps.finished?.(member.thread)))
+      await worktrees.remove(member.path, finished ? "finished" : true, undefined, checkoutGuard(path, member.thread, () => deps.finished?.(member.thread)), { checkPolicy: check })
     },
     walks,
   }) : null
+  const changed = (id: ThreadId) => {
+    footprints?.changed(id)
+    tidyStorage?.invalidate()
+  }
   const done = deps.where?.place === "local" && retention && store && shared && worktrees ? new DoneRetirement({
     root: shared,
-    current: thread => deps.currentMark?.(thread),
+    checkoutOwner: thread => deps.checkoutOwner?.(thread),
+    recovery: thread => checkoutRecovery(store, worktrees.root, thread),
+    current: (thread, held) => deps.currentMark?.(thread, held),
     scratch: async (thread, mark) => {
       if (!scratch) throw new Error("Scratch is unavailable.")
       return inspectDoneScratch({
@@ -462,25 +471,26 @@ export function openWorkspaces(deps: WorkspacesDeps): Workspaces {
         finished: id => deps.finished?.(id),
         settled: async () => deps.settleJournals?.(),
         using: async (path, id) => Boolean((await usingCheckout(path, id)).length || (await deps.working(path)).length),
-        changed: id => footprints?.changed(id),
+        changed,
       }, thread, mark)
     },
-    inspect: (thread, mark) => inspectDone({
+    inspect: (thread, mark, review) => inspectDone({
       root: shared, store, worktrees, retention, openFiles,
       finished: id => deps.finished?.(id),
       archived: deps.archived,
       settled: async () => deps.settleJournals?.(),
       using: async (path, id) => Boolean((await usingCheckout(path, id)).length || (await deps.working(path)).length),
       kept: async id => (await scratch?.settings())?.kept.includes(id) ?? true,
-      changed: id => footprints?.changed(id),
+      changed,
       allocated: async path => {
         const result = await walks.footprint({ worktree: path })
         return result.partial || result.lengths ? null : result.parts.worktree
       },
-    }, thread, mark),
+    }, thread, mark, review),
   }) : undefined
   if (!deps.readOnly && shared && store) {
     const owned = {
+      walks,
       settings: join(shared, "scratch-retention.json"),
       owner: (thread: ThreadId) => deps.scratchOwner?.(thread),
       archived: (thread: ThreadId) => threadArchived(store, deps.archived, thread),
@@ -551,6 +561,66 @@ export function openWorkspaces(deps: WorkspacesDeps): Workspaces {
       measure: (roots) => walks.footprint(roots),
     })
     const measuring = footprints
+    if (deps.where?.place === "local" && buildCaches && environments) {
+      let kept = new Set<ThreadId>()
+      let working = new Set<ThreadId>()
+      let edges = store.edges()
+      let actions = store.pendingActionThreads()
+      tidyStorage = new TidyStorageReview({
+        root: buildCaches,
+        position: join(shared, "tidy-storage-position"),
+        footprints: async () => {
+          kept = new Set((await owned.settings()).kept)
+          working = new Set(deps.workingThreads?.())
+          edges = store.edges()
+          actions = store.pendingActionThreads()
+          return measuring.list(false)
+        },
+        measure: path => walks.cache(path),
+        consumers: () => environments.cacheUsers(),
+        copies: async thread => {
+          const item = await done?.previewScratch(thread)
+          return item?.generation ? item.allocatedBytes ?? undefined : undefined
+        },
+        registrations: () => {
+          const saved = new Map(store.retiredWorktrees().map(row => [row.path, row.thread]))
+          return new Map(store.worktrees().map(row => [row.thread, {
+            project: basename(row.project), name: edges.of(row.thread)?.name,
+            reserved: saved.get(worktreeCheckout(row)) === row.thread,
+          }]))
+        },
+        parent: thread => edges.of(thread)?.parent,
+        closed: thread => closedFinished(edges.of(thread)),
+        title: thread => store.thread(thread)?.title,
+        done: thread => deps.currentMark?.(thread)?.status === "done",
+        hold: async ({ thread, parts }) => {
+          if (kept.has(thread)) return "Kept in retention settings."
+          if (working.has(thread)) return "Work is active."
+          if (!await measuring.current(thread)) {
+            measuring.changed(thread)
+            return "Files changed or are missing. The previous size needs a new measurement."
+          }
+          const reason = (parts.scratch ? await owned.storageHold(thread) : undefined) ??
+            (parts.data ? await data.storageHold(thread) : undefined)
+          if (reason) return reason
+          const seen = new Set<ThreadId>()
+          let id = thread
+          while (true) {
+            if (seen.has(id) || seen.size >= 64) return "An ancestor is unknown."
+            seen.add(id)
+            if (actions.has(id)) return "A related Thread has a pending follow-up."
+            if (working.has(id)) return "An ancestor is active."
+            const edge = edges.of(id)
+            if (!edge) break
+            if (edge.remote || edge.placed) return "A related owner is elsewhere."
+            if (!closedFinished(edge)) return "A Fin in this chain is still open or unfinished."
+            id = edge.parent
+          }
+          if (id !== thread && !deps.finished?.(id)) return "The parent is open or its completion is unknown."
+          if (!deps.scratchOwner?.(thread)) return "Active, elsewhere or ownership unknown."
+        },
+      })
+    }
     // The person hears once per pass of the Threads that reached a step: one calm notice, whatever the number, with the
     // one place that shows each root and removes what they choose. Nothing is removed for them (#2920).
     deps.jobs.every("measure working Threads' footprints", FOOTPRINT_PASS_MS, async () => {
@@ -569,7 +639,6 @@ export function openWorkspaces(deps: WorkspacesDeps): Workspaces {
     root: worktrees.root,
     worktrees: () => store.worktrees(),
     settings: () => retention.settings(),
-    closedFinished: (thread) => closedFinished(store.edges().of(thread)),
     quietAt: (thread) => deps.scratchOwner?.(thread)?.quietAt,
     leadsOpenFins: (thread) => store.edges().children(thread).some((edge) => edge.closedAt === undefined),
     title: (thread) => store.thread(thread)?.title,
@@ -583,10 +652,10 @@ export function openWorkspaces(deps: WorkspacesDeps): Workspaces {
     reanchor: () => worktrees.reanchorStranded(),
     retired: () => retiredCounts(store.retiredWorktrees(), checkpoints),
     size: (path) => ownBytes(path),
-    retire: async (path, checkpoints) => {
+    retire: async (path, checkpoints, check) => {
       const member = store.worktrees().find((row) => worktreeCheckout(row) === path)
       if (!member) throw new Error("The checkout is no longer registered.")
-      await worktrees.remove(member.path, "finished", checkpoints, checkoutGuard(path, member.thread, () => deps.scratchOwner?.(member.thread)?.quietAt))
+      await worktrees.remove(member.path, "finished", checkpoints, checkoutGuard(path, member.thread, () => deps.scratchOwner?.(member.thread)?.quietAt), { checkPolicy: check })
     },
     scratch: join(shared, "cold-checkpoints"),
     retries: join(shared, "cold-worktree-retries.json"),
@@ -639,6 +708,7 @@ export function openWorkspaces(deps: WorkspacesDeps): Workspaces {
     scratch,
     threadData,
     footprints,
+    tidyStorage,
     done,
     doneBuilds,
     appData,

@@ -18,15 +18,16 @@ export function footprintBytes(size: bigint, blocks: bigint, lengths: boolean): 
 }
 
 /** A Thread's displayed estimate only. The budget and retention walks have their own accounting. */
-export async function footprintWalk(roots: FootprintRoots, limit = MAX_ENTRIES, links = MAX_LINKS) {
+export async function footprintWalk(roots: FootprintRoots, limit = MAX_ENTRIES, links = MAX_LINKS, cache = false) {
   const parts: FootprintParts = { scratch: 0, data: 0, worktree: 0 }
   const largest: { path: string; bytes: number }[] = []
   const facts = new Map<string, string>()
   const counted = new Set<string>()
   const sample = onMac() ? new PrivateSizes() : undefined
   const lengths = onWindows()
+  let incremental = 0
   let partial = false, visited = 0, logical = 0
-  const visit = async (path: string, depth: number, skipGit: boolean): Promise<number> => {
+  const visit = async (path: string, depth: number, skipGit: boolean, cargo = false, insideIncremental = false): Promise<number> => {
     if (visited >= limit) {
       partial = true
       return 0
@@ -80,7 +81,10 @@ export async function footprintWalk(roots: FootprintRoots, limit = MAX_ENTRIES, 
             break
           }
           const child = join(path, entry.name)
-          const size = await visit(child, depth + 1, skipGit)
+          const target = cargo || (cache && depth === 0 && entry.name === "cargo-target")
+          const rust = cargo && !insideIncremental && entry.name === "incremental" && entry.isDirectory() && (depth === 2 || depth === 3)
+          const size = await visit(child, depth + 1, skipGit, target, insideIncremental || rust)
+          if (rust) incremental += size
           bytes += size
         }
       } catch {
@@ -104,5 +108,5 @@ export async function footprintWalk(roots: FootprintRoots, limit = MAX_ENTRIES, 
   const bytes = parts.scratch + parts.data + parts.worktree
   const sharing = bytes >= FOOTPRINT_FIRST_STEP_BYTES ? await sample?.measure() : undefined
   const stamp = Object.values(roots).every((root) => !root || facts.has(root)) ? footprintStamp(roots, facts, largest) : undefined
-  return { bytes, parts, largest, partial, logical, lengths, sharing, stamp }
+  return { bytes, parts, largest, partial, logical, lengths, sharing, stamp, ...(cache && { incremental }) }
 }
