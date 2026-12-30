@@ -73,7 +73,7 @@ for (const rule of [
 ]) assert.ok(MAKO_INSTRUCTIONS.includes(rule), `the instructions say ${JSON.stringify(rule.slice(0, 60))}`)
 // Grok reads only the start: every Fin rule and the wait rule sit inside its cut.
 const grokSees = MAKO_INSTRUCTIONS.slice(0, GROK_INSTRUCTIONS_CUT)
-for (const rule of ["call `agents_report`", "Separate pieces of work start in one turn, one Fin each; nothing under 15 minutes, and one feature or bug is one Fin, or yours.", "behind a tool search, search for it", "`waitingOn`", "`agents_move`", "`forward: true`", "`scope: apexes`", "wait: to wait on your Fins", "Never poll or sleep.", "goes through `agents_start`, not your harness's own subagent tools", "never gh --watch"])
+for (const rule of ["call `agents_report`", "Start needed independent pieces together. Do short unowned tasks (<15 min) yourself unless asked to delegate. One owner per feature or bug.", "behind a tool search, search for it", "`waitingOn`", "`agents_move`", "`forward: true`", "`scope: apexes`", "wait: to wait on your Fins", "Never poll or sleep.", "goes through `agents_start`, not your harness's own subagent tools", "never gh --watch"])
   assert.ok(grokSees.includes(rule), `Grok's cut keeps ${JSON.stringify(rule)}`)
 
 // Each fact once: the routes are the primer's, the follow-up rule the Fin's brief's and agents_report's.

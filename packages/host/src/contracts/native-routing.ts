@@ -72,7 +72,7 @@ export function nativeMessage(spawns: NativeSpawnTools, tool: string): boolean {
  * Thread it meant is told with `agents_send`, as its harness names it (`send`), and how it lands.
  */
 export function messageRefusal(send: string): string {
-  return `Your harness's own agents don't run in Mako, so none of them takes a message. Call \`agents_send\` (${send}) instead: to fin:<name> for one of your Fins, apex:<name> or thread:<handle>; forward: true to pass on the person's message as they wrote it, adding text only for what it can't know; deliver steer when it corrects what a working Fin is doing now, interrupt when what it's running must not finish, or leave it queued for work after its current turn. Then end your turn: its reports wake you.`
+  return `Your harness's own agents don't run in Mako, so none of them takes a message. Call \`agents_send\` (${send}) instead: to fin:<name> for one of your Fins, apex:<name> or thread:<handle>; forward: true to pass on the person's message as they wrote it, adding text only for what it can't know; deliver steer when it corrects what a working Fin is doing now, interrupt when what it's running must not finish, or leave it queued for work after its current turn. Finish any part addressed to you. Its reports wake you.`
 }
 
 /** A workflow's agents as Mako's calls, for a refused workflow tool's `instead`. */

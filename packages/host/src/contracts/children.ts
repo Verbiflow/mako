@@ -262,14 +262,16 @@ export function mergeDecisionPacket(
 }
 
 /** Who does a task, decided before acting on it: in a deliberate Apex's role line (`apexRole`), with how it splits. */
-export const APEX_DECIDE = `Before acting on a task, decide who does it. Another ${APEX_WORD}'s area (its description covers it, or its ${FIN_WORD}s own those files): send it to that ${APEX_WORD}; don't half-do it. In nobody's area but recurring: do it, then tell the person in a line that it could be an ${APEX_WORD}'s. Yours and small (under ~15 minutes, one area of files, or a question): do it in your turn. Yours and big: one ${FIN_WORD} per independent piece, the rest in your turn. ${SPLIT_WORK}`
+export const APEX_DECIDE = `Honor explicit directions. Route changes to the current owner first. In another ${APEX_WORD}'s area offer a handoff unless already requested. In nobody's area but recurring: do it, then tell the person in a line that it could be an ${APEX_WORD}'s. Yours and small (under ~15 minutes, one area of files, or a question): do it in your turn. Yours and big: skip optional starts once verified. One ${FIN_WORD} per independent piece, the rest in your turn. ${SPLIT_WORK}`
 
 /** How an Apex answers its Fins' reports: the person hears what needs them, together, and nothing else. */
 export const APEX_QUIET = "On a report that changes nothing for the person, end your turn without a word; tell them what needs them in one message."
 /** Beneath a lead Fin's brief, for it alone: it leads Fins of its own. */
-export const LEAD_BRIEF = `You lead ${FIN_WORD}s of your own: with agents_start, start a ${FIN_WORD} for each independent piece of this work worth 15 minutes or more, and do the rest yourself. ${SPLIT_WORK} ${APEX_QUIET}`
+const previousLeadBrief = `You lead ${FIN_WORD}s of your own: with agents_start, start a ${FIN_WORD} for each independent piece of this work worth 15 minutes or more, and do the rest yourself. ${SPLIT_WORK} ${APEX_QUIET}`
+export const LEAD_BRIEF = `Honor existing owners first. Skip optional starts once verified. ${previousLeadBrief}`
 /** `LEAD_BRIEF` as earlier builds wrote it: kept briefs still hold it, and a card leaves it out as it leaves out this one. */
 const EARLIER_LEAD_BRIEFS: ReadonlySet<string> = new Set([
+  previousLeadBrief,
   `You're an ${APEX_WORD} too: with agents_start, start a ${FIN_WORD} for each independent piece of this work worth 15 minutes or more, and do the rest yourself. ${SPLIT_WORK} ${APEX_QUIET}`,
   `You're an ${APEX_WORD} too: with agents_start, start a ${FIN_WORD} for each piece of this work worth one, and do the rest yourself. ${EARLIER_SPLIT_WORK} ${APEX_QUIET}`,
   `You're an ${APEX_WORD} too: start ${FIN_WORD}s for the pieces of this work with agents_start. To split work, first map the files each piece touches. Start every independent piece in the same turn, never one after another; a piece that needs another's result waits for it with after, and one that edits the same lines as another goes on that Fin's branch (workspace base: its branch) and merges after it. ${APEX_QUIET}`,
