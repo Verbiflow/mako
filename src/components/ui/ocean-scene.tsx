@@ -174,7 +174,7 @@ export function OceanScene({
 }
 
 function Layers({ background }: { background: BackgroundId }) {
-  if (background === "golden-gate" || background === "fjord" || background === "isles") return <span className="landscape" />
+  if (background === "golden-gate" || background === "fjord" || background === "isles" || background === "chicago") return <span className="landscape" />
   if (background === "still") return <span className="ocean-glow" />
   if (background === "aurora")
     return (

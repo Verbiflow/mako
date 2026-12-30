@@ -2786,9 +2786,13 @@ button.ref-token:hover { --ref-bg: var(--ref-fill-hover); }
   --landscape-art: url("/artwork/isles.webp");
   --landscape-preview: url("/artwork/isles-small.webp");
 }
+[data-background="chicago"] {
+  --landscape-art: url("/artwork/chicago.webp");
+  --landscape-preview: url("/artwork/chicago-small.webp");
+}
 .landscape,
-.background-tile:is([data-background="golden-gate"], [data-background="fjord"], [data-background="isles"])::after,
-.window-backdrop:is([data-background="golden-gate"], [data-background="fjord"], [data-background="isles"])::after {
+.background-tile:is([data-background="golden-gate"], [data-background="fjord"], [data-background="isles"], [data-background="chicago"])::after,
+.window-backdrop:is([data-background="golden-gate"], [data-background="fjord"], [data-background="isles"], [data-background="chicago"])::after {
   mask:
     linear-gradient(black, black) exclude,
     var(--landscape-art) 70% 78% / cover no-repeat luminance;
@@ -2801,13 +2805,13 @@ button.ref-token:hover { --ref-bg: var(--ref-fill-hover); }
   max-height: 100%;
   background: linear-gradient(145deg, var(--sea) 16%, var(--foreground) 64%, var(--sea) 96%);
 }
-.background-tile:is([data-background="golden-gate"], [data-background="fjord"], [data-background="isles"])::after {
+.background-tile:is([data-background="golden-gate"], [data-background="fjord"], [data-background="isles"], [data-background="chicago"])::after {
   --landscape-art: var(--landscape-preview);
   background: linear-gradient(120deg, var(--sea), var(--foreground));
   opacity: 0.85;
 }
 /* Stay within the two ink limits tested by glassHolds, even on the darkest cliffs. */
-.window-backdrop:is([data-background="golden-gate"], [data-background="fjord"], [data-background="isles"])::after {
+.window-backdrop:is([data-background="golden-gate"], [data-background="fjord"], [data-background="isles"], [data-background="chicago"])::after {
   background: linear-gradient(145deg, var(--glass-sea), var(--glass-ink) 66%);
   opacity: 0.68;
 }
@@ -2999,6 +3003,12 @@ button.ref-token:hover { --ref-bg: var(--ref-fill-hover); }
  * many lines the user has drafted. */
 .agent-surface > .ocean-scene {
   bottom: var(--composer-rest);
+}
+
+/* The composer controls wrap in narrow panes. Reserve room for those rows using the
+ * pane width, so the Chicago shoreline stays put while the person types. */
+.ocean-scene[data-background="chicago"] {
+  margin-bottom: clamp(0px, 26rem - 100%, 6rem);
 }
 
 .ocean-engraving {
