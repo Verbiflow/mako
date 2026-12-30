@@ -1352,7 +1352,14 @@ async function carriedProof(harness: string, project: string): Promise<Proved> {
     // This run's own tab, opened on the moved folder: its app calls go to the machine, as a window's do.
     if (!booted) booted = Boolean(await call("mako:boot", []))
     await call("mako:set-cwd", [folder, id])
-    return FileReadSchema.parse(await call("mako:read-file", [".env"]))
+    // A file the person removed from the cloud isn't there at all: the app's start says so, which is what's proved then.
+    return call("mako:read-file", [".env"]).then(
+      (answer) => FileReadSchema.parse(answer),
+      (error: Error) => {
+        if (!/No file named/.test(error.message)) throw error
+        return { contents: "" }
+      },
+    )
   }
   const moveAndStart = async (): Promise<{ problems: string[]; line: string }> => {
     await moveThere()
