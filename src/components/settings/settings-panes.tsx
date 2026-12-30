@@ -87,8 +87,20 @@ export function SettingsPanes({ sections, active, query, onQuery, onSectionChang
     ? { anchor: lit.anchor, search: lit.typing ? term : undefined }
     : askedAnchor ? { anchor: askedAnchor } : undefined
   return (
-    <div className="flex min-h-0 flex-1">
-      <nav className="flex w-64 shrink-0 flex-col">
+    <div className="flex min-h-0 flex-1 max-sm:flex-col">
+      <nav className="flex w-64 shrink-0 flex-col max-sm:max-h-[38vh] max-sm:w-full">
+        <select
+          aria-label="Settings section"
+          className="mx-3 mt-1 h-8 shrink-0 bg-raised px-2 text-ui sm:hidden"
+          value={active.id}
+          onChange={(event) => {
+            onQuery("")
+            setLit(undefined)
+            onSectionChange(event.target.value)
+          }}
+        >
+          {sections.map((entry) => <option key={entry.id} value={entry.id}>{entry.title}</option>)}
+        </select>
         <div className="p-3 pb-1">
           <label className="flex h-8 items-center gap-2 bg-raised px-2.5 focus-within:[box-shadow:inset_0_0_0_1px_var(--border)]">
             <SearchIcon className="size-3.5 shrink-0 text-faint" />
@@ -115,7 +127,7 @@ export function SettingsPanes({ sections, active, query, onQuery, onSectionChang
           </label>
         </div>
 
-        <div className="min-h-0 flex-1 overflow-y-auto px-3 pb-3">
+        <div className={cn("min-h-0 flex-1 overflow-y-auto px-3 pb-3 max-sm:flex-auto", !term && "max-sm:hidden")}>
           {shown.length === 0 ? (
             <p className="px-2 pt-3 text-ui text-faint">
               Nothing matches “{query.trim()}”.
@@ -185,13 +197,13 @@ export function SettingsPanes({ sections, active, query, onQuery, onSectionChang
           )}
         </div>
 
-        {foot ? <div className="flex shrink-0 flex-col items-start gap-0.5 px-3 pt-1 pb-2.5">{foot}</div> : null}
+        {foot ? <div className="flex shrink-0 flex-col items-start gap-0.5 px-3 pt-1 pb-2.5 max-sm:hidden">{foot}</div> : null}
       </nav>
 
       <main ref={main} className="min-w-0 flex-1 overflow-y-auto bg-surface">
         <div
           key={active.id}
-          className="mx-auto flex max-w-[50rem] flex-col gap-8 px-10 pt-9 pb-16 animate-in fade-in-0 slide-in-from-bottom-1 duration-200"
+          className="mx-auto flex max-w-[50rem] flex-col gap-8 px-10 pt-9 pb-16 max-md:gap-4 max-md:px-3 max-md:pt-4 animate-in fade-in-0 slide-in-from-bottom-1 duration-200"
         >
           <div className="flex items-center gap-2.5">
             <active.icon className="size-4 text-faint" />
@@ -202,6 +214,7 @@ export function SettingsPanes({ sections, active, query, onQuery, onSectionChang
               <active.Component />
             </SectionTargetContext>
           </SectionTitleContext>
+          {foot ? <div className="flex flex-col items-start gap-1 sm:hidden">{foot}</div> : null}
         </div>
       </main>
     </div>

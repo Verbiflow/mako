@@ -5,7 +5,9 @@ import { join } from "node:path"
 import { test } from "node:test"
 import { z } from "zod"
 import { hostCallSchema } from "@mako/host/contracts/host-call-inputs"
-import { appearanceBackground, appearanceSidebar, appearanceTheme, BACKGROUNDS, GLASS, glassHolds, LOOKS, sidebarWorn, BUILT_IN_THEMES, builtInTheme, MAKO_THEME, PALETTE_SEEDS, SavedThemesSchema, seededTheme, ThemeSchema, themeCss, themeProblems, type Theme } from "@mako/host/contracts/appearance"
+import { PLACES } from "@mako/host/contracts/places"
+import { NATURAL_THEMES } from "@mako/host/contracts/natural-palettes"
+import { ART_STYLES, artStyle, appearanceBackground, appearanceSidebar, appearanceTheme, BACKGROUNDS, GLASS, glassHolds, LOOKS, sidebarWorn, BUILT_IN_THEMES, builtInTheme, MAKO_THEME, PALETTE_SEEDS, SavedThemesSchema, seededTheme, ThemeSchema, themeCss, themeProblems, type Theme } from "@mako/host/contracts/appearance"
 import { isPreferenceName, PREFERENCE_SCHEMAS, readPreference, type PreferenceValues } from "@mako/host/contracts/preferences"
 import type { JsonValue } from "@mako/host/contracts/json"
 import { PREFERENCE_VALUE_BYTES } from "@mako/protocol/preferences"
@@ -54,7 +56,7 @@ test("every built-in reads at WCAG AA in both modes, and its stylesheet sets the
     assert.ok(ThemeSchema.safeParse(theme).success, `${theme.name} is a theme`)
     assert.deepEqual(themeProblems(theme), [], `${theme.name} reads`)
   }
-  assert.deepEqual(BUILT_IN_THEMES.map((theme) => theme.name), ["Mako", "Abyss", "Kelp", "Driftwood", "Ink", "Dusk", "Coral", "Lagoon", "Iris", "Honey", "Fern", "Orchid"])
+  assert.deepEqual(BUILT_IN_THEMES.map((theme) => theme.name), ["Mako", "True Black", "Chicago", "San Francisco", "San Jose", "Fort Wayne", "Muharraq", "Jeddah", "Indianapolis", "Brooklyn", "Manhattan", "Staten Island", "Abyss", "Kelp", "Driftwood", "Ink", "Dusk", "Coral", "Lagoon", "Iris", "Honey", "Fern", "Orchid"])
   const css = themeCss(abyss)
   assert.match(css, /^:root:not\(\.light\)\{--shell:oklch\(0\.175 0\.018 250\);--surface:oklch\(0\.222 0\.0126 250\);/)
   assert.match(css, /:root\.light\{--shell:oklch\(0\.938 0\.004 250\);--surface:oklch\(0\.992 0\.0024 250\);/)
@@ -300,4 +302,50 @@ test("a page an agent shows wears the theme's tokens, first in its head, and its
 test("the tools are the in-Thread mako server's, and say little", () => {
   assert.ok(THREAD_TOOLS.includes(APPEARANCE_SET_TOOL))
   assert.equal(APPEARANCE_SET_TOOL.mcp.annotations.readOnlyHint, false)
+})
+
+test("the collection keeps past choices, including an explicit background and a custom name", () => {
+  assert.equal(artStyle(undefined), undefined)
+  assert.equal(artStyle({ theme: "Mako", style: "cinematic" }), "cinematic")
+  assert.equal(artStyle({ theme: "Abyss", background: "tide", style: "painted" }), undefined)
+  assert.equal(artStyle({ theme: "Chicago", custom: { ...mako, name: "Chicago" } }), undefined)
+  for (const place of PLACES) assert.equal(artStyle({ theme: place.name }), "cinematic")
+  for (const theme of NATURAL_THEMES) {
+    assert.deepEqual(themeProblems(theme), [], theme.name)
+    assert.ok(glassHolds(theme), theme.name)
+    assert.equal(appearanceTheme({ theme: theme.name, style: "woodblock" }), theme)
+  }
+  assert.equal(readPreference("appearance", { theme: "Chicago", style: "nope" }), undefined)
+  assert.equal(readPreference("appearance", { theme: "Chicago", motion: "on" }), undefined)
+})
+
+test("an agent's change keeps motion off and Undo restores the whole painting", async () => {
+  const { store, call } = host()
+  const choice = { theme: "Chicago", style: "painted", motion: false, sidebar: "solid" } as const
+  await store.set("appearance", choice)
+  await call({ theme: "Manhattan", clientKey: "hudson" })
+  const next = store.value("appearance")
+  assert.deepEqual(next?.by?.previous, choice)
+  assert.equal(next?.style, "painted")
+  assert.equal(next?.motion, false)
+  assert.equal(next?.sidebar, "solid")
+})
+
+test("each place ships three day and night pairs with a small picker image", () => {
+  const originals: Buffer[] = []
+  for (const { id } of PLACES) {
+    for (const style of ART_STYLES) {
+      for (const mode of ["light", "dark"]) {
+        const name = `${id}/${style}-${mode}`
+        const image = (suffix: string) => readFileSync(new URL(`../public/artwork/places/${name}${suffix}.webp`, import.meta.url))
+        const full = image("")
+        const small = image("-small")
+        for (const buffer of [full, small]) assert.equal(buffer.toString("ascii", 8, 12), "WEBP", name)
+        assert.ok(small.length < full.length && small.length < 48 * 1024, name)
+        assert.ok(!originals.some((prior) => prior.equals(full)), name)
+        originals.push(full)
+      }
+    }
+  }
+  assert.equal(originals.length, 60)
 })
