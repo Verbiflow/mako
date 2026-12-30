@@ -151,6 +151,44 @@ export async function withFileLock<T>(
   }
 }
 
+const waiting = new Map<string, Set<() => void>>()
+
+/**
+ * Queue bursts of account preparation in arrival order. Only the front of each
+ * queue opens SQLite and polls other hosts. Every caller still takes the real
+ * lock and reads fresh state, with one wait budget across both steps.
+ */
+export async function withQueuedFileLock<T>(path: string, work: () => Promise<T>, options: FileLockOptions = {}): Promise<T> {
+  const waitMs = options.waitMs ?? WAIT_MS
+  const deadline = Date.now() + waitMs
+  const queue = waiting.get(path) ?? new Set<() => void>()
+  if (waiting.has(path)) {
+    if (waitMs <= 0) throw new FileLockBusyError(path)
+    await new Promise<void>((resolve, reject) => {
+      const enter = () => {
+        clearTimeout(timer)
+        resolve()
+      }
+      const timer = setTimeout(() => {
+        queue.delete(enter)
+        reject(new FileLockBusyError(path))
+      }, waitMs)
+      queue.add(enter)
+    })
+  } else waiting.set(path, queue)
+
+  try {
+    return await withFileLock(path, work, { waitMs: deadline - Date.now() })
+  } finally {
+    const next = queue.values().next()
+    if (next.done) waiting.delete(path)
+    else {
+      queue.delete(next.value)
+      next.value()
+    }
+  }
+}
+
 /**
  * Runs the synchronous `work` holding the lock at `path`, waiting for another holder up to `waitMs` with the event
  * loop running. The lock is taken and dropped with no await between, so this process never holds it while its event
