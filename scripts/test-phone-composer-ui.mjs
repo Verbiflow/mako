@@ -212,10 +212,10 @@ async function checkPhone() {
 
   /** The one chip and its sheet, on Codex (every model with effort) and on Grok (ending on a model without). */
   const checkSettings = async () => {
-    // The bar keeps what a thumb needs: add, the one chip, the mic and send.
+    // The bar keeps what a thumb needs: add, mention, the responder chip, the mic and send.
     await phone("dark", "&mode=before")
     const bar = await evaluate("[...document.querySelector('.web-composer-bar').querySelectorAll('button')].filter(node => node.offsetParent).map(node => node.dataset.threadChip ? 'chip' : node.dataset.sendAction ? 'send' : node.getAttribute('aria-label'))")
-    assert.deepEqual(bar, ["Add photos or files", "chip", "Dictate", "send"], `the composer's bar: ${JSON.stringify(bar)}`)
+    assert.deepEqual(bar, ["Add photos or files", "Mention a model or harness", "chip", "Dictate", "send"], `the composer's bar: ${JSON.stringify(bar)}`)
     let read = await chip()
     assert.deepEqual([read.model, read.effort, read.risky, read.cut], ["GPT-5.6 Sol", "High", false, false], `the chip reads the model and its effort, whole: ${JSON.stringify(read)}`)
     assert.equal(read.access, "Ask before acting", "the access in words on the status line under the box")
@@ -290,10 +290,16 @@ async function checkPhone() {
     // A flick down closes it; the next message goes with what was chosen.
     await flickDown()
     await evaluate("document.querySelector('.web-composer-input').focus(), true")
-    await typeText("Then tidy the retry names")
+    // A mention names another harness and model without changing what the sheet chose.
+    await typeText("Compare harness:claude and @astra")
+    await until("document.querySelector('[data-model-menu] [role=option]')?.textContent.includes('GPT-6 Astra')", "the matching model")
+    await tap('[data-model-menu] [role=option]')
+    await until("document.querySelectorAll('[data-model-reference]').length === 2", "both mention chips")
+    assert.equal(await evaluate("window.phoneCheck.sent.length"), 0, "a mention alone sends nothing")
     await tap('[data-send-action="send"]')
     await until("window.phoneCheck.sent.length === 1", "the next message sent")
     const [message] = await evaluate("window.phoneCheck.sent")
+    assert.equal(message.text, "Compare harness:claude and model:codex/gpt-6-astra")
     assert.deepEqual([message.tuning?.model, message.tuning?.options?.effort], ["gpt-5.6-luna", "medium"], `the next message goes with the sheet's choice: ${JSON.stringify(message)}`)
     console.log(`Settings: one chip (${read.model} ${read.effort}), the levels each model offers, sent with the next message`)
 

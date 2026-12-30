@@ -46,8 +46,8 @@ import { useWorkspaceFileSource } from "@/state/files"
 import { fileSuggestions } from "./file-suggestions"
 import { mcp, useMcp } from "@/state/mcp"
 import { useComposerAppView } from "@/state/project-setup"
-import { modelMentions } from "./model-mentions"
-import { providerProfileKey, useProviders } from "@/state/providers"
+import { modelMentions, type MentionCatalog } from "./model-mentions"
+import { useProviders } from "@/state/providers"
 import { useSession } from "@/state/session"
 import { skills, useSkills } from "@/state/skills"
 import { matchingPeers, usePeerReferences } from "@/state/peer-references"
@@ -127,6 +127,7 @@ interface Group {
  * they are the same gesture.
  */
 export function MentionMenu({
+  catalog: models,
   kind,
   leading,
   query,
@@ -134,6 +135,7 @@ export function MentionMenu({
   onDismiss,
   onVisibility,
 }: {
+  catalog?: MentionCatalog
   kind: MentionKind
   /** The sigil starts the draft, where `/` offers commands as well. */
   leading: boolean
@@ -241,18 +243,14 @@ export function MentionMenu({
     })
   }, [answer, request, changed])
 
-  const profiles = useProviders(state => state.profiles)
-  const contexts = useProviders(state => state.contexts)
   const modelGroups = useMemo<Group[]>(() => {
-    if (kind !== "@") return []
-    const available = Object.values(profiles).map(profile =>
-      contexts[providerProfileKey(profile.id, workspaceCwd)] ?? profile)
-    const rows = modelMentions(available, query).map(({ value, title, harness, label, id }) => ({
-      value, key: value, title, indices: [], hint: id === title ? label : label + " · " + id,
+    if (kind !== "@" || !models) return []
+    const rows = modelMentions(models, query).map(({ value, title, harness, label, id, model }) => ({
+      value, key: value, title, indices: [], hint: (model ? label : "Harness") + " · " + id,
       icon: <HarnessIcon harness={harness} className="size-3.5" />,
     }))
-    return rows.length ? [{ label: "Models · Mention only", rows }] : []
-  }, [contexts, kind, profiles, query, workspaceCwd])
+    return rows.length ? [{ label: "Models and harnesses · Mention only", rows }] : []
+  }, [kind, models, query])
 
   // A Fin of a host before direct messages has no `child.name`, and isn't offered.
   const apexThread = useAcp((state) => (kind === "@" ? activeLiveAcp(state)?.threadId : undefined))
@@ -513,8 +511,8 @@ export function MentionMenu({
   }, [commands, commandsHarness, kind, leading, query])
 
   const groups = useMemo(
-    () => (capabilities ? [...makoGroup, ...commandGroup, ...capabilityGroups] : kind === "#" ? pullGroups : [...finGroups, ...apexGroups, ...modelGroups, ...referenceGroups, ...indexGroups,
-      ...saved?.term === term && saved.revision === revision && saved.rows.length ? [{ label: "Saved Cloud copies", rows: saved.rows }] : []]),
+    () => (capabilities ? [...makoGroup, ...commandGroup, ...capabilityGroups] : kind === "#" ? pullGroups : [...modelGroups, ...referenceGroups, ...indexGroups,
+      ...saved?.term === term && saved.revision === revision && saved.rows.length ? [{ label: "Saved Cloud copies", rows: saved.rows }] : [], ...finGroups, ...apexGroups]),
     [capabilities, kind, makoGroup, commandGroup, capabilityGroups, pullGroups, finGroups, apexGroups, modelGroups, referenceGroups, indexGroups, saved, term, revision]
   )
   const rows = useMemo(() => groups.flatMap((group) => group.rows), [groups])
@@ -530,8 +528,9 @@ export function MentionMenu({
     setLastQuery(query)
     setChoice(null)
   }
-  const needsChoice = query.includes(" ") && !choice?.keyboard
   const active = choice ? rows.findIndex((row) => row.key === choice.key) : 0
+  const destination = [...finGroups, ...apexGroups].some(group => group.rows.some(row => row === rows[active]))
+  const needsChoice = (query.includes(" ") || destination) && !choice?.keyboard
 
   // A typed `$5` or `/usr` has nothing to offer; the menu steps aside rather
   // than covering the draft with an empty panel or swallowing Enter.
@@ -587,14 +586,14 @@ export function MentionMenu({
         event.stopPropagation()
         // A phrase can also be prose. A bare Enter dismisses it without
         // sending or addressing someone. Tab, a click or arrows confirm intent.
-        if (event.key === "Enter" && needsChoice) return onDismiss()
+        if ((event.key === "Enter" || destination) && needsChoice) return onDismiss()
         const row = rows[active]
         if (row && !row.inert) onPick(row.value, row.context)
       }
     }
     window.addEventListener("keydown", onKey, true)
     return () => window.removeEventListener("keydown", onKey, true)
-  }, [active, needsChoice, findingFiles, hidden, onDismiss, onPick, rows])
+  }, [active, destination, needsChoice, findingFiles, hidden, onDismiss, onPick, rows])
 
   if (hidden) return null
 
@@ -736,7 +735,7 @@ export function MentionMenu({
 
       <div className="flex h-8 items-center gap-1 px-3 text-label text-faint">
         <Keys keys={["↑", "↓"]} /> move
-        <Keys keys={[needsChoice ? "Tab" : "↩"]} /> insert
+        {destination && needsChoice ? "Choose a recipient first" : <><Keys keys={[needsChoice ? "Tab" : "↩"]} /> {destination ? "address" : "insert"}</>}
         <Keys keys={["Esc"]} /> dismiss
         <span className="flex-1" />
         {capabilities && foreign > 0 ? (
