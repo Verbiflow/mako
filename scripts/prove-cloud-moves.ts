@@ -222,7 +222,17 @@ if (!values["spawn-host"] && !values["scratch-host"]) throw new Error("the moves
  */
 const socket = () => runtimeLocation(dataRoot).socket
 const client = randomUUID()
-const call = (channel: string, args: unknown[]) => invokeRuntime(socket(), client, channel, args)
+/** How the host this run spawned ended, once it has: a call it drops then says so, not only that it disconnected. */
+let hostEnded: Promise<string> | undefined
+const call = async (channel: string, args: unknown[]) => {
+  try {
+    return await invokeRuntime(socket(), client, channel, args)
+  } catch (error) {
+    const ended = hostEnded && (await Promise.race([hostEnded, new Promise<undefined>((done) => setTimeout(done, 3_000))]))
+    if (ended) throw new Error(`the proof host ended (${ended}) during ${channel}; its output is in ${join(dataRoot, "logs", "host-output.log")}`, { cause: error })
+    throw error
+  }
+}
 /** The main proof's move's target past its hand-off, when it's one of the person's own machines (`--to-device`). */
 const toDevice: unknown[] = values["to-device"] ? [undefined, { device: values["to-device"] }] : []
 const run = promisify(execFile)
@@ -264,7 +274,7 @@ if (values["spawn-host"]) {
   const host = spawn(command.executable, command.args, { env: command.env, stdio: ["ignore", output, output] })
   closeSync(output)
   let exited: string | undefined
-  host.once("exit", (code, signal) => (exited = signal ?? `exit ${code}`))
+  hostEnded = new Promise((ended) => host.once("exit", (code, signal) => ended((exited = signal ?? `exit ${code}`))))
   process.once("exit", () => host.kill("SIGTERM"))
   for (const deadline = Date.now() + 60_000; !(await runtimeInfo(socket()).catch(() => null)); ) {
     const logs = `its output is in ${join(dataRoot, "logs", "host-output.log")} and its log in ${join(dataRoot, "logs", "host.log")}`
@@ -387,6 +397,8 @@ const PlanTimingsSchema = z.object({ phase: z.string(), cloudThread: z.string(),
 
 /** What `<data root>/cloud/ready.json` says of each Thread kept ready to move. */
 const ReadyFileSchema = z.object({ threads: z.record(z.string(), z.object({ cloudThread: z.string(), folder: z.string(), cloudFolder: z.string().optional() }).loose()) }).loose()
+const TuningModelsSchema = z.object({ models: z.array(z.object({ id: z.string() }).loose()).default([]) }).loose()
+const OfferedToolsSchema = z.object({ tools: z.array(z.unknown()).optional() }).loose()
 /** One folder as this computer names it: Windows' in any case and with either slash. */
 const sameFolderHere = (left: string, right: string) => process.platform === "win32" ? resolve(left).toLowerCase() === resolve(right).toLowerCase() : resolve(left) === resolve(right)
 
@@ -1541,7 +1553,7 @@ async function scriptedOpenCode(cwd: string, reply: (heard: string) => ScriptedR
   // `--version` alone can take most of the host's eight seconds).
   let offered: string[] = []
   const anthropic = await eventually(120_000, async () => {
-    const profile = z.object({ models: z.array(z.object({ id: z.string() }).loose()).default([]) }).loose().parse(await call("mako:harness-tuning", ["opencode", cwd]))
+    const profile = TuningModelsSchema.parse(await call("mako:harness-tuning", ["opencode", cwd]))
     offered = profile.models.map((each) => each.id)
     return offered.find((id) => id.startsWith("anthropic/")) ?? (offered.length ? null : undefined)
   }).catch(() => null)
@@ -1564,7 +1576,7 @@ function moveScript(heard: string): ScriptedReply | undefined {
   const shell = (command: string) => ({ id: `call_${randomUUID().slice(0, 8)}`, name: "shell", arguments: { command } })
   const nodeWrite = (file: string, line: string) => `node -e "require('fs').writeFileSync('${file}', '${line}' + String.fromCharCode(10))"`
   // OpenCode's own requests beside the turn (a title for the session) offer no tools: they're answered in words.
-  const tools = z.object({ tools: z.array(z.unknown()).optional() }).loose().safeParse(JSON.parse(heard)).data?.tools?.length ?? 0
+  const tools = OfferedToolsSchema.safeParse(JSON.parse(heard)).data?.tools?.length ?? 0
   const steps = (calls: ReturnType<typeof shell>[], answer: string): ScriptedReply => {
     const next = tools > 0 ? calls[done] : undefined
     return next ? { call: next } : { text: answer }
