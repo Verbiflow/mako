@@ -57,7 +57,7 @@ Where each installed harness stands on the steps a check can read (a dash: only 
 - OpenCode, versions: tested 2.6.7, oldest 2.0.0
 - Grok, versions: tested 1.0.116, oldest 0.2.97
 - Devin, versions: tested 3000.18.13, no oldest proven
-- Antigravity, versions: tested 1.6.4, oldest 1.5.15
+- Antigravity, versions: tested 1.6.6, oldest 1.5.15
 - Cursor, pinned build: none: it runs on the bundled @cursor/sdk
 - Cursor, runs in the cloud: gap to close: Mako hasn't proven it on a cloud machine: its model runs on Cursor's own service, so no test can stand in for it, and a machine would need a Cursor sign-in.
 
@@ -97,7 +97,7 @@ Each entry: what it asks, the field that declares it, and what proves it on the 
 | Text | The reply's text as it arrives. | `rendering.text` | every recording, replayed by `test-harness-definitions.ts` | proven | proven | proven | proven | proven | proven | proven |
 | Thinking | The model's thinking, where the harness hands it over. | `rendering.thinking` | the recordings that show it, replayed by `test-harness-definitions.ts` | proven | proven | proven | proven | proven | proven | proven |
 | Tool calls | Each tool call drawn from the harness's vocabulary: its kind, input, status and output. | `rendering.tools`, with the vocabulary in `@mako/sessions` | decode pairs `shell-and-edit` and the rest; `audit:tools -- --unresolved`; `test-tool-identity.ts` | proven | proven | proven | proven | proven | proven | proven |
-| Background work in the transcript | Each tool that starts or acts on work outliving its call mapped to the transcript's two shapes, drawn alike for every harness: a command left running is one row named by its command, with a live state and its later reads, input and stops folded in, never its handle; a subagent is one agent card. A tool that acts names its work by a handle the starting call states, in its arguments or its result. | the vocabulary's tool kinds, and `BACKGROUND_ROLES` (`@mako/sessions/background-roles`) for what a kind doesn't say | `npm run test:background-rows`; `npm run prove:background-rows-live` | declared | declared | proven | declared | declared | declared | proven |
+| Background work in the transcript | Each tool that starts or acts on work outliving its call mapped to the transcript's two shapes, drawn alike for every harness: a command left running is one row named by its command, with a live state and its later reads, input and stops folded in, never its handle; a subagent is one agent card. A tool that acts names its work by a handle the starting call states, in its arguments or its result. | the vocabulary's tool kinds, and `BACKGROUND_ROLES` (`@mako/sessions/background-roles`) for what a kind doesn't say | `npm run test:background-rows`; `npm run prove:background-rows-live` | proven | proven | proven | proven | proven | proven | proven |
 | Live tool output | A running command's output as it runs, before its call returns. | `rendering.toolOutput` | the recordings that show it, replayed by `test-harness-definitions.ts` | none | proven | proven | proven | proven | proven | proven |
 
 ### Plans and permissions
