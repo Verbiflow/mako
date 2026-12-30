@@ -216,7 +216,9 @@ painting. Point or use the arrow keys to preview locally. Click or press Enter t
 The check mark identifies the saved choice.
 
 Material controls the sidebars, title bar and raised controls independently. Glass filters the scene inside the
-window. Solid keeps the rails opaque and leaves the artwork in the conversation. A request for reduced
+window with feathered edges and light along the composer. A Shiver or virtualized transcript tints the shared
+painting so no bright strip appears between the reading column and the rails. Solid keeps the rails,
+tab strip, title bar and composer opaque without backdrop filters and leaves the painting in the conversation. A request for reduced
 transparency, forced colours or more contrast makes the surfaces solid without changing a stored Glass choice.
 New scenes start still. An explicit Background motion choice follows the person across themes and pauses with Reduce Motion. The desk rests under Settings
 so only the preview can animate there. Motion on a city scene uses a WebGL water strip anchored to the painting's
