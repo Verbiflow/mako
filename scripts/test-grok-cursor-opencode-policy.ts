@@ -24,6 +24,8 @@ import { OPENCODE_SPAWNS } from "@mako/host/harnesses/opencode/routing"
 import { OPENCODE_VERSIONS } from "@mako/host/harnesses/opencode/versions"
 import { storedDefinitions } from "./native-tools.ts"
 
+const RelayInput = z.object({ folder: z.string(), session: z.string().optional(), tool_name: z.string().optional(), tool_input: z.json().optional() })
+const PluginModule = z.object({ default: z.object({ setup: z.instanceof(Function) }) })
 const cwd = await mkdtemp(join(tmpdir(), "mako-routing-"))
 const command = "git worktree add ../other"
 const calls = { folder: cwd, shell: "unknown" as const, builds: { slots: 1, holders: ["other"] }, startRetries: ["retry"], limit: "Registration unavailable" }
@@ -133,7 +135,7 @@ async function plugins() {
       const target = new URL(String(url))
       const data = HookCall.parse(JSON.parse(String(init?.body)))
       if (target.hostname === "relay.invalid") {
-        const response = await relay.answer(target.pathname, z.object({ folder: z.string(), session: z.string().optional(), tool_name: z.string().optional(), tool_input: z.json().optional() }).parse(data))
+        const response = await relay.answer(target.pathname, RelayInput.parse(data))
         return Response.json(response.body, { status: response.status })
       }
       assert.equal(target.hostname, "gate.invalid")
@@ -145,7 +147,7 @@ async function plugins() {
     for (const pooled of [false, true]) {
       const folder = pooled ? await openCodePoolPluginFolder() : await configureOpenCodeCalls({}, "session", gate)
       assert.ok(folder)
-      const module = z.object({ default: z.object({ setup: z.instanceof(Function) }) }).parse(await import(pathToFileURL(join(folder, "server.js")).href))
+      const module = PluginModule.parse(await import(pathToFileURL(join(folder, "server.js")).href))
       type Hook = (call: { sessionID: string; tool: string; input: JsonObject }) => Promise<void>
       const hooks = new Map<string, Hook>()
       const options = pooled ? { relay: relay.url, tokenFile } : gate
