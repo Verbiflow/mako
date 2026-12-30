@@ -16,16 +16,20 @@ const SHELLS = new Set(["sh", "bash", "zsh"])
  * it ended in for the next command.
  */
 export function shellCommandIndex(command: string, args: readonly string[]): number | undefined {
-  let start = 0
-  if (!SHELLS.has(basename(command))) {
-    const separator = args.indexOf("--")
-    if (separator < 0 || !SHELLS.has(basename(args[separator + 1] ?? ""))) return undefined
-    start = separator + 2
-  }
+  const start = shellStart(command, args)
+  if (start === undefined) return undefined
   const shell = args.slice(start)
   if (shell.length < 4 || shell.at(-2) !== "--") return undefined
   if (!shell.slice(0, -2).some((arg) => /^-[a-z]*c$/.test(arg))) return undefined
   return args.length - 1
+}
+
+/** Both command transports can be wrapped by the SDK's sandbox helper. */
+function shellStart(command: string, args: readonly string[]): number | undefined {
+  if (SHELLS.has(basename(command))) return 0
+  const separator = args.indexOf("--")
+  if (separator < 0 || !SHELLS.has(basename(args[separator + 1] ?? ""))) return undefined
+  return separator + 2
 }
 
 const quote = (text: string) => `'${text.replaceAll("'", "'\\''")}'`
@@ -142,7 +146,8 @@ export function guardShellFolder(workspace: () => string | undefined, warn: (mes
         routed[index] = routedShellCommand(decision, args[index]!)
         parameters = [command, routed, ...parameters.slice(2)]
       }
-      if (index === undefined && SHELLS.has(basename(command)) && args.some((arg) => arg.includes(PIPED_COMMAND))) {
+      const start = index === undefined ? shellStart(command, args) : undefined
+      if (start !== undefined && args.some((arg, i) => i >= start && arg.includes(PIPED_COMMAND))) {
         const child = spawn(...parameters)
         routePipedCommand(child, options.cwd, route)
         return child

@@ -45,8 +45,8 @@ const Request = z.lazy(() => z.object({
   tool_input: z.json().optional(),
 }))
 type RelayRequest = z.infer<typeof Request>
-/** A gate's answer, passed back as it came; anything else is no answer. */
-const GateAnswer = z.lazy(() => z.record(z.string(), z.json()).catch({}))
+/** A gate's answer, passed back as it came. */
+const GateAnswer = z.lazy(() => z.record(z.string(), z.json()))
 const Listening = z.lazy(() => z.object({ port: z.number().int().positive() }))
 
 /** A folder as given and as its real path, so `/var` and `/private/var` are the same folder. */
@@ -187,7 +187,7 @@ async function instructions(conversation: RelayConversation): Promise<string> {
 }
 
 /**
- * The conversation's own gate, posted as its own server's plugin would. One that doesn't answer leaves the call as it was.
+ * The conversation's own gate, posted as its own server's plugin would. A missing answer must stay distinct from a pass.
  * A shell's call may be held there while a build waits for room on the machine (`BuildLane`), as long as it says.
  */
 async function gate(to: RelayConversation["gate"], path: string, call: { tool_name: JsonValue; tool_input: JsonValue }): Promise<JsonObject> {
@@ -201,9 +201,9 @@ async function gate(to: RelayConversation["gate"], path: string, call: { tool_na
       redirect: "error",
       signal: AbortSignal.timeout(build ? BUILD_HOOK_SECONDS * 1000 : GATE_MS),
     })
-    return GateAnswer.parse(response.ok ? await response.json() : {})
+    return GateAnswer.parse(response.ok ? await response.json() : null)
   } catch {
-    return {}
+    return { unavailable: true }
   }
 }
 

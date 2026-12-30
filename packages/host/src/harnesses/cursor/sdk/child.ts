@@ -14,7 +14,7 @@ import { preferPostQuantumTls } from "../../../base/tls-groups.js"
 import { crashSummary, cursorBusyRefusal, cursorLocalSteerOutcome, cursorSdkWireError } from "./errors.js"
 import { guardShellFolder } from "./shell-folder.js"
 import { withoutAmbientKeys } from "./ambient-keys.js"
-import { routeShellCall, type CallThread } from "../../../contracts/native-calls.js"
+import { deliveredRoute, routeShellCall, type LaunchCalls } from "../../../contracts/native-calls.js"
 import { CURSOR_SDK_LOG_EVENT, CursorSdkLogEntry, cursorRunLogLine } from "./run-log.js"
 import { createInterface } from "node:readline"
 import { createRequire } from "node:module"
@@ -92,7 +92,7 @@ interface OpenAgent {
   /** `OpenParams.noTask`; the SDK keeps no tool exclusion on the agent, so every create and resume passes it. */
   noTask: boolean
   /** `OpenParams.calls`, as the latest open or send gave it. */
-  calls?: CallThread
+  calls?: LaunchCalls
   /** Exact origin revision admitted by this child, checked again before send. */
   sourceImport?: { path: string; nativeId: string; revision: string }
   /** How this agent's host opens Cursor's stores (`OpenParams.strictStores`). */
@@ -287,8 +287,7 @@ function handleOptions(open: Omit<OpenAgent, "handle">): Partial<AgentOptions> {
       cwd: open.cwd,
       store: open.store,
       // Without `settingSources` the SDK loads no on-disk config: the
-      // workspace's `.cursor/hooks.json` (the one way to deny a call by
-      // policy), Cursor's own `.cursor/mcp.json` and
+      // workspace's `.cursor/hooks.json`, Cursor's own `.cursor/mcp.json` and
       // `~/.cursor/mcp.json` (which Mako never projects, because the reach
       // predicate treats a provider's own servers as reached natively) and
       // the project's rules. Verified with SDK 1.0.31: a `beforeShellExecution`
@@ -1446,7 +1445,7 @@ function main(): void {
   guardShellFolder(() => agent?.cwd, (message) => log("warn", message), (command, cwd) => {
     const calls = agent?.calls
     if (!calls) return undefined
-    const route = routeShellCall(calls, { command, cwd })
+    const route = deliveredRoute(calls, routeShellCall(calls, { command, cwd }))
     if (route.kind !== "allow") log("info", `native call ${route.kind === "deny" ? "denied" : "warned"}: ${route.family} ${route.rule}`)
     return route
   })

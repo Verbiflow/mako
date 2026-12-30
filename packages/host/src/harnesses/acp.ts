@@ -144,7 +144,7 @@ function mergeMeta(a: SessionMeta, b: SessionMeta): SessionMeta {
 /** A `_meta` value that is an object of its own (an agent's namespace), not a list or a scalar. */
 const MetaObject = z.lazy(() => z.record(z.string(), z.unknown()))
 
-function newSessionRequest(
+export function newSessionRequest(
   cwd: string,
   source: ProviderAcpSource,
   tuning: AcpTuning | undefined,
@@ -158,7 +158,7 @@ function newSessionRequest(
   return request
 }
 
-function loadSessionRequest(
+export function loadSessionRequest(
   sessionId: string,
   cwd: string,
   source: ProviderAcpSource,
