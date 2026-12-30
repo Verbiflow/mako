@@ -91,6 +91,13 @@ const CASES: Case[] = [
   { name: "who holds a port", thread: inMain, command: "lsof -i :3000", cwd: main, route: "warn", rule: "lsof-port" },
   { name: "killing a port's holder", thread: inMain, command: "kill -9 $(lsof -ti :3000)", cwd: main, route: "warn", rule: "lsof-port" },
   { name: "pkill by pattern", thread: inMain, command: "pkill -f vite", cwd: main, route: "warn", rule: "kill-by-pattern" },
+  { name: "checking worktree syntax", thread: inMain, command: "git worktree add -h", cwd: main, route: "allow" },
+  { name: "help for a merge", thread: inMain, command: "gh pr merge --help", cwd: main, route: "allow" },
+  { name: "help for a headless command", thread: inMain, command: "codex exec --help", cwd: main, route: "allow" },
+  { name: "a literal prompt", thread: inMain, command: "codex exec -- --help", cwd: main, route: "deny", rule: "agent-cli-codex" },
+  { name: "checking a schedule", thread: inMain, command: "crontab -T jobs", cwd: main, route: "allow" },
+  { name: "removing a schedule", thread: inMain, command: "crontab -r", cwd: main, route: "allow" },
+  { name: "an explicit crontab override", thread: inMain, command: `${NATIVE_OVERRIDE} crontab jobs`, cwd: main, route: "allow" },
   // agent CLIs
   { name: "claude -p", thread: inMain, command: `claude -p "review this diff" --output-format json`, cwd: main, route: "deny", rule: "agent-cli-claude" },
   { name: "codex exec in the background", thread: inMain, command: `nohup codex exec --full-auto "port the handlers" > /tmp/c.log 2>&1 &`, cwd: main, route: "deny", rule: "agent-cli-codex" },
@@ -112,7 +119,7 @@ const CASES: Case[] = [
   { name: "opening a Mac app", thread: inMain, command: `open -a "System Settings"`, cwd: main, route: "warn", rule: "open-app" },
   { name: "scripting a Mac app", thread: inMain, command: `osascript -e 'tell application "Notes" to get name of every note'`, cwd: main, route: "warn", rule: "osascript-ui" },
   { name: "a notification from osascript", thread: inMain, command: `osascript -e 'display notification "done"'`, cwd: main, route: "allow" },
-  { name: "a crontab job", thread: inMain, command: `(crontab -l; echo "0 9 * * 1-5 ./summarise.sh") | crontab -`, cwd: main, route: "warn", rule: "crontab" },
+  { name: "a crontab job", thread: inMain, command: `(crontab -l; echo "0 9 * * 1-5 ./summarise.sh") | crontab -`, cwd: main, route: "deny", rule: "crontab" },
   { name: "reading the crontab", thread: inMain, command: "crontab -l", cwd: main, route: "allow" },
   { name: "a launchd job", thread: inMain, command: "launchctl load ~/Library/LaunchAgents/acme.plist", cwd: main, route: "warn", rule: "launchctl" },
   { name: "a screenshot without Mako's computer server", thread: noRecipe, command: "screencapture -x /tmp/s.png", cwd: worktree, route: "allow" },
@@ -396,7 +403,13 @@ assert.equal(routeNativeTool(inMain, { tool: "mcp__linear__save_issue", server: 
   assert.equal(warned.hookEventName, "PreToolUse")
   assert.equal(warned.permissionDecision, undefined, "a note before the call carries no decision, which Codex would fail on")
   assert.match(warned.additionalContext ?? "", /pull_request_status/)
-  assert.match(Specific.parse(before({ tool_name: "mcp__node_repl__js", tool_input: { code: "1" } })).hookSpecificOutput.additionalContext ?? "", /mako-computer/, "Codex's own browser hears of mako-computer")
+  assert.deepEqual(before({ tool_name: "mcp__node_repl__js", tool_input: { code: "1" } }), {})
+  assert.deepEqual(before({ tool_name: "Bash", tool_input: { command: "sleep 300", background: true } }), {})
+  assert.equal(routeShellCall(inWorktree, { command: "git switch -c other" }).kind, "warn")
+  const spawns = { start: "agents_start", tools: {}, schedules: { create: "automation", tools: { schedule: (args: JsonObject) => args.action === "create" } } }
+  const schedule = (action: string) => callGateAnswer("pre", { tool_name: "schedule", tool_input: { action } }, {}, "c", undefined, spawns)
+  assert.match(String(schedule("create").reason), /automation/)
+  for (const action of ["list", "cancel"]) assert.deepEqual(schedule(action), {})
 }
 
 // The conversation server answers a hook's post for the grant's conversation, and refuses one without a grant.

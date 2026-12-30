@@ -127,7 +127,7 @@ try {
   // The rule is said where the Apex reads it.
   // The digest's decision block (below) and the tool that answers: the server's instructions have no room left under
   // the shortest cut a harness makes of them (`test:mako-instructions`).
-  assert.match(AGENT_TOOLS.find((tool) => tool.mcp.name === "agents_answer")?.mcp.description ?? "", /One you leave alone for a minute goes to the person too\. A message with agents_send closes its questions instead, and the Fin is told\./)
+  assert.match(AGENT_TOOLS.find((tool) => tool.mcp.name === "agents_answer")?.mcp.description ?? "", /One you leave alone for a minute goes to the person too\. Ordinary agents_send closes heard questions and tells the Fin\. FYIs leave them open\./)
   assert.equal(DECISION_HEARD_BY_MS, FOCUS_MS + APEX_ANSWER_MS, "three minutes: the focus stretch and the minute to answer")
 
   // An idle Apex: its minute starts as its harness takes the digest, not as the Fin reports.
@@ -139,7 +139,7 @@ try {
     assert.deepEqual(rest, [], "one wait a decision")
     assert.ok(unheard !== undefined && unheard > APEX_ANSWER_MS && unheard <= DECISION_HEARD_BY_MS, `before its Apex hears, it waits to be heard, at most three minutes: ${unheard}`)
     await until("the Apex to take the digest", () => f.heard.length === 1)
-    assert.match(f.heard[0]!, /1 needs a decision:\n {2}• "tests" \(Codex\) done; decide: Merge #371\? \(Merge · Leave open, recommends Merge\)\n {4}PR #371 is green: every check passed\.\n {4}ask: report:\S+\n {2}agents_answer \{to, answer, clientKey\} answers each \(with ask, its report's ID, when a Fin asks several\), or person: true leaves it to the person\.\n {2}A message with agents_send closes it instead, and the Fin is told; left alone, it goes to the person\./, "the digest says the rule")
+    assert.match(f.heard[0]!, /1 needs a decision:\n {2}• "tests" \(Codex\) done; decide: Merge #371\? \(Merge · Leave open, recommends Merge\)\n {4}PR #371 is green: every check passed\.\n {4}ask: report:\S+\n {2}agents_answer \{to, answer, clientKey\} answers each \(with ask, its report's ID, when a Fin asks several\), or person: true leaves it to the person\.\n {2}Ordinary agents_send closes it and tells the Fin\. An FYI leaves it open to reach the person\./, "the digest says the rule")
     await until("its minute to start", () => f.timers.waits.length === 1 && f.timers.waits[0]! <= APEX_ANSWER_MS)
     assert.ok(f.timers.waits[0]! > APEX_ANSWER_MS - SLACK_MS, `a whole minute from the handoff: ${f.timers.waits[0]}`)
     assert.equal(on(f), "lead")
@@ -238,13 +238,22 @@ try {
     try {
       // Heard: twenty seconds on, forty are left of its minute.
       const f = await fixture("restart-heard", "codex")
-      await f.decide()
+      const asked = await f.decide()
       await until("its minute to start", () => f.timers.waits.length === 1 && f.timers.waits[0]! <= APEX_ANSWER_MS)
+      const sent = kept(await f.world.agents.send(f.apex.caller, { to: "tests", text: "The docs landed.", reply: "none", clientKey: "news" }))
+      assert.equal(sent.closes, undefined)
       await f.world.settle(600)
+      const note = f.world.prompts.find(turn => turn.conversation === f.fin && turn.text.includes("The docs landed."))
+      assert.ok(note)
+      assert.doesNotMatch(note.text, /ask again with agents_report/)
       offset += 20_000
       await f.world.restart()
       assert.equal(f.timers.waits.length, 1, `watched again, once: ${JSON.stringify(f.timers.waits)}`)
       assert.ok(f.timers.waits[0]! <= APEX_ANSWER_MS - 20_000 && f.timers.waits[0]! > APEX_ANSWER_MS - 20_000 - SLACK_MS, `its minute goes on from where it was: ${f.timers.waits[0]}`)
+      assert.deepEqual(f.world.store.openReportAsks(f.child).map(report => report.id), [asked])
+      f.timers.fire()
+      await until("the original decision to escalate after the FYI", () => on(f) === "person")
+      assert.deepEqual(f.timers.waits, [])
       await f.world.close()
       // Not heard: a minute on, two are left to be heard in.
       const g = await fixture("restart-unheard", "codex")
@@ -267,6 +276,25 @@ try {
     }
   }
   console.log("restart: a minute under way goes on from where it was")
+
+  // A late answer from history is valid only until the Fin withdraws that question.
+  {
+    const f = await fixture("withdrawn", "codex")
+    const ask = await f.decide()
+    await until("the decision to reach the Apex", () => f.heard.length === 1)
+    const sent = kept(await f.world.agents.send(f.apex.caller, { to: "tests", text: "Check the docs.", clientKey: "direction" }))
+    assert.deepEqual(sent.closes, [ask])
+    await f.world.settle(600)
+    assert.equal(f.world.store.asideOf(ask)?.why, "message")
+    kept(await f.world.agents.report(f.world.caller(f.fin), { status: "progress", summary: "PR closed.", supersedes: [ask], clientKey: "withdraw" }))
+    await f.world.restart()
+    const late = await f.world.agents.answer(f.apex.caller, { to: "tests", ask, answer: "Merge", clientKey: "late" })
+    assert.ok("refused" in late && late.refused === "conflict")
+    const person = await f.world.agents.respond(f.apex.conversation, { fin: f.child, ask, option: 0, request: crypto.randomUUID() })
+    assert.ok("refused" in person && person.refused === "conflict")
+    assert.equal(f.world.store.answerOf(ask), undefined)
+    await f.world.close()
+  }
 
   // An Apex that acts on a decision with a plain agents_send closes it once the Fin takes the message: the Fin went on
   // from there, so the decision is set aside (never answered), its escalation is dropped, the Fin is told which question

@@ -463,7 +463,10 @@ the newest lines in each section. A lead can explicitly share its own wording ev
 An inferred boundary never makes that change. Only the lead selects news (`newsForFin`). It skips the Fin's own
 words, files, pull requests and the private Asked section. A note alone wakes nobody.
 
-A message carries up to three matching lines within 500 characters, oldest first. The host running the Fin
+An existing lead message or a queued peer message on the lead's device carries up to three matching lines
+within 500 characters, oldest first. Peer steering skips note selection so an unblock goes straight through.
+Placed peer messages keep their existing information-only path. Use a note on existing work for shared findings
+that can wait. A direct message can start a turn even when the sender wants no reply. The host running the Fin
 records fingerprints of the batch and request beside the Fin's notes. Only the harness handoff
 (`Agents.inputDelivered`) confirms that block. Canceling the request or editing the block leaves those lines
 eligible. Tied timestamps and later appends have separate receipts. Two messages in flight can repeat a line.
@@ -501,11 +504,9 @@ stay short. A listing of the Fins at work changed nothing until it said to leave
 
 ### What a Thread keeps and what it gives a Fin
 
-A long lead loses most when its harness compacts its context, so every Thread leans towards Fins from its first turn. The
-lean is one line of the primer's routes (`contracts/primer.ts`): work apart from what it's on goes to Fins, one for each
-separate piece, and so does reading many files for a short answer, started without asking and before looking into it.
-Questions, small changes and what the person wants from the Thread itself stay with it. It's a judgement; nothing is
-refused for it. The `mako` instructions and `agents_start` add how work splits.
+The primer checks the person's intent and existing ownership before size. Keep questions, independent reviews
+requested of you and small unowned changes here. Explore before splitting when useful. Start needed, substantial
+independent pieces together and verify the result. A requested Fin takes precedence over the size guideline.
 
 **Where a harness compacts.** `ContextRoom` (`conversations/context-room.ts`) learns it per harness, model and window from
 what the harness did, since a model's limit doesn't say: a harness compacts well before it. Every harness reports how
@@ -515,7 +516,7 @@ reading before. One the person asked for, a rewound history and another session 
 the percent left before that point, and only the tokens used where none has been seen.
 
 **One line beside it.** Where the point is known, the person's message to a Thread that leads or could carries one line
-once its context passes 85% of it, and one after a compaction (`contextLine`): new work that stands alone goes to a Fin,
+once its context passes 85% of it, and one after a compaction (`contextLine`): substantial unowned work that stands alone goes to a Fin,
 with what's decided in its brief. Nothing depends on it. `test-context-room.ts` and `test-fin-changes.ts` hold both.
 
 **Writing back.** A Fin's report starts with the outcome and the pull request, then what it needs, exact paths, commits
@@ -547,16 +548,34 @@ findings or a finished change is wanted.
 
 ### A fresh Fin or the one that did it
 
-A finished Fin keeps everything it read, and each later step pays to send it again. So a Fin stays for its own change,
-and different work goes to a new one that starts from a short handoff.
+The current harness interprets each request using the person's directions and the roster it already has
+(`FRONT_DOOR_GUIDANCE`). A name or file match alone cannot decide intent. The host runs no classifier and
+requires no lookup for an ordinary solo question or small private edit.
 
-**The rule**, in the note above the person's message (`FRONT_DOOR_GUIDANCE`) and in `agents_start` and `agents_send`:
+| What the person wants | Who handles it |
+| --- | --- |
+| An explicit recipient, constraint or independent review | Follow that choice within access. Keep your own review here and coordinate any overlapping edits first. |
+| A status check or incidental mention | Answer here. Use current status for a progress check. |
+| A change to work already owned, however small | Send once to the owner. Steer a correction or unblock now. Queue a related follow-up for later. |
+| An open question | Answer the exact ask through `agents_answer` within access. Leave personal choices and approvals with the person. |
+| Both a message and work for you | Forward only when the entire message and attachments belong there. Otherwise use your own text and only authorized files for that part. Complete the rest here. |
+| A fix to a finished Fin's unlanded change | Return it to that Fin. A new task using its result is separate work. |
+| Small new work without an owner | Do it here. Explore as needed. Split substantial independent work when useful. Skip optional starts once the objective is verified. |
+| Unclear, stale, competing or nested owners | Check the relevant roster, branch and outstanding requests. Route through the direct lead. Resolve ambiguity before assigning or editing. Offer an Apex handoff unless requested. |
+| Idle, waiting, stopped, closed, moved or offline | Check the current owner and open asks. Resume only with authority. Check receipts for queues, missing files and uncertainty. Never replay an unknown operation. |
 
-- A correction, a review, a failed check or an answer goes to the Fin whose change it is, until that change has landed.
-- New work goes to a new Fin, also where it builds on what a finished one made.
-- When the person names a Fin, it gets the message, whatever it is about.
+A wake marks clipped results and gives a report ID for a clipped Fin result. Reuse a complete summary in
+context. Read again for missing evidence or current actions and decisions. A local read of the same done report
+during its digest turn logs only the summary coverage, exact-selection flag and counts of open actions and asks.
+This measures overlap, not whether the read was necessary. Other devices, later turns and steers are outside
+that measurement. A repeated notice during synchronous steer dispatch shares the original delivery attempt.
 
-It's a judgement of the lead's: nothing is refused, no turn is added, and Mako never ends or clears the old Fin. When a
+`npx tsx scripts/test-coordination-intent.ts` exercises scripted drivers. For one task, `measureCoordination`
+accepts just its requests, elapsed time, verification outcome and any separately observed inference count.
+It sums recorded turn deltas once, counts missing readings and keeps unknown calls distinct from driver turns.
+Fixture token values test accounting only. No provider judgment or savings are inferred.
+
+When a
 send of the lead's own words gives more to a finished Fin that still holds 100k tokens or more, the answer says so in one
 sentence, once a Fin (`fullFinNote`).
 
@@ -736,7 +755,12 @@ For a correction or an answer that unblocks the current turn, a lead or sibling 
 Routine follow-ups use `deliver: "queue"` (the default). Neither choice issues a stop.
 Only the lead can explicitly request `interrupt`. A sibling provides information only.
 Use `reply: "none"` for an FYI. It can still start a turn, but completing that notification
-alone creates no result or wake. Use ordinary progress for news the lead can read later.
+alone creates no result or wake. A queued or steered FYI from the lead keeps unanswered
+questions and their escalation deadlines, including across restart. Forwarding the person's
+words or interrupting still gives direction. Older receiving hosts may close questions on
+any lead message. Use `agents_answer` with the exact `ask` for a decision, a regular send
+for direction and `supersedes` to withdraw an old question during an FYI turn.
+Use ordinary progress for news the lead can read later.
 For a question that needs an answer, a lead uses `expects: "answer"`. The Fin can link a
 progress report with `answers: [request]`.
 
@@ -837,6 +861,10 @@ without `since`. Paging makes no host list call and never reads a path from the 
 A report read says whether the rendered text is `complete` and returns the stored `report` ID when the caller did not supply it.
 The default 24,000 characters fit a full 16,000-character summary plus its heading.
 A transcript or saved record still defaults to 8,000 characters.
+
+An ordinary local `agents_read {child, report}` looks up the original report by ID and includes
+its artifacts alongside the Fin’s current questions and actions. A cold question cache can
+still read the history. Paging questions uses the stored order, even after a question closes.
 
 For an exact local field, use `agents_read` with `child`, `report` and
 `select: {field: "summary", start: -100}` for the last 100 UTF-16 units.
@@ -1028,7 +1056,7 @@ these settles it, and each is the host's, so every surface follows the same reco
     acting by message instead of `agents_answer` is the usual case. An `agents_send` names the questions it closes in
     its receipt (`closes`) and in a line the Fin reads with it, so a Fin whose question still holds asks again. An Apex's
     message closes only what reached it, a message written before a question leaves that one open, and another
-    agent's message (a sibling's) closes nothing.
+    agent's message (a sibling's) closes nothing. A lead FYI without forwarding or interruption also closes nothing.
   - `reported`: the Fin's own newer result or question from a later turn (`asideByReport`). Questions asked in one
     turn all stay, so a burst asks each of them; progress settles nothing.
   - `stopped`, `archived` (`end`), `moved` (`agents_move`): its work there ended or went elsewhere.
@@ -1040,7 +1068,7 @@ questions, so one set aside never reaches the person later. A set-aside question
 rail, the Inbox and notifications at once, since they read `openReportAsks` and `childState` (`journal.aside`). It
 stays in the Fin's history: the roster entry carries the person's ones (`child.asides`, the newest three), the Shiver
 card draws each as a quiet line under the Fin's row ("Asked: … · went on without an answer"), and an answer given
-there, or `agents_answer` with its exact `ask`, reaches the Fin as a message and is kept as its answer.
+there, or `agents_answer` with its exact `ask`, reaches the Fin as a message and is kept as its answer unless the Fin has since withdrawn that question with `supersedes`.
 `repairAsides` is idempotent: what it sets aside is no longer open, and a question nothing went past is left as it
 was. On 2026-12-10 a Fin's "Which long-term home should the previews runner have?" stayed in Needs you for two hours
 after the person told its Apex, which passed the choice on with `agents_send`: a message closed nothing then.

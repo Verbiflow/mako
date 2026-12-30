@@ -1,3 +1,4 @@
+import { routeShellCall } from "../contracts/native-calls.js"
 import { shellCommand } from "../base/shell-command.js"
 import type { ChildProcess } from "node:child_process"
 import { randomUUID } from "node:crypto"
@@ -158,6 +159,9 @@ export class DeviceJobs {
   /** Starts `cmd` in a shell for `owner`, and answers once it ended or `waitMs` passed, with all its output so far. */
   async start(owner: string, command: JsonObject, signal: AbortSignal): Promise<JobRead> {
     const asked = ExecSchema.parse(command)
+    // A remote device has no local checkout for the calling Thread. Delegation and scheduling still belong to it.
+    const route = routeShellCall({}, { command: asked.cmd, background: true })
+    if (route.kind === "deny") throw new Error(route.message)
     const held = [...this.#jobs.values()].filter((job) => job.owner === owner)
     if (held.length >= JOBS_PER_CALLER) {
       const oldestEnded = held.filter((job) => job.ended).sort((a, b) => a.started - b.started)[0]

@@ -1581,7 +1581,7 @@ export class Apexes {
     // The older one it replaces, in the same scope and folder, by its topic.
     const replaces = input.replaces?.trim().toLowerCase()
     const older = replaces ? currentLesson(memories, { scope: input.scope, folder, topic: replaces }) : undefined
-    if (replaces && (!older || older.id === id)) return { refused: "invalid", why: `No lesson on "${input.replaces!.trim()}" in scope ${input.scope} to replace: memory_save it without replaces, or name a topic Settings › Rules & skills lists.` }
+    if (replaces && (!older || older.id === id)) return { refused: "invalid", why: `No lesson on "${input.replaces!.trim()}" in scope ${input.scope} to replace: memory_save it without replaces, or name a topic Settings › Rules & memory lists.` }
     // Saved again in the same words with nothing new said of it: where it came from stays.
     const provenance = before && before.lesson === lesson && !quote && input.kind === undefined ? memoryProvenance(before) : said
     const next: Memory = { id, scope: input.scope, ...(folder && { folder }), topic, lesson, savedAt: reusable?.savedAt ?? now, confirmedAt: now, ...(input.by && { by: input.by }), ...provenance }

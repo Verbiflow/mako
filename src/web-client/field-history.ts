@@ -1,3 +1,4 @@
+import { toDraftOffset, toViewOffset, type DraftView } from "@/lib/draft-view"
 import { useEffect, useLayoutEffect, useRef, type KeyboardEvent, type RefObject } from "react"
 import { draftHistory, draftStepKind, historyKey, type DraftSelection } from "@/lib/draft-history"
 
@@ -13,15 +14,16 @@ export function useFieldHistory(
   input: RefObject<HTMLTextAreaElement | null>,
   key: string,
   text: string,
-  setText: (text: string) => void
+  setText: (text: string) => void,
+  view: DraftView
 ) {
-  const last = useRef({ key, text })
+  const last = useRef({ key, text, view })
   /** The edit the field announced, read before it landed. */
   const edit = useRef<{ selection: DraftSelection; inputType: string; text: string } | null>(null)
   const pending = useRef<DraftSelection | null>(null)
   useLayoutEffect(() => {
     const was = last.current
-    last.current = { key, text }
+    last.current = { key, text, view }
     const taken = edit.current?.text === was.text ? edit.current : null
     edit.current = null
     // Another draft (a queued message's edit, or the field's own again) keeps its own history.
@@ -31,8 +33,8 @@ export function useFieldHistory(
     }
     const selection = pending.current
     pending.current = null
-    if (selection) input.current?.setSelectionRange(selection.start, selection.end)
-  }, [input, key, text])
+    if (selection) input.current?.setSelectionRange(toViewOffset(view, selection.start, true), toViewOffset(view, selection.end))
+  }, [input, key, text, view])
 
   const travel = (way: "undo" | "redo") => {
     const history = draftHistory(key)
@@ -56,7 +58,7 @@ export function useFieldHistory(
         if (travelRef.current(event.inputType === "historyUndo" ? "undo" : "redo")) event.preventDefault()
         return
       }
-      edit.current = { selection: { start: node.selectionStart, end: node.selectionEnd }, inputType: event.inputType, text: node.value }
+      edit.current = { selection: { start: toDraftOffset(last.current.view, node.selectionStart, true), end: toDraftOffset(last.current.view, node.selectionEnd) }, inputType: event.inputType, text: last.current.text }
     }
     const composing = () => history().startComposition()
     const composed = () => history().endComposition()

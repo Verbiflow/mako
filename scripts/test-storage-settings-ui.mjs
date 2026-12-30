@@ -1,11 +1,11 @@
 import { withoutAccounts } from "./lib/account-variables.mjs"
 import assert from "node:assert/strict"
-import { realpath, writeFile } from "node:fs/promises"
+import { mkdir, realpath, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { runElectronCheck } from "./lib/electron-check.mjs"
 import { testScratch } from "./lib/test-scratch.mjs"
-import { frames, navigate, press } from "./lib/test-window.mjs"
+import { capturedPage, frames, navigate, press } from "./lib/test-window.mjs"
 import { uiVite } from "./lib/ui-vite.mjs"
 
 if (!process.versions.electron) {
@@ -87,15 +87,15 @@ async function check() {
     await expectCalls("Diagnostics", [])
     await leave()
     await press(page, "[data-settings-section=maintenance]")
-    await until('!!document.querySelector("[data-settings-part=storage]")')
+    await until('!!document.querySelector("[data-settings-part=updates]")')
     await expectCalls("Maintenance", [])
 
     // Let the disk report arrive before retention. The late days used to remount all three controls.
-    await press(page, "#storage button", { text: "Review storage" })
+    await press(page, "[data-settings-section=storage]")
     await until('!!document.querySelector("[data-storage-retention]")')
     await evaluate("gate.resolve()")
     await until(retention)
-    await expectCalls("Review storage", reads)
+    await expectCalls("Storage", reads)
     const review = "[data-storage-review]"
     assert.equal(await evaluate('!!document.querySelector("[data-storage-review]")'), true)
     await evaluate(`{
@@ -200,19 +200,63 @@ async function check() {
     await expectCalls("Retry retention", ["worktreeRetention"])
     await leave()
     await open("updates")
-    await until('!!document.querySelector("#storage")')
+    await until('!!document.querySelector("#updates")')
     await press(page, '[aria-label="Search settings"]')
     await page.insertText("che")
-    await until(`!!document.querySelector('[data-settings-row="maintenance#rewind-checkpoints"]')`)
+    await until(`!!document.querySelector('[data-settings-row="storage#rewind-checkpoints"]')`)
     await expectCalls("Incomplete search", [])
     await evaluate(`document.querySelector('[aria-label="Search settings"]').select()`)
     await page.insertText("rewind")
+    await expectCalls("No reads until a selection", [])
+    page.sendInputEvent({ type: "keyDown", keyCode: "Enter" })
+    page.sendInputEvent({ type: "keyUp", keyCode: "Enter" })
     await until('!!document.querySelector("[data-setting-row=rewind-checkpoints][data-setting-reveal]")')
     await expectCalls("Search for Rewind", reads)
+    assert.equal(await evaluate('document.activeElement === document.querySelector("main[aria-label=Storage]")'), true)
+    assert.equal(await evaluate(`document.querySelector('[aria-label="Search settings"]').value`), "")
     await leave()
     await open("updates")
-    await until('!!document.querySelector("#storage")')
+    await until('!!document.querySelector("#updates")')
     await expectCalls("Updates after a previous search", [])
+    // Keep page headings on the same gutter as Inbox, even beyond the reading width.
+    for (const width of [1512, 1920, 430]) {
+      await page.debugger.sendCommand("Emulation.setDeviceMetricsOverride", { width, height: 900, deviceScaleFactor: 1, mobile: false })
+      for (const [id, selector] of [["rules", "#account-rules"], ["skills", "#skills input"]]) {
+        await open(id)
+        await until(`!!document.querySelector("${selector}")`)
+        await frames(page)
+        const aligned = await evaluate(`(() => {
+          const main = document.querySelector("${selector}").closest("main")
+          const left = main.querySelector("h2").getBoundingClientRect().left - main.getBoundingClientRect().left
+          const rem = parseFloat(getComputedStyle(document.documentElement).fontSize)
+          return Math.abs(left - Math.max(rem, Math.min(innerWidth * 0.02, 2 * rem))) < 1 && main.scrollWidth <= main.clientWidth
+        })()`)
+        assert.ok(aligned, `${id} at ${width} stays on the left gutter without overflow`)
+      }
+      if (width === 430) {
+        assert.ok(await evaluate(`(() => {
+          const field = document.querySelector("#skills input")
+          const refresh = field.parentElement.querySelector("button")
+          return field.nextElementSibling.getBoundingClientRect().top >= refresh.getBoundingClientRect().bottom
+        })()`), "the skill count fits below Refresh")
+      }
+    }
+    // At phone width the same menu and search reach every page, including the theme controls.
+    await press(page, '[aria-label="Settings sections"]')
+    await until('!!document.querySelector("[data-settings-section=appearance]")?.offsetWidth')
+    assert.equal(await evaluate('document.querySelectorAll("[data-settings-section=appearance]").length'), 1)
+    await press(page, '[aria-label="Search settings"]')
+    await page.insertText("woodblock")
+    await until(`!!document.querySelector('[data-settings-row="appearance#art-style"]')`)
+    if (process.env.MAKO_UI_SHOTS) {
+      await mkdir(process.env.MAKO_UI_SHOTS, { recursive: true })
+      await frames(page)
+      await writeFile(join(process.env.MAKO_UI_SHOTS, "settings-search.png"), (await capturedPage(page)).toPNG())
+    }
+    page.sendInputEvent({ type: "keyDown", keyCode: "Enter" })
+    page.sendInputEvent({ type: "keyUp", keyCode: "Enter" })
+    await until('!!document.querySelector("[data-setting-row=art-style][data-setting-reveal]")')
+    assert.equal(await evaluate(`document.querySelector('[aria-label="Settings sections"]').getAttribute("aria-expanded")`), "false")
     app.exit(0)
   } catch (error) {
     console.error(error)

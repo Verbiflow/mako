@@ -18,7 +18,12 @@ export function layerOf(options: Pick<ProviderStartOptions, "conversationTools" 
   const tools = options.conversationTools
   const replaces: Replacement[] = []
   const reach = options.projectInstructions ?? NO_REACH
-  if (thread) replaces.push({ native: "spawn-subagent", strength: "remove" }, { native: "agent-team", strength: "remove" })
+  if (thread) replaces.push(
+    { native: "spawn-subagent", strength: "remove" },
+    { native: "agent-team", strength: "remove" },
+    { native: "schedule-work", strength: "remove" },
+    { native: "worktree", strength: "remove" },
+  )
   return {
     role: thread?.role ?? "thread",
     instructions: [...launchBlocks(options, delivery), ...reach.block ? [reach.block] : []],

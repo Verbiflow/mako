@@ -2,7 +2,8 @@ import { personNow } from "@/state/screen-origin"
 import { LazyBoundary } from "@/components/ui/lazy-boundary"
 import { LazyFailed } from "@/components/ui/lazy-failed"
 import { PatientFallback } from "@/components/ui/patient-fallback"
-import { BinaryDiff } from "@/components/inspector/binary-diff"
+import { CodePiece } from "@/components/ui/code-piece"
+import { binaryDiffCode } from "@/desk/pieces"
 import {
   Fragment,
   lazy,
@@ -540,7 +541,11 @@ const LazyDiff = lazy(async () => {
     }
     return (
       <Virtualizer className="min-h-full">
-        {showable.map((entry) => entry.binary ? <BinaryDiff key={entry.path} diff={entry} /> : entry.preview ? <GitDiffPreviewView key={entry.path} path={entry.path} preview={entry.preview} /> : (
+        {showable.map((entry) => entry.binary ? (
+          <CodePiece key={entry.path} code={binaryDiffCode} what="Binary diff">
+            {({ BinaryDiff }) => <BinaryDiff diff={entry} />}
+          </CodePiece>
+        ) : entry.preview ? <GitDiffPreviewView key={entry.path} path={entry.path} preview={entry.preview} /> : (
           <CenterFileDiff
             key={entry.path}
             diff={entry}

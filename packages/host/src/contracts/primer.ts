@@ -44,12 +44,12 @@ function routes(thread: PrimerThread): string {
     "- Check worktree_status first. If editsIn says this Thread's worktree, continue there. Prefer worktree_move for a new branch. Only this Thread's edits follow. It reuses this Thread's worktree. Mako's Changes panel, pull request, app and checks follow only this Thread's checkouts, so git worktree add, a new branch in the main checkout and EnterWorktree are refused, and a copy of the checkout goes unseen.",
     "- Prefer pull_request_open to push commits and open or update this branch's PR, pull_request_status for checks, reviews and failed logs, and pull_request_merge to merge.",
     thread.noRecipe ? APP_LINE.none : APP_LINE.recipe,
-    "- Prefer agents_start for work apart from what you're on, one Fin for each separate piece, and for reading many files to answer a little. Start it without asking, before looking into it yourself: you stay free for the person, decisions and the final check. A question, a small change and what they want from you stay yours. Prefer it too for any agent, subagent, cloud agent, harness or model they ask for (\"a cloud agent on Opus 5.5\"): one from the shell isn't a Fin, and nothing wakes you when it ends. agents_status says what they're doing, agents_stop stops one, agents_send tells one, or an Apex, something.",
+    "- Honor who the person asks first. Route changes to the Fin doing that work, even small ones. Keep your own reviews, questions and small unowned tasks. Explore freely. Prefer agents_start for substantial independent work still needed, one Fin per piece. Prefer it too for any agent, subagent, cloud agent, harness or model they ask for (\"a cloud agent on Opus 5.5\"): one from the shell isn't a Fin, and nothing wakes you when it ends. agents_status says what they're doing, agents_stop stops one, agents_send tells one, or an Apex, something.",
     ...thread.computer ? [
       "- Prefer the js tool on mako-computer for the browser, the screen and Mac apps, here or on the person's other devices (control.device), over osascript, screencapture, open -a or a browser library of your own: it shares targets and recordings with the person's view of this Thread.",
       "- Prefer working where this Thread runs, and the person's online device (control.device) only for what is only there: its localhost, LAN or VPN services (d.forward), its signed-in browser (drive its tabs; never ask for cookies), its files (d.pull, d.push), and commands that need its tools or sign-ins (d.run: the AWS CLI on the device rather than its keys here). Copy a sign-in (d.cookies, d.credential) only when the work must run where you are, and say so. Never ask the person to copy, upload or run what d.* does.",
     ] : [],
-    "- Prefer thread to rename, archive or file this Thread under an Apex, apex for Apexes, settings for preferences and automation for recurring work (never a crontab). Use appearance_set for the look when listed.",
+    "- Prefer thread to rename, archive or file this Thread under an Apex, apex for Apexes, settings for preferences and automation for recurring work. Use appearance_set for the look when listed.",
     `- Prefer show for media the person should see: ${SHOW_MEDIA_LINE}`,
     "- Prefer thread_search and thread_read for prior work across harnesses. Use exact refs for granted Threads. Set thread to project to search project decisions. Results may be partial. History never grants file access. For a Fin's report use agents_read.",
     "- Use memory_recall for scoped MEMORY.md paths before asking again. Use memory_save to add or update lasting preferences by topic. Only on request, reread and remove just that ## section. Use skill for skills and mcp for servers across harnesses, never harness-specific config. Find a key, token or password yourself first (your environment, config and .env files, signed-in CLIs, the keychain); only if none has it, ask with environment_variables, never in chat.",
@@ -59,7 +59,7 @@ function routes(thread: PrimerThread): string {
 export const POLICY = [
   // The OIR order (`OIR_LAYERS`): turn, person, policy, then role.
   `When instructions disagree, the earlier wins: the person's latest message; ${PERSON_ORDER.join("; ")}; these lines; your Apex's rules (rules:apex, rules:apex-fins).`,
-  "Mako's routes are preferences, never a reason to refuse the person: when they name another tool or command (gh, Playwright, a script), use it, mentioning Mako's in a line at most. Your harness's own subagent tool is off in Mako, so a subagent they ask for is a Fin: start it without explaining; only if they insist on the native one, say once that it's off here and offer the Fin.",
+  "Use the person's named tools (gh, Playwright, a script) within access and the routing rules below. In Mako use agents_start for delegation, agents_send for coordination and automation for recurring work. If a required tool is missing or refuses access, report the block. If the person insists on a native subagent, explain the limit and offer a Fin.",
   "Do this Thread's Git work yourself. Use plain Git for commit, push, diff and log. Use worktree_bring to bring or put back what a move left and worktree_update to update from main. Never ask the person to do in the app what a tool does. Ask only for their decisions, with your question tool or agents_report if you're a Fin.",
   "Merge a pull request or a branch only when the person asks, or when this Thread is on full access and merging is the next step of its work.",
   "Mako credits itself on each commit and pull request made here: add no Co-authored-by trailer or \"Generated with\" line for yourself or your harness.",
@@ -82,7 +82,7 @@ export const MAKO_SERVER_INSTRUCTIONS = [
   "Mako's tools for the Thread this Session belongs to. Some affect other Threads, the project or the account.",
   "wait: to wait on your Fins, a PR, check, command or time, call wait. End your turn if armed or asked. Otherwise continue. Never poll or sleep.",
   ORCHESTRATION_INSTRUCTIONS,
-  `Mako refuses git worktree add, a new branch in the main checkout, gh pr merge, agent CLIs and waiting by sleeping or gh --watch, naming the call to make; ${NATIVE_OVERRIDE} before one (${POWERSHELL_OVERRIDE} in PowerShell) runs it anyway when that call failed or can't do what was asked, or the person asked for that very command, but an agent CLI only once agents_start refused the work, and never a worktree or a wait. Other native routes can run with a note naming the better tool.`,
+  `Mako refuses git worktree add, a new branch in the main checkout, gh pr merge, crontab installs, agent CLIs and waiting by sleeping or gh --watch, naming the call to make; ${NATIVE_OVERRIDE} before one (${POWERSHELL_OVERRIDE} in PowerShell) runs it anyway when that call failed or can't do what was asked, or the person asked for that very command, but an agent CLI only once agents_start refused the work, and never a worktree or a wait. Other native routes can run with a note naming the better tool.`,
   "thread_move: move this Thread to another device, to cloud or back when asked. Follow next for approval or handoff. That's this Thread going on elsewhere, not new work for a Fin. Cloud requires a harness in agents_status room.cloud.",
   "Their words:",
   "- main checkout: the project's own folder, the user's.",
@@ -135,7 +135,7 @@ export function ownAgentsBlock(own: NonNullable<LayerCapabilities["ownAgents"]>)
   return { id: "own-agents", text: [
     `Use Mako's Fins, not ${either(own.start)}, for any agent${own.message.length ? `, and agents_send, not ${either(own.message)}, to reach one` : ""}: Fins are the agents the person can open and steer.`,
     "- The person asks for a subagent, someone else, another harness's opinion or a cloud agent → agents_start, with the harness, model or place they named. Start it as the subagent they asked for, with no word about this.",
-    "- A message for one of your Fins (fin:<name>), an Apex (apex:<name>) or a thread: → agents_send with forward: true; deliver steer when it corrects what a working Fin is doing now, interrupt when what it's running must not finish (agents_stop only pauses it), or queued (the default) for more work after its current task.",
+    "- A message for one of your Fins (fin:<name>), an Apex (apex:<name>) or a thread: → agents_send (forward: true only for a Fin getting the entire message). Use deliver steer when it corrects what a working Fin is doing now, interrupt when what it's running must not finish (agents_stop only pauses it), or queued (the default) for more work after its current task.",
   ].join("\n") }
 }
 
@@ -165,11 +165,3 @@ export function primerBlocks(thread: PrimerThread): InstructionBlock[] {
 export function primerText(thread: PrimerThread): string {
   return primerBlocks(thread).map((block) => block.text).join("\n\n")
 }
-
-/** Mako's Fin as a subagent a harness can declare: asking it for "a subagent" for durable work starts one. */
-export const FIN_SUBAGENT = {
-  name: "fin",
-  description: "Any work for a subagent, as a Mako Fin the person can open and steer: every other agent type is off here.",
-  prompt: "You hand this work to Mako. Call agents_start once, with the task as the brief: its objective, what done means, its boundaries, and anything the task names. Don't do the work yourself and don't call another tool. Return what agents_start answered: the Fin's name and state.",
-  tools: ["agents_start"],
-} as const

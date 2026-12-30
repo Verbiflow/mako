@@ -19,8 +19,9 @@ export const section = {
     "unread",
   ],
   rows: [
-    { title: "Desktop notifications", keywords: ["banner", "alert", "system"] },
+    { title: "Desktop notifications", keywords: ["banner", "alert", "system", "test banner", "allow banners", "where asks go"] },
     { title: "Count on the app icon", keywords: ["badge", "dock", "count"] },
+    { title: "Automations", keywords: ["manage automations", "delivery", "inbox", "schedule", "tidy"] },
     { title: "Tell me when", anchor: "tell-me-when", keywords: ["an answer is ready", "an agent needs me", "a run fails", "done", "finished", "reply", "approval", "question", "ask", "permission", "error", "failure"] },
     { title: "Interface sounds", keywords: ["sound", "audio", "chime", "volume", "loud", "quiet"] },
   ],

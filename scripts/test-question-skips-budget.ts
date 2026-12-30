@@ -85,7 +85,7 @@ async function run(root: string, harness: string, held: boolean): Promise<void> 
  * A Fin that asks something new during each of its Apex's turns can't turn the budget's exception into a loop: past the
  * minute's digests, one that asks goes at most every `ASK_EVERY_MS`, and what's asked meanwhile joins it.
  */
-async function storm(root: string, harness: string): Promise<void> {
+async function storm(root: string, harness: string, nearRefill = false): Promise<void> {
   const fin = { conversation: "" }
   let holding = true
   const world: AgentsWorld = new AgentsWorld({
@@ -99,6 +99,8 @@ async function storm(root: string, harness: string): Promise<void> {
     },
   })
   const realNow = Date.now
+  let offset = 0
+  const clock = mock.method(Date, "now", () => realNow() + offset)
   try {
     const apex = await world.apex(harness, "full")
     const started = await world.agents.start(apex.caller, { brief: { objective: "Migrate" }, harness: "codex", name: "worker", clientKey: "worker", cwd: world.root })
@@ -114,6 +116,7 @@ async function storm(root: string, harness: string): Promise<void> {
     }
     // The minute's six go, each its own turn.
     for (let wave = 0; wave < WAKES_PER_MINUTE; wave += 1) {
+      if (nearRefill && wave === 1) offset = 55_000
       await ask(wave)
       world.release(apex.conversation)
       await until(`${harness}: question ${wave}`, () => heard(wave))
@@ -128,21 +131,27 @@ async function storm(root: string, harness: string): Promise<void> {
     const waiting = () => world.live.snapshot(apex.conversation)?.requests.filter((request) => request.digest && (request.status === "held" || request.status === "queued")) ?? []
     assert.equal(heard(WAKES_PER_MINUTE), false, `${harness}: the seventh doesn't start a turn at once`)
     assert.equal(waiting().length, 1, `${harness}: what's asked meanwhile gathers in one digest`)
+    // Joining a held digest brings its next budget check forward to the burst window.
+    const burst = waiting()[0]!.wake!.at
+    offset = burst - realNow() + 1
+    world.live.wakeDue(Date.now())
+    await until("the budget to set its next slot", () => (waiting()[0]?.wake?.at ?? 0) > burst)
     const at = waiting()[0]!.wake?.at
     assert.ok(at !== undefined && at <= Date.now() + ASK_EVERY_MS, `${harness}: and has its time, inside the Apex's minute`)
     // Its time comes: one turn, all of them in it.
     holding = false
-    const later = mock.method(Date, "now", () => realNow() + ASK_EVERY_MS + 1_000)
-    try {
-      world.live.wakeDue(Date.now())
-      await until(`${harness}: the gathered questions`, () => heard(WAKES_PER_MINUTE) && heard(WAKES_PER_MINUTE + 1) && heard(WAKES_PER_MINUTE + 2))
-    } finally {
-      later.mock.restore()
+    if (nearRefill) {
+      const first = world.live.snapshot(apex.conversation)!.requests.find(request => request.digest?.sentAt !== undefined)!
+      assert.equal(at, first.digest!.sentAt! + 60_000, "the normal slot opens before the question exception")
     }
+    offset = at - realNow() + 1
+    world.live.wakeDue(Date.now())
+    await until(`${harness}: the gathered questions`, () => heard(WAKES_PER_MINUTE) && heard(WAKES_PER_MINUTE + 1) && heard(WAKES_PER_MINUTE + 2))
     const carrying = world.prompts.filter((prompt) => prompt.conversation === apex.conversation && prompt.text.includes(words(WAKES_PER_MINUTE)))
     assert.equal(carrying.length, 1, `${harness}: one turn`)
     assert.ok(carrying[0]!.text.includes(words(WAKES_PER_MINUTE + 2)), `${harness}: with all of them`)
   } finally {
+    clock.mock.restore()
     for (const summary of world.live.summaries()) world.release(summary.session.id)
     await world.close()
   }
@@ -153,8 +162,9 @@ try {
   for (const harness of TESTED_HARNESSES) await run(join(root, harness), harness, false)
   // The two that take a message at a step steer it into the running turn, so no digest waits for its end.
   for (const harness of TESTED_HARNESSES.filter((each) => each !== "claude" && each !== "opencode")) await storm(join(root, `storm-${harness}`), harness)
+  await storm(join(root, "refill"), "codex", true)
   await run(join(root, "held"), "claude", true)
 } finally {
   rmSync(root, { recursive: true, force: true })
 }
-console.log("question skips the budget: with the minute's digests spent, a question reached its Apex within the burst's window, once, on all six harnesses, and took a held digest with it; what asks nothing kept its slot, and a storm of questions gathered into one turn")
+console.log("question skips the budget: with the minute's digests spent, a question reached its Apex within the burst's window, once, on every tested harness, and took a held digest with it; what asks nothing kept its slot, and a storm of questions gathered into one turn")

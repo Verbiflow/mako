@@ -2,6 +2,7 @@ import { type BigIntStats, closeSync, constants, fstatSync, ftruncateSync, lstat
 import { DatabaseSync } from "node:sqlite"
 import { dirname } from "node:path"
 import { z } from "zod"
+import { hostStopping } from "./host-scope.js"
 import { StoppableWorker } from "./worker-stop.js"
 
 /**
@@ -148,6 +149,53 @@ export async function withFileLock<T>(
     }
   } finally {
     db?.close()
+  }
+}
+
+// Two hosts in one process coordinate through SQLite just like separate processes.
+// Standalone callers outside a host share a queue of their own.
+const standalone = Object.freeze({})
+const hostQueues = new WeakMap<object, Map<string, Set<() => void>>>()
+
+/**
+ * Queue bursts of account preparation in arrival order. Only the front of each
+ * queue opens SQLite and polls other hosts. Every caller still takes the real
+ * lock and reads fresh state, with one wait budget across both steps.
+ */
+export async function withQueuedFileLock<T>(path: string, work: () => Promise<T>, options: FileLockOptions = {}): Promise<T> {
+  const waitMs = options.waitMs ?? WAIT_MS
+  const deadline = Date.now() + waitMs
+  const owner = hostStopping() ?? standalone
+  let waiting = hostQueues.get(owner)
+  if (!waiting) {
+    waiting = new Map()
+    hostQueues.set(owner, waiting)
+  }
+  const queue = waiting.get(path) ?? new Set<() => void>()
+  if (waiting.has(path)) {
+    if (waitMs <= 0) throw new FileLockBusyError(path)
+    await new Promise<void>((resolve, reject) => {
+      const enter = () => {
+        clearTimeout(timer)
+        resolve()
+      }
+      const timer = setTimeout(() => {
+        queue.delete(enter)
+        reject(new FileLockBusyError(path))
+      }, waitMs)
+      queue.add(enter)
+    })
+  } else waiting.set(path, queue)
+
+  try {
+    return await withFileLock(path, work, { waitMs: deadline - Date.now() })
+  } finally {
+    const next = queue.values().next()
+    if (next.done) waiting.delete(path)
+    else {
+      queue.delete(next.value)
+      next.value()
+    }
   }
 }
 

@@ -153,8 +153,13 @@ const asking = line(byName(children, "token-refresh"))
 assert.match(text(asking), /^Push token refresh Asks the Thread that started it: Should an expired token be dropped or retried once\?/)
 assert.match(asking, /lucide-corner-up-left/)
 for (const agent of children) assert.doesNotMatch(text(childGroup(childStateOf(agent)) === "needs" ? needs(agent) : line(agent)), /\bApex/, `no Fin's row says Apex: ${agent.title}`)
-// A step reads as a phrase.
-assert.match(text(line(apexFin(2, { kind: "working", step: "Read src/web-client/still-moving.tsx" }))), /Reading still-moving\.tsx/)
+// The mark shows activity while the words stay still.
+for (const kind of ["starting", "working"] as const) {
+  const row = line(apexFin(2, kind === "starting" ? { kind, step: "launching" } : { kind, step: "Read src/web-client/still-moving.tsx" }))
+  assert.match(row, new RegExp(`data-live-mark="${kind}"`))
+  assert.doesNotMatch(row, /shimmer-crest/)
+  if (kind === "working") assert.match(text(row), /Reading still-moving\.tsx/)
+}
 
 // `childState()` drops a successful Fin's reason, so a done row has no line for the PR glyph to read; a failure keeps it.
 for (const name of ["swipe", "pull-refresh"]) assert.doesNotMatch(line(byName(children, name)), /lucide-git-pull-request/, `${name}: no done Fin's line survives childState()`)

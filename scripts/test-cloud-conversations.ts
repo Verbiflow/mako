@@ -6900,10 +6900,10 @@ test("cloud starts verify approved files on send and leave stale machines unused
   assert.equal(machine.created.length, 3, "the unchanged setup uses the warm machine")
   assert.equal(await prepare(router), "ready")
   revision = ""
-  await assert.rejects(start(), /Projects & Git/)
+  await assert.rejects(start(), /Settings → Projects/)
   assert.equal(router.preparedMachine(REPOSITORY), undefined)
   assert.equal(await prepare(router), "none")
-  await assert.rejects(start(), /Projects & Git/)
+  await assert.rejects(start(), /Settings → Projects/)
   assert.equal(machine.created.length, 4)
   assert.equal(machine.calls.filter((call) => call.channel === "mako:live-start").length, 2)
 })

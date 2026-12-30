@@ -62,13 +62,13 @@ export function SkillMatrix({
   rows: SkillMatrixRow[]
   columns: SkillColumn[]
 }) {
-  const template = `minmax(0,1fr) repeat(${columns.length}, 2.25rem)`
+  const template = `minmax(10rem,1fr) repeat(${columns.length}, 2.25rem)`
   return (
     <div
       role="grid"
       aria-label="Skills by provider"
       data-skill-matrix
-      className="bg-shell/55"
+      className="overflow-x-auto bg-shell/55"
     >
       <div
         role="row"

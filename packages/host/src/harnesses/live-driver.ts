@@ -362,12 +362,14 @@ type ModeSwitching = { kind: "native"; via: string } | { kind: "single"; reason:
  * Thread's worktree, app and recipe; plus the control CLI when it started.
  */
 export interface ConversationTools extends ToolGrant {
+  /** A server grant can outlive a failed Control start. */
+  computerUnavailable?: true
   control?: ControlLaunch
 }
 
 /** Mako's servers for one launch, by the names the agent sees. Every adapter adds exactly these. */
 export function conversationServers(tools: ConversationTools): Array<{ name: string; url: string }> {
-  const servers = [{ name: MAKO_COMPUTER_SERVER, url: tools.computerUrl }]
+  const servers = tools.computerUnavailable ? [] : [{ name: MAKO_COMPUTER_SERVER, url: tools.computerUrl }]
   if (tools.makoUrl) servers.push({ name: MAKO_THREAD_SERVER, url: tools.makoUrl })
   // The servers on Mako's list that name secrets: every adapter hands them over as it hands Mako's own.
   if (tools.servers) servers.push(...tools.servers.filter(server => !conversationServer(server.name)))
@@ -462,7 +464,7 @@ export function launchBlocks(options: LaunchWording, delivery?: ToolDelivery): I
     role: options.nativeRouting?.().role ?? "thread",
     // A committed recipe waiting for approval isn't "no recipe": the guide would only set up another in its place.
     noRecipe: recipe?.kind === "none" && !("unapproved" in recipe && recipe.unapproved),
-    computer: !delivery || delivery.computer === "offered",
+    computer: delivery ? delivery.computer === "offered" : !options.conversationTools.computerUnavailable,
   })
 }
 

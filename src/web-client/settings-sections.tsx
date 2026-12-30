@@ -1,4 +1,4 @@
-import { CpuIcon, FolderGit2Icon, GaugeIcon, KeyRoundIcon, LaptopIcon, PaletteIcon, PlugIcon, SlidersHorizontalIcon, WrenchIcon } from "lucide-react"
+import { CpuIcon, FolderGit2Icon, GaugeIcon, GitBranchIcon, KeyRoundIcon, LaptopIcon, PaletteIcon, PlugIcon, SlidersHorizontalIcon, WrenchIcon } from "lucide-react"
 import type { SettingsSection } from "@/components/settings/sections/manifest"
 import { SettingsParts } from "@/components/settings/sections/parts"
 import { AgentsSettings } from "./agents-settings"
@@ -27,8 +27,9 @@ export function webSettingsSections(onSetup: (project: string) => void): readonl
       <SettingsParts page="General" parts={[{ title: "Notifications", Component: Notifications }, { title: "Conversation", Component: Conversation }]} />
     ) },
     { id: "appearance", title: "Appearance", group: "App", icon: PaletteIcon, keywords: ["theme", "dark", "light"], Component: Appearance },
-    { id: "projects", aliases: ["setup", "apps", "git", "pull-requests"], title: "Projects & Git", group: "Work", icon: FolderGit2Icon, keywords: ["project", "setup", "files", "accounts", "environments", "github", "token", "commits", "author", "pull requests"], Component: () => (
-      <SettingsParts page="Projects & Git" parts={[{ title: "Projects", Component: () => <Setups onOpen={onSetup} /> }, { title: "Pull requests", Component: PullRequests }]} />
+    { id: "projects", aliases: ["setup", "apps"], title: "Projects", group: "Work", icon: FolderGit2Icon, keywords: ["project", "setup", "files", "accounts", "environments"], Component: () => <Setups onOpen={onSetup} /> },
+    { id: "git", aliases: ["pull-requests"], title: "Git", group: "Work", icon: GitBranchIcon, keywords: ["github", "token", "commits", "author", "pull requests"], rows: [{ title: "Pull requests" }], Component: () => (
+      <SettingsParts page="Git" parts={[{ title: "Pull requests", Component: PullRequests }]} />
     ) },
     { id: "integrations", aliases: ["cloud-access", "api-keys", "api"], title: "Integrations", group: "Work", icon: PlugIcon, keywords: ["api", "api key", "key", "token", "bearer", "webhook", "revoke", "cloud", "AWS", "IAM", "role", "Google Cloud", "GCP", "Azure", "Vault", "OIDC", "trust policy", "credentials", "account", "cloud access"], rows: [{ title: "API keys" }, { title: "Cloud access" }], Component: () => (
       <SettingsParts page="Integrations" parts={[{ title: "API keys", Component: WebApiKeys }, { title: "Cloud access", Component: WebCloudAccess }]} />

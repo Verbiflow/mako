@@ -51,7 +51,7 @@ export const installDevin: ProviderModule = (host, context) => {
     },
     features: {
       goals: { mako: makosOwn("Devin has no goal; its `/loop` repeats until its own review of the diff passes.") },
-      review: { native: native("/loop", "`/loop`, which runs a prompt, then reviews the diff and fixes it, in a loop"), mako: makosOwn("Devin has no command that only reviews, so Mako's review prompt asks Devin to hand the review to its read-only review subagent.") },
+      review: { native: native("/loop", "`/loop`, which runs a prompt, then reviews the diff and fixes it, in a loop"), mako: makosOwn("Mako asks Devin to review the changes in this Thread without editing files.") },
       sideQuestions: { native: native("/btw", "`/btw`, a quick question that doesn't disrupt the main conversation"), mako: shownAs("`/btw` opens the side panel above the composer, and Devin answers on its side chain.") },
       scheduledPrompts: { mako: harnessLacks("Devin's scheduled sessions run in its cloud; the CLI has no schedule.") },
       cloudRuns: { native: native("/handoff", "`/handoff` and `/cloud-attach`"), mako: makoLacks(localWords("Mako runs Devin on this Mac; handing a session to Devin's cloud isn't built.")) },

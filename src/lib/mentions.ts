@@ -215,11 +215,16 @@ export function mentionAt(text: string, caret: number, matchesName?: (query: str
   return { sigil, query, start, end: caret }
 }
 
+export function browsingModels(query: string) {
+  return /^(model|harness):/i.test(query)
+}
+
 export function replaceMention(text: string, mention: ActiveMention, value: string) {
   // An edit in the middle of a word replaces its unfinished suffix too,
   // without consuming punctuation or the following words.
   const tail = text.slice(mention.end)
-  const right = mention.query && !mention.query.endsWith(" ") ? tail.replace(/^[\p{L}\p{N}_-]+/u, "") : tail
+  const browse = browsingModels(mention.query) && mention.sigil === "@"
+  const right = !browse && mention.query && !mention.query.endsWith(" ") ? tail.replace(/^[\p{L}\p{N}_-]+/u, "") : tail
   const file = value.startsWith("@") && !value.startsWith("@thread:") && !value.startsWith("@ctx:")
   const gap = /^\s/.test(right) || (!file && /^[,.;!?)]/.test(right)) ? "" : " "
   const inserted = value + gap

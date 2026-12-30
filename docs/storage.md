@@ -1,10 +1,9 @@
 # Storage
 
 What Mako keeps on a Mac, what it removes, and what lives in the account instead.
-Choose **Review storage** in Settings › Maintenance to measure folders and preview what can go.
-A link to Storage or one of its settings opens the report directly. Searching for a whole word
-such as “rewind” or choosing a matching row does the same. Visiting Updates or Diagnostics,
-or scrolling past Storage, leaves the report closed. Agents use the `settings` tool.
+Open Settings › Storage to measure folders and preview what can go.
+Opening Storage, following a link to one of its settings or selecting a search result opens the report.
+Typing in search and visiting Updates or Diagnostics leave the disk alone. Agents use the `settings` tool.
 
 ### Reviewing historical folders
 
@@ -175,7 +174,7 @@ a .keep file, unresolved activity or an unknown open-file reading stops removal.
 The scratch result in the preview is independent of the checkout. A fresh Done or
 approved review checks again. A previous Done gives no permission for a new attempt.
 
-In the desktop app, open Settings → Maintenance → Review storage. Under
+In the desktop app, open Settings → Storage. Under
 **Benchmark copies in Done Threads**, choose a local Done Thread and select
 **Preview copies**. The preview shows the allocation of verified synthetic
 index copies for that Thread and its closed Fins. Free space may change by
@@ -227,13 +226,13 @@ any folders moved aside. Update every host sharing the storage. Reopening a Thre
 alone cannot stop an in-flight removal or a replay. Separate retention policies
 for whole scratch roots, checkouts and shared installs still apply.
 
-Scratch and Thread data are off until the person turns removal on in Settings › Maintenance ("Thread scratch and
+Scratch and Thread data are off until the person turns removal on in Settings › Storage ("Thread scratch and
 Fins' data"). On 2026-12-23 they chose never to have scratch cleared by itself: Threads doing important work keep
 renders, frames and builds there, and a PC's 640 GiB of it was mostly finished Fins' outputs that a Thread still
 working might read. Off covers every path: the hourly pass, the budget, and the low-disk pass, which takes only what
 can go `now`; off, a root that could go is offered as needing their OK instead (`OFF_REASON` in
 `workspaces/thread-scratch.ts`). A profile that never saved these settings is off, older ones included; one the person
-saved keeps their choice. Settings › Maintenance shows the size and reason for review. It never approves a scratch path.
+saved keeps their choice. Settings › Storage shows the size and reason for review. It never approves a scratch path.
 
 For registered scratch and Fin data, Maintenance binds the choice to the registration generation,
 last use, names, file identities, change times and contents. A worker reads the files for review.
@@ -336,7 +335,7 @@ scratch, an artifact it uploads), so leaving them out would let a pass remove a 
 
 A Thread held because a file is open in it is looked at again, without walking it, when a later automatic pass sees
 its starting Thread working. It stays "in use" while something still has it open, and becomes "starter working" once
-nothing does. Otherwise Maintenance would offer, under Remove, bytes that the person's Remove can't free, or keep a
+nothing does. Otherwise Storage would offer, under Remove, bytes that the person's Remove can't free, or keep a
 hold that's over.
 
 A Fin made from another Thread's worktree records that worktree as its source. Once that one is gone, the Fin's
@@ -615,7 +614,7 @@ A lost answer is never replayed. Reopen Review to see which Sessions remain elig
 **Whole history to the account.** On the cloud plan every eligible captured Session goes to the device's originals.
 The owner also requests a reading copy for each eligible Session it can still locate, including older work.
 Both forms require the same native Session claim and the matching destination. An original without a
-readable path can still go. Settings › Maintenance shows progress for originals.
+readable path can still go. Settings › Storage shows progress for originals.
 
 A journal can have several native bindings. Its history listing names the current one.
 The owner also queues earlier bindings by their own last activity when the catalog
@@ -882,7 +881,7 @@ For a Mac estimate of 20 GB or more the worker can ask
 a one-second timeout. It reads only metadata. The helper asks for private size, identity, change time and link count
 together. Missing fields, changed files and unsupported systems contribute nothing to the sample or its coverage.
 Only the agent gets the sample breakdown, with no extrapolation. External links, snapshots, open files and blocks
-shared within the selection all affect actual recovery. Neither these estimates nor the folder sizes in Maintenance
+shared within the selection all affect actual recovery. Neither these estimates nor the folder sizes in Storage
 predict the space a removal will free. They have no say in retention, scratch budgets, restore limits or removal.
 
 A Thread's footprint is told of in steps: 20 GB, then each doubling (40, 80, 160 GB…), as the person asked on
@@ -909,7 +908,7 @@ The line survives a restart until heard, invalidated, expired or superseded by a
 The person hears of the same crossings once per pass, in one calm notice on the desk, however many Threads crossed:
 "Estimated storage on this Mac: Render the trailer 21.4 GB (scratch 18.2 GB, worktree 3.2 GB). Removing shared files
 may free less." Several are named in the same sentence, three at most. Its one button, Review storage, opens Settings ›
-Maintenance, which lists each Thread's roots and removes what the person picks; nothing goes by itself (*Waste*, above).
+Storage, which lists each Thread's roots and removes what the person picks; nothing goes by itself (*Waste*, above).
 A notice reaches the windows open then; one that missed it still finds the sizes in Settings.
 
 Free space gets the same once-per-step treatment (`MakoStorage.watch`, every ten minutes). Under its line (50 GB, or 5%
@@ -1053,7 +1052,7 @@ paths or IDs. It excludes uncheckpointed database changes and does no live verif
 - Nothing in use, uncommitted, or kept on purpose goes.
 - Nothing unpushed goes, unless a ref of Mako's keeps it (with the person's OK) or the account holds a checkpoint of it.
 - Every store looks at an item again just before removing it. Removal moves the folder aside first, then deletes it.
-- Every removal is logged, and the last ones are listed in Settings › Maintenance.
+- Every removal is logged, and the last ones are listed in Settings › Storage.
 - A cold eviction is reversible from the account.
 - `npx tsx scripts/storage-dry-run.ts` reads a Mac's real stores and prints what each kind holds and what would go. It writes nothing. It judges a Thread's last work by its journals, as the host does, not by when its records were last captured.
 
@@ -1068,7 +1067,7 @@ captures, which the next start takes again from the harnesses' own files; a cras
 - `workspaces/thread-footprints.ts`: each Thread's own footprint.
 - `workspaces/snapshot-budget.ts`: rewind checkpoints; `conversations/live-journal.ts` (`SnapshotSettlementReader`): what the conversations say of them.
 - `application/local-updates.ts` (`pruneIdleCopies`): update builds.
-- `usage/storage.ts`: Settings › Maintenance, the low-disk pass, and the collectors.
+- `usage/storage.ts`: Settings › Storage, the low-disk pass, and the collectors.
   Folders are measured by `du` in a low-priority process: Mako lists the top of each folder itself and passes every
   entry to one `du -sk`, because macOS 26's `du` refuses `-a` with `-d 1`. Windows has no `du`, so there `usage/storage-measure-worker.ts`
   walks each folder on a worker thread with lstat. It counts each file's length, never follows a symlink or a

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict"
+import { mock } from "node:test"
 import { DatabaseSync } from "node:sqlite"
 import { randomUUID } from "node:crypto"
 import { mkdtempSync, rmSync } from "node:fs"
@@ -44,7 +45,13 @@ try {
   assert.equal(world.store.undeliveredReports().length, 0)
   for (const index of [0, 1, 2]) await read(index)
   assert.deepEqual((await read(0)).pending?.asks.map((ask) => ask.id), [reports[0]!.id, aSecond.id], "quiet progress and repeated reads leave both A obligations open")
-  const original = kept(await world.agents.read(apex.caller, { child: "a", report: reports[0]!.id }))
+  const exact = { child: "a", report: reports[0]!.id }
+  const history = mock.method(world.store, "reportsOf")
+  const original = kept(await world.agents.read(apex.caller, exact))
+  history.mock.restore()
+  assert.equal(history.mock.callCount(), 0, "a warm exact read does not decode the Fin's history")
+  assert.deepEqual(original.pending?.asks.map(ask => ask.id), [exact.report, aSecond.id])
+  assert.ok("refused" in await world.agents.read(apex.caller, { ...exact, child: "b" }), "a report ID cannot cross Fins")
   assert.match(original.text, /a-ready is ready/)
   assert.match(original.text, /Options: Review · Park/, "the exact original question's choices remain inspectable")
   assert.ok("refused" in await world.agents.read(apex.caller, { child: "a", report: "" }), "an empty report selector cannot fall back to latest narration")
@@ -105,8 +112,12 @@ try {
   const first = await read(0)
   assert.equal(first.pending?.asks.length, 8)
   assert.equal(first.pending?.more, 3)
+  const historical = kept(await world.agents.read(apex.caller, { ...exact, view: "report" }))
+  assert.deepEqual(historical, kept(await world.agents.read(apex.caller, { ...exact, view: "outcome" })), "an exact ID renders the same result through the history path")
+  assert.deepEqual(historical.pending, first.pending, "a superseded report shows today's open questions")
   const last = await read(0, first.pending?.next)
   assert.equal(last.pending?.asks.length, 3)
+  assert.deepEqual(kept(await world.agents.read(apex.caller, { ...exact, afterAsk: first.pending?.next })).pending, last.pending)
   assert.equal(new Set([...first.pending!.asks, ...last.pending!.asks].map((ask) => ask.id)).size, 11, "overflow preserves every exact ID through paging")
   kept(await world.agents.answer(apex.caller, { to: "a", ask: first.pending!.next, answer: "Park", clientKey: "resolved-cursor" }))
   assert.equal((await read(0, first.pending?.next)).pending?.asks.length, 3, "a resolved cursor still pages by its durable report position")
@@ -344,14 +355,19 @@ try {
     assert.equal(kept(await cohort.agents.report(cohort.caller(workers[0]!.conversation!), input(0))).deduped, true)
     assert.equal(kept(await cohort.agents.report(cohort.caller(workers[0]!.conversation!), { ...input(0), artifacts: [{ kind: "commit", ref: "f".repeat(40) }] })).deduped, true)
     assert.equal(cohort.store.reportsOf(workers[0]!.child!).find((report) => report.id === reports[0]!.id)?.artifacts?.[0]?.ref, targets.get(reports[0]!.id), "replaying the same report ID cannot replace its original target")
-    // A message to one worker instead of an answer closes every question of that worker's, and no other worker's.
+    // The same worker can hear news without losing decisions, then receive direction that closes them.
     const own = cohort.store.openReportAsks(workers[0]!.child!).map((report) => report.id).sort()
     const informed = kept(await cohort.agents.send(apex.caller, { to: workers[0]!.name, text: "Informational context.", reply: "none", clientKey: "information-only" }))
-    assert.deepEqual([...(informed.closes ?? [])].sort(), own)
+    assert.equal(informed.closes, undefined)
     for (const worker of workers) kept(await cohort.agents.read(apex.caller, { child: worker.name }))
     await cohort.settle(100)
     assert.equal(cohort.prompts.filter((turn) => turn.conversation === apex.conversation).length, before, "duplicate reports/resolutions and reads do not form a wake loop")
-    assert.deepEqual(workers.flatMap((worker) => cohort.store.openReportAsks(worker.child!)).map((report) => report.id).sort(), expected.filter((id) => !own.includes(id)))
+    const stillOpen = () => workers.flatMap((worker) => cohort.store.openReportAsks(worker.child!)).map((report) => report.id).sort()
+    assert.deepEqual(stillOpen(), expected, "an FYI preserves every question")
+    const directed = kept(await cohort.agents.send(apex.caller, { to: workers[0]!.name, text: "Leave the reviews and check the docs.", clientKey: "direction" }))
+    assert.deepEqual([...(directed.closes ?? [])].sort(), own)
+    await cohort.settle(100)
+    assert.deepEqual(stillOpen(), expected.filter((id) => !own.includes(id)))
     console.log("fin obligations: ten delivered/read reports, two exact resolutions, eight original IDs after quiet narration/handoff/restart; duplicate receipts stay quiet; a message closes only its own Fin's questions")
   } finally { await cohort.close(); rmSync(dir, { recursive: true, force: true }) }
 }

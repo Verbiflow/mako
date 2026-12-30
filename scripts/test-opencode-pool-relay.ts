@@ -133,10 +133,10 @@ try {
   host.adopt(folderC, "ses_c")
   assert.deepEqual((await post("/pre", { folder: folderC, session: "ses_c", tool_name: "shell", tool_input: {} })).body, {})
 
-  // A gate that doesn't answer leaves the call as it was.
+  // A configured gate that fails must be distinguishable from a successful check.
   gate.close()
   gate.closeAllConnections()
-  assert.deepEqual((await post("/pre", { folder: folderA, session: "ses_a", tool_name: "shell", tool_input: {} })).body, {})
+  assert.deepEqual((await post("/pre", { folder: folderA, session: "ses_a", tool_name: "shell", tool_input: {} })).body, { unavailable: true })
 
   // Once a conversation leaves its folder, nothing is answered for it, including its subagents' calls.
   host.release(folderA)

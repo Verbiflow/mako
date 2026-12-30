@@ -99,7 +99,11 @@ try {
   await world.settle(200, 20_000, "ignore")
   assert.deepEqual(open("typed"), [])
   assert.equal(world.store.asideOf(asked.get("typed")!)?.by, "person")
-  console.log("the person's own message: set aside")
+  const withdrawn = asked.get("typed")!
+  assert.equal(entry("typed")?.child?.asides?.[0]?.ask.id, withdrawn)
+  kept(await world.agents.report(world.caller(fin("typed").conversation), { status: "progress", summary: "No longer needed.", supersedes: [withdrawn], clientKey: "withdraw" }))
+  assert.equal(entry("typed")?.child?.asides, undefined, "history stops offering a withdrawn question")
+  console.log("the person's own message sets a question aside until withdrawn")
 
   // Mako's own wake sets nothing aside; the Fin's newer questions from that later turn do, and both of a burst stay.
   await world.agents.noteFromMako(fin("reported").conversation, randomUUID(), `Time's up. ${AGAIN}`)

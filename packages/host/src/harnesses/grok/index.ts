@@ -64,7 +64,7 @@ export const installGrok: ProviderModule = (host, context) => {
       goals: { native: native("/goal", "`/goal <objective> [--budget <tokens>]` with `status`, `pause`, `resume` and `clear`, when goal mode is on; the `update_goal` tool; `goal_updated` updates"), mako: shownAs("`/goal` and the goal bar send Grok's `/goal` commands, a `--budget` with them, and the bar shows its `goal_updated` reports.") },
       review: { mako: makosOwn("Grok has no review command.") },
       sideQuestions: { native: native("/btw", "`/btw`, answered in a panel beside the turn"), mako: shownAs("`/btw` opens the side panel above the composer, and Grok answers through its own `/btw`.") },
-      scheduledPrompts: { native: native("/loop", "`/loop [interval] <prompt>`; the `scheduler_create`, `scheduler_delete` and `scheduler_list` tools; `_x.ai/scheduled_task_*`"), mako: makoLacks("Mako draws the calls that set one up but doesn't track schedules, so closing an idle conversation's process can end them.") },
+      scheduledPrompts: { native: native("/loop", "`/loop [interval] <prompt>`; the `scheduler_create`, `scheduler_delete` and `scheduler_list` tools; `_x.ai/scheduled_task_*`"), mako: makoLacks("With Mako tools, the client hook directs scheduler_create to automation or wait. Existing schedules can still be listed and cancelled.") },
       cloudRuns: { mako: harnessLacks(localWords("Grok runs only on this Mac.")) },
       backgroundSessions: { mako: makosOwn() },
       fileRewind: { native: native("/rewind", "`/rewind` (`/undo`), which takes back turns but not files"), mako: makosOwn() },

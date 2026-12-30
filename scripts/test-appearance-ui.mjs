@@ -315,6 +315,28 @@ async function checkWindows() {
   await until(second, "!document.querySelector('.window-backdrop')", "Solid clears the scene")
   assert.notEqual(await colour("[data-live-conversation]"), clear, "Solid restores the conversation surface")
   console.log("PASS: Driftwood shows its engraving through the desk and the rail fades only where rows are hidden")
+  // A painted Solid desk still has a backdrop, so its presence alone must never turn on frost.
+  await navigate(second, `${base}?mock&app=apex&apexes=8`)
+  await until(second, "document.querySelectorAll('[data-thread-row]').length > 5", "busy rail")
+  await evaluate(second, "document.querySelectorAll('[data-thread-row]')[5].click()")
+  await until(second, "!!document.querySelector('[data-shiver] [data-child-group=needs]')", "Shiver with open requests")
+  for (const sidebar of ["solid", "glass"]) {
+    await evaluate(second, `window.mako.setPreference('appearance', { theme: 'San Francisco', style: 'cinematic', sidebar: '${sidebar}', motion: false })`)
+    await until(second, `!!document.querySelector('[data-window-shell] > [data-scene][data-material=${sidebar}] img')`, sidebar)
+    assert.equal(await evaluate(second, "getComputedStyle(document.querySelector('[data-transcript-column]'), '::before').content"), "none", "no rectangular sheet behind the Shiver")
+    assert.equal(await colour("[data-shiver] [data-child-group=needs]"), clear, "requests share the painting")
+    for (const selector of ["header[data-chrome]", "[data-rail]", ".companion-panel", ".composer-box"]) {
+      const layer = selector === "[data-rail]" || selector === ".companion-panel" ? ", '::before'" : ""
+      const filter = await evaluate(second, `getComputedStyle(document.querySelector('${selector}')${layer}).backdropFilter`)
+      assert.equal(filter !== "none", sidebar === "glass", `${selector} filters only in Glass`)
+      if (sidebar === "solid") assert.doesNotMatch(await colour(selector), /rgba|\//, `${selector} is opaque`)
+    }
+  }
+  await second.webContents.debugger.sendCommand("Emulation.setEmulatedMedia", { features: [{ name: "prefers-contrast", value: "more" }] })
+  await until(second, "!!document.querySelector('[data-scene][data-material=solid]')", "increased contrast makes the chrome opaque")
+  assert.equal(await evaluate(second, frost), "none")
+  assert.equal(await evaluate(second, "window.mako.preferences().then(p => p.appearance.sidebar)"), "glass")
+  console.log("PASS: the busy Shiver shares its scene and Solid skips all four filters")
   guard.done()
   app.exit(0)
 }

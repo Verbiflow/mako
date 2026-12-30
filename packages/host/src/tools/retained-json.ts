@@ -1,6 +1,6 @@
 import type { Json } from "@mako/protocol"
 import { z } from "zod"
-import { part as diagnosticPart } from "../base/diagnostic-output.js"
+import { part as diagnosticPart, scrubRun } from "../base/diagnostic-output.js"
 import { RETAINED_PREVIEW, retainText, saveOutput } from "../base/retained-output.js"
 import { AGENT_TOOLS } from "../contracts/agent-tools.js"
 import { ReportStatusSchema } from "../contracts/agents.js"
@@ -117,7 +117,14 @@ export async function retainMakoReply(text: string, folder: string | undefined, 
   // Apart from status, the tools throw plain messages. Even a JSON-looking exception isn't a host receipt.
   const structured = jsonTools.has(tool) && (!failed || prefix || tool === "agents_status")
   const reply = structured && text.startsWith("{", prefix.length) ? parseBody(text.slice(prefix.length)) : undefined
-  if (!reply || (prefix && prefix !== `refused: ${reply.refused}\n`)) return retainText(text, folder, tool)
+  if (!reply || (prefix && prefix !== `refused: ${reply.refused}\n`)) {
+    if (!failed || tool === "call_tool") return retainText(text, folder, tool)
+    const clean = scrubRun(text)
+    return retainText(clean, folder, tool, {
+      budget: { chars: 2_048 },
+      excerpt: () => ({ shows: "shown are the start and end", text: diagnosticPart(clean, 1_024) + "\n" + diagnosticPart(clean, 1_024, true) }),
+    })
+  }
 
   if (tool === "agents_read") return summary({ ...reply, truncated: true, complete: false }, { chars: text.length, unkept: "Scoped read. Use select for local report fields or reduce maxChars." }, prefix)
   const saved = await saveOutput(text, folder, tool)

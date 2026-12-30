@@ -2,7 +2,7 @@ import type { z } from "zod"
 import type { AcpDecoderHooks, AcpPlanDecoder as AcpUpdatePlans } from "@mako/sessions/acp-decoder"
 import type { LayerCapabilities } from "../contracts/mako-layer.js"
 import type { NativeRoutingCapability } from "../contracts/native-routing.js"
-import type { CallThread } from "../contracts/native-calls.js"
+import type { LaunchCalls } from "../contracts/native-calls.js"
 import type { ModelRouteAdapter } from "./model-routes.js"
 import type { AccountContinuation } from "../contracts/several-accounts.js"
 import type { McpServer, ClientCapabilities, SessionNotification, CreateElicitationRequest } from "@agentclientprotocol/sdk"
@@ -636,7 +636,7 @@ export interface AcpAsk {
 export interface AcpCallHooks {
   meta: JsonObject
   method: string
-  answer(params: JsonObject, thread: CallThread): JsonObject
+  answer(params: JsonObject, thread: LaunchCalls, spawnsOff?: boolean): JsonObject
   /**
    * A hook's shell call, where the agent's hooks cover its shell: the command, and whether the hook runs before it
    * (a build waits there for its slot, `BuildGate`) or after it (its slot frees). The hook's timeout must outlast the

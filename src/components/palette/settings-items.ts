@@ -11,13 +11,12 @@ export interface SettingsEntry {
   title: string
   group: string
   keywords: readonly string[]
-  onSearch?: (query: string) => void
   /** Its settings one by one, each found by its name and words and opened at its row (`section#anchor`). */
   rows?: readonly { title: string; anchor?: string; keywords?: readonly string[] }[]
 }
 
 /**
- * Settings' sections as rows: each opens its section, at what was typed when a section can find it there, unless a
+ * Settings' sections as rows: each opens its section, unless a
  * command of its own opens it (`commanded`: Usage's ⌘U), which is found instead. Then each setting of a section, found
  * by its own name: it opens its section with that row in view and lit.
  */
@@ -55,9 +54,7 @@ function sectionItem(section: SettingsEntry): PaletteItem {
     meta: `Settings · ${section.group}`,
     icon: { kind: "glyph", name: "setting" },
     queryOnly: true,
-    run: (query) => {
-      const term = query.trim().toLowerCase()
-      if (term) section.onSearch?.(term)
+    run: () => {
       openSettings(section.id)
     },
   }

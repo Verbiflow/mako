@@ -1855,6 +1855,7 @@ export class ThreadStore {
         .run(report.id, report.child, JSON.stringify(report), report.at, null)
       // Only this child can have new or superseded questions. Delivery marks never change what it asked.
       this.reportAsksSeen.delete(report.child)
+      if (report.supersedes?.length) this.childAsidesSeen.delete(report.child)
       if (report.followUp) {
         const edge = this.edges().of(report.child)
         if (!edge || edge.closedAt !== undefined || edge.placed || edge.remote || !report.action?.trim() || report.question?.trim() || (report.status !== "done" && report.status !== "failed") || report.implicit)
@@ -2391,8 +2392,11 @@ export class ThreadStore {
     if (!this.hasAsides()) return []
     const known = this.depth === 0 ? this.childAsidesSeen.get(child) : undefined
     if (known) return known
-    const found = this.sql("SELECT record FROM agent_asks_aside s WHERE child_thread = ? AND NOT EXISTS (SELECT 1 FROM agent_answers a WHERE a.ask = s.ask) ORDER BY at, rowid").all(child)
+    const rows = this.sql("SELECT record FROM agent_asks_aside s WHERE child_thread = ? AND NOT EXISTS (SELECT 1 FROM agent_answers a WHERE a.ask = s.ask) ORDER BY at, rowid").all(child)
       .map((row) => AskAsideSchema.parse(JSON.parse(RecordRowSchema.parse(row).record)))
+    // Keep withdrawn questions for the audit trail, but never offer them for a late reply.
+    const superseded = rows.length ? this.reportQuestions(child).superseded : undefined
+    const found = superseded?.size ? rows.filter(aside => !superseded.has(aside.ask)) : rows
     if (this.depth === 0) this.childAsidesSeen.set(child, found)
     return found
   }

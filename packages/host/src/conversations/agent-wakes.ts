@@ -510,12 +510,21 @@ export class AgentWakes {
     const request = namedUuid(`wake:${conversation}:${notice.report.id}`)
     const lines = this.deps.takeLines?.(conversation) ?? []
     const back = () => { if (lines.length) this.deps.giveLines?.(conversation, lines) }
-    const took = this.deps.steer(conversation, namedUuid(`steer:${request}`), this.words(conversation, [notice], lines))
+    // A synchronous driver callback can re-enter notice before steer returns its receipt.
+    this.steering.add(notice.id)
+    let took: ReturnType<AgentWakesDeps["steer"]>
+    try {
+      took = this.deps.steer(conversation, namedUuid(`steer:${request}`), this.words(conversation, [notice], lines))
+    } catch (error) {
+      this.steering.delete(notice.id)
+      back()
+      throw error
+    }
     if (!took) {
+      this.steering.delete(notice.id)
       back()
       return this.start(conversation, [notice], this.deps.ready(conversation))
     }
-    this.steering.add(notice.id)
     void took.then((answered) => {
       this.steering.delete(notice.id)
       if (this.stopped) return
@@ -560,23 +569,36 @@ function roomEach(texts: readonly number[]): number {
   return RESULT_CHARS
 }
 
+/** Only count a matching summary carried whole in this wake. A read may still need live follow-ups. */
+export function summaryInWake(notices: readonly Notice[], child: string, report: string): "whole" | "clipped" | undefined {
+  const match = notices.find(item => item.report.child === child && item.report.id === report && !item.reply && !item.quiet && !item.unanswered && !item.collision && !item.scopeDrift)
+  if (!match || match.report.status !== "done" || match.report.unfinished || !match.report.summary.trim()) return undefined
+  return match.report.summary.trim().length <= summaryRoom(notices) ? "whole" : "clipped"
+}
+
+function summaryRoom(notices: readonly Notice[]): number {
+  return roomEach(notices.map(notice => notice.report.summary.trim().length))
+}
+
 /**
  * The digest in its fixed shape: the results waited for; other Apexes' replies; then decisions; then what finished;
  * then how the rest stand. Each report whole, with what acting on it needs (`facts`), so its Apex acts on the wake
  * alone: reading one back is a model call on its whole context, for less than the report's own words cost here.
  */
 export function digest(notices: readonly Notice[], counts: string, facts?: (notice: Notice) => ReportFacts): string {
-  const room = roomEach(notices.map((notice) => notice.report.summary.trim().length))
+  const room = summaryRoom(notices)
   let clipped = false
   /** Whether a settle call was written in full; the ones after it only name their action. */
   let settleShown = false
   /** A report's words under its heading, whole when there's room; none when `shown` said all of them. */
-  const body = (text: string, shown?: string): string[] => {
+  const body = (text: string, shown?: string, source?: Notice): string[] => {
     const said = text.trim()
     if (!said || (shown !== undefined && said.replace(/\s+/g, " ") === shown.replace(/\s+/g, " ").trim())) return []
     const whole = said.length <= room
     if (!whole) clipped = true
-    return (whole ? said : `${said.slice(0, room).trimEnd()}… (+${(said.length - room).toLocaleString("en-US")} chars: agents_read)`).split("\n").map((line) => (line.trim() ? `    ${line}` : ""))
+    // Only a clipped Fin summary needs a pointer. A newer progress report may be latest by the time it is read.
+    const read = !whole && source ? ` ${JSON.stringify({ child: source.fin.name, report: source.report.id })}` : ""
+    return (whole ? said : `${said.slice(0, room).trimEnd()}… (+${(said.length - room).toLocaleString("en-US")} chars: agents_read${read})`).split("\n").map((line) => (line.trim() ? `    ${line}` : ""))
   }
   /** An entry and its report's words: on its line when they are one line, else whole under it. */
   const entry = (heading: string, text: string) => {
@@ -626,7 +648,7 @@ export function digest(notices: readonly Notice[], counts: string, facts?: (noti
     for (const notice of results) {
       const { label, report, decision } = notice
       const ended = report.status === "done" ? "It finished." : "It failed."
-      lines.push(`  • ${label} ${reportWord(report)}:`, ...body(report.summary.trim() || ended))
+      lines.push(`  • ${label} ${reportWord(report)}:`, ...body(report.summary.trim() || ended, undefined, notice))
       cards.push(card(notice, opening(report.summary) || ended))
       acting(notice)
       if (decision && report.question) lines.push(`    ${decisionWords({ question: report.question, on: decision, ask: reportAsk(report) })}`)
@@ -648,7 +670,7 @@ export function digest(notices: readonly Notice[], counts: string, facts?: (noti
       if (notice.decision) {
         lines.push(`  • ${label} ${decidedLine(report, "lead")}`)
         cards.push(card(notice, report.question ?? reportPhase(report) ?? "it leaves a decision."))
-        lines.push(...body(report.summary, report.question))
+        lines.push(...body(report.summary, report.question, notice))
         acting(notice)
         lines.push(`    ask: ${report.id}`)
         continue
@@ -658,7 +680,7 @@ export function digest(notices: readonly Notice[], counts: string, facts?: (noti
       lines.push(`  • ${label} is ${report.status === "blocked" ? "blocked" : "asking"}: ${asked}${waiting ? ` · ${waiting}` : ""}`)
       cards.push(card(notice, asked))
       // What it said beside the question: why it asks, as a cut turn's what cut it and what it had in flight.
-      lines.push(...body(report.summary, asked))
+      lines.push(...body(report.summary, asked, notice))
       acting(notice)
       if (report.options?.length)
         lines.push(`    options: ${report.options.map((option, index) => `${option.label}${index === report.recommended ? " (recommended)" : ""}`).join(" · ")}`)
@@ -666,7 +688,7 @@ export function digest(notices: readonly Notice[], counts: string, facts?: (noti
       lines.push(`    ask: ${report.id}`)
     }
     lines.push("  agents_answer {to, answer, clientKey} answers each (with ask, its report's ID, when a Fin asks several), or person: true leaves it to the person.")
-    lines.push("  A message with agents_send closes it instead, and the Fin is told; left alone, it goes to the person.")
+    lines.push("  Ordinary agents_send closes it and tells the Fin. An FYI leaves it open to reach the person.")
   }
   if (persons.length) {
     lines.push(`${persons.length} ${persons.length === 1 ? "waits" : "wait"} on the person:`)
@@ -676,7 +698,7 @@ export function digest(notices: readonly Notice[], counts: string, facts?: (noti
         const asked = report.question ?? reportPhase(report) ?? "it waits on the person."
         lines.push(`  • ${label}: ${asked}`)
         cards.push(card(notice, asked))
-        lines.push(...body(report.summary, asked))
+        lines.push(...body(report.summary, asked, notice))
         acting(notice)
         continue
       }
@@ -686,7 +708,7 @@ export function digest(notices: readonly Notice[], counts: string, facts?: (noti
         : "It's the person's: they answer it from their Inbox. Don't answer it."
       lines.push(`  • ${label} ${decidedLine(report, "person")}. ${why}`)
       cards.push(card(notice, report.question ?? reportPhase(report) ?? "it leaves a decision."))
-      lines.push(...body(report.summary, report.question))
+      lines.push(...body(report.summary, report.question, notice))
       acting(notice)
     }
   }
@@ -696,7 +718,7 @@ export function digest(notices: readonly Notice[], counts: string, facts?: (noti
       const { label, report } = notice
       const heading = `  • ${label} ${reportWord(report)}`
       const result = card(notice, opening(report.summary) || (report.status === "done" ? "It finished." : "It failed."))
-      const rest = body(report.summary, result.line)
+      const rest = body(report.summary, result.line, notice)
       // One paragraph stays on its heading's line.
       lines.push(rest.length ? `${heading}:` : `${heading}: ${result.line}`, ...rest)
       cards.push(result)
@@ -782,9 +804,9 @@ export function digest(notices: readonly Notice[], counts: string, facts?: (noti
     lines.push("  Steer or re-scope with agents_send if this wasn't intended.")
   }
   lines.push(counts)
-  lines.push((results.length || replies.length) && !decisions.length && !persons.length && !finished.length && !handoffs.length && !awaiting.length && !answering.length && !unanswered.length && !quiets.length && !collisions.length && !drifts.length
-    ? "Go on with it: reply to the person, start more work, or end your turn."
-    : `${clipped ? "agents_read gives a clipped report in full. " : unfinished.length || quiets.length || unanswered.length ? "" : "Each report is whole here. "}Reply to the person, start more work, or end your turn.`)
+  const reuse = clipped ? "Only clipped summaries need more text. Use agents_read with the report ID where shown. "
+    : finished.length || results.length || decisions.length || persons.length ? "Reuse complete summaries. Check live asks or missing evidence separately. " : ""
+  lines.push(`${reuse}Reply to the person, continue required work, or end your turn.`)
   return appendFinReports(lines.join("\n"), cards)
 }
 

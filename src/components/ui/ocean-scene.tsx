@@ -3,7 +3,8 @@ import { BACKGROUNDS, type BackgroundId } from "@mako/host/contracts/appearance"
 import { onWindowCovered, windowCovered } from "@/lib/visible-animation"
 import { useBackground } from "@/state/appearance"
 import { OceanFin } from "./ocean-fin"
-import oceanEngraving from "/artwork/mako-ocean-engraving.webp?url"
+
+const oceanEngravingUrl = `${import.meta.env?.BASE_URL ?? "/"}artwork/mako-ocean-engraving.webp`
 
 /**
  * How long the water moves after the person last touched the window. Moving, it keeps the GPU
@@ -209,5 +210,5 @@ function Layers({ background }: { background: BackgroundId }) {
 }
 
 function Engraving() {
-  return <img className="ocean-engraving" src={oceanEngraving} width={1536} height={1024} alt="" decoding="async" />
+  return <img className="ocean-engraving" src={oceanEngravingUrl} width={1536} height={1024} alt="" decoding="async" />
 }

@@ -11,7 +11,7 @@ import type { JsonObject, JsonValue } from "../contracts/json.js"
 import type { CallNotes } from "./call-notes.js"
 import { mcpToolName, routeNativeTool, routeShellCall, type CallRoute, type CallThread } from "../contracts/native-calls.js"
 import { deliveredRoute, type LaunchCalls } from "./tool-delivery.js"
-import { messageRefusal, nativeMessage, nativeSpawn, SpawnArguments, spawnRefusal, type NativeSpawnTools } from "../contracts/native-routing.js"
+import { messageRefusal, nativeMessage, nativeSpawn, scheduleRefusal, SpawnArguments, spawnRefusal, type NativeSpawnTools } from "../contracts/native-routing.js"
 
 /**
  * One tool call as a harness's command hook posts it to the conversation
@@ -101,13 +101,15 @@ export async function gateBuild(builds: GateBuilds | undefined, event: "pre" | "
 }
 
 /** A hooked call's route: a shell tool by its command, an MCP tool (`mcp__<server>__<tool>`) by its server. */
-function hookRoute(call: HookCall, thread: CallThread): CallRoute {
+function hookRoute(call: HookCall, thread: CallThread, spawns?: NativeSpawnTools): CallRoute {
   const command = hookShellLine(call)
   if (command) {
     const cwd = call.tool_input?.workdir ?? call.cwd ?? thread.folder
     // Words given apart were joined here, quoted for `sh`; a line is the harness's own shell's.
-    return routeShellCall(thread, { command, ...cwd && { cwd }, ...Array.isArray(call.tool_input?.command) && { shell: "posix" as const } })
+    return routeShellCall(thread, { command, background: call.tool_input?.background === true, ...cwd && { cwd }, ...Array.isArray(call.tool_input?.command) && { shell: "posix" as const } })
   }
+  if (call.tool_name && spawns?.computer?.includes(call.tool_name))
+    return routeNativeTool(thread, { tool: call.tool_name, computer: true })
   const mcp = mcpToolName(call.tool_name ?? "")
   return mcp ? routeNativeTool(thread, { tool: call.tool_name!, server: mcp.server }) : { kind: "allow" }
 }
@@ -127,6 +129,8 @@ export function spawnGateRefusal(spawns: NativeSpawnTools | undefined, tool: str
     hostLog("routing", "native message denied", { tool, conversation, ...agent && { agent } })
     return messageRefusal(spawns.messages.send)
   }
+  const schedule = spawns && tool && scheduleRefusal(spawns, tool, input)
+  if (schedule) return schedule
   const spawn = spawns && tool ? nativeSpawn(spawns, tool, input) : undefined
   if (!spawn) return undefined
   hostLog("routing", "native spawn denied", { tool: spawn.tool, conversation, ...agent && { agent } })
@@ -149,7 +153,7 @@ export function callGateAnswer(event: "pre" | "post" | "before", call: HookCall 
   // An Apex's own bookkeeping and a tree's talk within itself through Mako's tools ask nobody, whatever the access (`asksNobody`).
   const mako = mcpToolName(call.tool_name ?? "")
   if (!thread.limit && event !== "post" && mako?.server === MAKO_THREAD_SERVER && asksNobody(mako.tool, AskedCallSchema.catch({}).parse(call.tool_input), thread.startRetries)) return { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "allow" } }
-  const route = deliveredRoute(thread, hookRoute(call, thread))
+  const route = deliveredRoute(thread, hookRoute(call, thread, spawns))
   if (route.kind === "deny" && event !== "post") {
     hostLog("routing", "native call denied", { tool: call.tool_name, conversation, family: route.family, rule: route.rule })
     return gateRefusal(route.message)

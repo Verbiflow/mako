@@ -222,7 +222,7 @@ export class UtilityModelStore {
     } catch {
       throw new UtilityModelError(
         "auth",
-        "The saved model connection could not be opened. Unlock your system keychain or reconnect the provider in Settings › Projects & Git."
+        "The saved model connection could not be opened. Unlock your system keychain or reconnect the provider in Settings › Git."
       )
     }
   }

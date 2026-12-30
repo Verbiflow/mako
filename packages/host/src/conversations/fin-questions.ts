@@ -253,7 +253,7 @@ export class FinQuestions {
     if (input.staged && ask?.kind !== "report") return { refused: "conflict", why: "Answer this request separately." }
     const picked = input.option === undefined ? undefined : ask?.options?.[input.option]?.label
     const answered: AgentsAnswerResult = !ask || ask.id !== input.ask
-      ? { refused: "conflict", why: `${edge.name} no longer waits on that: it was answered.` }
+      ? { refused: "conflict", why: this.store()!.answerOf(input.ask)?.child === edge.child ? `${edge.name} no longer waits on that: it was answered.` : `${edge.name} no longer waits on that question.` }
       : input.option !== undefined && !picked
         ? { refused: "conflict", why: `That isn't one of ${edge.name}'s options.` }
         : await this.answerOnce({ kind: "person", selected: picked }, edge, op, { ask: input.ask, ...((picked ?? input.answer) && { answer: picked ?? input.answer }), ...(input.allow !== undefined && { allow: input.allow }) })
@@ -383,6 +383,7 @@ export class FinQuestions {
   }
 
   private openQuestion(edge: ThreadParent, id?: string): OpenAsk | undefined {
+    if (id !== undefined && this.store()!.questionSuperseded(edge.child, id)) return undefined
     // One set aside is still answered by its exact ID, from its Fin's history: the answer goes to the Fin as a message.
     const aside = id !== undefined ? this.store()!.asideOf(id) : undefined
     if (aside && aside.child === edge.child && !this.store()!.answerOf(id!)) {

@@ -35,7 +35,7 @@ export const ReferenceOverlay = memo(function ReferenceOverlay({
   /** The label the textarea shows for each chip (`draftView`). */
   labels: ReadonlyMap<string, string>
 }) {
-  const segments = draftPieces(text)
+  const segments = draftPieces(text, labels)
   const records = new Map(attachments.map((item) => [item.id, item]))
 
   const harness = useThreads((state) => state.composerHarness)
@@ -63,6 +63,12 @@ export const ReferenceOverlay = memo(function ReferenceOverlay({
       className="pointer-events-none absolute inset-x-0 top-0 px-4 pt-4 pb-2 font-sans text-prose leading-[1.6] break-words whitespace-pre-wrap text-foreground"
     >
       {segments.map((segment, index) => {
+        if (segment.kind === "model")
+          return (
+            <span aria-hidden key={index} data-model-reference={segment.raw} className="ref-token">
+              <span className="ref-sigil">@</span>{labels.get(segment.raw)?.slice(1)}
+            </span>
+          )
         if (segment.kind === "context") {
           const record = records.get(segment.id)
           const label = labels.get(segment.raw)

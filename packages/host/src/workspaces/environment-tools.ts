@@ -9,6 +9,7 @@ import { inside, probeApp, probeText, type ProbeInput, type TraceRefresh } from 
 import { isServerId, type KeptServers, type RunningServer } from "./kept-servers.js"
 import type { AgentPorts } from "./agent-ports.js"
 import { z } from "zod"
+import { toolListInput } from "./tool-list-input.js"
 import { childProcessEnv } from "../base/child-environment.js"
 import { onWindows } from "../base/platform.js"
 import { applyControlEnvironment } from "../base/control-launch.js"
@@ -837,7 +838,7 @@ export function environmentTools(deps: Deps): EnvironmentTools {
     // machine's environment: one neither has is said now, not as a crash midway.
     if (current.read.where?.place === "cloud") {
       const missing = (current.recipe.secretNames ?? []).filter((name) => !deps.hasSecret?.(name))
-      if (missing.length) throw new Error(`This cloud machine has no value for ${missing.join(", ")}, which the recipe names as ${missing.length === 1 ? "a secret" : "secrets"} the app reads, so nothing was started. A cloud machine gets the files the recipe carries from the person's account, once they copy them to the cloud in Settings › Projects & Git; until then, or after they removed one there, it isn't here. Never ask for a value or write one yourself: tell the person what's missing.`)
+      if (missing.length) throw new Error(`This cloud machine has no value for ${missing.join(", ")}, which the recipe names as ${missing.length === 1 ? "a secret" : "secrets"} the app reads, so nothing was started. A cloud machine gets the files the recipe carries from the person's account, once they copy them to the cloud in Settings › Projects; until then, or after they removed one there, it isn't here. Never ask for a value or write one yourself: tell the person what's missing.`)
     }
     const { app } = current.environment
     const before = await deps.processes.status(app)
@@ -2864,6 +2865,23 @@ async function reply(work: () => Promise<string>) {
   }
 }
 
+/** Read in order. A revoked grant must also prevent returning the earlier results. */
+async function readSections(conversationId: () => string, sections: { label: string; read: (id: string) => Promise<string> }[]) {
+  const results: string[] = []
+  for (const { label, read } of sections) {
+    const id = conversationId()
+    try {
+      results.push(`${label}\n${await read(id)}`)
+    } catch (error) {
+      conversationId()
+      results.push(`${label} failed. Stopped here. ${error instanceof Error ? error.message : String(error)}`)
+      throw new Error(results.join("\n\n"), { cause: error })
+    }
+  }
+  conversationId()
+  return results.join("\n\n")
+}
+
 /**
  * The app, recipe and port tools on a conversation's `mako` server. They act
  * on the calling conversation's Thread only: its processes, its ports, its
@@ -2871,26 +2889,35 @@ async function reply(work: () => Promise<string>) {
  * reads before choosing a tool.
  */
 export function registerEnvironmentTools(server: McpServer, tools: EnvironmentTools, conversationId: () => string): void {
+  const processNames = toolListInput(z.array(z.string().min(1).max(32)).max(20)).optional()
   const names = z.object({
-    processes: z.array(z.string().min(1).max(32)).max(20).optional().describe("The recipe's process names, all of them when left out, or a server's from app_status's leftRunning."),
+    processes: processNames.describe("The recipe's process names, all of them when left out, or a server's from app_status's leftRunning."),
   }).strict()
   const aimed = z.object({
-    processes: z.array(z.string().min(1).max(32)).max(20).optional().describe("The recipe's process names; when left out, the target's, or the first target's, or all of them if the recipe has no targets."),
+    processes: processNames.describe("The recipe's process names; when left out, the target's, or the first target's, or all of them if the recipe has no targets."),
     target: z.string().min(1).max(32).optional().describe("One of the recipe's targets, such as web or desktop, to run the processes it needs."),
   }).strict()
   server.registerTool(
     "app_status",
     {
       description:
-        "Call first to run, check or diagnose the app. Shows address, ports, data folder, recipe version, processes, values, exits and latest checks. Set recipe to true before editing. Set probe to true to diagnose conflicts, while it runs or after app_stop.",
+        "Call first to run, check or diagnose the app. Shows address, ports, data folder, recipe version, processes, values, exits and latest checks. Set recipe to true before editing. Use probe for conflicts. With recipe or versions, status runs before probe.",
       inputSchema: z.object({
         versions: z.boolean().optional().describe("Also list the recipe's recent versions."),
         recipe: z.boolean().optional().describe("Also show the whole recipe, before changing it."),
-        probe: z.boolean().optional().describe("Instead: ports, services, owners, remote hosts, file writes, leftovers and app state changes."),
+        probe: z.boolean().optional().describe("Probe ports, services, owners, remote hosts, file writes, leftovers and app state changes."),
       }).strict(),
       annotations: { readOnlyHint: true, openWorldHint: false },
     },
-    ({ versions, recipe, probe }) => reply(() => probe === true ? tools.probe(conversationId()) : tools.status(conversationId(), { versions: versions === true, recipe: recipe === true }))
+    ({ versions = false, recipe = false, probe }) => reply(() => {
+      const status = (id: string) => tools.status(id, { versions, recipe })
+      if (!probe) return status(conversationId())
+      if (!versions && !recipe) return tools.probe(conversationId())
+      return readSections(conversationId, [
+        { label: "Status", read: status },
+        { label: "Subsequent probe", read: (id) => tools.probe(id) },
+      ])
+    })
   )
   server.registerTool(
     "app_start",
@@ -3015,14 +3042,16 @@ export function registerEnvironmentTools(server: McpServer, tools: EnvironmentTo
         : { passed: check.passed, how: check.how, target: check.target }
     })))
   )
+  const portNumber = z.number().int().min(1).max(65_535)
   server.registerTool(
     "port_holder",
     {
-      description: localWords("Who holds this port on this Mac? Check before assuming it's free or stopping anything. Identifies other Threads and outside processes."),
-      inputSchema: z.object({ port: z.number().int().min(1).max(65_535) }).strict(),
+      description: localWords("Who holds these ports on this Mac? Pass one or a list of up to 10. Check before assuming it's free or stopping anything. Identifies other Threads and outside processes."),
+      inputSchema: z.object({ port: z.union([portNumber, z.array(portNumber).min(1).max(10)]) }).strict(),
       annotations: { readOnlyHint: true, openWorldHint: false },
     },
-    ({ port }) => reply(() => tools.port(conversationId(), port))
+    ({ port }) => reply(() => !Array.isArray(port) ? tools.port(conversationId(), port) :
+      readSections(conversationId, port.map((number) => ({ label: `Port ${number}`, read: (id) => tools.port(id, number) }))))
   )
 }
 

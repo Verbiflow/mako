@@ -165,17 +165,17 @@ const LEAN_SHARE = 0.87
 /**
  * What Mako's own servers may take of agy's budget with every tool a role has in every Thread, mako-computer and the
  * overflow tools' reserve, so at least 15% of it is left for the person's servers. The optional groups (simulators
- * where the project allows them, `automation_run` in a run) are on top of it, within the whole budget.
+ * where the project allows them, project mail where eligible, `automation_run` in a run) are on top of it, within the whole budget.
  */
 const OWN_SHARE = 0.85
 const pct = (bytes: number) => `${Math.round((1 - bytes / budget) * 1000) / 10}%`
 const Json = z.json()
-const Input = z.looseObject({ type: z.literal("object") })
-const optional = ["automation_run", ...SIMULATOR_TOOLS.map((tool) => tool.mcp.name)]
+const Input = z.looseObject({ type: z.literal("object"), properties: z.record(z.string(), z.looseObject({})).optional() })
+const optional = ["project_peers", "project_send", "project_inbox", "project_checkpoint", "automation_run", ...SIMULATOR_TOOLS.map((tool) => tool.mcp.name)]
 // Before a turn, the registrars can lack a role. They then list the union of all roles, including agents_report and issue_link.
 for (const role of [...AGENT_TOOL_ROLES, undefined]) {
   const label = role ?? "unclassified"
-  const { tools } = await makoToolList(role, { fullAccess: true, inRun: true, simulators: true, beforeTurn: role === undefined })
+  const { tools } = await makoToolList(role, { fullAccess: true, inRun: true, simulators: true, mail: true, beforeTurn: role === undefined })
   const compact = tools.map((tool) => ({ ...tool, inputSchema: Input.parse(compactSchema(Json.parse(tool.inputSchema), true, false)) }))
   const names = new Set((role === undefined ? AGENT_TOOL_ROLES : [role]).flatMap((known) => Object.keys(measured[known].tools)))
   assert.deepEqual(compact.map((tool) => tool.name).sort(), [...names, ...optional].sort(), `${label}'s tools with optional groups`)
@@ -198,7 +198,16 @@ for (const role of [...AGENT_TOOL_ROLES, undefined]) {
   assert.match(description("pull_request_merge"), /queued.*nothing was queued.*uncertain/)
   const lean = listedBytes(regular)
   assert.ok(lean <= budget * LEAN_SHARE, `${label}'s lean listing is ${lean} bytes, over ${Math.round(LEAN_SHARE * 100)}% of agy's ${budget}: shorten the largest descriptions`)
-  assert.doesNotMatch(JSON.stringify(compact.map((tool) => tool.inputSchema)), /"(maxLength|minLength|maximum|minimum|exclusiveMinimum|maxItems|minItems)"|"additionalProperties":false/, `${label}'s lean listing leaves out the bounds the server checks`)
+  // clientKey keeps its field guidance and bounds, including the project mailbox's retry key.
+  for (const tool of compact) {
+    const schema = structuredClone(tool.inputSchema)
+    if (tool.name === "project_send") {
+      assert.deepEqual(schema.properties?.clientKey, { type: "string", minLength: 1, maxLength: 256 })
+      delete schema.properties?.clientKey
+    }
+    const rest = JSON.stringify(schema)
+    assert.doesNotMatch(rest, /"(maxLength|minLength|maximum|minimum|exclusiveMinimum|maxItems|minItems)"|"additionalProperties":false/, `${label}'s lean bounds for ${tool.name}`)
+  }
   const always = lean + listedBytes(COMPUTER_MANIFEST.tools) + OVERFLOW_RESERVE
   assert.ok(always <= budget * OWN_SHARE, `${label}'s lean listing with mako-computer and more_tools comes to ${always} bytes, over ${Math.round(OWN_SHARE * 100)}% of agy's ${budget}: the person's servers lose their room`)
   // Count UTF-8 bytes exactly as fitTools does. Optional tools also compete with the two overflow tools.

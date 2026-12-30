@@ -43,5 +43,5 @@ export function deviceSetupLine(setup: MoveSetup | undefined, device: string): s
   if (!setup.devices) return "Variable access unverified. Check Environment on this device."
   return setup.devices.includes(device)
     ? `${variableSummary(setup.count)} enabled here. Uses its own sign-ins.`
-    : "Variables off. Enable them in Projects & Git › Environment there."
+    : "Variables off. Enable them in Projects › Environment there."
 }

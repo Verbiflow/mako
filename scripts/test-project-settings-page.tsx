@@ -1,5 +1,5 @@
 /**
- * Settings › Projects & Git in Node against a stand-in host: a project's page (its folder, where new Threads start, its app,
+ * Settings › Projects in Node against a stand-in host: a project's page (its folder, where new Threads start, its app,
  * its cloud repository) and its app as the recipe says (processes, checks, what's copied, linked or holds credentials,
  * values, versions kept by the account with each place's proof, the account out of reach, a recipe committed with the
  * project, one not set up), each project's app in a word on the list; hiding a project and showing it again; a base
@@ -13,6 +13,7 @@ import { renderToStaticMarkup } from "react-dom/server"
 import { DropdownMenu } from "radix-ui"
 import type { ProjectAppSetup } from "@mako/host/contracts/project-app"
 import type { ProjectSettingsView } from "@mako/host/contracts/project-settings"
+import type { Origin } from "@/state/screen-origin"
 import type { ThreadRef } from "@/lib/types"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import { AppView, ProjectState } from "@/components/settings/project-app"
@@ -201,7 +202,7 @@ assert.deepEqual(sent.at(-1), { call: "saveProjectSettings", args: [API, { baseB
 // Change with an agent: Settings closes, a new Thread in the project, the recipe attached, the words the person's.
 {
   const opened: string[] = []
-  Object.assign(actions, { newConversationIn: async (folder: string) => {
+  Object.assign(actions, { newConversationIn: async (_by: Origin, folder: string) => {
     opened.push(folder)
     // Attachment checks the draft still belongs to the requested folder after opening the tab.
     store.set({ meta: { ...META, cwd: folder } })
@@ -248,7 +249,7 @@ console.log("PASS: a base branch saved, Change with an agent attaches the recipe
   events.length = 0
   mako!.run("")
   assert.equal(projectSettingsStore.get().chosen, MAKO, "it opens mako's page")
-  assert.deepEqual(events.map((event) => [event.type, event.detail]), [["mako:settings", "projects"]], "in Settings › Projects & Git")
+  assert.deepEqual(events.map((event) => [event.type, event.detail]), [["mako:settings", "projects"]], "in Settings › Projects")
   const file = search("open settings file")[0]?.item
   assert.equal(file?.title, "Open settings file")
   file!.run("")

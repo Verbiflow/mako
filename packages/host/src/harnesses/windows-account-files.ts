@@ -3,7 +3,7 @@ import type { BigIntStats } from "node:fs"
 import { link, readFile, readlink, rename, unlink } from "node:fs/promises"
 import { dirname, relative, resolve } from "node:path"
 import { stageFile } from "@mako/lazy/atomic-file"
-import { withFileLock } from "../base/file-lock.js"
+import { withQueuedFileLock } from "../base/file-lock.js"
 import { entryAt, pointsTo } from "../base/links.js"
 import { publishFile } from "../base/published-files.js"
 
@@ -36,7 +36,7 @@ export async function windowsAccountFile(
   options: { inspect: true } | { check?: (text: string) => void },
 ): Promise<string | null> {
   const receipt = `${at}.mako-shared`
-  return withFileLock(`${receipt}.lock`, async () => {
+  return withQueuedFileLock(`${receipt}.lock`, async () => {
     const own = await entryAt(at)
     if (own?.isSymbolicLink()) {
       // An older build's link can outlive an optional file. Only a missing

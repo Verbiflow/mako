@@ -1,3 +1,4 @@
+import { OPENCODE_SPAWNS } from "./routing.js"
 import { createHash } from "node:crypto"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -50,13 +51,26 @@ const record = (folder, kind, request) => {
 }
 `
 
+/** Both plugins require a valid gate answer for guarded calls. An empty object is the gate's ordinary pass. */
+export const OPENCODE_GATE_CHECK = `const guarded = ${JSON.stringify([...OPENCODE_SHELL_TOOLS, ...Object.keys(OPENCODE_SPAWNS.tools)])}
+const checkGate = (tool, answer) => {
+  const output = answer && answer.hookSpecificOutput
+  if (answer?.decision === "block" || output?.permissionDecision === "deny") {
+    throw new Error(output?.permissionDecisionReason || answer.reason || "Mako refused this call.")
+  }
+  if (!guarded.includes(tool)) return
+  if (answer && typeof answer === "object" && !Array.isArray(answer) && Object.keys(answer).length === 0) return
+  throw new Error("Mako could not check this call. Report the blocked work and retry once the Thread reconnects.")
+}
+`
+
 /**
  * Mako's OpenCode plugin. For native calls, each tool call is posted to the
  * conversation server's gate (`/calls/pre`, `/calls/post`) in Claude Code's
  * hook shape. A deny is thrown, which the model reads as the call's error
  * result, and the call never runs, before OpenCode asks anyone; a note is
  * appended to the result. Proven on 2.2.3 and 2.1.4 against a scripted
- * model (2026-11-03). A gate that doesn't answer leaves the call as it was.
+ * model (2026-11-03). A missing answer blocks shells and delegation.
  * The shell's call may be held while a build waits for its slot (`BuildGate`),
  * which OpenCode awaits without a timeout of its own: the plugin's is the bound.
  *
@@ -71,14 +85,15 @@ import { join } from "node:path"
 
 const post = async (url, token, body, seconds = 8) => {
   try {
-    const response = await fetch(url, { method: "POST", headers: { authorization: \`Bearer \${token}\`, "content-type": "application/json" }, body: JSON.stringify(body), signal: AbortSignal.timeout(seconds * 1000) })
-    return response.ok ? await response.json() : {}
+    const response = await fetch(url, { method: "POST", headers: { authorization: \`Bearer \${token}\`, "content-type": "application/json" }, body: JSON.stringify(body), redirect: "error", signal: AbortSignal.timeout(seconds * 1000) })
+    return response.ok ? await response.json() : null
   } catch {
-    return {}
+    return null
   }
 }
 
 ${OPENCODE_REQUEST_RECORDER}
+${OPENCODE_GATE_CHECK}
 export default {
   id: "${OPENCODE_CALL_PLUGIN_ID}",
   async setup(context) {
@@ -102,8 +117,7 @@ export default {
       // The shell's call may be held while a build waits for room on the machine: it says how long, and waits that long.
       const shell = ${OPENCODE_SHELLS}.includes(call.tool)
       const answer = await post(shell ? \`\${url}/pre${buildWaitUrl("")}\` : \`\${url}/pre\`, token, { tool_name: call.tool, tool_input: call.input }, shell ? ${BUILD_HOOK_SECONDS} : 8)
-      const output = answer && answer.hookSpecificOutput
-      if (output && output.permissionDecision === "deny" && output.permissionDecisionReason) throw new Error(output.permissionDecisionReason)
+      checkGate(call.tool, answer)
     })
     await context.tool.hook("execute.after", async (call) => {
       if (call.status !== "completed") return

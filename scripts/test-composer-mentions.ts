@@ -1,4 +1,5 @@
-import { modelMentions } from "../src/components/composer/model-mentions"
+import { draftView, editDraftView, toDraftOffset, toViewOffset } from "../src/lib/draft-view"
+import { mentionCatalog, modelMentions } from "../src/components/composer/model-mentions"
 import { mentionAt, replaceMention } from "../src/lib/mentions"
 import { writeDraft } from "../src/lib/context/draft"
 import type { HarnessProfile } from "../src/lib/types"
@@ -42,9 +43,10 @@ const profiles: HarnessProfile[] = ["first", "second", "offline"].map(id => ({
     { id: "other", label: "Bright Moon", unavailable: "Unavailable", options: [] },
   ],
 }))
-assert.deepEqual(modelMentions(profiles, "b"), [])
-assert.equal(modelMentions(profiles, "luna").length, 2)
-const [pair] = modelMentions(profiles, "second bright")
+const catalog = mentionCatalog(profiles)
+assert.deepEqual(modelMentions(catalog, "b"), [])
+assert.equal(modelMentions(catalog, "luna").length, 2)
+const [pair] = modelMentions(catalog, "second bright")
 assert.equal(pair?.value, "model:second/nested%2Fa%20b%401")
 const draft = "Compare @second bright"
 const trigger = mentionAt(draft, draft.length)
@@ -53,3 +55,33 @@ const edit = replaceMention(draft, trigger, pair.value)
 assert.equal(edit.text, "Compare model:second/nested%2Fa%20b%401 ")
 assert.equal(mentionAt(edit.text, edit.caret), null)
 assert.deepEqual(writeDraft({ draft: edit.text.trim(), records: [] }), { text: edit.text.trim(), files: [] })
+
+const harness = "harness:second"
+assert.deepEqual(modelMentions(catalog, "harness:se").map(row => row.value), [harness])
+assert.equal(modelMentions(catalog, "model:").length, 5)
+assert.equal(modelMentions(catalog, "offline bright").length, 0)
+assert.equal(modelMentions(catalog, "other").length, 0)
+const collision = mentionCatalog([...profiles, { id: "lunar", label: "Lunar", available: true, models: [] }])
+assert.equal(modelMentions(collision, "lunar")[0]?.value, "harness:lunar")
+const middle = "Use @model:here"
+assert.equal(replaceMention(middle, mentionAt(middle, 11)!, harness).text, "Use harness:second here")
+const raw = pair.value
+const sentence = 'Compare (' + raw + '), ' + harness + ' and model:second/missing.'
+const view = draftView(sentence, catalog.labels)
+assert.equal(view.text, "Compare (@second · Bright Moon · nested/a b@1), @second and model:second/missing.")
+assert.equal(view.spans.length, 2)
+for (const span of view.spans) {
+  assert.equal(toDraftOffset(view, span.viewStart), span.draftStart)
+  assert.equal(toViewOffset(view, span.draftEnd), span.viewEnd)
+  const after = view.text.slice(0, span.viewEnd - 1) + view.text.slice(span.viewEnd)
+  const changed = editDraftView(sentence, view, after, span.viewEnd - 1)
+  assert.equal(changed.draft, sentence.slice(0, span.draftStart) + sentence.slice(span.draftEnd))
+}
+for (const literal of ["\u0060" + raw + "\u0060", "~~~\n" + raw + "\n~~~", "\u0060\u0060\u0060ts\n" + raw + "\n\u0060\u0060\u0060", "https://example.com/" + raw, raw + "/more", raw + "%ZZ", "model:second/lunar", "harness:absent"]) {
+  assert.equal(draftView(literal, catalog.labels).text, literal)
+}
+const pasted = editDraftView("", draftView("", catalog.labels), sentence, sentence.length)
+assert.equal(pasted.draft, sentence)
+assert.equal(draftView(pasted.draft, new Map()).text, sentence)
+assert.deepEqual(draftView(pasted.draft, catalog.labels), view)
+assert.deepEqual(writeDraft({ draft: pasted.draft, records: [] }), { text: sentence, files: [] })

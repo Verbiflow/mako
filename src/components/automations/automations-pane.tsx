@@ -2,6 +2,7 @@ import { claimOpen, personNow } from "@/state/screen-origin"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { FileWarningIcon, PlusIcon, SparklesIcon } from "lucide-react"
 import type { AutomationProjectReading, AutomationProposal, AutomationTemplate, AutomationView } from "@mako/host/contracts/automations"
+import { useAutomationWindow } from "./use-automation-window"
 import { AutomationEditor } from "@/components/automations/automation-editor"
 import { AutomationPage } from "@/components/automations/automation-page"
 import { AutomationReviewHost } from "@/components/automations/automation-review"
@@ -88,7 +89,10 @@ function matches(rows: readonly Entry[], filter: AutomationsFilter, query: strin
   })
 }
 
+const NO_PROPOSALS: readonly AutomationProposal[] = []
+
 interface Entry {
+  key: string
   attention: boolean
   view: AutomationView
   proposals: readonly AutomationProposal[]
@@ -106,9 +110,23 @@ function groupsOf(entries: readonly Entry[], now: number): Groups {
   const rest: Entry[] = []
   for (const entry of entries) (entry.attention ? needs : rest).push(entry)
   const resting = (entry: Entry) => entry.view.activeRun?.status !== "fired" && (entry.view.standing === "off" || entry.view.standing === "paused" || entry.view.standing === "unsupported")
-  const soon = (entry: Entry) => (entry.view.activeRun?.status === "fired" ? 0 : nextRunOf(entry.view, now)?.at ?? Number.POSITIVE_INFINITY)
-  const next = rest.filter((entry) => !resting(entry)).sort((left, right) => soon(left) - soon(right) || left.view.definition.name.localeCompare(right.view.definition.name))
-  return { needs, next, paused: rest.filter(resting) }
+  // Many definitions share a schedule. Resolve each distinct schedule once per snapshot, outside the comparator.
+  const schedules = new Map<string, number>()
+  const next = rest.filter((entry) => !resting(entry)).map((entry) => {
+    const { view } = entry
+    if (view.activeRun?.status === "fired") return { entry, at: 0 }
+    const kept = view.local.nextRunAt
+    if (kept && kept > now) return { entry, at: kept }
+    const key = JSON.stringify(view.definition.triggers.filter((trigger) => trigger.kind === "schedule"))
+    let at = schedules.get(key)
+    if (at === undefined) {
+      at = nextRunOf(view, now)?.at ?? Number.POSITIVE_INFINITY
+      schedules.set(key, at)
+    }
+    return { entry, at }
+  })
+  next.sort((left, right) => left.at - right.at || left.entry.view.definition.name.localeCompare(right.entry.view.definition.name))
+  return { needs, next: next.map(({ entry }) => entry), paused: rest.filter(resting) }
 }
 
 /** `project#id` back to its parts; the id is the part after the last `#`. */
@@ -138,10 +156,19 @@ function AutomationsList() {
   const review = useCallback((key: string) => automationsViewStore.set({ focused: key, reviewing: automationsViewStore.get().reviewing === key ? undefined : key }), [])
   // Decide once per reading. Proposals for new automations and unreadable files have their own rows.
   const { rows, proposals, problems, counts } = useMemo(() => {
-    const rows = projects.flatMap((reading) => reading.automations.map((view) => {
-      const proposals = reading.proposals.filter((proposal) => proposal.automation === view.definition.id && proposal.change !== "create")
-      return { view, proposals, attention: Boolean(automationFix(view, proposals, () => undefined)) }
-    }))
+    const rows = projects.flatMap((reading) => {
+      const changes = new Map<string, AutomationProposal[]>()
+      for (const proposal of reading.proposals) {
+        if (proposal.change === "create") continue
+        const group = changes.get(proposal.automation)
+        if (group) group.push(proposal)
+        else changes.set(proposal.automation, [proposal])
+      }
+      return reading.automations.map((view) => {
+        const proposals = changes.get(view.definition.id) ?? NO_PROPOSALS
+        return { key: rowKey(view.project, view.definition.id), view, proposals, attention: Boolean(automationFix(view, proposals, () => undefined)) }
+      })
+    })
     const proposals = projects.flatMap((reading) => reading.proposals.filter((proposal) => proposal.status === "pending" && proposal.change === "create"))
     const problems = projects.filter((reading) => reading.file.error || reading.file.skipped?.length)
     const count = (filter: AutomationsFilter) => matches(rows, filter, "").length
@@ -170,12 +197,19 @@ function AutomationsList() {
   const words = query.trim().toLowerCase()
   const elsewhere = others.filter((each) => (filter === "all" || (filter === "paused" && each.on && each.paused !== undefined)) && each.name.toLowerCase().includes(words))
   const decisions = (filter === "all" || filter === "needs") && !words
-  const creates = decisions ? proposals : []
-  const files = decisions ? problems : []
-  const entries = matches(rows, filter, query)
-  const personal = (entry: Entry) => !entry.attention && isUserAutomations(entry.view.project)
-  const yours = entries.filter(personal)
-  const groups = groupsOf(entries.filter((entry) => !personal(entry)), now)
+  const { entries, yours, groups, creates, files, order, checks } = useMemo(() => {
+    const creates = decisions ? proposals.map(proposal => ({ key: `proposed:${proposal.id}`, proposal })) : []
+    const files = decisions ? problems : []
+    const entries = matches(rows, filter, query)
+    const personal = (entry: Entry) => !entry.attention && isUserAutomations(entry.view.project)
+    const yours = entries.filter(personal)
+    const groups = groupsOf(entries.filter((entry) => !personal(entry)), now)
+    const rest = [...groups.needs, ...groups.next, ...groups.paused]
+    const order = [...yours.map(entry => entry.key), ...creates.map(entry => entry.key), ...rest.map(entry => entry.key)]
+    const checks = [...yours, ...rest].filter(entry => entry.view.local.enabled).map(({ key, view }) => ({ key, revision: view.fingerprint }))
+    return { entries, yours, groups, creates, files, order, checks }
+  }, [decisions, proposals, problems, rows, filter, query, now])
+  const pane = useAutomationWindow(list, order, selected, reviewing)
   const showProject = projects.filter((reading) => !isUserAutomations(reading.project)).length > 1
   const ownCount = projects.filter((reading) => isUserAutomations(reading.project)).reduce((sum, reading) => sum + reading.automations.length, 0)
   // Mako's own defaults don't make the list "not empty": with nothing else, it still asks what should run.
@@ -197,6 +231,7 @@ function AutomationsList() {
   }
   const bulk = useListBulk(list, {
     label: "Turn off",
+    windowed: pane.large ? { rows: checks, reveal: pane.reveal } : undefined,
     scope: JSON.stringify([filter, query]),
     run: async (rows, current) => {
       const completed: string[] = []
@@ -214,6 +249,7 @@ function AutomationsList() {
   useListKeys({
     root: list,
     enabled: loaded,
+    windowed: pane.large ? { order, reveal: pane.reveal } : undefined,
     selected,
     onSelect: select,
     onBack: automationsBack,
@@ -247,8 +283,7 @@ function AutomationsList() {
     // One view an Apex that owns any, by its name: what goes to it.
     ...owners.map((owner) => ({ value: `apex:${owner.handle}` as const, label: owner.name, count: owner.count })),
   ]
-  const row = ({ view, proposals }: Entry) => {
-    const key = rowKey(view.project, view.definition.id)
+  const row = ({ key, view, proposals }: Entry) => {
     return <AutomationRow key={key} view={view} proposals={proposals} now={now} selected={selected === key} reviewing={reviewing === key} showProject={showProject} onSelect={select} onReview={review} />
   }
 
@@ -257,6 +292,7 @@ function AutomationsList() {
       <ListPage
         bulk={bulk}
         scrollRef={list}
+        onFocusCapture={pane.onFocus}
         title="Automations"
         summary={<span data-automations-summary>{summary || "Nothing runs on its own yet"}</span>}
         summaryTone={proposed ? "attention" : "faint"}
@@ -304,7 +340,7 @@ function AutomationsList() {
           <>
             {yours.length ? (
               <ListSection label="Yours" count={yours.length} data-automations-group="yours">
-                {yours.map(row)}
+                {pane.render(yours, row)}
               </ListSection>
             ) : null}
             <EmptyState />
@@ -313,7 +349,7 @@ function AutomationsList() {
           <>
             {yours.length ? (
               <ListSection label="Yours" count={yours.length} data-automations-group="yours">
-                {yours.map(row)}
+                {pane.render(yours, row)}
               </ListSection>
             ) : null}
             {creates.length || groups.needs.length || files.length ? (
@@ -321,20 +357,20 @@ function AutomationsList() {
                 {files.map((reading) => (
                   <FileNote key={reading.project} reading={reading} />
                 ))}
-                {creates.map((proposal) => (
-                  <ProposedRow key={proposal.id} proposal={proposal} selected={selected === `proposed:${proposal.id}`} reviewing={reviewing === `proposed:${proposal.id}`} onSelect={select} onReview={review} />
+                {pane.render(creates, ({ key, proposal }) => (
+                  <ProposedRow key={proposal.id} proposal={proposal} selected={selected === key} reviewing={reviewing === key} onSelect={select} onReview={review} />
                 ))}
-                {groups.needs.map(row)}
+                {pane.render(groups.needs, row)}
               </ListSection>
             ) : null}
             {groups.next.length ? (
               <ListSection label="Up next" count={groups.next.length} data-automations-group="next">
-                {groups.next.map(row)}
+                {pane.render(groups.next, row)}
               </ListSection>
             ) : null}
             {groups.paused.length ? (
               <ListSection label="Off and paused" count={groups.paused.length} data-automations-group="paused">
-                {groups.paused.map(row)}
+                {pane.render(groups.paused, row)}
               </ListSection>
             ) : null}
             {elsewhere.length ? (

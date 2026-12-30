@@ -4,7 +4,7 @@ import { appendFile, link, lstat, mkdir, mkdtemp, readdir, readFile, realpath, r
 import { basename, dirname, join, relative } from "node:path"
 import { entryAt, linkDirectory } from "../../base/links.js"
 import { publishFile } from "../../base/published-files.js"
-import { withFileLock } from "../../base/file-lock.js"
+import { withFileLock, withQueuedFileLock } from "../../base/file-lock.js"
 
 function sameFile(a: BigIntStats | undefined, b: BigIntStats): boolean {
   return Boolean(a?.isFile() && a.dev === b.dev && a.ino === b.ino)
@@ -101,7 +101,7 @@ export async function shareWindowsStores(
 
   // Serialize preparation across hosts, including the point where we install the hard link
   // to the native lock file. Windows may refuse a link while SQLite has that file open.
-  await withFileLock(join(home, ".mako-codex-stores.lock"), async () => {
+  await withQueuedFileLock(join(home, ".mako-codex-stores.lock"), async () => {
     const lock = join(home, index + ".lock")
     const prior = await entryAt(lock)
     if (prior && (!prior.isFile() || prior.size !== 0n)) throw new Error("Codex's session index lock must be an empty file.")

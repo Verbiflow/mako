@@ -51,11 +51,11 @@ export const section = {
     { title: "Commit messages", anchor: "commit-messages", keywords: ["commit", "generate", "api key", "prompt", "instructions"] },
     { title: "Depth", keywords: ["commit", "analysis", "diff", "depth"] },
     { title: "Credit Mako in commits and pull requests", keywords: ["co-authored-by", "trailer", "co-author", "attribution", "made with mako", "generated with", "harness", "bot"] },
-    { title: "Commits and pull requests in the cloud", anchor: "pull-requests", keywords: ["author", "github token", "cloud"] },
+    { title: "Commits and pull requests in the cloud", shortcut: "Pull requests", anchor: "pull-requests", keywords: ["author", "github token", "cloud"] },
     { title: "Open pull requests as me", keywords: ["github token", "author", "pull request", "pr"] },
     { title: "Start new threads on their own branch", keywords: ["worktree", "branch", "own branch"] },
     { title: "Remove a worktree when its Thread is archived, once its work has landed", keywords: ["worktree", "archive", "clean up", "landed"] },
-    { title: "Worktrees", keywords: ["worktree", "checkouts", "branches"] },
+    { title: "Worktrees", shortcut: "Worktrees", keywords: ["worktree", "checkouts", "branches"] },
   ],
   Component: GitSection,
 } as const satisfies SettingsSection

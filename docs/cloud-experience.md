@@ -355,7 +355,7 @@ says "2 of 8 running now; past 8, Mako Cloud is full until one finishes". `test:
 ## 6. One-tap environment setup
 
 **Today.** A project without a recipe runs in the cloud with no setup; the recipe is written by an agent from
-Settings › Projects & Git › Environment ("Set up in a new Thread"), and the cloud snapshot is rebuilt by its own button.
+Settings › Projects › Environment ("Set up in a new Thread"), and the cloud snapshot is rebuilt by its own button.
 
 When Cloud is chosen for a project with no recipe, or with a snapshot older than its published recipe, or whose last
 build failed, the line under the chip says so with **Let an agent set it up**. One press starts the recipe Thread
@@ -409,7 +409,7 @@ chosen (`githubAccess`), not after the send.
 **Built (private repositories):** checked as Cloud is chosen: Give access where Mako's GitHub App is what's missing,
 Run on this Mac where the person's own GitHub account can't read it, and on the turn-on card Open on GitHub (read again
 on coming back). An account whose person didn't sign in with GitHub (`no-github`) is offered **Connect GitHub**
-everywhere that's said (beside the Cloud choice, a cloud Thread's Pull requests, Settings › Projects & Git › GitHub for cloud
+everywhere that's said (beside the Cloud choice, a cloud Thread's Pull requests, Settings › Git › GitHub for cloud
 Threads, and a start that failed on the web or a phone): Mako's GitHub App's device flow, a code entered on
 github.com/login/device, or on a Mac whose `gh` is signed in already, that sign-in checked once. The account keeps
 only who the person is on GitHub, never a token, and the App's installation tokens follow as for a sign-in with
@@ -633,7 +633,7 @@ Only a confirmed record makes a bundle reusable.
   carries go only by the existing encrypted path, and only after the person said Bring them for the project.
 - **At rest**: each bundle is sealed under a key of the person's account (AES-256-GCM) beside the storage's own
   encryption, and read only by the account's devices and its machines.
-- **Per project**: Settings › Projects & Git › *project* › "Cloud checkpoints" turns it off for that project; its
+- **Per project**: Settings › Projects › *project* › "Cloud checkpoints" turns it off for that project; its
   checkpoints are deleted at once.
 - **Seeing and deleting**: Settings › Devices & sync › Handing off › In the cloud lists each Thread's checkpoint as the account
   holds it (age, size, what it holds, what stayed here) with Delete and Delete all; turning cloud checkpoints off

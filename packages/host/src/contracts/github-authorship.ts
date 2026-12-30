@@ -41,4 +41,4 @@ export type GitHubAuthorship = z.infer<typeof GitHubAuthorshipSchema>
  * saved: the machine's `gh pr create` says the same, once per machine.
  */
 export const PULL_REQUESTS_FALLBACK_SENTENCE =
-  `Opened by Mako's bot: the person hasn't connected GitHub (Settings › Projects & Git, "Open pull requests as me"), so GitHub credits the bot when this is squashed.`
+  `Opened by Mako's bot: the person hasn't connected GitHub (Settings › Git, "Open pull requests as me"), so GitHub credits the bot when this is squashed.`

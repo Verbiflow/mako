@@ -145,6 +145,8 @@ export function foldQueued(requests: readonly LiveRequest[], next: LiveRequest, 
   const fits = (request: LiveRequest): boolean => {
     const by = senderOf(request)
     if (!by || Boolean(request.notification) !== Boolean(next.notification)) return false
+    // A silent forward gives direction. An FYI sharing its turn would inherit the wrong question handling.
+    if (next.notification && Boolean(request.preserveQuestions) !== Boolean(next.preserveQuestions)) return false
     // One person's message, carrying it; one digest; one agent's words: another agent's message is its own turn.
     if (by.kind === "person" && person) return false
     if (by.kind === "fins" && digests) return false
@@ -332,7 +334,8 @@ export class LiveDispatch {
     if (digestAsks(request.digest!.notices)) {
       const asked = recent.filter((sent) => sent.asks).at(-1)
       if (!asked || asked.at + ASK_EVERY_MS <= now) return false
-      at = asked.at + ASK_EVERY_MS
+      // A normal slot can open before the next exception for questions.
+      at = Math.min(at, asked.at + ASK_EVERY_MS)
     }
     const previous = resident.snapshot
     resident.snapshot = { ...previous, requests: previous.requests.map((candidate) => candidate === request ? { ...candidate, status: "held" as const, wake: { at, after: DIGEST_WAITS } } : candidate) }
