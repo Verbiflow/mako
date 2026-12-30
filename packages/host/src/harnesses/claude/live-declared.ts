@@ -4,7 +4,6 @@ import { NO_NATIVE_EXCLUSION } from "../../contracts/execution-context.js"
 import { fileResumeEvidence } from "../native-continuation.js"
 import { claudeApprovalAnswerDigest } from "./approval-observer.js"
 import { claudeSubmitRunsServer } from "./person-code.js"
-import { CLAUDE_SPAWNS } from "./routing.js"
 import { claudeReviewCommand } from "./review.js"
 import { readClaudeTurn } from "./turn-outcome.js"
 import { claudeSessionCheckpoint } from "./session-checkpoint.js"
@@ -71,7 +70,7 @@ export function claudeLiveDeclared(dependencies: Pick<ClaudeSdkDependencies, "wr
     fork: { kind: "native", point: "checkpoint", via: "The Agent SDK's `forkSession` at a checkpoint (`resumeSessionAt`)." },
     questions: { kind: "request", via: "AskUserQuestion reaches Mako as a tool approval carrying its questions; the answers return as the tool's input." },
     nativeAgents: { kind: "observed", via: "Agent and Workflow tool calls and their sidechain messages." },
-    nativeRouting: { kind: "per-call", via: "The PreToolUse callback Mako registers refuses every `Agent` (`Task`) call, in the turn or the background and of any type but Mako's own `fin`, and every `Workflow`, with words naming `agents_start` that the model reads as the call's result; agent teams are off; SubagentStart adds the native-child paragraph to a subagent that runs anyway.", verified: { version: "2.1.334", how: "test:native-routing-live (2026-12-03), against the scripted model in a scratch home: on an ordinary Thread and an Apex the model's `Agent` call (in the turn, `general-purpose`) was refused and the model read the agents_start message next, no subagent asked the model or was observed; with no Mako tools the child ran and was observed" }, spawns: CLAUDE_SPAWNS },
+    nativeRouting: { kind: "at-launch", via: "Each query excludes Agent, Task and Workflow through disallowedTools and turns off agent teams. PreToolUse still refuses a call that reaches it, including any fin subtype.", verified: { version: "2.1.358", how: "2026-12-29, Agent SDK against a scripted model in a sealed home with tool search off. New and resumed queries with routing offered neither Agent nor Workflow. Both were offered before and after without routing." } },
     layer: claudeLayer.capabilities,
     modelTrace: { kind: "recorded", via: CLAUDE_MODEL_TRACE_VIA, unknowable: CLAUDE_MODEL_TRACE_UNKNOWABLE, read: async (path) => (await import("./model-trace.js")).readClaudeModelTrace(path) },
     modelRoutes: { kind: "planned", wires: ["anthropic"], via: "`ANTHROPIC_BASE_URL` and a key in one launch's environment, the account profile's own sign-in left as it is; no adapter uses it yet." },

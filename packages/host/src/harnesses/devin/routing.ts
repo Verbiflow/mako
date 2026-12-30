@@ -7,8 +7,9 @@ import type { NativeSpawnTools } from "../../contracts/native-routing.js"
  */
 export const DEVIN_SPAWNS: NativeSpawnTools = {
   start: `mcp_call_tool with server_name "${MAKO_THREAD_SERVER}" and tool_name "agents_start"`,
+  computer: ["computer"],
   tools: { run_subagent: () => ({}) },
 }
 
 /** Where Devin's refusal of a spawn was seen to work. */
-export const DEVIN_ROUTING_VERIFIED = { version: "3000.10.23", how: "test:native-routing-live (2026-12-03), against the scripted model in a scratch home and a stand-in Windsurf API: on an ordinary Thread and an Apex its `run_subagent` reached the hook, was refused, and the model read the agents_start message next; no subagent was observed. With no Mako tools the child ran and was observed" }
+export const DEVIN_ROUTING_VERIFIED = { version: "3000.18.13", how: "On macOS with a sealed home and scripted Windsurf API (2026-12-30), new and resumed ACP requests omitted run_subagent and read_subagent. A forced spawn was unavailable and no child was observed. Without Mako's tools both names were offered and the child ran. The hook refusal was verified separately on 3000.10.23." }

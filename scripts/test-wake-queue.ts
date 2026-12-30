@@ -140,6 +140,29 @@ async function childHost(dir: string, harness: string, gap: string, nth: number)
 if (process.argv[2] === "--host") await childHost(process.argv[3]!, process.argv[4]!, process.argv[5]!, Number(process.argv[6]))
 
 try {
+  // The driver can publish a state change before returning its promise. Only the outer attempt owns the receipt.
+  for (const answer of [true, false, "unknown"] as const) {
+    const ask = notice("blocked", {}, { question: "Keep the previous value?" })
+    const f = fakes(() => "steer", () => 1)
+    let calls = 0
+    let uncertain = 0
+    const wakes = new AgentWakes({
+      ...f.deps,
+      steer: () => {
+        if (++calls === 1) wakes.notice("apex", ask)
+        return Promise.resolve(answer)
+      },
+      unconfirmed: () => { uncertain += 1 },
+    })
+    wakes.notice("apex", ask)
+    await Promise.resolve()
+    wakes.notice("apex", ask)
+    assert.equal(calls, 1)
+    assert.equal(uncertain, Number(answer === "unknown"))
+    assert.equal(f.entries.length, Number(answer === false))
+    assert.deepEqual(f.delivered, answer === "unknown" ? [] : [ask.report.id])
+    wakes.dispose()
+  }
   // The producer's rules, against fake conversations.
   {
     let clock = 1_000_000

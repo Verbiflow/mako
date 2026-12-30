@@ -21,7 +21,7 @@ import {
  * delta union alone is fifty thousand lines — and a change in the SDK's shape
  * fails here, at the boundary, rather than somewhere in a transcript.
  */
-export const CURSOR_SDK_WIRE_VERSION = 6
+export const CURSOR_SDK_WIRE_VERSION = 7
 
 /** The largest line either side accepts: a tool result the SDK truncated is still under this. */
 export const CURSOR_SDK_MAX_LINE_BYTES = 16 * 1024 * 1024
@@ -192,6 +192,10 @@ const SdkCallThreadSchema = z.lazy(() => z.object({
   main: z.string().optional(),
   recipe: z.discriminatedUnion("kind", [z.object({ kind: z.literal("ready"), processes: z.array(z.string()) }), z.object({ kind: z.literal("none") })]).optional(),
   computer: z.boolean().optional(),
+  shell: z.enum(["posix", "powershell", "unknown"]).optional(),
+  builds: z.object({ slots: z.number(), holders: z.array(z.string()) }).optional(),
+  startRetries: z.array(z.string()).readonly().optional(),
+  limit: z.string().optional(),
 }))
 
 export const SdkOpenParamsSchema = z.object({

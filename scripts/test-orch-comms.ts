@@ -12,7 +12,7 @@ import { ReportDispositionSchema } from "@mako/host/contracts/report-actions"
 import { ThreadIdSchema } from "@mako/host/contracts/thread-identity"
 import { threadHandle } from "@mako/host/contracts/thread-handles"
 import { agentToolSchema, agentToolText } from "@mako/host/conversations/agent-tools"
-import { AgentWakes, digest, type Notice } from "@mako/host/conversations/agent-wakes"
+import { AgentWakes, digest, summaryInWake, type Notice } from "@mako/host/conversations/agent-wakes"
 import { digestLine } from "@mako/protocol/digest-line"
 import { FIN_REPORTS_MAX, readFinReports, withoutFinReports } from "@mako/host/contracts/fin-reports"
 import { AgentsWorld } from "./lib/agents-world.ts"
@@ -89,16 +89,20 @@ function wholeReports(): void {
   assert.equal(both.match(/"disposition":/g)?.length, 1, "the shape is written once a wake")
   assert.match(both, /agents_settle \{"to":"docs","report":"report:next","version":2,"target":\{[^}]*\}\}, disposition and clientKey as above\n/, "and the next names its own action")
   assert.doesNotMatch(digest([ready], "0 working.", () => ({ pulls: [] })), /agents_settle/, "one settled already isn't offered again")
-  assert.match(text, /\nEach report is whole here\. Reply to the person/)
+  assert.match(text, /\nReuse complete summaries\./)
   assert.doesNotMatch(text, /agents_read/, "nothing left to read")
 
   // Long reports share one wake's room; a short one beside them still goes whole, and a cut one says by how much.
   const many = Array.from({ length: 6 }, (_, index) => notice(`Part ${index}.\n\n${"x".repeat(7_000)}`, { id: `report:${index}` }))
+  assert.equal(summaryInWake([ready], CHILD, ready.report.id), "whole")
+  assert.equal(summaryInWake([ready], CHILD, "other"), undefined)
+  assert.equal(summaryInWake([ready], "other", ready.report.id), undefined)
+  assert.equal(summaryInWake(many, CHILD, "report:0"), "clipped")
   const shared = readFinReports(digest([...many, notice("Short.\n\nWhole.", { id: "report:short" })], "0 working.")).text
   assert.ok(shared.length < 27_000, `one wake's room holds: ${shared.length}`)
-  assert.equal(shared.match(/… \(\+[\d,]+ chars: agents_read\)/g)?.length, 6, "each cut one says how much more there is")
+  assert.equal(shared.match(/… \(\+[\d,]+ chars: agents_read \{"child":"docs","report":"report:\d"\}\)/g)?.length, 6, "each cut one says how much more there is")
   assert.match(shared, /\n {4}Short\.\n\n {4}Whole\.\n/, "the short one whole")
-  assert.match(shared, /\nagents_read gives a clipped report in full\. Reply to the person/)
+  assert.match(shared, /\nOnly clipped summaries need more text\. Use agents_read/)
   // A paragraph longer than its card holds goes whole in the words.
   const wall = "word ".repeat(1_000).trim()
   assert.ok(readFinReports(digest([notice(wall)], "0 working.")).text.includes(wall), "nothing is lost to a card's cut")
@@ -653,7 +657,7 @@ function replyDigest(): void {
   const text = digest([reply, notice("Opened the PR.")], "0 working, 1 ended.")
   assert.match(text, /Another Thread's reply to your message:\n {2}• "billing" \(Claude\) replied:\n {4}Yes, it's mine until PR #12 merges\.\n {2}Don't reply to a reply unless it asks you something\.\n1 finished:\n/, text)
   assert.ok(!digest([reply], "0 working.").includes("finished:"), "a reply isn't a Fin's report")
-  assert.ok(readFinReports(digest([reply], "0 working.")).text.endsWith("Go on with it: reply to the person, start more work, or end your turn."))
+  assert.ok(readFinReports(digest([reply], "0 working.")).text.endsWith("Reply to the person, continue required work, or end your turn."))
 }
 
 /** Every entry the digest writes has its structured twin after it, from the same record, in its order: the person's card reads that, never the words. */
@@ -667,7 +671,7 @@ function digestTwins(): void {
   const text = digest([done, person, failed, decision, reply, result], "7 working, 1 queued, 25 ended.")
   const { text: words, reports } = readFinReports(text)
   assert.ok(text.startsWith(words) && text.length > words.length, "the words first, unchanged, the data after them")
-  assert.ok(words.endsWith("Reply to the person, start more work, or end your turn."), "the digest's own last line ends the words")
+  assert.ok(words.endsWith("Reply to the person, continue required work, or end your turn."), "the digest's own last line ends the words")
   const entries = words.split("\n").filter((line) => line.startsWith("  • "))
   assert.equal(reports.length, entries.length, `one twin per entry: ${entries.length} entries, ${reports.length} twins`)
   assert.deepEqual(reports.map((card) => card.report), ["report:result", "report:reply", "report:decision", "report:person", "report:done", "report:failed"], "in the digest's order")

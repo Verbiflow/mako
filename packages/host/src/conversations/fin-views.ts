@@ -16,7 +16,7 @@ import type { FinChanges, ChangeFacts } from "./fin-changes.js"
 import { readWithArtifacts, reportedArtifacts } from "./report-artifacts.js"
 import { selectReports } from "./select-reports.js"
 import { finTranscript } from "./fin-transcript.js"
-import { firstParagraph } from "./agent-wakes.js"
+import { firstParagraph, summaryInWake } from "./agent-wakes.js"
 import { noteLine } from "./agent-tool-compact.js"
 import type { ApexMessages } from "./apex-messages.js"
 import { placeName } from "./agent-places.js"
@@ -565,13 +565,21 @@ export class FinViews {
     const fallback = saved || input.view === "transcript" ? READ_CHARS : REPORT_CHARS
     const limit = Math.max(200, Math.min(input.maxChars ?? fallback, 64_000))
     if (!saved && edge.placed && !edge.placed.routed && (input.report !== undefined || input.afterAsk !== undefined || input.afterAction !== undefined)) return { refused: "unsupported", why: "Exact report reads and question paging for placed Fins need verified receiver capability. Read the specific report on the Fin's owning device." }
-    const reports = this.store()!.reportsOf(edge.child)
-    const selected = input.report !== undefined ? reports.find((report) => report.id === input.report) : undefined
-    if (input.report !== undefined && (!selected || input.view === "transcript")) return { refused: "conflict", why: "report must name this Fin's stored report and uses the report view." }
+    // A local exact read needs the original report and today's open questions. Only a cursor needs their positions.
+    const direct = input.report !== undefined && (input.view === undefined || input.view === "report") &&
+      input.afterAsk === undefined && input.afterAction === undefined && !apex.away && !edge.placed && !edge.remote
+    const reports = direct ? [] : store.reportsOf(edge.child)
+    const selected = input.report === undefined ? undefined
+      : direct ? store.reportOf(edge.child, input.report) : reports.find((report) => report.id === input.report)
+    // Match the default time boundary of reportsOf.
+    if (input.report !== undefined && (!selected || (direct && selected.at <= 0) || input.view === "transcript")) return { refused: "conflict", why: "report must name this Fin's stored report and uses the report view." }
     const after = input.afterAsk === undefined ? -1 : reports.findIndex((report) => report.id === input.afterAsk)
     if (input.afterAsk !== undefined && after < 0) return { refused: "conflict", why: "afterAsk must name a report of this Fin." }
-    const positions = new Map(reports.map((report, index) => [report.id, index]))
-    const pending = this.questions.pendingReports(edge).filter((report) => (positions.get(report.id) ?? -1) > after)
+    let pending = this.questions.pendingReports(edge)
+    if (!direct) {
+      const positions = new Map(reports.map((report, index) => [report.id, index]))
+      pending = pending.filter((report) => (positions.get(report.id) ?? -1) > after)
+    }
     const asks = pending.slice(0, 8).map((report) => ({ id: report.id, question: report.question!.slice(0, 400), on: decisionOn(edge.asked, report), ...(report.action && { action: report.action }) }))
     if (input.afterAction !== undefined) {
       const cursor = this.store()!.reportAction(input.afterAction)
@@ -614,6 +622,11 @@ export class FinViews {
       ...(selected ? [] : [reports.length ? local : "No report has reached this device."]),
     ].join("\n") : unconfirmed && !reports.length ? "No report has reached this device." : away ? `${away}\n${local}` : local
     const bounded = readWithArtifacts(text, unconfirmed && !reports.length ? [] : artifacts ?? [], limit, input.view === "transcript" && !away ? "end" : "start")
+    if (report && !unconfirmed && !apex.away && apex.conversation && !saved) {
+      const wake = lastRequest(this.deps.live.held(apex.conversation)?.requests, request => request.status === "dispatching")?.digest
+      const summary = wake && summaryInWake(wake.notices, edge.child, report)
+      if (summary) hostLog("agents", "wake report read", { summary, exact: input.report !== undefined, questions: asks.length, actions: actions.items.length })
+    }
     const atWork = state.kind === "working" || state.kind === "starting" || state.kind === "queued"
     const followUp = selected?.followUp ? store.reportAction(selected.id) : undefined
     let next: string | undefined

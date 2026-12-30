@@ -51,7 +51,9 @@ function stop(extra: RunFields = {}) {
   assert.equal(hooks.PreToolUse[0]!.matcher, AGY_WRITE_MATCHER)
   assert.equal(hooks.PostToolUse[0]!.matcher, "run_command|mcp_.*", "a note after a call is for the shell and MCP tools only")
   // agy anchors a matcher; it runs the hook for what may write and never for a read, which would pay for its process.
-  const hooked = new RegExp(`^(?:${AGY_WRITE_MATCHER})$`)
+  const hooked = new RegExp(`^(?:${hooks.PreToolUse.map(group => group.matcher).join("|")})$`)
+  const restricted = new RegExp(`^(?:${hooks.PreToolUse[1]!.matcher})$`)
+  assert.equal(windows.PreToolUse[1]!.hooks[0]!.command, `${windows.PostToolUse[0]!.hooks[0]!.command} build coordinate`)
   for (const tool of ["run_command", "write_file", "edit_file", "manage_task", "send_message", "schedule", "invoke_subagent", "define_subagent", "manage_subagents", "run_workflow", "swarm", "mcp_mako_agents_start", "mcp_notes_save"])
     assert.ok(hooked.test(tool), `${tool} runs the hook`)
   for (const tool of ["read_file", "search_web", "update_steps", "ask_question", "run_commandx"]) assert.ok(!hooked.test(tool), `${tool} doesn't run the hook`)
@@ -64,6 +66,10 @@ function stop(extra: RunFields = {}) {
   assert.ok(builds.length > 0)
   for (const build of builds) {
     const offered = Recorded.parse(JSON.parse(readFileSync(new URL(build, fixtures), "utf8"))).configurations.flatMap((configuration) => Object.keys(configuration.tools))
+    for (const tool of offered) {
+      assert.equal(restricted.test(tool), ["swarm", "send_message", "run_workflow", "invoke_subagent", "schedule"].includes(tool), `${build}: ${tool} when disconnected`)
+      assert.ok(hooks.PreToolUse.filter(group => new RegExp(`^(?:${group.matcher})$`).test(tool)).length <= 1)
+    }
     assert.deepEqual([...new Set(offered)].filter((tool) => !hooked.test(tool) && !agyToolReads(tool)), [], `${build}: tools the hook neither runs for nor knows as reading`)
   }
 }
@@ -129,6 +135,15 @@ function stop(extra: RunFields = {}) {
   const spawns = antigravityAcp.nativeRouting.spawns
   const routed = { ...context(), spawns }
   const call = (name: string, args: JsonObject, conversationId = "agy-1") => ({ hookEventName: "PreToolUse", conversationId, rootConversationId: "agy-1", cwd: worktree, toolCall: { id: "s", name, args } })
+  const routedCall = (name: string, args: JsonObject) => namedHookAnswer(call(name, args), routed)
+  const schedules: JsonObject[] = [{ CronExpression: "* * * * *" }, { IsDaemon: true, DurationSeconds: 60 }, { MaxIterations: 2 }]
+  for (const args of schedules)
+    assert.match(Deny.parse(await routedCall("schedule", { Prompt: "check", ...args })).reason, /mcp_mako_automation/)
+  assert.match(Deny.parse(await routedCall("schedule", { Prompt: "check", DurationSeconds: 5, IsDaemon: false })).reason, /wait/)
+  for (const action of ["status", "models", "model", "kill", "title"])
+    assert.equal(await routedCall("swarm", { action }), undefined)
+  for (const name of ["manage_task", "manage_subagents", "define_subagent", "update_steps", "ask_question", "read_file", "search_web", "mcp_mako_automation"])
+    assert.equal(await routedCall(name, {}), undefined)
   const spawn = (conversationId = "agy-1") => call("invoke_subagent", { TypeName: "self", Role: "Reviewer", Prompt: "Review the diff." }, conversationId)
   const swarm = (conversationId = "agy-1") => call("swarm", { action: "add", brief: "CHILD-TASK swarm: say hi and stop.", n: 2, name: "helper" }, conversationId)
   const workflow = (conversationId = "agy-1") => call("run_workflow", { Description: "Two helpers answer", Script: "r = await parallel(['a', 'b'], lambda x: agent(x, schema={'type': 'string'}))", WaitMsBeforeAsync: 10000 }, conversationId)
@@ -171,8 +186,8 @@ function stop(extra: RunFields = {}) {
 }
 
 // The command itself, as agy runs it in the folder of its `hooks.json`: `sh -c`, or on Windows `cmd /c` with the
-// command as written (1.5.8 on). Nothing without the launch's address, nothing when Mako can't be reached or the grant
-// is gone, and Mako's answer when it can. It always succeeds, so only what Mako prints decides: agy through 1.5.24 denied a
+// command as written (1.5.8 on). No address means no decision. A failed connection or a grant
+// that is gone refuses coordination calls only. It always succeeds, so only what Mako prints decides: agy through 1.5.24 denied a
 // call whose hook failed, and 1.5.25 lets it go on. The folder has a space in its path, as a Windows user's folder may.
 {
   const root = await mkdtemp(join(tmpdir(), "mako agy hooks "))
@@ -181,16 +196,21 @@ function stop(extra: RunFields = {}) {
   if (onWindows()) assert.equal(await readFile(join(folder, ".agents", AGY_WINDOWS_HOOK), "utf8"), AGY_WINDOWS_HOOK_SCRIPT)
   const command = z.array(z.object({ command: z.string() })).parse(agyHooks().mako.Stop)[0]!.command
   const base: NodeJS.ProcessEnv = onWindows() ? { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot } : { PATH: process.env.PATH }
-  const run = (env: NodeJS.ProcessEnv, input: JsonObject) => new Promise<{ code: number; stdout: string }>((resolve) => {
+  const coordinated = agyHooks().mako.PreToolUse[1]!.hooks[0]!.command
+  const run = (env: NodeJS.ProcessEnv, input: JsonObject, commandLine = command) => new Promise<{ code: number; stdout: string }>((resolve) => {
     const done = (error: (Error & { code?: unknown }) | null, stdout: string) => resolve({ code: error === null ? 0 : Number(error.code ?? 1), stdout })
     const options = { cwd: join(folder, ".agents"), env: { ...base, ...env } }
-    const child = onWindows() ? execFile("cmd.exe", ["/c", command], { ...options, windowsVerbatimArguments: true }, done) : execFile("/bin/sh", ["-c", command], options, done)
+    const child = onWindows() ? execFile("cmd.exe", ["/c", commandLine], { ...options, windowsVerbatimArguments: true }, done) : execFile("/bin/sh", ["-c", commandLine], options, done)
     child.stdin!.end(JSON.stringify(input))
   })
   assert.deepEqual(await run({}, pre("gh pr merge 1")), { code: 0, stdout: "" }, "without the launch's address it says nothing")
   assert.deepEqual(await run({ [AGY_CALLS_VARIABLE]: "http://127.0.0.1:9/calls/hook", [AGY_CALLS_AUTHORIZATION]: "Bearer x" }, pre("gh pr merge 1")), { code: 0, stdout: "" }, "nor when Mako can't be reached")
+  const schedule = { ...pre(""), toolCall: { name: "schedule", args: { IsDaemon: true } } }
+  assert.deepEqual(await run({}, schedule, coordinated), { code: 0, stdout: "" }, "standalone resume")
+  const offline = await run({ [AGY_CALLS_VARIABLE]: "http://127.0.0.1:9/calls/hook" }, schedule, coordinated)
+  assert.equal(JSON.parse(offline.stdout).decision, "deny")
   const servers = await startConversationMcp({ authorizeAgent() {} }, async () => ({}), [() => {}], (conversation, event, body, binding) =>
-    event === "hook" ? namedHookAnswer(body, { thread, conversation, binding, notes: new CallNotes(), pending: new PendingNotes(), holds: new WriteHolds() }) : {})
+    event === "hook" ? namedHookAnswer(body, { thread, conversation, binding, spawns: AGY_SPAWNS, notes: new CallNotes(), pending: new PendingNotes(), holds: new WriteHolds() }) : {})
   try {
     const grant = servers.mint("b", "conv")
     const env: NodeJS.ProcessEnv = {}
@@ -201,7 +221,10 @@ function stop(extra: RunFields = {}) {
     assert.match(z.object({ decision: z.literal("deny"), reason: z.string() }).parse(JSON.parse(denied.stdout)).reason, /pull_request_merge/)
     assert.deepEqual(await run(env, pre("npm test")), { code: 0, stdout: "" }, "a call Mako lets go: an empty answer")
     assert.deepEqual(await run({ ...env, [AGY_CALLS_AUTHORIZATION]: "Bearer revoked" }, pre("gh pr merge 1")), { code: 0, stdout: "" }, "a grant that no longer holds: nothing")
-    const none: NodeJS.ProcessEnv = {}
+    assert.equal(JSON.parse((await run({ ...env, [AGY_CALLS_AUTHORIZATION]: "Bearer revoked" }, schedule, coordinated)).stdout).decision, "deny")
+    assert.match(JSON.parse((await run(env, schedule, coordinated)).stdout).reason, /mcp_mako_automation/)
+    assert.deepEqual(await run(env, { ...pre(""), toolCall: { name: "swarm", args: { action: "status" } } }, coordinated), { code: 0, stdout: "" })
+    const none = { ...env }
     routeAgyCalls([{ type: "http", name: "other", url: "http://127.0.0.1:1/mcp", headers: [] }], none)
     assert.deepEqual(none, {}, "a launch without Mako's server posts nowhere")
   } finally {
@@ -269,6 +292,19 @@ function stop(extra: RunFields = {}) {
     await (await routed.prepareMcp([{ type: "http", name: "mako", url: "http://127.0.0.1:5/b/mako", headers: [{ name: "Authorization", value: "Bearer g" }] }], routedEnv))()
     assert.deepEqual(routedEnv, { [AGY_CALLS_VARIABLE]: "http://127.0.0.1:5/b/calls/hook", [AGY_CALLS_AUTHORIZATION]: "Bearer g" })
     assert.ok(!plain.args.includes("--add-dir") && !plain.prepareMcp && !plain.holdsWrites, "a launch that doesn't route calls gets no hooks")
+    const resumed = await antigravityAcp.launch({ cwd: project, appPath: root, execPath: process.execPath, env: launchEnv, routesCalls: true, dataRoot, resume: "previous" })
+    assert.ok(resumed?.prepareMcp)
+    assert.deepEqual(resumed.args.slice(-2), routed.args.slice(-2))
+    resumed.configureEnvironment(routedEnv)
+    assert.equal(routedEnv[AGY_CALLS_VARIABLE], undefined)
+    assert.equal(routedEnv[AGY_CALLS_AUTHORIZATION], undefined)
+    await (await resumed.prepareMcp([{ type: "http", name: "mako", url: "http://127.0.0.1:5/new/mako", headers: [{ name: "Authorization", value: "Bearer fixture" }] }], routedEnv))()
+    assert.equal(routedEnv[AGY_CALLS_VARIABLE], "http://127.0.0.1:5/new/calls/hook")
+    plain.configureEnvironment(routedEnv)
+    assert.equal(routedEnv[AGY_CALLS_VARIABLE], undefined)
+    resumed.ended?.()
+    routed.ended?.()
+    plain.ended?.()
     assert.equal(plain.callsUnchecked, true, "and its instructions carry the refused routes as rules")
   } finally {
     await rm(root, { recursive: true, force: true })

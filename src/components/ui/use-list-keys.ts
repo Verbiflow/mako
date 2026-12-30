@@ -17,6 +17,8 @@ interface ListKeys {
   root: RefObject<HTMLElement | null>
   /** Listening: the page is showing and nothing covers it. */
   enabled: boolean
+  /** Complete keyboard order when the DOM contains only a window into the list. */
+  windowed?: { order: readonly string[]; reveal: (key: string) => void }
   /** The keyboard's row, kept by the page's store so it comes back with the page. */
   selected: string | undefined
   onSelect: (key: string | undefined) => void
@@ -51,13 +53,13 @@ export function useListKeys(keys: ListKeys): void {
   // Keep the selection on a row that's drawn: the first at the start, the one in a departed row's place after.
   useLayoutEffect(() => {
     if (!keys.enabled) return
-    const rows = walkedRows(keys.root.current)
-    const at = keys.selected === undefined ? -1 : rows.findIndex((row) => row.dataset.listRow === keys.selected)
+    const rows = keys.windowed?.order ?? walkedRows(keys.root.current).map(row => row.dataset.listRow!)
+    const at = keys.selected === undefined ? -1 : rows.indexOf(keys.selected)
     if (at !== -1) {
       index.current = at
       return
     }
-    const next = rows[Math.min(index.current, rows.length - 1)]?.dataset.listRow
+    const next = rows[Math.min(index.current, rows.length - 1)]
     if (next !== keys.selected) keys.onSelect(next)
   })
 
@@ -77,9 +79,12 @@ export function useListKeys(keys: ListKeys): void {
     const resting = !active || active === document.body || (root?.contains(active) && !active.matches(TYPING) && active.closest("[data-list-row]") !== null)
     // Opening, it takes focus from whatever the page now covers (a composer, a rail row).
     if (active?.matches("[data-list-check]")) return
-    if (resting || (!focused.current && !root?.contains(active))) row.focus({ preventScroll: true })
+    if (resting || (!focused.current && !root?.contains(active))) {
+      row.focus({ preventScroll: true })
+      if (keys.windowed?.order) row.scrollIntoView({ block: "nearest" })
+    }
     focused.current = true
-  }, [keys.enabled, keys.selected, keys.root])
+  }, [keys.enabled, keys.selected, keys.root, keys.windowed?.order])
 
   useEffect(() => {
     if (!keys.enabled) return
@@ -126,12 +131,20 @@ export function useListKeys(keys: ListKeys): void {
       const down = event.key === "ArrowDown" || event.key === "j"
       const up = event.key === "ArrowUp" || event.key === "k"
       if (down || up) {
-        const rows = walkedRows(root.current)
+        const { windowed } = current.current
+        const mounted = walkedRows(root.current)
+        const rows = windowed?.order ?? mounted.map(row => row.dataset.listRow!)
         if (!rows.length) return
-        const at = rows.findIndex((row) => row.dataset.listRow === selected)
-        const next = rows[at === -1 ? 0 : Math.max(0, Math.min(rows.length - 1, at + (down ? 1 : -1)))]!
+        const at = selected === undefined ? -1 : rows.indexOf(selected)
+        const key = rows[at === -1 ? 0 : Math.max(0, Math.min(rows.length - 1, at + (down ? 1 : -1)))]!
         event.preventDefault()
-        onSelect(next.dataset.listRow)
+        let next = mounted.find(row => row.dataset.listRow === key)
+        if (!next && windowed) {
+          windowed.reveal(key)
+          next = walkedRows(root.current).find(row => row.dataset.listRow === key)
+        }
+        if (!next) return
+        onSelect(key)
         next.focus({ preventScroll: true })
         next.scrollIntoView({ block: "nearest" })
         return

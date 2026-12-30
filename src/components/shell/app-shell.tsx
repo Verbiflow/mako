@@ -4,10 +4,10 @@ import { gitOnFocus } from "@/lib/focus-refresh"
 import { HostConnectionNotice } from "./host-connection-notice"
 import { ApexDialogSlot } from "@/components/apexes/apex-dialog-slot"
 import { ShareDialogSlot } from "@/components/share/share-dialog"
-import { readDeskPieces } from "@/desk/pieces"
+import { readDeskPieces, readFirstControls } from "@/desk/pieces"
 import { FileEventsNotice } from "./file-events-notice"
 import { ApplicationDialogSlot } from "@/components/settings/application-dialog-slot"
-import { ScreenViewLayer } from "@/components/shell/screen-view"
+import { ScreenViewLayer } from "@/components/shell/screen-view-layer"
 import { ApplicationNotice } from "@/components/settings/application-notice"
 import { Activity, lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { TooltipProvider } from "@/components/ui/tooltip"
@@ -76,6 +76,7 @@ export function AppShell() {
   useEffect(() => bindTheme(), [])
   useEffect(() => {
     const cancelIdle = whenIdle(() => {
+      readFirstControls()
       void loadSettings()
       void loadMediaTypes()
     }, { timeout: 5_000 })

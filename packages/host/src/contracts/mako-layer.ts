@@ -44,6 +44,7 @@ import type { RoutedThread } from "./native-routing.js"
 /** Mako's tool families, each served by one of Mako's servers. `hot`: worth serving in-process where an adapter can. */
 export const TOOL_FAMILIES = {
   agents: { server: MAKO_THREAD_SERVER, hot: true },
+  automation: { server: MAKO_THREAD_SERVER, hot: false },
   worktree: { server: MAKO_THREAD_SERVER, hot: true },
   "pull-request": { server: MAKO_THREAD_SERVER, hot: true },
   app: { server: MAKO_THREAD_SERVER, hot: false },
@@ -58,6 +59,7 @@ export type ToolFamily = keyof typeof TOOL_FAMILIES
 export const NATIVE_CAPABILITIES = {
   "spawn-subagent": { by: "agents" },
   "agent-team": { by: "agents" },
+  "schedule-work": { by: "automation" },
   worktree: { by: "worktree" },
   "open-pr": { by: "pull-request" },
   "merge-pr": { by: "pull-request" },

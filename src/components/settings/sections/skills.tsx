@@ -4,16 +4,16 @@ import type { SettingsSection } from "@/components/settings/sections/manifest"
 
 export const section: SettingsSection = {
   id: "skills",
-  // Hooks and commands merged in; its deep link lands here.
-  aliases: ["native-authoring"],
-  title: "Skills and hooks",
-  group: "Work",
+  title: "Skills & hooks",
+  group: "Agents",
   icon: ScrollTextIcon,
   keywords: ["agent skills", "SKILL.md", "agents", "sync", "global", "project", "native", "hook", "hooks", "command", "commands", "slash", "instructions", "configuration"],
   perHarness: true,
   rows: [
-    { title: "Skills", keywords: ["skill", "skills", "copy", "sync"] },
-    { title: "Hooks and commands", anchor: "hooks-and-commands", keywords: ["hooks", "slash commands", "commands", "agents.md"] },
+    { title: "Agents may add skills", keywords: ["approval", "inbox"] },
+    { title: "Installed skills", anchor: "skills", keywords: ["copy", "sync", "install"] },
+    { title: "Hooks and commands", shortcut: "Hooks and commands", anchor: "hooks-and-commands", keywords: ["hooks", "slash commands", "commands", "agents.md"] },
+    { title: "Agents may change hooks", keywords: ["approval", "inbox"] },
   ],
   Component: AgentFilesSection,
 }

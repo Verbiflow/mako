@@ -554,7 +554,7 @@
     "test:packaged-animations": "node scripts/test-packaged-animations.mjs",
     "test:model-trace": "tsx scripts/test-model-trace.ts",
     "test:model-trace-live": "tsx --tsconfig tsconfig.scripts.json scripts/test-model-trace-opencode-live.ts",
-    "test:native-routing": "tsx scripts/test-native-routing.ts && tsx scripts/test-mako-layer.ts",
+    "test:native-routing": "tsx scripts/test-native-routing.ts && tsx scripts/test-mako-layer.ts && tsx scripts/test-claude-codex-policy.ts && tsx scripts/test-grok-cursor-opencode-policy.ts",
     "test:steer-harness-turn": "tsx --tsconfig tsconfig.scripts.json scripts/test-steer-harness-turn.ts",
     "test:memory-hold": "tsx scripts/test-memory-hold.ts",
     "test:windows-machine": "tsx scripts/test-windows-machine.ts",

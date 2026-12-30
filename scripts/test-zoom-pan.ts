@@ -1,10 +1,8 @@
+import { PINCH_OPEN_DISTANCE, PINCH_OPEN_GAP_MS, PinchOpen, wheelPixels } from "../src/lib/pinch-open"
 import assert from "node:assert/strict"
 import {
   FIT,
-  PINCH_OPEN_DISTANCE,
   PINCH_IDLE_MS,
-  PINCH_OPEN_GAP_MS,
-  PinchOpen,
   ZoomPan,
   clampView,
   isZoomed,
@@ -16,7 +14,6 @@ import {
   rubberband,
   stepScale,
   toggleTarget,
-  wheelPixels,
   zoomAround,
   type ZoomHost,
   type ZoomMeasure,

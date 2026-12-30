@@ -6,7 +6,7 @@ import { z } from "zod"
 import { PROVIDER_MARK } from "../../base/host-environment.js"
 import { publishFile } from "../../base/published-files.js"
 import { BUILD_HOOK_SECONDS } from "../../contracts/build-gate.js"
-import { OPENCODE_CALL_PLUGIN_ID, OPENCODE_REQUEST_RECORDER, OPENCODE_SHELL_TOOLS } from "./call-plugin.js"
+import { OPENCODE_CALL_PLUGIN_ID, OPENCODE_GATE_CHECK, OPENCODE_REQUEST_RECORDER, OPENCODE_SHELL_TOOLS } from "./call-plugin.js"
 
 /** How long the plugin waits for the relay: over the relay's own wait for a conversation's gate. */
 const RELAY_MS = 12_000
@@ -38,6 +38,7 @@ const POOL_PLUGIN_SOURCE = `import { appendFile, mkdir, readFile, rm } from "nod
 import { join } from "node:path"
 
 ${OPENCODE_REQUEST_RECORDER}
+${OPENCODE_GATE_CHECK}
 const REFUSED = "Mako's relay refused this; the conversation may have closed."
 const SHELLS = ${JSON.stringify(OPENCODE_SHELL_TOOLS)}
 const ask = async (relay, token, path, body, ms = ${RELAY_MS}) => {
@@ -94,8 +95,7 @@ export default {
     if (hooks.tool) {
       await context.tool.hook("execute.before", async (call) => {
         const answer = await ask(relay, token, "/pre", { folder, session: call.sessionID, tool_name: call.tool, tool_input: call.input }, SHELLS.includes(call.tool) ? ${SHELL_MS} : ${RELAY_MS})
-        const output = answer && answer.hookSpecificOutput
-        if (output && output.permissionDecision === "deny" && output.permissionDecisionReason) throw new Error(output.permissionDecisionReason)
+        checkGate(call.tool, answer)
       })
       await context.tool.hook("execute.after", async (call) => {
         if (call.status !== "completed") return

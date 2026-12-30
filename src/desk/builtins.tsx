@@ -1,4 +1,6 @@
 import { claimOpen } from "@/state/screen-origin"
+import { CodePiece } from "@/components/ui/code-piece"
+import { controlPanelCode, filesCode, simulatorCode } from "@/desk/pieces"
 import { AgentsPanel } from "@/components/inspector/agents-lazy"
 import { SetupPanel, SetupReading } from "@/components/inspector/setup-panel"
 import { useSetupOffered } from "@/components/inspector/setup-offered"
@@ -10,8 +12,6 @@ import { AppshotShortcutHost } from "@/components/composer/appshot-flight"
 import { ElementPickButton, ElementPickDialog } from "@/components/composer/element-pick-button"
 import { installComposerNotices } from "@/desk/notices"
 import { elementPicks, elementPicksStore } from "@/state/element-picks"
-import { ControlPreviewPanel } from "@/components/inspector/control-preview-panel"
-import { SimulatorPanel } from "@/components/inspector/simulator-panel"
 import { simulatorSetupStore } from "@/state/simulator-setup"
 import { simulators, simulatorsRunnable, simulatorsStore } from "@/state/simulators"
 import {
@@ -35,10 +35,8 @@ import { usePullsOffered } from "@/components/pulls/pulls-offered"
 import { AgentsReading, ChangesReading, ControlReading } from "@/components/stage/side-readings"
 import { AGENTS_LABEL, useAgentsLabel, useAgentsOffered } from "@/state/agents-offered"
 import { ApexMark } from "@/components/ui/apex-mark"
-import { FileTree } from "@/components/rail/file-tree"
 import { OutputPanel } from "@/components/inspector/output-lazy"
 import { installToolKindViews } from "@/desk/tool-kind-views"
-import { whenIdle } from "@/lib/idle"
 
 /**
  * The desk's own contributions, registered through exactly the same public
@@ -48,7 +46,6 @@ import { whenIdle } from "@/lib/idle"
 
 export function installBuiltins(): () => void {
   const disposers = [
-    whenIdle(() => void import("@/components/inspector/changes-panel"), { timeout: 1_000 }),
     registerSurface({
       id: "changes",
       label: "Changes",
@@ -72,7 +69,7 @@ export function installBuiltins(): () => void {
       id: "files",
       label: "Files",
       icon: FolderTreeIcon,
-      render: FileTree,
+      render: () => <CodePiece code={filesCode} what="Files">{({ FileTree }) => <FileTree />}</CodePiece>,
       order: 1,
     }),
     registerSurface({
@@ -88,7 +85,7 @@ export function installBuiltins(): () => void {
       id: "control",
       label: "Control",
       icon: MonitorIcon,
-      render: ControlPreviewPanel,
+      render: () => <CodePiece code={controlPanelCode} what="Control">{({ ControlPreviewPanel }) => <ControlPreviewPanel />}</CodePiece>,
       order: 3,
       reading: ControlReading,
     }),
@@ -158,8 +155,15 @@ function installSimulatorSurface(): () => void {
   let unregister: (() => void) | undefined
   const sync = () => {
     const runnable = simulatorsRunnable(simulatorsStore.get().listed)
-    if (runnable && !unregister) unregister = registerSurface({ id: "simulator", label: "Simulator", icon: SmartphoneIcon, render: SimulatorPanel, order: 5 })
-    else if (!runnable && unregister) {
+    if (runnable && !unregister) {
+      unregister = registerSurface({
+        id: "simulator",
+        label: "Simulator",
+        icon: SmartphoneIcon,
+        render: () => <CodePiece code={simulatorCode} what="Simulator">{({ SimulatorPanel }) => <SimulatorPanel />}</CodePiece>,
+        order: 5,
+      })
+    } else if (!runnable && unregister) {
       unregister()
       unregister = undefined
     }

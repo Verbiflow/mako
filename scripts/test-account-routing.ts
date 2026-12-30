@@ -207,3 +207,4 @@ try {
 
 await import("./test-codex-default-home.ts")
 await import("./test-windows-codex-stores.js")
+await import("./test-windows-account-files.js")

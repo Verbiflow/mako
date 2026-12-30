@@ -1667,7 +1667,7 @@ export class CloudAccounts {
    */
   async connectGitHub(token: string): Promise<GitHubCloudAccount> {
     if (this.#state.status !== "signed-in" || !this.#state.account.entitlements.includes("cloud"))
-      throw new CloudAccountError("Use Connect GitHub in Projects & Git on a paired desktop.")
+      throw new CloudAccountError("Use Connect GitHub in Git on a paired desktop.")
     const response = await this.#call("github-account.connect", "PUT", `${this.#accountPath()}/github-account`, { token })
     const github = GitHubCloudAccountAnswerSchema.parse(await response.json()).github
     if (!github) throw new Error(localWords("Mako Cloud didn't link a GitHub account"))

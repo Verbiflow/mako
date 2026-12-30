@@ -538,6 +538,15 @@ Devin's are left as they were: neither has been seen to ignore `USERPROFILE` on 
 `XDG_DATA_HOME` would change where every tool its agent runs keeps data. `scripts/test-codex-default-home.ts` launches
 the default Codex account under a temporary profile.
 
+## Concurrent account preparation on Windows
+
+Within one host, launches and sign-in checks that need the same Claude snapshot wait in arrival order.
+Codex uses the same queue for its shared store lock and Antigravity for each account's preparation lock.
+Only the first caller opens the lock file and waits for other hosts. Each caller takes its own SQLite
+transaction and reads current files. The queue and the lock share the original 30-second wait budget.
+A failed check releases the next caller. Independent lock paths proceed in parallel. A lock file left
+on disk after a host exits is normal. The operating system releases the lock when the holder exits.
+
 ## Managed Claude Code accounts on Windows
 
 Windows junctions share directories without elevation. For `settings.json` and `CLAUDE.md`, a named login gets a

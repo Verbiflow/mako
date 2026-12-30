@@ -83,10 +83,21 @@ first `js` answer carries under 1,300 (986 today).
 `npm run test:tool-budget` measures each role and checks the UTF-8 bytes
 counted by `fitTools`: each role's lean listing with `mako-computer` and
 room for `more_tools` and `call_tool` within 85% of agy's budget, so 15% is
-the person's (`OWN_SHARE`; 18.5–22.9% left, 2026-12-23), and with a run's
-simulators too within the whole of it (7.7–12.2% left). Those last two appear only when a
-launch has servers that did not fit. The host validates calls against the
-same schemas for both listings.
+the person's (`OWN_SHARE`). With project mail, simulators and `automation_run`
+all available, the listing must still fit the whole budget. Only launches
+with servers that did not fit need the overflow tools. The host validates
+calls against the same schemas for both listings.
+
+`port_holder` takes one port or a list of 1–10 ports in `port`. It validates
+the entire list first and checks each port in order, including duplicates.
+`app_status` with `probe: true` returns diagnostics alone unless `recipe` or
+`versions` is also true. Then it reads status first and probes second.
+These are separate observations. Both tools stop on the first failure and
+label the failed read. Revocation discards earlier results.
+
+When every item in `worktree_bring` entries or putBack, or an app process
+list, has the same type error, the refusal gives one range of zero-based
+indices. Single, mixed and nested issues keep their individual paths.
 
 ## MCP
 
@@ -99,7 +110,7 @@ OAuth remains provider-owned. Never send secret values over IPC, logs, tests,
 or registry snapshots.
 
 Mako keeps a list of its own (`tools/mcp-list.ts`,
-Settings › Integrations › MCP servers › Every harness): a server added there is
+Settings › Tools & MCP › MCP servers › Every harness): a server added there is
 origin provider `mako` in the registry and every harness's launch gets it
 through the same projection as another harness's portable server
 (`projectedMcpServers`), without any harness's file being written. A harness
@@ -424,18 +435,24 @@ PowerShell (`looksPowershell`), and their refusals give both forms. Read as
 Bash, a here-string's own lines are commands and `& $python` leaves one in the
 background (`contracts/powershell-words.ts`; `test-powershell-calls.ts`).
 
-Mako's steering is a preference, never a reason to refuse the person
-(2026-12-04, after another app's agent refused `gh` for a pull request because
-its instructions forbade it, and kept explaining): the routes say why Mako's
-tool is better (it shows in Mako, goes on in the cloud, keeps device
-approvals), and when the person names another tool or command (`gh`,
-Playwright, a script) the agent uses it, mentioning Mako's in a line at most.
-No instruction is worded as a rule the model could cite against the person. A
-native subagent, or an agent CLI run from the shell, is the exception, refused
-for the reasons below: the agent starts a Fin without explaining the switch
-(`routedMessage`, `cliOverrideLine`), and only if the person insists says once
-that the native tool is off in Mako. `cases-plain.ndjson` holds the cases
-(`plain-pr-with-gh`, `plain-gh-insists`, `plain-subagent-insists`).
+A person's choice of command still applies within the Thread's access and the
+exceptions above. The shell override is an instruction to use after a refusal,
+not evidence of permission. It never grants access or approves a command.
+Help, schedule listing and cancellation, ordinary shell use, search and context
+tools stay available. A crontab install or edit routes to `automation`, where
+a creation proposal waits for approval. A service loader can be ordinary app
+maintenance, so it receives guidance only.
+
+Wait commands and predicates use the same shell rules before the batch starts.
+A kept predicate checks again when it wakes. The destination of a device command
+checks delegation and scheduling too. It has no managed checkout for the caller,
+so the caller's local Git rules do not apply to arbitrary folders there. Timers
+that already release the turn can run. Shell routing recognizes direct commands
+and common wrappers. It cannot infer what an arbitrary program does.
+
+When Local Control cannot start, the launch omits its server and guidance. A
+worker failure retires the guidance for the rest of the launch. A new grant on
+resume gets a fresh reading. Other browser tools remain available.
 
 What confuses agents in Mako's own tools is counted from real Threads
 (`base/tool-refusals.ts`). Each `mako` tool call that's refused or fails is one
@@ -459,41 +476,32 @@ call, and open a pull request fixing the worst causes in descriptions, defaults
 or refusal words, each with a case in `scripts/eval-orch-tools`.
 `test-tool-refusals.ts` (in `test:mcp`) holds the lines.
 
-A harness's own agent-starting tools never start an agent on a Thread with
-`agents_start`, an Apex's or not (`contracts/native-routing.ts`): all
-delegation is a Fin the person can see, place, budget and read. Each driver
-enforces it as firmly as its harness allows and declares how in its
-`nativeRouting`, read on every Thread the same way, never by role: `per-call`
-refuses each call before it runs with the one message (`spawnRefusal`:
-`agents_start` in the harness's spelling, then one call per worker in this
-turn with brief.objective, brief.doneWhen, `touches` and workspace, then what
-the tool's call adds, `NativeSpawn.instead`); `at-launch` switches the tools
-off as the harness starts, where no hook can answer them; `instructions` is
-Mako's words alone, with the reason. Claude refuses `Agent` and `Task` of any
-type, in the turn or the background (Mako's own `fin` goes), and `Workflow`,
-with agent teams off; agy refuses `invoke_subagent`, `swarm` (its `add`;
-`status`, `models`, `model`, `kill` and `title` start none) and
-`run_workflow`, and `send_message`, which reaches only its own agents, with
-words naming `agents_send` (`NativeSpawnTools.messages`, `messageRefusal`);
-its prompt teaches those tools by name, so its declared `layer.ownAgents`
-puts them in Mako's `own-agents` block with Mako's call for each ask
-(`ownAgentsBlock`); Devin refuses `run_subagent` through its PreToolUse hook and
-OpenCode `subagent` through Mako's plugin, both posting to `callGateAnswer`.
-Codex (`agents.enabled = false`), Grok (`GROK_SUBAGENTS=0` and
-`GROK_WORKFLOWS=0`, which also put `/goal` on its `update_goal` driver, as a
-kept `workflow` would not) and Cursor (`disallowedTools: ["task"]`) switch off
-at launch. A harness that decides each call declares every tool of its that
-can start an agent once, in its `nativeRouting.spawns` (`NativeSpawnTools`:
-how each call reads, or none for one that starts no agent), and every hook
-reads that table (`callGateAnswer`, `namedHookAnswer`, Claude's PreToolUse);
-a tool its vocabulary draws as an agent must be in it. List only what the
-model calls to delegate: compactions, summaries, side questions and title
-agents run no tool of the model's and stay as they are. A launch with no Mako
-tools routes nothing, and what runs natively is in the roster as before.
-`npm run test:native-calls` and `test:native-routing` hold each rule and each
-case that must go ahead; `test:native-routing-live` runs each harness that
-takes the scripted model on an ordinary Thread, an Apex and with no Mako
-tools, and `test:native-routing-cursor` runs Cursor against its own service.
+### Native tools in a managed Session
+
+Only a launch with Thread tools gets Mako's native routing policy. A new launch
+and a resume build it from the current grant. All four roles list `agents_start`,
+`agents_send`, `wait` and `automation`. The workspace registrar lists
+`worktree_move`. Listing a tool never guarantees that placement, access or the
+project permits its action. If the required server is unavailable, the agent
+reports the block. A missing server does not authorize a native substitute.
+The policy leaves standalone harness sessions and user settings alone.
+
+The layer asks to remove competing tools. Each adapter names its own controls
+and arguments. Its `nativeRouting` describes delegation. An `at-launch` switch
+requests exclusion, while a `per-call` hook answers the attempt and names the
+Mako tool. A launch can do both. With instructions alone there is no hook
+guarantee. A refused call starts no work. Mixed tools keep their read and
+cleanup operations. Provider internals such as compaction and title generation
+continue to run.
+
+`npm run test:native-routing` compares the launch policy with the pinned tool
+inventories. `npm run test:native-calls` checks commands that must proceed and
+commands that must be refused. A launch request or SDK schema cannot prove what
+a model received. Diagnostics only count a control as verified on the version
+recorded in its evidence. The adapter notes distinguish launch controls from
+observed results for [Claude Code and Codex](claude-codex-tools.md),
+[Grok, Cursor and OpenCode](grok-cursor-opencode-routing.md) and
+[Devin and Antigravity](devin-antigravity-routing.md).
 
 A move starts the destination’s refresh alongside checkout preparation. It waits for the
 definitions before warming harnesses. If either host reports a refresh failure, a worktree
@@ -562,6 +570,16 @@ a smaller object, with any refusal line still in front. `overflow.chars`
 counts the original text including that line. Read `overflow.file` for the
 complete text. If storage failed or the Thread has no scratch folder,
 `overflow.unkept` says why. No operation runs again to recover its answer.
+
+Long plain failures from Mako show the start and end after masking credentials.
+Forwarded tools keep their own output format.
+
+Computer `js` joins adjacent prints, but an image separates them. If the text
+would still exceed 32,000 UTF-16 code units after allowing 8,000 per oversized
+block, the Thread saves the distinct prints longer than 2,048 units as one JSON
+array in scratch. Each preview shows both ends and the zero-based index into
+that file. Images and short notices stay in place. Without writable scratch,
+the original per-block rules apply.
 
 A scoped `agents_read`, `thread_read` or `thread_search` never creates an automatic overflow file.
 The grant is checked again before returning. Large report replies keep the report ID when

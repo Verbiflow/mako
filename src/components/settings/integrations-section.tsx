@@ -55,12 +55,21 @@ const ON_THIS_MAC = new Set(["local-browser", "computer-use"])
 /** Where a card's Set up, Review and Manage go: the page's own MCP servers part. */
 const MCP_SERVERS = "mcp-servers"
 
-/**
- * Settings › Integrations, the one place for what agents reach beyond the code: servers that need a sign-in, browser
- * and computer use and simulators on this Mac, the services they connect to, and the MCP servers in every agent's
- * settings. Integrations, MCP servers and Simulators were three pages; their ids land here.
- */
 export function IntegrationsSection() {
+  return (
+    <section className="flex flex-col gap-3" aria-label={localWords("On this Mac")}>
+      <h3 className="text-ui font-medium">{localWords("On this Mac")}</h3>
+      <BrowserConnections />
+      <ComputerUse />
+      <section id="simulators" className="scroll-mt-9">
+        <h4 className="pb-2 text-ui font-medium">Simulators</h4>
+        <SimulatorsSection />
+      </section>
+    </section>
+  )
+}
+
+export function ToolsSection() {
   const state = useIntegrations((value) => value)
   const [query, setQuery] = useState("")
 
@@ -91,16 +100,13 @@ export function IntegrationsSection() {
     <div className="flex flex-col gap-8">
       <McpSignInsList />
 
-      <section className="flex flex-col gap-3" aria-label={localWords("On this Mac")}>
-        <h3 className="text-ui font-medium">{localWords("On this Mac")}</h3>
-        <BrowserConnections />
-        <ComputerUse />
-        <section id="simulators" className="scroll-mt-9">
-          <h4 className="pb-2 text-ui font-medium">Simulators</h4>
-          <SimulatorsSection />
-        </section>
+      <section id={MCP_SERVERS} className="flex scroll-mt-9 flex-col gap-1" aria-label="MCP servers">
+        <h3 className="text-ui font-medium">MCP servers</h3>
+        <p className="text-label leading-relaxed text-muted-foreground">
+          MCP servers give agents tools to work with apps and data. Choose which agents can use each server on this device.
+        </p>
+        <McpServers />
       </section>
-
       <section className="flex flex-col gap-3" aria-label="Services">
         <div className="flex items-start gap-4">
           <div className="min-w-0 flex-1">
@@ -133,7 +139,7 @@ export function IntegrationsSection() {
         {groups.map((group) => (
           <section key={group.category}>
             <Eyebrow className="px-0 pb-1.5">{group.category}</Eyebrow>
-            <div className="grid grid-cols-1 gap-2 lg:grid-cols-2">
+            <div className="flex flex-col divide-y divide-border">
               {group.records.map((record) => (
                 <IntegrationCard key={record.id} record={record} />
               ))}
@@ -150,10 +156,6 @@ export function IntegrationsSection() {
         {state.failure ? <MendLine mend={state.failure} /> : null}
       </section>
 
-      <section id={MCP_SERVERS} className="flex scroll-mt-9 flex-col gap-1" aria-label="MCP servers">
-        <h3 className="text-ui font-medium">MCP servers</h3>
-        <McpServers />
-      </section>
     </div>
   )
 }
@@ -162,7 +164,7 @@ function IntegrationCard({ record }: { record: IntegrationRecord }) {
   const state = record.connection
   const configured = state.kind === "connected" || state.kind === "ready"
   return (
-    <div className="contain-turn flex min-h-36 flex-col bg-raised p-3">
+    <div className="flex flex-col py-3">
       <div className="flex items-start gap-2.5">
         <IntegrationLogo record={record} />
         <span className="min-w-0 flex-1">
@@ -177,7 +179,7 @@ function IntegrationCard({ record }: { record: IntegrationRecord }) {
         <StatusMark record={record} />
       </div>
 
-      <div className="mt-3 flex flex-wrap gap-1">
+      <div className="mt-2 ml-10 flex flex-wrap gap-1">
         {record.capabilities.map((capability) => (
           <span
             key={capability}
@@ -188,7 +190,7 @@ function IntegrationCard({ record }: { record: IntegrationRecord }) {
         ))}
       </div>
 
-      <div className="mt-auto flex items-end gap-2 pt-3">
+      <div className="ml-10 flex items-center gap-2 pt-1">
         <span className="min-w-0 flex-1 truncate text-label text-faint">
           {state.detail}
         </span>

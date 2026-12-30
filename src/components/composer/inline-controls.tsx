@@ -7,7 +7,6 @@ import { chooseComposerOption, settingsTargetKey } from "@/state/composer-settin
 import { cn } from "@/lib/utils"
 import { inlineOptions } from "@/lib/inline-options"
 import type { ComposerSettingsView } from "./use-composer-settings"
-import "./inline-controls.css"
 
 export function InlineControls({ view }: { view: ComposerSettingsView }) {
   const { effort, fast, effortMenu, speedMenu } = inlineOptions(view.options, view.resolved.options, view.model)

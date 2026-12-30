@@ -87,9 +87,10 @@ try {
   assert.ok(routed.every((line) => line.startsWith(`${workspace}: `)), "the route reads the shell's folder")
 
   // SDK 1.2.0's shape: the command arrives on descriptor 5, ended by a NUL, in one `end` after the shell starts.
-  const piped = async (text: string) => {
+  const piped = async (text: string, wrapped = false) => {
     const script = `IFS= builtin read -r -d '' __cursor_command <&5 2>/dev/null || builtin exit 126; exec 5<&-; builtin eval "$__cursor_command"`
-    const child = childProcess.spawn(anyShell, ["-c", script, "--"], { cwd: workspace, stdio: ["ignore", "pipe", "pipe", "ignore", "ignore", "pipe"] })
+    const args = ["-c", script, "--"]
+    const child = childProcess.spawn(wrapped ? "/usr/bin/env" : anyShell, wrapped ? ["--", anyShell, ...args] : args, { cwd: workspace, stdio: ["ignore", "pipe", "pipe", "ignore", "ignore", "pipe"] })
     let stdout = ""
     let stderr = ""
     child.stdout?.on("data", (chunk: Buffer) => { stdout += chunk.toString() })
@@ -100,6 +101,9 @@ try {
     const code = await new Promise<number | null>((resolve) => child.once("close", resolve))
     return { code, stdout, stderr }
   }
+  const wrapped = await piped("false && sleep 120", true)
+  assert.match(wrapped.stderr, /wait/)
+  assert.equal(wrapped.code, 1)
   const pipedDenied = await piped("echo SHOULD-NOT-RUN && gh pr merge --squash")
   assert.ok(!pipedDenied.stdout.includes("SHOULD-NOT-RUN"), "a piped command routing denies doesn't run")
   assert.match(pipedDenied.stderr, /Call pull_request_merge instead/)

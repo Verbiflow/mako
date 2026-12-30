@@ -34,8 +34,24 @@ export function configureOpenCodePermissions(env: NodeJS.ProcessEnv, access: Acc
   })
 }
 
-/** The agents Mako's modes run; each gets the attachments' rule last, so it holds over the tier's rules and the person's. */
+/** The agents Mako runs. Custom agents keep their own settings and use the call gate. */
 const MAKO_AGENTS = ["build", "plan"]
+
+/** Put the native spawn denial after even Full's wildcard grant, only in this server's inline configuration. */
+export function excludeOpenCodeSpawns(env: NodeJS.ProcessEnv): void {
+  const deny = ["subagent", "task"].map(action => ({ action, resource: "*", effect: "deny" as const }))
+  appendAgentRules(env, deny)
+}
+
+function appendAgentRules(env: NodeJS.ProcessEnv, rules: z.infer<typeof Rule>[]): void {
+  const config = inlineConfig(env)
+  const agents = { ...config.agents }
+  for (const name of MAKO_AGENTS) {
+    const agent = Agent.default({}).parse(agents[name])
+    agents[name] = { ...agent, permissions: [...(agent.permissions ?? []), ...rules] }
+  }
+  env.OPENCODE_CONFIG_CONTENT = JSON.stringify({ ...config, agents })
+}
 
 /**
  * Reads of the folder Mako stages a prompt's files in (`stagedAttachmentsFolder`), allowed in every agent Mako runs.
@@ -46,12 +62,5 @@ const MAKO_AGENTS = ["build", "plan"]
 export function configureOpenCodeAttachments(env: NodeJS.ProcessEnv, folder: string | undefined): void {
   const staged = ruleFolder(folder)
   if (!staged) return
-  const config = inlineConfig(env)
-  const allow = { action: "external_directory", resource: `${staged}/*`, effect: "allow" as const }
-  const agents = { ...config.agents }
-  for (const name of MAKO_AGENTS) {
-    const agent = Agent.default({}).parse(agents[name])
-    agents[name] = { ...agent, permissions: [...(agent.permissions ?? []), allow] }
-  }
-  env.OPENCODE_CONFIG_CONTENT = JSON.stringify({ ...config, agents })
+  appendAgentRules(env, [{ action: "external_directory", resource: `${staged}/*`, effect: "allow" }])
 }

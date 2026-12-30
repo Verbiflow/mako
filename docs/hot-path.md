@@ -203,7 +203,15 @@ visible throughout; `test-window-shown-host.ts` holds the host's side. Text
 said ahead of a conversation that isn't on screen sets nothing either, and
 what follows only the rail's facts of the live store (which folders run,
 what's on screen for notifications, the first-run agent) hears the rail's
-store, not every batch.
+store, not every batch. Fin rows read their roster, opening route and menu
+from that store. A local Fin without a live Session or native path also
+follows its saved Thread in the catalog, which can change independently.
+Opening a Fin still resolves its destination at the time of the click.
+
+Each Thread row selects its final highlight. A draft keeps its highlight,
+then an opening or viewed path takes precedence over the active tab.
+A folded row matches any saved Session it contains. Entering or leaving
+the viewer therefore changes only the rows gaining or losing the highlight.
 
 Chromium hides a page when macOS says its window is occluded, but macOS
 doesn't say so of a window wholly under another of its own size: a

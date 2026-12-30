@@ -21,11 +21,11 @@ export function composeSection(page: {
   parts: readonly Part[]
 }): SettingsSection {
   const parts: SettingsPart[] = page.parts.map((part) => ({ title: part.heading ?? part.title, Component: part.Component }))
-  const rows: SettingsRow[] = page.parts.flatMap((part) => [
-    // A part's heading is found by its name; its words find its settings, so a search lands on the setting itself.
-    ...(part.heading ?? part.title) === page.title ? [] : [{ title: part.heading ?? part.title }],
-    ...(part.rows ?? []),
-  ])
+  const rows: SettingsRow[] = page.parts.flatMap((part) => {
+    const title = part.heading ?? part.title
+    const heading = title === page.title ? [] : [{ title, shortcut: title }]
+    return [...heading, ...(part.rows ?? [])]
+  })
   const section: SettingsSection = {
     id: page.id,
     aliases: page.aliases,

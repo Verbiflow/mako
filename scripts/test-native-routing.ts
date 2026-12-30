@@ -10,7 +10,7 @@ import { AFTER_START } from "@mako/host/contracts/agent-tools"
 import { nativeMessage, nativeSpawn, routedMessage, ROUTED_LEAD, spawnRefusal, WORKFLOW_INSTEAD, type NativeSpawnTools } from "@mako/host/contracts/native-routing"
 import { CallBounds } from "@mako/host/harnesses/call-bounds"
 import { claudeCallHooks } from "@mako/host/harnesses/claude/call-hooks"
-import { CLAUDE_FIN_AGENT, CLAUDE_SPAWNS, CLAUDE_START_TOOL, claudeRoutedCall, claudeSpawn } from "@mako/host/harnesses/claude/routing"
+import { CLAUDE_SPAWNS, CLAUDE_START_TOOL, claudeRoutedCall, claudeSpawn } from "@mako/host/harnesses/claude/routing"
 import { AGY_SPAWNS } from "@mako/host/harnesses/antigravity/routing"
 import { DEVIN_SPAWNS } from "@mako/host/harnesses/devin/routing"
 import { OPENCODE_SPAWNS } from "@mako/host/harnesses/opencode/routing"
@@ -26,9 +26,9 @@ import { storedDefinitions } from "./native-tools.ts"
 
 const HookDecision = z.object({ hookSpecificOutput: z.object({ permissionDecision: z.string().optional() }).loose().optional() }).loose()
 
-// Every call of Claude's `Agent` (`Task` before 2.1) and `Workflow` is a spawn, whatever it carries, but Mako's own
-// `fin`, whose work is starting a Fin: in the turn or the background, Explore or any type, isolated, named.
+// Old transcripts can still name the former fin agent. Its calls follow the same rule.
 const CLAUDE_CASES: { name: string; tool: string; input: JsonObject }[] = [
+  { name: "a legacy fin", tool: "Agent", input: { subagent_type: "fin", prompt: "p", description: "d" } },
   { name: "a background agent, Claude's default", tool: "Agent", input: { subagent_type: "general-purpose", prompt: "p", description: "d" } },
   { name: "a background agent, said outright", tool: "Agent", input: { subagent_type: "general-purpose", prompt: "p", description: "d", run_in_background: true } },
   { name: "a foreground agent", tool: "Agent", input: { subagent_type: "general-purpose", prompt: "p", description: "d", run_in_background: false } },
@@ -51,7 +51,6 @@ for (const entry of CLAUDE_CASES) {
   assert.ok(spawn, `${entry.name}: a spawn`)
   assert.equal(spawnRefusal(spawn), routedMessage(CLAUDE_START_TOOL, entry.tool === "Workflow" ? WORKFLOW_INSTEAD : undefined), `${entry.name}: refused with the one message`)
 }
-assert.equal(claudeSpawn("Agent", { subagent_type: CLAUDE_FIN_AGENT, prompt: "p", description: "d" }), undefined, "Mako's own fin starts a Fin, so it goes")
 for (const tool of ["Bash", "Read", "SendMessage", "TaskStop", "ListAgents", "Skill", "CronCreate", "ScheduleWakeup", "mcp__mako__agents_start"])
   assert.equal(claudeSpawn(tool, {}), undefined, `${tool} starts no native subagent`)
 
@@ -115,8 +114,8 @@ assert.match(spawnRefusal(nativeSpawn(OPENCODE_SPAWNS, "subagent", {})!), /`agen
 const drivers = createHarnessHost(detachedHarnessContext(new NativeStores(false))).liveDrivers.list()
 {
   const declared = drivers.flatMap(({ provider, nativeRouting }) => nativeRouting.kind === "per-call" ? [[provider, nativeRouting.spawns] as const] : [])
-  assert.deepEqual(declared.map(([provider]) => provider).sort(), ["antigravity", "claude", "devin", "opencode"])
-  const tables = new Map<string, NativeSpawnTools>([["claude", CLAUDE_SPAWNS], ["antigravity", AGY_SPAWNS], ["devin", DEVIN_SPAWNS], ["opencode", OPENCODE_SPAWNS]])
+  assert.deepEqual(declared.map(([provider]) => provider).sort(), ["antigravity", "devin", "opencode"])
+  const tables = new Map<string, NativeSpawnTools>([["antigravity", AGY_SPAWNS], ["devin", DEVIN_SPAWNS], ["opencode", OPENCODE_SPAWNS]])
   for (const [provider, spawns] of declared) assert.equal(spawns, tables.get(provider), `${provider} declares its own table`)
   for (const [harness, spawns] of declared) {
     const vocabulary = VOCABULARIES.find((each) => each.harness === harness)!
@@ -146,12 +145,11 @@ assert.equal(routedMessage("x", "A swarm of 2 is 2 agents_start calls."), routed
     session_id: "s", transcript_path: "/t", cwd: "/w",
   })
   const routing = { spawns: true, conversation: "c" }
-  const inputs: JsonObject[] = [{ subagent_type: "general-purpose", run_in_background: false }, { subagent_type: "general-purpose" }, { subagent_type: "Explore", run_in_background: false }]
+  const inputs: JsonObject[] = [{ subagent_type: "fin" }, { subagent_type: "general-purpose", run_in_background: false }, { subagent_type: "general-purpose" }, { subagent_type: "Explore", run_in_background: false }]
   for (const input of inputs)
     assert.deepEqual(claudeRoutedCall(routing, call("Agent", input, "a")), {
       hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: message },
     }, `${JSON.stringify(input)} is refused`)
-  assert.equal(claudeRoutedCall(routing, call("Agent", { subagent_type: CLAUDE_FIN_AGENT }, "f")), undefined, "Mako's fin goes")
   assert.equal(claudeRoutedCall({ spawns: false, conversation: "c" }, call("Agent", { subagent_type: "general-purpose" }, "n")), undefined, "a launch without agents_start leaves spawns to Claude")
 
   const started: string[] = []
@@ -205,7 +203,7 @@ assert.match("run_subagent", new RegExp(DEVIN_WRITE_MATCHER))
     const env: NodeJS.ProcessEnv = { XDG_CONFIG_HOME: root }
     const dispose = await prepareDevinMcp([mako], env, true)
     const written = JSON.parse(await readFile(join(env.XDG_CONFIG_HOME!, "devin", "config.json"), "utf8"))
-    assert.equal(written.subagents_enabled, undefined, "Devin keeps its subagent tool, refused per call")
+    assert.equal(written.subagents_enabled, false, "Devin disables subagents in the temporary config")
     assert.deepEqual(written.disabled_tools, ["webfetch"], "the person's settings stay")
     assert.equal(written.hooks.PreToolUse.at(-1).matcher, DEVIN_ROUTED_MATCHER)
     assert.equal(JSON.parse(await readFile(join(root, "devin", "config.json"), "utf8")).hooks, undefined, "the person's own file is unchanged")
@@ -223,8 +221,8 @@ assert.match("run_subagent", new RegExp(DEVIN_WRITE_MATCHER))
  * Cursor's definitions come from its SDK's schema, not a launch.
  */
 const atLaunch = drivers.flatMap(({ provider, nativeRouting }) => nativeRouting.kind === "at-launch" ? [provider] : [])
-assert.deepEqual(atLaunch.sort(), ["codex", "cursor", "grok"])
-for (const harness of atLaunch.filter((each) => each !== "cursor")) {
+assert.deepEqual(atLaunch.sort(), ["claude", "codex", "cursor", "grok"])
+for (const harness of atLaunch.filter((each) => each !== "cursor" && each !== "claude")) {
   const newest = storedDefinitions(harness).at(-1)!
   const vocabulary = VOCABULARIES.find((each) => each.harness === harness)!
   const spawns = Object.entries(vocabulary.tools).filter(([, tool]) => tool.kind === "agent").flatMap(([name, tool]) => [name, ...tool.aliases ?? []])

@@ -65,10 +65,12 @@ lines.on("close", () => { if (stdin === "exit") process.exit(0) })
 lines.on("line", (line) => {
   const { id, method, params } = JSON.parse(line)
   if (id === undefined) return
-  record({ method })
+  // Only the two delegation switches. The rest of the session config can contain credentials.
+  record({ method, agents: params?.config?.["agents.enabled"], multiAgent: params?.config?.["features.multi_agent_v2"] })
   switch (method) {
     case "initialize": return reply(id, { userAgent: "fake-codex/0.0.0" })
     case "account/read": return reply(id, { account: null })
+    case "thread/fork":
     case "thread/start": return reply(id, { thread: { id: threadId, cwd: params.cwd }, model: "fake" })
     case "thread/resume":
       threadId = params.threadId

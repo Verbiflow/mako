@@ -330,11 +330,16 @@ export async function openConversationTools({ methods, deviceInventory, publicat
     }, conversation === undefined ? undefined : late.conversations?.agents?.toolRole(conversation), conversation !== undefined && automationStore.runsOf(conversation).length > 0),
     (server, conversationId, conversation) => simulatorTools.register(server, simulatorDoor(conversationId, conversation)),
   ], async (conversationId, event, body, binding, waitMs) => {
-    const cwd = live.session(conversationId)?.cwd
-    if (!cwd) return event === "hook" ? undefined : {}
-    const thread = callThreadOf(threads.store ?? undefined, conversationId, cwd, workspaces.environments?.launchedWith(conversationId), buildSlots.reading(), late.conversations?.agents?.startRetries(conversationId))
+    const delivery = providerHost.liveDrivers.toolDelivery.get(binding)
+    const session = live.session(conversationId)
+    const cwd = session?.cwd || delivery?.launch?.cwd
+    // A transiently missing folder does not remove the launch's delegation and schedule rules.
+    const thread = {
+      ...cwd && callThreadOf(threads.store ?? undefined, conversationId, cwd, workspaces.environments?.launchedWith(conversationId), buildSlots.reading(), late.conversations?.agents?.startRetries(conversationId)),
+      computer: controlSessions.get(binding) !== undefined,
+    }
     // The harness's tools that start agents, where it decides each call: refused on this Thread, whatever its role.
-    const harness = live.session(conversationId)?.harness
+    const harness = delivery?.launch?.provider ?? session?.harness
     const driver = harness === undefined ? undefined : harnesses.host.liveDrivers.get(harness)
     const declared = driver?.nativeRouting
     if (thread.shell && driver?.windowsShell) thread.shell = driver.windowsShell
@@ -342,7 +347,6 @@ export async function openConversationTools({ methods, deviceInventory, publicat
     // A call that goes and may write waits for its turn's checkpoint to hold the workspace, where the turn holds writes.
     // A hook that names its event (agy's) also gets a note for the model's next request, and a Fin's turn about to end
     // with no report is sent back once to make one.
-    const delivery = providerHost.liveDrivers.toolDelivery.get(binding)
     return conversationGateAnswer(event, body, { thread: delivery?.calls(thread) ?? thread, conversation: conversationId, binding, notes: callNotes, pending: pendingNotes, holds: writeHolds, finStop: () => late.conversations?.agents?.finStop(conversationId), keptNotes: late.conversations?.agents?.keptNotes(conversationId, binding), ...spawns && { spawns }, builds: { gate: buildLane, waitMs } })
   }, (conversationId, steps) => emit({ type: "tool-steps", conversationId, steps }), (conversationId) => workspaces.environments?.launchedWith(conversationId)?.scratchDir,
   mcpProxy, { heard: (call) => toolRefusals.heard(call), harnessOf: (conversationId) => live.session(conversationId)?.harness },

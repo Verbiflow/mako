@@ -1,8 +1,13 @@
+import { EllipsisIcon } from "lucide-react"
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react"
-import { ThinkingOrb, type OrbSize, type OrbState } from "thinking-orbs"
+import type { OrbSize, OrbState } from "thinking-orbs"
+import { chunk } from "@/lib/code-chunk"
 import { useOrbTheme } from "@/components/ui/use-orb-theme"
 import { cn } from "@/lib/utils"
 import { mountOrb, orbWorkerAvailable, tintOf, type OrbHandle } from "./orb-client"
+
+// The worker already has the drawing engine. Only a window without it needs a second copy.
+const fallback = chunk(() => import("thinking-orbs"))
 
 interface OrbProps {
   state: OrbState
@@ -64,19 +69,7 @@ export function Orb({ state, size, paused = false, className, style, ...data }: 
     })
   }, [state, paused, theme, className])
 
-  if (!offThread)
-    return (
-      <ThinkingOrb
-        state={state}
-        size={size}
-        theme={theme}
-        paused={paused}
-        aria-hidden
-        className={cn("activity-orb shrink-0", className)}
-        style={style}
-        {...data}
-      />
-    )
+  if (!offThread) return <FallbackOrb theme={theme} state={state} size={size} paused={paused} className={className} style={style} {...data} />
   return (
     <span
       ref={host}
@@ -85,6 +78,28 @@ export function Orb({ state, size, paused = false, className, style, ...data }: 
       {...data}
       className={cn("activity-orb inline-block shrink-0", className)}
       style={{ width: size, height: size, ...style }}
+    />
+  )
+}
+
+function FallbackOrb({ theme, state, size, paused, className, style, ...data }: OrbProps & { theme: "light" | "dark" }) {
+  const module = fallback.use()
+  useEffect(() => {
+    if (!module) void fallback.read().catch(() => undefined)
+  }, [module])
+  if (!module) {
+    return <EllipsisIcon aria-hidden {...data} className={cn("activity-orb shrink-0", className)} size={size} style={style} />
+  }
+  return (
+    <module.ThinkingOrb
+      state={state}
+      size={size}
+      theme={theme}
+      paused={paused}
+      aria-hidden
+      className={cn("activity-orb shrink-0", className)}
+      style={style}
+      {...data}
     />
   )
 }

@@ -189,7 +189,7 @@ Debug Git through host.log: with `MAKO_GIT_TRACE=1` (`HostConfig.gitTrace`) ever
 Drafting lives in the package too: `draftCommit`, `draftPullRequest` and `commitDraft` take a `DraftingModel`. `packages/host/src/git/drafting.ts` supplies that model from `UtilityWork.resolve("commit")`, which picks one of the person's API connections, never a harness. A chunked draft makes up to 80 model calls, and a harness would start its CLI process for each one and spend the person's subscription, so harnesses don't draft; a saved `agent:` choice from older builds reads as Automatic. `draftPullRequest` reads what the branch's commits change since `merge-base` with `origin/<base>`, never uncommitted files; the app doesn't call it. A pull request is written by the Thread's harness with its `pull_request_open` tool, by `PULL_REQUEST_WRITING`, in the session on screen or a new session of the Thread (`handGitAction` in `src/state/git-actions.ts`); the Changes form is the hand-written override. The `@` menu and the pull request's row attach it as a snapshot (`pull-request-context.ts`), as Git conflicts are. The commit prompt is the fixed `COMMIT_RULES` plus the person's style, or `COMMIT_STYLE` when they haven't written one; Settings shows `COMMIT_STYLE` as the default, so what is shown is what is sent. Structured output goes through `completeUtilityText` with the AI SDK's native structured output (`Output.object`, so Gemini gets `responseSchema`, OpenAI a non-strict `json_schema`, Anthropic `output_format` or a JSON tool, OpenAI-compatible `json_schema`) plus `extractJsonMiddleware`; a prompt-only "return JSON" request fails because Gemini wraps plain-text replies in ```json fences. A failed draft is logged under `git-drafting`, never with the model's text. `npm run test:git` checks the package against real temporary repositories and a fake model, including 120 random edits compared against full status reads.
 
 `ChangesPanel` stages, commits, and pushes. Commit drafting uses the host-only
-AI SDK connections in `utility-models.ts`, configured in Settings › Projects & Git ›
+AI SDK connections in `utility-models.ts`, configured in Settings › Git ›
 Commit messages, never a coding-agent session. API keys are sealed in the host's secret
 store (Secrets, above); no key is returned in a settings snapshot. Connections are per
 user, not per profile: they live in `~/.mako/utility-models` beside the other
@@ -214,7 +214,7 @@ names shows as the id. Which model drafts commits is the host's
 (`UtilityWork`), read by every view through one snapshot in
 `src/state/commit-model.ts`; with no key Generate becomes Connect API key,
 and a chosen key that's gone becomes Reconnect key, both opening
-`git#commit-messages`. Settings › Projects & Git › Commit messages holds it all: the
+`git#commit-messages`. Settings › Git › Commit messages holds it all: the
 connected keys as one radio group (the checked key writes, Automatic being
 the first), the Fast/Deep depth (the `commitAnalysis` preference), and the
 instructions. Settings › Models keeps only Your models (with when a model runs
@@ -248,9 +248,8 @@ storage and is never added to the signed-in person’s list. Agents read and
 change it, and when a model runs out, with the `settings` tool (`models`,
 `run-out`). The web's and phone's Settings › Models show the same list.
 
-Settings is eleven pages in four groups (`SETTINGS_GROUPS`, `settings-dialog.tsx`): Agents (Accounts, Models,
-Usage, Rules & skills), App (General, Appearance, Shortcuts), Work (Projects & Git, Integrations) and Mako
-(Devices & sync, Maintenance). A page that took in what were pages of their own is composed from them
+The [Settings map](product-surface.md#settings) lists the four groups. Git has its own page next to Projects.
+A page that took in what were pages of their own is composed from them
 (`sections/pages.ts`, `composeSection`): each old page a part under its own heading, its words and rows kept so
 search and the palette find each setting where it is now, and its id an alias, so `mako:settings` links, notices and
 agents' links land there; a link to a setting that moved off the page its id names lands where that setting is
@@ -651,7 +650,7 @@ can leave that credential valid until expiry. The clone keeps an ordinary HTTPS
 origin. Git identity, credential helpers and `gh` sign-in stay as they were.
 Publishing and choosing who authors a commit are separate decisions.
 
-On a paired desktop without a cloud plan, open **Settings → Projects & Git →
+On a paired desktop without a cloud plan, open **Settings → Git →
 GitHub for project sync** to connect GitHub. Enter the code on GitHub’s own
 approval page. Mako keeps the verified identity on your account for your
 trusted desktops. Connecting leaves the GitHub CLI, commit author and push

@@ -1,3 +1,4 @@
+import { modelTokens } from "./model-tokens"
 import { tokenize, type Segment } from "./mentions"
 
 export { chipLabel, threadLabel } from "./chip-label"
@@ -30,15 +31,27 @@ export interface DraftView {
   spans: DraftSpan[]
 }
 
-type DraftPiece = Segment & { start: number }
+type DraftPiece = (Segment | { kind: "model"; raw: string }) & { start: number }
 
 /** The draft in reading order, each piece with its offset; a record's anchor is a `context` piece. */
-export function draftPieces(text: string): DraftPiece[] {
+export function draftPieces(text: string, labels: ReadonlyMap<string, string>): DraftPiece[] {
   const pieces: DraftPiece[] = []
+  const tokens = modelTokens(text, labels)
+  let index = 0
   let at = 0
   for (const segment of tokenize(text)) {
-    pieces.push({ ...segment, start: at })
-    at += segment.kind === "text" ? segment.text.length : segment.raw.length
+    const end = at + (segment.kind === "text" ? segment.text.length : segment.raw.length)
+    if (segment.kind === "text" && tokens[index] && tokens[index]!.start < end) {
+      while (tokens[index] && tokens[index]!.start < end) {
+        const token = tokens[index++]!
+        if (token.start < at || token.start + token.raw.length > end) continue
+        if (token.start > at) pieces.push({ kind: "text", text: text.slice(at, token.start), start: at })
+        pieces.push({ kind: "model", ...token })
+        at = token.start + token.raw.length
+      }
+      if (at < end) pieces.push({ kind: "text", text: text.slice(at, end), start: at })
+    } else pieces.push({ ...segment, start: at })
+    at = end
   }
   return pieces
 }
@@ -51,8 +64,8 @@ export function draftView(
   const spans: DraftSpan[] = []
   let text = ""
   let copied = 0
-  for (const piece of draftPieces(draft)) {
-    if (piece.kind !== "thread" && piece.kind !== "context") continue
+  for (const piece of draftPieces(draft, labels)) {
+    if (piece.kind !== "thread" && piece.kind !== "context" && piece.kind !== "model") continue
     const label = labels.get(piece.raw)
     if (label === undefined) continue
     text += draft.slice(copied, piece.start)
@@ -200,6 +213,7 @@ function lastChip(text: string): string | undefined {
 
 /** Whether `token` still reads as itself with `after` straight behind it. */
 function keepsToken(token: string, after: string): boolean {
+  if (/^(model|harness):/.test(token)) return !after || /^[\s,.;:!?)}\]"'”’]/.test(after)
   const first = tokenize(token + after, false)[0]
   return first !== undefined && first.kind !== "text" && first.raw === token
 }

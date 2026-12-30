@@ -8,6 +8,8 @@ export interface BulkAction {
   label: string
   success?: (count: number) => string
   scope: string
+  /** Checked rows keep their revision while off screen. Only focus needs a mounted button. */
+  windowed?: { rows: readonly Selectable[]; reveal: (key: string) => void }
   /** Return the keys completed. A failed or superseded item must never be retried automatically. */
   run: (rows: Selectable[], current: (row: Selectable) => boolean) => Promise<string[]> | string[]
 }
@@ -18,15 +20,16 @@ function accountId(state: ReturnType<typeof cloudAccountStore.get>) {
 }
 
 interface Cell extends Selectable {
-  button: HTMLElement
+  button?: HTMLElement
   index: number
 }
 
 /** Only the summary repaints on a sweep. Index the mounted checks in display order after layout changes. */
 export class Checks {
+  private windowed?: BulkAction["windowed"]
   cells = new Map<string, Cell>()
   order: Cell[] = []
-  selection = new ListSelection((key, checked) => this.cells.get(key)?.button.setAttribute("aria-checked", String(checked)))
+  selection = new ListSelection((key, checked) => this.cells.get(key)?.button?.setAttribute("aria-checked", String(checked)))
   busy = false
   active?: Cell
   extending = false
@@ -59,6 +62,11 @@ export class Checks {
     this.extending = false
   }
 
+  update(windowed: BulkAction["windowed"]) {
+    this.windowed = windowed
+    this.sync()
+  }
+
   sync() {
     const order: Cell[] = []
     for (const button of this.root!.querySelectorAll<HTMLElement>("[data-list-check]")) {
@@ -66,10 +74,11 @@ export class Checks {
       if (key && !button.closest("[inert]")) order.push({ key, button, revision: button.dataset.listCheck!, index: order.length })
       else button.setAttribute("aria-checked", "false")
     }
-    this.cells = new Map(order.map(cell => [cell.key, cell]))
-    this.order = order
-    this.selection.sync(order)
-    for (const key of this.selection.keys()) this.cells.get(key)!.button.setAttribute("aria-checked", "true")
+    const mounted = new Map(order.map(cell => [cell.key, cell]))
+    this.order = this.windowed?.rows.map(({ key, revision }, index) => ({ key, revision, index, button: mounted.get(key)?.button })) ?? order
+    this.cells = this.windowed ? new Map(this.order.map(cell => [cell.key, cell])) : mounted
+    this.selection.sync(this.order)
+    for (const key of this.selection.keys()) this.cells.get(key)!.button?.setAttribute("aria-checked", "true")
     this.notify()
   }
 
@@ -80,7 +89,13 @@ export class Checks {
 
   focus(cell?: Cell) {
     this.active = cell
-    cell?.button.focus({ preventScroll: true })
+    if (!cell) return
+    const hidden = !this.cells.get(cell.key)?.button
+    if (hidden) this.windowed?.reveal(cell.key)
+    const button = this.cells.get(cell.key)?.button
+    button?.focus({ preventScroll: true })
+    if (hidden) button?.scrollIntoView({ block: "nearest" })
+    return button
   }
 
   async apply(action: BulkAction) {
@@ -165,7 +180,7 @@ function listen(root: HTMLElement, checks: Checks) {
     suppress = false
     const cell = cellAt(event.target)
     if (!cell || event.button !== 0 || event.pointerType === "touch" || event.shiftKey || checks.busy) return
-    if (!(event.target instanceof Node) || !cell.button.contains(event.target)) return
+    if (!(event.target instanceof Node) || !cell.button?.contains(event.target)) return
     event.preventDefault()
     suppress = true
     root.setPointerCapture(event.pointerId)
@@ -194,9 +209,9 @@ function listen(root: HTMLElement, checks: Checks) {
     const cell = cellAt(event.target)
     if (!(suppress && event.detail)) {
       if (!cell) return
-      if (!event.metaKey && !event.ctrlKey && !event.shiftKey && !(event.target instanceof Node && cell.button.contains(event.target))) {
+      if (!event.metaKey && !event.ctrlKey && !event.shiftKey && !(event.target instanceof Node && cell.button?.contains(event.target))) {
         if (!checks.busy) checks.clear()
-        cell.button.closest<HTMLElement>("[data-list-row]")?.focus({ preventScroll: true })
+        cell.button?.closest<HTMLElement>("[data-list-row]")?.focus({ preventScroll: true })
         return
       }
       if (!checks.busy) {
@@ -240,8 +255,7 @@ function listen(root: HTMLElement, checks: Checks) {
       if (!checks.extending || checks.active?.key !== cell.key) selection.begin(cell.key, true)
       checks.extending = true
       selection.extend(next.key)
-      checks.focus(next)
-      next.button.scrollIntoView({ block: "nearest" })
+      checks.focus(next)?.scrollIntoView({ block: "nearest" })
     } else return
     event.preventDefault()
     checks.notify()
@@ -264,6 +278,6 @@ export function useListBulk(root: RefObject<HTMLElement | null>, action: BulkAct
   // Stay ahead of the page's ordinary arrow handler even after changing views.
   useLayoutEffect(() => checks.attach(root.current!), [checks, root])
   useLayoutEffect(() => () => checks.reset(), [account, action.scope, checks])
-  useLayoutEffect(() => checks.sync())
+  useLayoutEffect(() => checks.update(action.windowed))
   return <BulkBar checks={checks} action={action} />
 }

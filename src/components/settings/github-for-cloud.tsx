@@ -9,7 +9,7 @@ type Desktop = Pick<GitHubDisconnect, "account" | "device" | "createdAt">
 type Phase = { kind: "loading" } | { kind: "ready"; github: GitHubCloudAccount | null } | { kind: "failed" }
 
 /**
- * Settings › Projects & Git › GitHub for cloud Threads: who Mako knows the person as on GitHub, which Mako's GitHub App checks a
+ * Settings › Git › GitHub for cloud Threads: who Mako knows the person as on GitHub, which Mako's GitHub App checks a
  * private repository against before a cloud machine gets it. From their sign-in with GitHub, or Connect GitHub; with
  * none, Connect GitHub is the one thing here. The desktop's, a laptop browser's and a phone's alike.
  */

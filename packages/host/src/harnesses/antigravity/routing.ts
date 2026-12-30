@@ -38,6 +38,9 @@ export const AGY_SPAWNS: NativeSpawnTools = {
   // Its prompt teaches `send_message` to a subagent's conversation ID. With none of its own here, its model still
   // reached for it to pass the person's correction to a Fin (`fin:payments`, `eval:orch-tools:live` on 1.5.22, 2026-12-04).
   messages: { tools: ["send_message"], send: `mcp_${MAKO_THREAD_SERVER}_agents_send` },
+  // schedule always creates work. A single timer maps to wait, a recurring prompt to automation.
+  // Listing and stopping existing timers use manage_task and stay available on resume.
+  schedules: { create: `mcp_${MAKO_THREAD_SERVER}_automation`, tools: { schedule: () => true } },
   tools: {
     invoke_subagent: () => ({}),
     swarm: (input) => {

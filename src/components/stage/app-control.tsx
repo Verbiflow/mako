@@ -24,7 +24,8 @@ import {
   MenuTrigger,
 } from "@/components/ui/menu"
 import { Shimmer } from "@/components/ui/shimmer"
-import { AppProbeMenu } from "@/components/stage/app-probe"
+import { CodePiece } from "@/components/ui/code-piece"
+import { appProbeCode } from "@/desk/pieces"
 import { AppMarkIcon } from "@/components/rail/app-mark"
 import { cn } from "@/lib/utils"
 import { ACTION_TOAST_MS } from "@/lib/toast-duration"
@@ -661,7 +662,11 @@ function ReadyMenu({ cwd, view, target }: { cwd: string; view: Ready; target: st
         </MenuItem>
       ) : null}
       {view.phase === "waiting" ? null : <Rows cwd={cwd} view={view} now={now} />}
-      {view.phase === "waiting" || !driver?.probe ? null : <AppProbeMenu cwd={cwd} now={now} />}
+      {view.phase === "waiting" || !driver?.probe ? null : (
+        <CodePiece code={appProbeCode} what="App probe">
+          {({ AppProbeMenu }) => <AppProbeMenu cwd={cwd} now={now} />}
+        </CodePiece>
+      )}
       <MenuSeparator />
       {view.phase === "running" ? (
         <>

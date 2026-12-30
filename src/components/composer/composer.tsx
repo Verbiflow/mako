@@ -1,3 +1,5 @@
+import { useMentionCatalog } from "./use-mention-catalog"
+import { useModelMenu } from "./model-menu"
 import { useRailAcp } from "@/state/acp-state"
 import { composerMention, referenceName, useReferenceLabelKey } from "@/state/reference-names"
 import { GIT_CONFLICT_CONTEXT } from "@/lib/git-conflict-context"
@@ -93,7 +95,7 @@ import {
   savedSessionPlaceholder,
 } from "@/lib/composer-action"
 import { textOf } from "@/lib/format"
-import { replaceMention, type ActiveMention } from "@/lib/mentions"
+import { browsingModels, replaceMention, type ActiveMention } from "@/lib/mentions"
 import {
   prefetchThreadReferences,
   prepareThreadReferences,
@@ -348,11 +350,12 @@ function ComposerEditor({ here }: { here: ReturnType<typeof useOnScreen> }) {
   // its label (`draftView`). Everything else here works on the draft; offsets
   // cross between the two only at the textarea.
   const labelKey = useReferenceLabelKey(draft)
+  const catalog = useMentionCatalog(workspaceCwd)
   const labels = useMemo(() => {
-    const all = new Map(threadLabelMap(labelKey))
+    const all = new Map([...catalog.labels, ...threadLabelMap(labelKey)])
     for (const record of attachments.items) all.set(attachmentReference(record), chipLabel(recordLabel(record)))
     return all
-  }, [labelKey, attachments.items])
+  }, [catalog, labelKey, attachments.items])
   const view = useMemo(() => draftView(draft, labels), [draft, labels])
   const viewRef = useRef(view)
   /**
@@ -1344,7 +1347,14 @@ function ComposerEditor({ here }: { here: ReturnType<typeof useOnScreen> }) {
   const plan = useRef<PlanHandle>(null)
   const [planning, setPlanning] = useState(false)
 
+  const browsing = mention?.sigil === "@" && browsingModels(mention.query)
+  const models = useModelMenu(catalog, browsing ? mention.query : undefined, pick, () => {
+    dismissed.current = mention
+    setMention(null)
+  })
+
   const onKeyDown = (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if (models.keyDown(event)) return
     if (event.nativeEvent.isComposing) return
     const way = historyKey(event)
     if (way) {
@@ -1801,8 +1811,9 @@ function ComposerEditor({ here }: { here: ReturnType<typeof useOnScreen> }) {
               </span>
             </div>
           ) : null}
-          {mention ? (
+          {browsing ? models.menu : mention ? (
             <MentionMenuSlot
+              catalog={catalog}
               key={mention.start + mention.sigil}
               kind={mention.sigil}
               leading={!draft.slice(0, mention.start).trim()}
@@ -1864,6 +1875,8 @@ function ComposerEditor({ here }: { here: ReturnType<typeof useOnScreen> }) {
             />
             <textarea
               ref={textarea}
+              aria-label="Message"
+              {...models.aria}
               value={composingText ?? view.text}
               rows={1}
               onChange={(event) => {

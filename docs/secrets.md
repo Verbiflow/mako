@@ -95,7 +95,7 @@ with OAuth and need no key.
 ## Environment values at process launch
 
 A signed-in computer can manage project variables without access to hosted machines.
-To receive values it needs explicit permission under Settings › Projects & Git › Environment. Answering a variable
+To receive values it needs explicit permission under Settings › Projects › Environment. Answering a variable
 request saves the value at its chosen scope. It leaves device permissions alone, including when a phone
 answers a request from another computer.
 

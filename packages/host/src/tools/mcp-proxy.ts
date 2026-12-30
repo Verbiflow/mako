@@ -358,7 +358,7 @@ function answerMissing(response: ServerResponse, message: JSONRPCMessage | undef
   const them = missing.length === 1 ? "it" : "them"
   const text = onMachine
     ? `${server} needs ${missing.join(", ")}, which ${missing.length === 1 ? "lives" : "live"} on the person's own device: a cloud machine doesn't get ${them}.`
-    : `${server} needs ${missing.join(", ")}: the person gives ${them} on the card Mako showed them, or in Settings › Integrations › MCP servers.`
+    : `${server} needs ${missing.join(", ")}: the person gives ${them} on the card Mako showed them, or in Settings › Tools & MCP › MCP servers.`
   if (id === undefined) response.writeHead(202).end()
   else response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ jsonrpc: "2.0", id, error: { code: -32002, message: text } }))
 }

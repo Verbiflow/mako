@@ -40,7 +40,7 @@ type AcpLiveEngine = LiveEngineApi<AcpLive>
 export interface AcpClientContext {
   live: AcpLive
   source: ProviderAcpSource
-  options: Pick<AdmittedStartOptions, "nativeCalls" | "conversationTools" | "keptNotes">
+  options: Pick<AdmittedStartOptions, "nativeCalls" | "nativeRouting" | "conversationTools" | "keptNotes">
   dependencies: Pick<AcpEngineDependencies, "writeHolds" | "builds" | "attachments" | "trustedLate" | "projectTrust">
   engine: AcpLiveEngine
   decoder: AcpDecoder
@@ -117,7 +117,7 @@ export function acpClient(context: AcpClientContext) {
       // A call hook records nothing: it's Mako's, not the transcript's. It answers at once, but for a call that may
       // write, which waits for its turn's checkpoint where the turn holds writes.
       if (source.callHooks?.method === method && options.nativeCalls) {
-        let answer = source.callHooks.answer(params, options.nativeCalls())
+        let answer = source.callHooks.answer(params, options.nativeCalls(), Boolean(options.nativeRouting))
         // A build waits for its slot before the checkpoint, so the checkpoint holds the workspace as it runs.
         const shell = source.callHooks.shell?.(params)
         if (shell && !shell.before) dependencies.builds?.ended(id, shell.command)

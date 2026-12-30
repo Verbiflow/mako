@@ -38,7 +38,6 @@ import { FinMark } from "@/components/stage/child-tabs"
 import { NOT_OPENABLE } from "@/components/rail/apex-asks"
 import { RoutedOpenContext } from "@/components/transcript/routed-open"
 import { LiveMark } from "@/components/ui/live-mark"
-import { Shimmer } from "@/components/ui/shimmer"
 import { useTickingText } from "@/components/ui/second-clock"
 import { observeVisibleAnimation } from "@/lib/visible-animation"
 import { useHarnessIdentity, harnessLabel } from "@/lib/harness-label"
@@ -263,7 +262,6 @@ export const ShiverLineRow = memo(function ShiverLineRow({
   const waited = useTickingText(ticking, (now) => (ticking ? finLine(state, now) ?? "" : ""))
   const line = landing ? landingLine(landing) : ticking ? waited : finLine(state)
   const evidence = state.kind === "queued" ? state.evidence : undefined
-  const live = (state.kind === "working" && !quiet) || state.kind === "starting"
   const lead = openAsk(state)?.on === "lead"
   const moved = finMoved(agent)
   const sharing = agent.child?.sharing
@@ -329,13 +327,9 @@ export const ShiverLineRow = memo(function ShiverLineRow({
               {line ? " ·" : null}
             </span>
           ) : null}
-          {live && line ? (
-            <Shimmer text={line} className="min-w-0 truncate" />
-          ) : (
-            <span className={cn("min-w-0", evidence && compact ? "break-words" : "truncate", evidence && "text-muted-foreground")} title={line}>
-              {line}
-            </span>
-          )}
+          <span className={cn("min-w-0", evidence && compact ? "break-words" : "truncate", evidence && "text-muted-foreground")} title={line}>
+            {line}
+          </span>
         </span>
       </span>
       {ticking || landing ? null : (

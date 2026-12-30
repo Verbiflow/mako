@@ -78,7 +78,7 @@ export function createDevinAcpSource(stores: NativeStores): ProviderAcpSource {
       submitRuns: (text) => /^\s*[/!]/.test(text),
     },
     clientCapabilities: { _meta: { "cognition.ai/subagentSupport": true } },
-    nativeRouting: { kind: "per-call", via: "The PreToolUse command hook the launch's copy of `config.json` appends refuses `run_subagent` before it runs, with words naming `agents_start` that the model reads as the call's result (`Tool rejected: …`). On a launch with Mako's hooks (one routing calls).", verified: DEVIN_ROUTING_VERIFIED, spawns: DEVIN_SPAWNS },
+    nativeRouting: { kind: "per-call", via: "The launch's copy of `config.json` disables subagents. A `run_subagent` call that still reaches PreToolUse is refused with guidance to use `agents_start`.", verified: DEVIN_ROUTING_VERIFIED, spawns: DEVIN_SPAWNS },
     layer: DEVIN_LAYER,
     modelRoutes: { kind: "absent", reason: "Devin runs its models through Devin's own service and takes no endpoint of the person's." },
     accountContinuation: { kind: "resumes", via: "Every account's data folder links Devin's own `sessions.db` (only `credentials.toml` is its own), so `session/load` under another account opens the same session and its next turn sends the whole conversation, signed thinking included, on that account's key.", verified: "Devin 3000.16.11 against the scripted Windsurf server, 2026-12-03 (`scripts/prove-devin-account-switch.ts`): a session made on one account's key loaded under another's, and its next request carried the first account's turns and signed thinking on the second key alone. Devin's service accepting another seat's signed thinking isn't observable there; a refusal hands off with history." },
@@ -103,8 +103,7 @@ export function createDevinAcpSource(stores: NativeStores): ProviderAcpSource {
     promptSuggestions: { kind: "unavailable", reason: "Its ACP (CLI 3000.16.11) sends no next prompt." },
     review: {
       kind: "mako",
-      reason: "Devin has no command that only reviews: its `/loop` reviews the diff and fixes it. It has a read-only review subagent, which Mako's prompt hands the review to.",
-      reviewer: "Hand the review to your review subagent: call `run_subagent` with the `subagent_review` profile, and report what it finds.",
+      reason: "Devin has no command that only reviews: its `/loop` reviews the diff and fixes it. Mako asks for a read-only review in this Thread.",
     },
     // Measured 2026-11-03 (`scripts/probe-steer-semantics.ts`): steered 4 s into a 15 s command, the model heard it
     // 6.0 s later, when Devin handed the command back; a Stop ended the turn in 0.1 s. The command runs to its end.

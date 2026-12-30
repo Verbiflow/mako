@@ -24,6 +24,7 @@ import { quietTitle } from "@/lib/quiet-device"
 import {
   foldedThreadState,
   presenceThreadStatus,
+  railRowLit,
   sameFoldedThreadState,
   sessionStateText,
   type FoldedThread,
@@ -99,10 +100,6 @@ export const LiveAgentRow = memo(function LiveAgentRow({
   const fins = allOpen && withFins ? { ...shownFins, open: true } : shownFins
   const work = useThreadMarks((state) => (thread ? state.byThread[thread]?.status : undefined)) ?? null
   const markedUnread = useThreadMarks((state) => (thread ? state.byThread[thread]?.unreadAt != null : false))
-  const viewedMember = useThreads((state) => {
-    const path = state.opening?.ref.path ?? state.viewing?.ref.path
-    return path === undefined ? undefined : Boolean(folded?.members.some((member) => member.kind === "native" && member.ref.path === path))
-  })
   const liveOnScreen = useRailAcp((state) =>
     Boolean(
       state.activeKey &&
@@ -111,7 +108,7 @@ export const LiveAgentRow = memo(function LiveAgentRow({
           : presence.key === state.activeKey)
     )
   )
-  const lit = draftOpen || (viewedMember ?? liveOnScreen)
+  const lit = useThreads(state => railRowLit(state, draftOpen, liveOnScreen, folded))
   // In a browser every computer is elsewhere: the cloud and a machine of the person's own are marked, as the places
   // apart from their Macs. The row's tip names the place.
   const routed = useWindowRoutes((state) => state.routes !== null)

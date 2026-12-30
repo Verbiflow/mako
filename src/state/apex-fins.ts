@@ -24,13 +24,13 @@ import { type Origin, personNow } from "@/state/screen-origin"
 export { threadAsking, threadChildren, threadRollup }
 
 /** A Fin on its parent's host can open through that parent even when only the roster is listed here. */
-type FinOpening = { kind: "conversation"; key: string } | { kind: "remote"; parent: string } | { kind: "saved"; ref: ThreadRef } | { kind: "native"; ref: ThreadRef }
+type LiveFinOpening = { kind: "conversation"; key: string } | { kind: "remote"; parent: string }
+type FinOpening = LiveFinOpening | { kind: "saved"; ref: ThreadRef } | { kind: "native"; ref: ThreadRef }
 
 // Openable rows fall back to the same first saved Session. A catalog replacement retires the lookup.
 const savedByCatalog = new WeakMap<readonly ThreadRef[], Map<string, ThreadRef>>()
 
-function savedFin(thread: string): ThreadRef | undefined {
-  const refs = threadsStore.get().threads
+function savedFin(refs: readonly ThreadRef[], thread: string): ThreadRef | undefined {
   let index = savedByCatalog.get(refs)
   if (!index) {
     index = new Map()
@@ -40,9 +40,8 @@ function savedFin(thread: string): ThreadRef | undefined {
   return index.get(thread)
 }
 
-export function finOpening(state: AcpState, child: NativeAgent): FinOpening | undefined {
-  const target = child.child
-  if (!target) return undefined
+/** Only a local Fin without a live conversation can fall back to the catalog. */
+function finRoute(state: AcpState, target: NonNullable<NativeAgent["child"]>): LiveFinOpening | "local" | undefined {
   const thread = target.thread
   // The owner's current Session wins over a conversation held from a previous visit to the same Fin.
   const parent = remoteFinParent(state, thread)
@@ -61,19 +60,36 @@ export function finOpening(state: AcpState, child: NativeAgent): FinOpening | un
   }
   // A path from another host is never a path on this computer.
   if (parent) return target.place || target.state?.kind === "queued" ? undefined : { kind: "remote", parent }
-  const saved = savedFin(thread)
+  return "local"
+}
+
+export function finOpening(state: AcpState, child: NativeAgent): FinOpening | undefined {
+  const target = child.child
+  if (!target) return undefined
+  const route = finRoute(state, target)
+  if (route !== "local") return route
+  const saved = savedFin(threadsStore.get().threads, target.thread)
   if (saved) return { kind: "saved", ref: saved }
-  if (target.path && target.nativeId) return { kind: "native", ref: { harness: child.provider, nativeId: target.nativeId, path: target.path, title: child.title, threadId: thread } }
+  if (target.path && target.nativeId) return { kind: "native", ref: { harness: child.provider, nativeId: target.nativeId, path: target.path, title: child.title, threadId: target.thread } }
   return undefined
 }
 
 /** Whether a Fin's row opens anything here (`finOpening`), for the row to draw itself by. */
 export function useFinOpenable(child: NativeAgent): boolean {
-  return useAcp((state) => finOpening(state, child) !== undefined)
+  const target = child.child
+  const live = useRailAcp(state => {
+    const route = target && finRoute(state, target)
+    return route === "local" ? "local" : route !== undefined
+  })
+  // A saved Session can arrive or leave without a roster update.
+  return useThreads(state => {
+    if (live !== "local" || !target) return live === true
+    return Boolean(target.path && target.nativeId) || savedFin(state.threads, target.thread) !== undefined
+  })
 }
 
 export function useThreadChildren(thread: string | undefined): readonly NativeAgent[] {
-  return useAcp((state) => threadChildren(state, thread))
+  return useRailAcp((state) => threadChildren(state, thread))
 }
 
 /** What a Thread's Fins ask the person (`personAsks`), the same array while its roster is unchanged. */

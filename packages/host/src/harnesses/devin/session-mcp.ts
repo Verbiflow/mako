@@ -43,7 +43,6 @@ export async function prepareDevinMcp(
   holdsWrites = false
 ) {
   const gate = routesCalls ? conversationCallGate(servers) : undefined
-  const ownConfig = gate !== undefined
   const root = await mkdtemp(join(tmpdir(), "mako-devin-mcp-"))
   const source = env.XDG_CONFIG_HOME || join(homedir(), ".config")
   try {
@@ -64,7 +63,7 @@ export async function prepareDevinMcp(
       if (error.code === "ENOENT") return []
       throw error
     })
-    const written = new Set(["mcp_config.json", ...ownConfig ? ["config.json"] : []])
+    const written = new Set(["mcp_config.json", ...gate ? ["config.json"] : []])
     for (const entry of nativeEntries) {
       if (!written.has(entry.name))
         await linkEntry(
@@ -99,9 +98,15 @@ export async function prepareDevinMcp(
       }
     }
     await publishFile(join(directory, "mcp_config.json"), JSON.stringify(config), { mode: 0o600 })
-    if (ownConfig) {
+    if (gate) {
       const settings = DevinSettings.parse(JSON.parse(await nativeFile(join(source, "devin", "config.json"))))
-      const config = { ...settings, ...gate && { hooks: withDevinGate(settings.hooks, gate, holdsWrites) } }
+      // In 3000.18.13 ACP, disabled_tools still offered run_subagent on both new and resumed sessions.
+      // The dedicated switch removed both subagent tools. Keep the hook for builds that still offer a spawn.
+      const config = {
+        ...settings,
+        subagents_enabled: false,
+        hooks: withDevinGate(settings.hooks, gate, holdsWrites),
+      }
       await publishFile(join(directory, "config.json"), JSON.stringify(config), { mode: 0o600 })
     }
     env.XDG_CONFIG_HOME = root
@@ -160,6 +165,9 @@ const DEVIN_SHELL = "exec"
 /** What the hook before a tool matches on a launch that holds no writes: the shell, and the tools that start an agent, each refused (`DEVIN_SPAWNS`). */
 export const DEVIN_ROUTED_MATCHER = `^(${[DEVIN_SHELL, ...Object.keys(DEVIN_SPAWNS.tools)].join("|")})$`
 
+// Devin only delivers guidance after a tool returns. Its computer tool stays usable if Control cannot do the work.
+const DEVIN_POST_MATCHER = `^(${[DEVIN_SHELL, ...DEVIN_SPAWNS.computer ?? []].join("|")})$`
+
 const quote = (text: string) => `'${text.replaceAll("'", "'\\''")}'`
 
 /**
@@ -182,7 +190,7 @@ function withDevinGate(hooks: z.infer<typeof DevinSettings>[string] | undefined,
     const seconds = event === "pre" ? BUILD_HOOK_SECONDS : 8
     const url = event === "pre" ? buildWaitUrl(`${gate.url}/pre`) : `${gate.url}/post`
     return {
-      matcher: event === "post" ? `^${DEVIN_SHELL}$` : holdsWrites ? DEVIN_WRITE_MATCHER : DEVIN_ROUTED_MATCHER,
+      matcher: event === "post" ? DEVIN_POST_MATCHER : holdsWrites ? DEVIN_WRITE_MATCHER : DEVIN_ROUTED_MATCHER,
       hooks: [{ type: "command", command: `curl -s -m ${seconds} -X POST --data-binary @- -H ${quote(`Authorization: ${gate.authorization}`)} ${quote(url)}`, timeout: seconds + 2 }],
     }
   }

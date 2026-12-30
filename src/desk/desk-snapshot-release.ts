@@ -8,13 +8,21 @@ const KEEP_EVERY_MS = 30_000
 /** The copy never stays longer than this, whatever the host does: by then the desk has said why it can't draw. */
 const RELEASE_BY_MS = 60_000
 
-/**
- * Once the transcript is drawn, the copy stays until the live page has been still this long: the panels around the
- * transcript (Changes, the rail's rows) are their own chunks and reads, and each lands a frame or two apart.
- */
-const STILL_MS = 120
-/** ...but never longer than this after the transcript is drawn: a page that keeps changing (a streaming turn) is live. */
+/** A streaming transcript can keep moving. It should still take over from the copy. */
 const SETTLE_BY_MS = 1_500
+
+/**
+ * Follow what can move under the person's pointer. Text, status and animation attributes change even when
+ * the page stands still. Scroll restoration, on the other hand, can move the transcript without a DOM mutation.
+ */
+function deskLayout(root: HTMLElement): (Element | number)[] {
+  const layout: (Element | number)[] = []
+  for (const node of root.querySelectorAll("[data-rail-scroller], [data-rail], .companion-panel, .composer-input, [data-transcript-viewport]")) {
+    const { x, y, width, height } = node.getBoundingClientRect()
+    layout.push(node, x, y, width, height, node.scrollTop, node.scrollHeight)
+  }
+  return layout
+}
 
 /** Whether the live desk has drawn what the copy shows: its boot, and the open Thread's newest page or why there is none. */
 function transcriptDrawn(): boolean {
@@ -35,21 +43,47 @@ function transcriptDrawn(): boolean {
 export function bindDeskSnapshot(): () => void {
   // Only the desktop keeps one: its storage is its profile's own, and its window is the one that starts cold.
   if (!window.mako) return () => {}
-  let lastChange = performance.now()
-  const changes = new MutationObserver(() => { lastChange = performance.now() })
   const root = document.getElementById("root")
-  const shown = Boolean(document.getElementById(SNAPSHOT_LAYER))
-  if (root && shown) changes.observe(root, { subtree: true, childList: true, characterData: true, attributes: true })
+  const copy = document.getElementById(SNAPSHOT_LAYER)
+  const restoringChanges = Boolean(copy?.querySelector("[data-changes-header]"))
+  let frame: number | undefined
+  let released = !copy
   const letGo = () => {
-    changes.disconnect()
+    if (released) return
+    released = true
+    clearTimeout(deadline)
+    if (frame !== undefined) cancelAnimationFrame(frame)
+    frame = undefined
+    // A restored Thread is already in view. Revealing its entrance fade halfway would dim the text.
+    for (const column of root?.querySelectorAll(".animate-thread") ?? []) {
+      for (const animation of column.getAnimations()) {
+        if (animation instanceof CSSAnimation && animation.animationName === "mako-thread") animation.finish()
+      }
+    }
     releaseDeskSnapshot()
-    if (shown) performance.mark("mako:snapshot-released")
+    performance.mark("mako:snapshot-released")
   }
-  let releasing = !shown
-  const settle = (drawnAt: number) => {
-    const now = performance.now()
-    if (now - lastChange >= STILL_MS || now - drawnAt >= SETTLE_BY_MS) requestAnimationFrame(() => requestAnimationFrame(letGo))
-    else setTimeout(() => settle(drawnAt), STILL_MS)
+  const deadline = copy ? setTimeout(letGo, RELEASE_BY_MS) : undefined
+  const settle = () => {
+    const started = performance.now()
+    let previous: (Element | number)[] | undefined
+    const check = () => {
+      if (!transcriptDrawn()) {
+        frame = undefined
+        return
+      }
+      const pending = root?.querySelector("[data-transcript-viewport][data-preserve-scroll], [data-composer][inert]") ||
+        (restoringChanges && root?.querySelector('[data-git-loading="changes"]'))
+      const layout = root && !pending ? deskLayout(root) : undefined
+      const still = layout && previous?.length === layout.length && previous.every((value, index) => value === layout[index])
+      if (still || performance.now() - started >= SETTLE_BY_MS) {
+        letGo()
+        return
+      }
+      previous = layout
+      frame = requestAnimationFrame(check)
+    }
+    frame = requestAnimationFrame(check)
   }
   // When the boot answered and the live desk drew, marked for `npm run bench:desk-start` with or without a copy up.
   let booted = false
@@ -59,17 +93,16 @@ export function bindDeskSnapshot(): () => void {
       booted = true
       performance.mark("mako:boot")
     }
-    if (!drawn && transcriptDrawn()) {
+    if (drawn && (released || frame !== undefined)) return
+    if (!transcriptDrawn()) return
+    if (!drawn) {
       drawn = true
       performance.mark("mako:desk-drawn")
     }
-    if (releasing || !drawn) return
-    releasing = true
-    settle(performance.now())
+    if (!released && document.visibilityState === "visible") settle()
   }
   const stopStore = store.subscribe(release)
   const stopAcp = acpStore.subscribe(release)
-  const deadline = shown ? setTimeout(letGo, RELEASE_BY_MS) : undefined
   release()
 
   const keep = () => {
@@ -78,16 +111,22 @@ export function bindDeskSnapshot(): () => void {
   const every = setInterval(() => {
     if (document.visibilityState === "visible") whenIdle(keep, { timeout: 2_000 })
   }, KEEP_EVERY_MS)
-  const hidden = () => { if (document.visibilityState === "hidden") keep() }
+  const visibility = () => {
+    if (document.visibilityState === "hidden") {
+      if (frame !== undefined) cancelAnimationFrame(frame)
+      frame = undefined
+      keep()
+    } else if (!released) release()
+  }
   window.addEventListener("pagehide", keep)
-  document.addEventListener("visibilitychange", hidden)
+  document.addEventListener("visibilitychange", visibility)
   return () => {
     stopStore()
     stopAcp()
     clearTimeout(deadline)
     clearInterval(every)
-    changes.disconnect()
+    if (frame !== undefined) cancelAnimationFrame(frame)
     window.removeEventListener("pagehide", keep)
-    document.removeEventListener("visibilitychange", hidden)
+    document.removeEventListener("visibilitychange", visibility)
   }
 }

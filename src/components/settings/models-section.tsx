@@ -173,7 +173,7 @@ function YourModelRow({
       onKeyDown={keys}
       {...events}
       className={cn(
-        "group/row relative flex cursor-grab items-center gap-3 px-2.5 py-2 outline-none active:cursor-grabbing",
+        "group/row relative flex cursor-grab items-center gap-3 max-sm:flex-wrap max-sm:gap-1.5 px-2.5 py-2 outline-none active:cursor-grabbing",
         "transition-[background-color,opacity] duration-150 hover:bg-fill-hover focus-visible:bg-fill-hover",
         dragging && "opacity-40"
       )}
@@ -188,7 +188,7 @@ function YourModelRow({
       <span className="flex size-7 shrink-0 items-center justify-center bg-fill-hover">
         <HarnessIcon harness={entry.harness} className="size-3.5" />
       </span>
-      <div className="min-w-0 flex-1">
+      <div className="min-w-0 flex-1 max-sm:basis-1/2">
         <p className="flex items-center gap-2 text-ui font-medium">
           <span className="truncate">{label}</span>
           {setup ? <Chip title="Mako sets projects up with this harness">Setup</Chip> : null}

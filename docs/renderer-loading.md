@@ -148,6 +148,20 @@ is needed. Until December 2026 the boundary and the watcher imported the
 desktop's actions for "is there a bridge" and "show the report", and with them
 the whole state layer: 1.37 MB parsed before the copy could draw.
 
+The model button, Older Cloud copies link, app controls and side tabs draw
+with the desk. Their menus, results and panels load through `CodePiece`
+on demand. The first idle pass warms Models, Files and Control alongside
+Settings. The others warm after the transcript settles. Pointer entry or focus
+on the model button starts the read early. The loaded menu stays mounted
+through closing so its exit animation and keyboard focus return still run.
+The transcript keeps the live preview anchor and reads its card when it has
+something to show. A thumbnail needs just the pinch gesture to open a
+picture. The full zoom engine loads with a viewer or binary diff. Only a
+window that can't use the orb worker reads the fallback drawing engine.
+
+`node scripts/test-desk-pieces.mjs` checks the static import paths to these
+features. `npm run check:desk-start` measures the resulting production chunks.
+
 What the desk costs once loaded is `npm run audit:desk`
 (`scripts/audit-desk-performance.mjs`): the whole desk on the mock bridge
 (`scripts/desk-performance.html`), built for production, in a hidden Electron
@@ -210,19 +224,31 @@ so another build, or Vite in development, draws nothing. It's drawn inert and
 skipped row would stand at its placeholder). The window opens at its default
 size and is fitted to the screen after, so each scrolled offset is put back at
 every size until the copy goes: put back once, at the taller size, the
-transcript was cut short and moved when the live desk took over.
+transcript was cut short and moved when the live desk took over. At the
+newest turn the copy remembers the end of the transcript. A pixel offset
+there can land many turns earlier once the copy lays out every skipped row.
 
 `bindDeskSnapshot` (`src/desk/desk-snapshot-release.ts`) takes the copy away
 once the live desk has drawn the same thing: the boot answered, and the open
-conversation's newest page read, or its refusal. The panels around the
-transcript (Changes, the rail) are their own chunks and reads and land a
-frame or two apart, so the copy then stays until the live page has been still
-for 120 ms, at most 1.5 s, and goes two frames after. A mutation observer
-watches the page only while the copy is up. A fresh copy is kept when the
-window goes away or is hidden, and every 30 s at an idle moment while it's
-shown; nothing watches the page between, so a stream or a scroll pays nothing
-for it. `scripts/test-desk-snapshot-ui.mjs` holds what the copy keeps and
-leaves out, the refusal of another build's copy, and the fitted scroll.
+conversation's newest page read, or its refusal. The rail, Changes,
+composer and transcript can land in different frames. The handoff compares
+their positions, sizes and scroll offsets across consecutive frames. It
+waits while the composer opens its draft, a bookmark restores or a Changes
+panel the copy showed is loading. Changes uses `CodePiece` to draw as soon
+as its module arrives, avoiding the Suspense fallback delay. The restored
+transcript finishes its entrance fade behind the copy. Bringing a hidden
+window back starts the layout check afresh.
+
+Text and attribute updates that leave the layout alone no longer
+restart a 120 ms wait. A continuously moving page still takes over after
+1.5 s, and the boot failure limit remains 60 s.
+
+The window keeps a fresh copy when it goes away or hides, and every 30 s
+at an idle moment while shown. Nothing watches the page between copies,
+so a stream or a scroll pays nothing for it.
+`scripts/test-desk-snapshot-ui.mjs` holds what the copy keeps and leaves
+out, the refusal of another build's copy, fitted scroll and the
+handoff during a panel resize with a focused draft.
 
 For the copy to be the desk that starts, a window's first start opens the
 conversation the app last showed (`mako:last-conversation`, written with the
