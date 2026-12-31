@@ -1,3 +1,4 @@
+import { ReaderEvidence } from "../../base/worker-evidence.js"
 import { StoppableWorker } from "../../base/worker-stop.js"
 import { z } from "zod"
 import type { ProviderBinding } from "../../contracts/conversation-control.js"
@@ -43,7 +44,11 @@ export class CodexQuestionReader {
   }
 
   private start(): StoppableWorker {
-    const reader = new StoppableWorker(new URL("./question-worker.js", import.meta.url), { resourceLimits: { maxOldGenerationSizeMb: 128 } })
+    const evidence = new ReaderEvidence("native-questions")
+    const reader = evidence.track(new StoppableWorker(new URL("./question-worker.js", import.meta.url), {
+      workerData: { readerState: evidence.state },
+      resourceLimits: { maxOldGenerationSizeMb: 128 },
+    }))
     this.worker = reader
     reader.on("message", (raw) => {
       const parsed = reply.safeParse(raw)

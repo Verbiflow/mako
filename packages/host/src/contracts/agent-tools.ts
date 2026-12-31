@@ -167,7 +167,7 @@ export interface AgentsListInput {
    * on this device an `@` picker offers, newest first (`AgentsThreads`).
    */
   scope?: "children" | "tree" | "all" | "shiver" | "apexes" | "threads" | typeof LEGACY_SHIVER_SCOPE
-  /** With `threads`: words of a title, a Thread ID or a Fin's name. */
+  /** With threads, search titles, IDs or names. With shiver, search sibling names and displayed topics. */
   query?: string
   /**
    * The `mark` an earlier list answered: only the Fins whose state, report, open questions or pull requests changed
@@ -1034,12 +1034,12 @@ export function ago(at: number, now: number): string {
 }
 
 const START = [
-  `Start a ${FIN_WORD}, an agent the person can steer, for long, independent or reading-heavy work, or a requested agent, subagent, harness or model.`,
+  `Start a ${FIN_WORD}, an agent the person can steer, for long, independent or reading-heavy work, or when asked for a separate agent.`,
   `Omit place for automatic placement, which may run elsewhere. Pin execution with place: "here" for this host, "device:<name>" for a named device or "cloud" for cloud. Honor the requested destination, harness, model and reasoning. For a model alone choose its maker's harness.`,
   `Give a self-contained brief, paths to edit in touches, and parallel writers separate workspace branches. To choose a local ${FIN_WORD}'s starting point, pair workspace.base with workspace.branch. Existing branches keep their tips. Keep small unowned tasks unless asked to delegate.`,
   `End your turn after background starts unless wake is never. Use mode wait only when you need the result now. Continue on an inline result. Still pending after ${WAIT_WORDS}: end your turn. Never poll.`,
   `Start only needed, unowned pieces worth 15+ minutes together unless asked otherwise. Link dependencies with after, merge in order and check the whole. One owner per change. Skip optional starts once verified.`,
-  `Never duplicate its work or run an agent CLI instead. Use agents_move to change its harness, thread_move for this Thread.`,
+  `Never duplicate its work or run an agent CLI instead. Use agents_move to retune your Fin, thread with action model for yourself, thread_move to move this Thread.`,
   APEX_QUIET,
 ].join(" ")
 
@@ -1132,7 +1132,7 @@ export const AGENT_TOOLS: readonly AgentToolDefinition[] = [
       ].join(" "),
       fields: {
         scope: `children (default): your ${FIN_WORD}s at work, waiting or needing a decision, and those that ended or went idle in the last day; what needs you is always listed, older ones counted in folded. all: every one. tree: adds every ${FIN_WORD} below them, folded the same way. shiver (from a ${FIN_WORD}): your ${SHIVER_WORD}: your lead (the Thread that started you) and the other ${FIN_WORD}s it started, what each was asked and last reported. apexes: the person's ${APEX_WORD}es on every device and in the cloud, each with what it handles (line, covers, not), where it runs, whether it's working, and what of yours it holds unread (held) or hasn't answered (owes). threads: this device's conversations, with the refs context and thread_read take.`,
-        query: `With scope threads: words of a title, a Thread ID or a ${FIN_WORD}'s name.`,
+        query: `With threads, search titles, Thread IDs or ${FIN_WORD} names. With shiver, match part of a sibling name or topic, or fin:<name> for an exact name.`,
         since: "The mark an earlier list answered: only the Fins that changed since (state, report, open questions or pull requests) are listed, the rest counted in unchanged. One waiting on you is always listed. A mark from another host or an earlier host life lists every Fin.",
         ended: `With children, tree or shiver: also list the ${FIN_WORD}s that ended or went idle over a day ago, which folded counts.`,
         presentation: "full (default): every PR fact inline. summary: counts and same-Session PR pages, lost at expiresAt or a host restart; a new list can't recover the original facts. Other scopes are always full.",
@@ -1172,7 +1172,7 @@ export const AGENT_TOOLS: readonly AgentToolDefinition[] = [
         all: `true instead of child: every ${FIN_WORD} of yours that isn't at work.`,
         harness: "A harness id, as the harness tool's read lists them. One at its limit is refused with its reset.",
         account: "Only when the person explicitly chose it. Exact account name on the destination harness. Never switch on a limit yourself.",
-        model: "Only when the person named one: a model the harness lists. Absent: what the person uses there.",
+        model: "For your Fin between turns, name a model on that harness. Honor an explicit choice even outside Your models. Otherwise prefer a suitable configured model. For yourself use thread with action model. Leave account out to keep the pin.",
         reasoning: "Only when the person said one: a level the model takes.",
         fast: "Only when the person asked for it: true for the fast lane, false for the standard one.",
         clientKey: "Your key for this move: a repeat is the same move.",

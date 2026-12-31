@@ -524,9 +524,9 @@ function carried(model: SessionModel | undefined, options: SessionSettings["opti
 const squash = (text: string) => text.toLowerCase().replace(/[\s._\-/:()[\]]+/g, "")
 
 /** A model by id, alias or variant, then by its id or label in any case or spacing, then by the one label it ends or holds. */
-function findModel(models: readonly SessionModel[], asked: string): { model: SessionModel | undefined } | { refused: string } {
+export function findModel(models: readonly SessionModel[], asked: string): { model: SessionModel | undefined } | { refused: string } {
   if (!models.length) return { model: undefined }
-  const exact = modelByIdentity(models, asked)
+  const exact = models.find(model => model.id === asked) ?? modelByIdentity(models, asked)
   if (exact) return { model: exact }
   const want = squash(asked)
   const same = models.filter((model) => squash(model.id) === want || squash(model.label) === want)

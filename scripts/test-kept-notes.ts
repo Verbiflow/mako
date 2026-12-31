@@ -39,6 +39,20 @@ try {
   const cut = notesAfterLoss(long, long, "/n", () => undefined)
   assert.ok(cut.length < 1_900 && cut.includes("Message 59 ") && !cut.includes("Message 1 "), "the newest of them, within a fixed size")
 
+  // Long evidence labels must leave room for the work that gave rise to them.
+  const crowded = withSharedNotes(file, Array.from({ length: 8 }, (_, i) => ({
+    kind: "pulls" as const, at: i * 1000, by: "fin:router", text: `https://example.com/pull/${i} ${"x".repeat(360)}`,
+  })))!
+  for (const reason of ["switch", "compaction"] as const) {
+    const reminder = notesAfterLoss(crowded, crowded, "/n", () => "open", reason, (note) => !note.text.includes("/pull/7"))
+    const lines = reminder.split("\n").slice(1, -1)
+    assert.ok(lines.join("\n").length <= 1500, `reminder lines used ${lines.join("\n").length} characters`)
+    assert.match(reminder, /Which port/)
+    assert.match(reminder, /--quiet/)
+    assert.match(reminder, /pull\/6 .* · open now/)
+    assert.ok(!reminder.includes("/pull/7"))
+  }
+
   const heard: string[] = []
   let hookTaken = false
   const script: Script = async (turn) => {
@@ -135,14 +149,37 @@ try {
   await say(one.conversation, "Retry after an old run.")
   assert.ok(heard.at(-1)!.includes(LOSS_HEAD), "a prior run reported again cannot confirm this attempt")
 
-  // A Fin's are what its lead told it.
-  const started = await world.agents.start(one.caller, { brief: { objective: "Port the router to the new sockets" }, harness: "codex", name: "router", clientKey: "r", cwd: world.root })
+  // A project Apex works directly alongside a Thread with a quiet Fin. Each recovers only its own notes.
+  const project = await world.apex("codex", "full")
+  assert.ok(!("refused" in world.apexes.promote(project.conversation, { name: "Sockets" }, "person")))
+  await say(project.conversation, "Keep a separate checklist for the project.")
+  compact(project.conversation)
+  compact(project.conversation)
+  const started = await world.agents.start(one.caller, { brief: { objective: "Port the router to the new sockets" }, harness: "codex", name: "router", wake: "never", clientKey: "r", cwd: world.root })
   assert.ok(!("refused" in started) && started.conversation)
   await world.settle(300)
   compact(started.conversation)
   compact(started.conversation)
   await say(started.conversation, "Continue.")
   assert.match(world.prompts.findLast((item) => item.conversation === started.conversation)!.text, /lead: Port the router to the new sockets/)
+
+  const beforeReport = heard.length
+  const report = await world.agents.report(world.caller(started.conversation), {
+    status: "done", summary: "The port is ready.", note: "Use the socket fixture for review.", clientKey: "port",
+  })
+  assert.ok(!("refused" in report))
+  await world.settle(300)
+  assert.equal(heard.length, beforeReport)
+  world.agents.compacted(one.conversation, "said")
+  await world.restart()
+  await say(project.conversation, "Continue with the project.")
+  assert.match(heard.at(-1)!, /separate checklist/)
+  assert.ok(!heard.at(-1)!.includes("socket fixture"))
+  await say(one.conversation, "What did the Fin learn?")
+  assert.equal(heard.at(-1)!.split("fin:router: Use the socket fixture for review.").length, 2)
+  assert.ok(!heard.at(-1)!.includes("separate checklist"))
+  await say(one.conversation, "Any outstanding questions?")
+  assert.ok(!heard.at(-1)!.includes("socket fixture"))
 
   // Where a harness's hooks post, its next call's answer carries it: never one refused, nor before a call where the model wouldn't read it.
   let said = 0

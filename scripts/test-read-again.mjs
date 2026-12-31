@@ -449,9 +449,50 @@ async function check() {
   // with the reader still at the newest page.
   // Its ticks group questions when they don't fit, so the count is the one the navigator names.
   const questions = "parseInt(document.querySelector('[data-navigator-tick]')?.parentElement?.getAttribute('aria-label') ?? '0')"
+  const promptWaits = "import('/src/state/prompt-index.ts').then(({ promptIndexWaits }) => JSON.stringify(promptIndexWaits()))"
+  // A native page briefly unavailable still yields a successful index containing the journal.
+  // Keep that part visible and recover the omitted native quarter without another open or scroll.
+  await showLong("&repairing", 800)
+  await until(`${promptWaits}.then(waits => JSON.parse(waits).reasking === 1)`)
+  await evaluate(`(() => {
+    const read = window.mako.liveRead
+    window.indexReads = 0
+    window.mako.liveRead = async (id, input) => {
+      const result = await read(id, input)
+      if (input.kind !== "prompts" || ++window.indexReads !== 1) return result
+      const index = JSON.parse(result.data)
+      index.complete = false
+      index.prompts = index.prompts.filter(entry => entry.place.side === "live")
+      const data = JSON.stringify(index)
+      return { ...result, data, total: data.length }
+    }
+    window.longScene.repaired()
+    return true
+  })()`)
+  await until(`${questions} === 600 && window.indexReads === 1`, "journal visible while native prompts are missing")
+  const firstTick = "document.querySelector('[data-navigator-tick]')"
+  const hoverFirst = () => evaluate(`(() => {
+    const tick = ${firstTick}
+    const box = tick.getBoundingClientRect()
+    tick.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, clientX: box.x + 4, clientY: box.y + 2 }))
+  })()`)
+  await hoverFirst()
+  await capture("partial-index")
+  await until(`${questions} === 800 && window.indexReads === 2`, "native prompts recovered on the same view")
+  await hoverFirst()
+  await capture("full-index")
+  const third = "document.querySelectorAll('[data-navigator-flyout] li')[2]"
+  await evaluate(`${third}.querySelector('[aria-expanded]').click()`)
+  await until(`${third}.querySelector("p")?.textContent.length > 640`, "the rest of the question")
+  assert.equal(await evaluate(`${third}.querySelector("p").textContent`),
+    await evaluate("import('/src/dev/mock-long-thread.ts').then(m => m.longSnapshot().base.entries[6].text.trim())"))
+  await capture("expanded-question")
+  await evaluate(`${third}.querySelector("button").click()`)
+  await until("!!document.querySelector('[data-landed][data-exchange=native-user-long-user-2]')", "jump to third grouped question")
+  console.log("Recovered 800 questions after an incomplete index of 600, expanded and jumped to question three")
+
   // All 60 questions precede 471 Fin reports. The tail alone has none. Delay the automatic retry, then
   // click while the page names the question but only the pending index knows its cursor.
-  const promptWaits = "import('/src/state/prompt-index.ts').then(({ promptIndexWaits }) => JSON.stringify(promptIndexWaits()))"
   await showLong("&repairing&reports=471", 531)
   await until(`${promptWaits}.then(waits => JSON.parse(waits).reasking === 1)`, "the first read refused during repair")
   await evaluate(`(() => {

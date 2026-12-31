@@ -62,6 +62,12 @@ export function lineRecord(place: LinePlace | undefined): RecordRef | undefined 
   return record
 }
 
+interface ReadEvidence {
+  identity: string
+  strict: true
+  beforeLargeLine?: (phase: "join" | "decode" | "parse", bytes: number) => void
+}
+
 /** A line callback: `place` says where the line is. Returning `false` stops the read. */
 type OnLine = (line: string, place: LinePlace) => void | boolean
 
@@ -150,6 +156,7 @@ export async function readHead(path: string, bytes: number): Promise<string> {
  * rest of that line: the chunk before `from` says whether it does.
  */
 class LineSplitter {
+  private readonly beforeLargeLine: ReadEvidence["beforeLargeLine"]
   /** The offset after the last newline consumed. */
   consumed: number
   /** The offset after the last byte seen. */
@@ -167,13 +174,24 @@ class LineSplitter {
   private readonly strict: boolean
   private readonly file: string | undefined
 
-  constructor(from: number, onLine: OnLine, strict: boolean, file?: string) {
+  constructor(from: number, onLine: OnLine, evidence?: ReadEvidence, file?: string) {
     this.consumed = from
     this.reached = from
     this.awaitingPrior = from > 0
     this.onLine = onLine
-    this.strict = strict
+    this.strict = evidence?.strict === true
+    this.beforeLargeLine = evidence?.beforeLargeLine
     this.file = file
+  }
+
+  private joinLine(segment: Buffer): string {
+    const bytes = this.carryBytes + segment.length
+    this.beforeLargeLine?.("join", bytes)
+    const joined = Buffer.concat([...this.carry, segment], bytes)
+    this.beforeLargeLine?.("decode", bytes)
+    const line = joined.toString("utf8")
+    this.beforeLargeLine?.("parse", bytes)
+    return line
   }
 
   /** False once the callback stopped the read. */
@@ -218,7 +236,7 @@ class LineSplitter {
         ? head.toString("utf8")
         : this.carryBytes === 0
           ? segment.toString("utf8")
-          : Buffer.concat([...this.carry, segment], this.carryBytes + segment.length).toString("utf8")
+          : this.joinLine(segment)
       this.carry = []
       this.carryBytes = 0
       this.skipping = false
@@ -283,13 +301,13 @@ export async function readLineBatch(
   path: string,
   fromByte: number,
   onLine: OnLine,
-  evidence?: { identity: string; strict: true }
+  evidence?: ReadEvidence
 ): Promise<LineRead> {
   return scanLines(path, fromByte, undefined, onLine, evidence ? { evidence } : {})
 }
 
 interface ScanOptions {
-  evidence?: { identity: string; strict: true }
+  evidence?: ReadEvidence
   /** The lines' file as their records name it, where it isn't the session's own (`recordFile`). */
   file?: string
   /** False where a file shrunk below `fromByte` is read no further: the read says `reset` and holds nothing. */
@@ -329,7 +347,7 @@ async function scanLines(
     const from = reset ? 0 : fromByte
     // A plain file ends where its stat said; a compressed one where its frames do.
     const end = plain ? Math.min(size, until ?? size) : (until ?? Number.MAX_SAFE_INTEGER)
-    const lines = new LineSplitter(from, onLine, evidence?.strict === true, file)
+    const lines = new LineSplitter(from, onLine, evidence, file)
     for await (const chunk of recordChunks(path, Math.max(0, from - 1), end, handle))
       if (!lines.feed(chunk)) break
     const read: LineRead = { nextByte: lines.consumed, reset, size: Math.max(size, lines.reached), identity }

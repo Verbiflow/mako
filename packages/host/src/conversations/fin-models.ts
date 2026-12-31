@@ -73,12 +73,14 @@ export class FinModels {
    * counts only on the Apex's harness. Its folder doesn't change the catalog,
    * so the Apex's is read.
    */
-  async tuningOf(apex: Apex, harness: string, input: Pick<AgentsStartInput, "cwd" | "account" | "model" | "reasoning" | "fast">, ruled?: Ruled): Promise<Tuned | { refused: string }> {
+  async tuningOf(apex: Apex, harness: string, input: Pick<AgentsStartInput, "cwd" | "account" | "model" | "reasoning" | "fast"> & { requireCatalog?: boolean }, ruled?: Ruled): Promise<Tuned | { refused: string }> {
     const cwd = input.cwd ?? (apex.conversation ? this.deps.live.session(apex.conversation)?.cwd : undefined)
     const choices: FinChoices = (cwd && await this.deps.finChoices?.(harness, cwd, input.account).catch((error) => {
-      hostWarn("agents", "a Fin's catalog couldn't be read; its choice isn't held to it", { harness, error: errorMessage({ error }) })
+      hostWarn("agents", "a Fin's catalog couldn't be read", { harness, error: errorMessage({ error }) })
       return undefined
     })) || { models: [] }
+    if (input.requireCatalog && input.model && !choices.models.length)
+      return { refused: "The destination cannot verify that model for this login. Check its available models before moving." }
     // An Apex elsewhere counts as one here does: by its harness and model there, as its placed start said them.
     const lead = this.callers.leadTuning(apex)
     const apexSettings = lead?.harness === harness ? lead.settings : undefined

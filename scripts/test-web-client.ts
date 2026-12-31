@@ -497,6 +497,38 @@ test("New lists one project folder of several repositories as one project on eve
   assert.equal(setUpOf("set-up:not json"), undefined)
 })
 
+test("a browser drops a page that moved during its read or grant", async t => {
+  const before = accountListStore.get()
+  const gateway = new Gateway({ origin: "https://example.test", connect: async () => { throw Error("No network") } })
+  try {
+    const device = row(1, { runsOn: { kind: "device", deviceId: STUDIO } })
+    const machine = row(1, {})
+    let current = device
+    accountListStore.set({ accountId: uuid(2), rows: [device], quiet: new Map() })
+    const web = new WebConversations({ gateway, deviceId: uuid(7), account: uuid(2), row: () => current })
+    const page = { previewUrl: "mako-file://asset/fixture/report.html", contents: "REV-A" }
+    t.mock.method(web, "call", async () => page)
+    const read = () => web.bridge.readLiveFile(device.conversation, "report.html", "preview")
+    const grants = t.mock.method(gateway, "rest", async () => {
+      current = device
+      return { url: "https://machine.example.com" }
+    })
+    const moved = read()
+    current = machine
+    await assert.rejects(moved, /Thread changed/)
+    assert.equal(grants.mock.callCount(), 0)
+    await assert.rejects(read(), /Thread changed/)
+    assert.equal(grants.mock.callCount(), 1)
+    current = machine
+    assert.equal((await read()).previewUrl, "https://machine.example.com/file/asset/fixture/report.html")
+    accountListStore.set({ accountId: uuid(3) })
+    await assert.rejects(read(), /Thread changed/)
+  } finally {
+    accountListStore.set(before)
+    gateway.close()
+  }
+})
+
 test("project calls go to the listed owner and never fall back to a sleeping device's copy", async t => {
   const own = row(1, { runsOn: { kind: "device", deviceId: STUDIO } })
   const before = accountListStore.get()
@@ -3026,6 +3058,21 @@ test("the browser's Settings are the sections a browser reaches, under the deskt
   assert.deepEqual(sections.map((section) => `${section.group} › ${section.id}`), ["Agents › agents", "Agents › models", "Agents › usage", "App › general", "App › appearance", "Work › projects", "Work › git", "Work › integrations", "Mako › account", "Mako › maintenance"])
   for (const [old, now] of [["fins", "models"], ["notifications", "general"], ["transcript", "general"], ["pull-requests", "git"], ["git", "git"], ["projects#pull-requests", "git"], ["cloud-access", "integrations"], ["diagnostics", "maintenance"], ["devices", "account"]] as const)
     assert.equal(sectionForLink(sections, old)?.id, now, `${old} opens ${now}`)
+})
+
+test("a phone drops a late history reply after the conversation changes devices without asking again", async t => {
+  const gateway = new Gateway({ origin: "https://example.test", connect: async () => { throw Error("No network") } })
+  let listed = row(81, { thread: uuid(810), runsOn: { kind: "device", deviceId: STUDIO } })
+  const web = new WebConversations({ gateway, deviceId: uuid(7), account: uuid(2), row: () => listed })
+  const answer = Promise.withResolvers<null>()
+  const reads = t.mock.method(web, "call", () => answer.promise)
+  const opening = web.bridge.liveSnapshot(listed.conversation)
+  listed = { ...listed, runsOn: { kind: "device", deviceId: uuid(91) } }
+  answer.resolve(null)
+  await assert.rejects(opening, /Thread changed/)
+  assert.equal(reads.mock.callCount(), 1)
+  web.stopKeeping()
+  gateway.close()
 })
 
 test("a duplicate conversation never captures or marks the first device in the phone list", async t => {

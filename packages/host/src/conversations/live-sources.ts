@@ -89,7 +89,7 @@ export class LiveSources {
   private readonly refreshes = new Map<string, Promise<LiveSnapshot>>()
   private readonly baseReads = new WeakMap<Resident, Promise<void>>()
   /** Conversations whose history is read once nothing the person waits on reads one (`readBaseLater`), oldest first. */
-  private readonly laterBases: Resident[] = []
+  private readonly laterBases = new Set<string>()
   private readingLater: Promise<void> | undefined
   /** History reads the person waits on, under way (`readBase`), and what waits for there to be none. */
   private urgentBaseReads = 0
@@ -263,26 +263,35 @@ export class LiveSources {
    */
   readBaseLater(resident: Resident): void {
     if (!baseUnread(resident.snapshot) || this.baseReads.has(resident)) return
-    this.laterBases.push(resident)
+    this.laterBases.add(resident.snapshot.session.id)
     this.pumpLater()
+  }
+
+  cancelLaterRead(id: string): void {
+    this.laterBases.delete(id)
   }
 
   private pumpLater(): void {
     // Started after this turn of the loop: a window that read the conversation in reads its history first.
     this.readingLater ??= new Promise((resolve) => setImmediate(resolve)).then(() => this.readLater()).finally(() => {
       this.readingLater = undefined
-      if (this.laterBases.length) this.pumpLater()
+      if (this.laterBases.size) this.pumpLater()
     })
   }
 
   private async readLater(): Promise<void> {
-    for (let resident = this.laterBases.shift(); resident; resident = this.laterBases.shift()) {
+    // A window can keep the queue waiting through many unloads. Keep no journal or snapshot alive for its turn.
+    while (this.laterBases.size) {
       while (this.urgentBaseReads > 0) await new Promise<void>((resolve) => this.urgentSettled.push(resolve))
       if (this.access.admission.closed) {
-        this.laterBases.length = 0
+        this.laterBases.clear()
         return
       }
-      if (this.access.resident(resident.snapshot.session.id) !== resident) continue
+      const id = this.laterBases.values().next().value
+      if (id === undefined) return
+      this.laterBases.delete(id)
+      const resident = this.access.resident(id)
+      if (!resident) continue
       await this.readBaseAs(resident, false).catch(() => undefined)
     }
   }

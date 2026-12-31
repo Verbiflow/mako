@@ -1,5 +1,5 @@
 import { z } from "zod"
-import { BASE_PATCH_LIVE_FORM, COMPACT_LIVE_FORM, LIVE_FORM, MAX_EVENT_BYTES, ROSTER_LIVE_FORM, WHOLE_LIVE_FORM, readsLiveForm, serveRuntime, type LiveForm, type Actor, type ConnectionCredential, type Operation, type Reply, type RuntimeLink, type RuntimeOptions, type ServedRuntime } from "@mako/protocol"
+import { ACTION_PATCH_LIVE_FORM, BASE_PATCH_LIVE_FORM, COMPACT_LIVE_FORM, LIVE_FORM, MAX_EVENT_BYTES, ROSTER_LIVE_FORM, WHOLE_LIVE_FORM, readsLiveForm, serveRuntime, type LiveForm, type Actor, type ConnectionCredential, type Operation, type Reply, type RuntimeLink, type RuntimeOptions, type ServedRuntime } from "@mako/protocol"
 import { fromHostOperation, hostFailure, hostSuccess } from "../contracts/host-operations.js"
 import { runtimeEventRouting, runtimeFailure } from "../contracts/runtime.js"
 import { encodeRuntimeEvent, payloadFor, runtimeEventLine, type RuntimeEvent, type RuntimeEventChannel } from "../contracts/runtime-value.js"
@@ -199,7 +199,7 @@ export function gatewayCompactLine(sent: RuntimeEvent, maxBytes = MAX_EVENT_BYTE
 }
 
 /** An update's lines in the forms past 1 it has: compact, its roster as what changed, and its history page as what changed too. */
-export type LiveLines = { compact?: string; rostered?: string; patched?: string }
+export type LiveLines = { compact?: string; rostered?: string; patched?: string; actionPatched?: string }
 
 /**
  * `sent`'s lines in the forms past 1 it has, up to `reads`, as another device reads them, each where it fits in
@@ -212,10 +212,12 @@ export type LiveLines = { compact?: string; rostered?: string; patched?: string 
 export function liveLines(sent: RuntimeEvent, reads: LiveForm = LIVE_FORM, maxBytes = MAX_EVENT_BYTES): LiveLines {
   const compact = readsLiveForm(reads, COMPACT_LIVE_FORM) ? gatewayCompactLine(sent, maxBytes) : undefined
   const rostered = readsLiveForm(reads, ROSTER_LIVE_FORM) ? olderReadable(sent.rostered) : undefined
+  const actionPatched = readsLiveForm(reads, ACTION_PATCH_LIVE_FORM) ? olderReadable(sent.actionPatched) : undefined
   const patched = readsLiveForm(reads, BASE_PATCH_LIVE_FORM) ? olderReadable(sent.patched) : undefined
   return {
     ...(compact !== undefined && { compact }),
     ...(rostered !== undefined && fitsBytes(rostered, maxBytes) && { rostered }),
+    ...(actionPatched !== undefined && fitsBytes(actionPatched, maxBytes) && { actionPatched }),
     ...(patched !== undefined && fitsBytes(patched, maxBytes) && { patched }),
   }
 }
@@ -225,6 +227,7 @@ export type WrittenLine = { line: string; form?: LiveForm }
 
 /** `text`, or the newest of its other forms (`liveLines`) that `reads`, the form every watcher reads, takes. */
 export function writtenFor(text: string, lines: LiveLines, reads: LiveForm): WrittenLine {
+  if (lines.actionPatched !== undefined && readsLiveForm(reads, ACTION_PATCH_LIVE_FORM)) return { line: lines.actionPatched, form: ACTION_PATCH_LIVE_FORM }
   if (lines.patched !== undefined && readsLiveForm(reads, BASE_PATCH_LIVE_FORM)) return { line: lines.patched, form: BASE_PATCH_LIVE_FORM }
   if (lines.rostered !== undefined && readsLiveForm(reads, ROSTER_LIVE_FORM)) return { line: lines.rostered, form: ROSTER_LIVE_FORM }
   if (lines.compact !== undefined && readsLiveForm(reads, COMPACT_LIVE_FORM)) return { line: lines.compact, form: COMPACT_LIVE_FORM }

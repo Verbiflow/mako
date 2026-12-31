@@ -15,7 +15,7 @@ import type { Json } from "./ids.js"
 import { type MediaMessage, type MediaWatch, decodeMediaMessage, encodeMediaMessage } from "./media.js"
 import { Payload } from "./payload.js"
 import type { GatewayFrame } from "./runtime-frames.js"
-import { BASE_PATCH_LIVE_FORM, BASE_PATCH_LIVE_VERSION, COMPACT_LIVE_FORM } from "./live-form.js"
+import { ACTION_PATCH_LIVE_FORM, BASE_PATCH_LIVE_FORM, BASE_PATCH_LIVE_VERSION, COMPACT_LIVE_FORM } from "./live-form.js"
 import {
   SSH_ACK_EVERY_BYTES,
   SSH_CHUNK_BYTES,
@@ -468,7 +468,29 @@ export function runGatewayConformance(
     }
   )
 
-  /** A client that says it reads page patches, the newest live form (`BASE_PATCH_LIVE_FORM`). */
+  scenario(
+    "a watcher that reads action patches gets them until an older reader joins",
+    async (gateway) => {
+      const runtime = await gateway.connectRuntime()
+      runtime.send({ type: "enroll", runtimeId: "rt-live", versions: SUPPORTED_VERSIONS, build: "conformance", threads: [] })
+      expect(await runtime.next(), "enrolled")
+      const stream = sessionStream("rt-live", "c-1")
+      const actions = (await gateway.connectClient(phone, { live: ACTION_PATCH_LIVE_FORM })).subscribe({ stream, after: 0 })
+      assert.deepEqual(expect(await runtime.next(), "watch").forms, { "c-1": ACTION_PATCH_LIVE_FORM })
+      const after = Math.max(1, notice(await actions.next()).head)
+      runtime.send({ type: "live", conversation: "c-1", n: 1, form: ACTION_PATCH_LIVE_FORM, event: Payload.encoded("action") })
+      assert.equal((await actions.next()).event.text, "action")
+      const resumed = (await gateway.connectClient(phone, { live: ACTION_PATCH_LIVE_FORM })).subscribe({ stream, after })
+      assert.equal(notice(await resumed.next()).streamNotice, "head")
+      assert.equal((await resumed.next()).event.text, "action")
+      const pages = (await gateway.connectClient(desktop, { live: BASE_PATCH_LIVE_FORM })).subscribe({ stream, after })
+      assert.deepEqual(expect(await runtime.next(), "watch").forms, { "c-1": BASE_PATCH_LIVE_FORM })
+      assert.equal(notice(await pages.next()).streamNotice, "reread", "an older reader never receives an action patch on replay")
+      runtime.send({ type: "live", conversation: "c-1", n: 2, form: BASE_PATCH_LIVE_FORM, event: Payload.encoded("whole control") })
+      assert.deepEqual([(await resumed.next()).event.text, (await pages.next()).event.text], ["whole control", "whole control"])
+    }
+  )
+
   const patchReader = (gateway: GatewayUnderTest, actor = phone) => gateway.connectClient(actor, { live: BASE_PATCH_LIVE_FORM })
 
   scenario(

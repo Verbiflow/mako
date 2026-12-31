@@ -218,18 +218,23 @@ export function notesAfterLoss(before: string | undefined, after: string | undef
   const said = parseSharedNotes(before ?? "").filter((note) => note.kind !== "pulls" && note.kind !== "files" && eligible(note))
   const pullLines = parseSharedNotes(after ?? "").filter((note) => note.kind === "pulls" && eligible(note)).slice(-LOSS_PULLS).map((note) => {
     const state = stateOf(note.text.split(" ")[0]!)
-    return `- ${note.text}${state ? ` · ${state} now` : ""}`
+    return { kind: note.kind, line: `- ${note.text}${state ? ` · ${state} now` : ""}` }
   })
-  let left = LOSS_CHARS - pullLines.reduce((sum, line) => sum + line.length + 1, 0)
-  const kept: SharedNote[] = []
-  for (const note of [...said].sort((a, b) => (b.at ?? Infinity) - (a.at ?? Infinity))) {
-    const length = datedLine(note).length + 1
-    if (length > left) continue
-    kept.push(note)
-    left -= length
+  // Long pull labels used to spend the whole budget before a single request could be heard.
+  const recent = said.reverse().sort((a, b) => (b.at ?? Infinity) - (a.at ?? Infinity))
+    .map((note) => ({ kind: note.kind, line: datedLine(note) }))
+  const first = (kind: SharedNoteKind) => recent.find((note) => note.kind === kind)
+  const priority = [first("asked"), first("decided"), first("learned"), pullLines.at(-1)]
+  const kept = new Set<typeof recent[number]>()
+  let left = LOSS_CHARS
+  for (const item of [...priority, ...recent, ...[...pullLines].reverse()]) {
+    if (!item || kept.has(item) || item.line.length + 1 > left) continue
+    kept.add(item)
+    left -= item.line.length + 1
   }
-  if (!kept.length && !pullLines.length) return ""
-  return [heading, ...kept.reverse().map(datedLine), ...pullLines, `All of it: ${path}`].join("\n")
+  if (!kept.size) return ""
+  const lines = [...recent.reverse(), ...pullLines].filter((item) => kept.has(item)).map((item) => item.line)
+  return [heading, ...lines, `All of it: ${path}`].join("\n")
 }
 
 function datedLine(note: SharedNote): string {

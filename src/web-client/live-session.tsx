@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react"
+import { useContext, useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react"
 import { AcpPanel } from "@/components/viewer/acp-panel"
 import { ConversationSkeleton } from "@/components/viewer/conversation-skeleton"
 import { ShowAgentsContext } from "@/components/viewer/show-agents"
@@ -25,7 +25,8 @@ import type { OpenedBy } from "@mako/host/contracts/session-choice"
 import { sendsToWords, staleSendWords } from "@/lib/session-words"
 import { PhoneReply, ReplySheet } from "./reply"
 import { useReplyHold } from "./replies"
-import { useWide } from "./route"
+import { TranscriptPaneContext } from "@/state/conversation-scope"
+import { PhoneVisitContext, useWide } from "./route"
 import { PhoneSteps } from "./steps"
 import { SwitchLines } from "./thread-chips"
 import { TranscriptLoading } from "./transcript-loading"
@@ -93,6 +94,9 @@ export default function LiveSession({ session, desk = false, thread, openedBy = 
   const target = useMemo(() => ({ conversation, ...(cloudThread && { cloudThread }) }), [conversation, cloudThread])
   // Under a finger: replies offer Copy and Branch; on a phone's width a run of steps is one line that opens them.
   const wide = useWide()
+  const visit = useContext(PhoneVisitContext)
+  // The existing timeline restores a turn and its text block once, and yields to input during catch-up.
+  const pane = visit && thread ? JSON.stringify(["phone", client.account.id, client.deviceId, visit, thread.id, session.row.session, session.owner.stream, conversation]) : null
   const compact = useMemo<CompactPresentation>(() => ({ reply: (reply) => <PhoneReply reply={reply} />, ...(!wide && { steps: (run) => <PhoneSteps key={run.id} run={run} />, navigator: false }) }), [wide])
   const hold = useReplyHold(live)
   const [agents, setAgents] = useState(false)
@@ -140,7 +144,11 @@ export default function LiveSession({ session, desk = false, thread, openedBy = 
           <ShowAgentsContext value={showAgents}>
           <div ref={live} className="web-live flex min-h-0 flex-1 flex-col" data-conversation={conversation}>
             <div className="relative flex min-h-0 flex-1 flex-col">
-              {active ? <AcpPanel asks={false} compact /> : null}
+              {active ? (
+                <TranscriptPaneContext value={pane}>
+                  <AcpPanel key={pane} asks={false} compact />
+                </TranscriptPaneContext>
+              ) : null}
               {loading ? <TranscriptLoading className="absolute inset-0" /> : null}
             </div>
             <WebDock

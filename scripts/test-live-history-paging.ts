@@ -1,3 +1,4 @@
+import "./test-history-sizing.ts"
 import { registeredHarnessIds } from "./registered-harnesses.ts"
 import assert from "node:assert/strict"
 import { mock } from "node:test"

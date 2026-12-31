@@ -56,6 +56,7 @@ export function navigatorPrompts(exchanges: readonly Exchange[], authors?: Promp
   const loaded = new Set(exchanges.map((exchange) => exchange.id))
   for (const entry of index) {
     if (loaded.has(entry.key)) continue
+    loaded.add(entry.key)
     const words = indexedPromptWords(entry, authors)
     if (words === undefined) continue
     const label = shortPromptLabel(words)

@@ -1,3 +1,9 @@
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { withHostClient } from "@mako/host/base/host-client"
+import { keepHostLog, openHostLog } from "@mako/host/base/host-log"
+import { ReaderEvidence } from "@mako/host/base/worker-evidence"
 import assert from "node:assert/strict"
 import { once } from "node:events"
 import { test } from "node:test"
@@ -59,4 +65,81 @@ test("a starter is the first function past Node and the wrappers", () => {
   assert.equal(starterOf(stack), "QuestionReader.start")
   assert.equal(starterOf("Error\n    at node:internal/main:1:1"), "unknown")
   assert.equal(starterOf(undefined), "unknown")
+})
+
+test("a reader's last allocation survives an abrupt exit without its request or input", async () => {
+  const census = new WorkerCensus()
+  const root = await mkdtemp(join(tmpdir(), "reader-evidence-"))
+  const path = join(root, "host.log")
+  const log = openHostLog(path)
+  const stop = keepHostLog(log)
+  const evidence = new ReaderEvidence("native-questions")
+  const source = `
+    import { parentPort } from "node:worker_threads"
+    import { getHeapStatistics } from "node:v8"
+    import { readerPhase } from ${JSON.stringify(import.meta.resolve("@mako/host/base/worker-evidence"))}
+    parentPort.once("message", () => {
+      readerPhase("decode", 7 * 1048576)
+      readerPhase("parse", 1024)
+      process.exit(17)
+    })
+    for (let i = 0; i < 10000; i++) readerPhase("join", 1048576)
+    parentPort.postMessage(getHeapStatistics().heap_size_limit / 1048576)
+  `
+  const worker = withHostClient("app", () => evidence.track(new Worker(new URL(`data:text/javascript,${encodeURIComponent(source)}`), {
+    workerData: { readerState: evidence.state, input: "hidden-value" },
+    resourceLimits: { maxOldGenerationSizeMb: 128, maxYoungGenerationSizeMb: 4 },
+  })), false, "aabbccdd-0000-4000-8000-111122223333")
+  const number = worker.threadId
+  try {
+    const [limit] = await once(worker, "message")
+    assert.equal(evidence.state.byteLength, 8)
+    assert.equal(evidence.snapshot().limitMiB, limit)
+    await census.counts()
+    await census.counts()
+    const exit = once(worker, "exit")
+    worker.postMessage("end")
+    assert.deepEqual(await exit, [17])
+    await log.flush()
+    const text = await readFile(path, "utf8")
+    assert.doesNotMatch(text, /hidden-value|aabbccdd-0000-4000-8000-111122223333|data:text|reader-evidence-/)
+    assert.equal(text.trim().split("\n").length, 3)
+    assert.match(text, /reader online/)
+    assert.match(text, /large reader input/)
+    assert.match(text, /reader exited/)
+    assert.match(text, /native-questions/)
+    assert.match(text, /decode/)
+    assert.match(text, new RegExp(`pid[":= ]+${process.pid}\\b`))
+    assert.match(text, new RegExp(`startedAt[":= ]+${Math.floor(performance.timeOrigin)}\\b`))
+    assert.match(text, new RegExp(`limitMiB[":= ]+${limit}\\b`))
+    assert.match(text, new RegExp(`worker[":= ]+${number}\\b`))
+    assert.match(text, /inputMiBAtLeast[":= ]+4\b/)
+  } finally {
+    await worker.terminate()
+    stop()
+    census.stop()
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test("a split native record reaches the reader's size bucket before normal delivery", async () => {
+  const root = await mkdtemp(join(tmpdir(), "worker-input-"))
+  const path = join(root, "native.jsonl")
+  const evidence = new ReaderEvidence("native-questions")
+  const reader = evidence.track(new StoppableWorker(new URL(import.meta.resolve("@mako/host/harnesses/codex/question-worker")), {
+    workerData: { readerState: evidence.state }, resourceLimits: { maxOldGenerationSizeMb: 128 },
+  }))
+  try {
+    const meta = JSON.stringify({ type: "session_meta", payload: { id: "fixture" } })
+    const output = JSON.stringify({ type: "response_item", payload: { output: "x".repeat(3 * 1048576) } })
+    await writeFile(path, `${meta}\n${output}\n`)
+    const reply = once(reader, "message")
+    reader.postMessage({ id: 1, path, nativeId: "fixture" })
+    assert.deepEqual(await reply, [{ id: 1, entries: [] }])
+    assert.equal(evidence.snapshot().phase, "parse")
+    assert.equal(evidence.snapshot().inputMiBAtLeast, 2)
+  } finally {
+    await reader.stop()
+    await rm(root, { recursive: true, force: true })
+  }
 })

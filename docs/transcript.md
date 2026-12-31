@@ -99,7 +99,10 @@ since, yielding the host loop every 256. On 2,600 turns the first read took 6.5 
 forks and long prompts). The answer is serialized once (`boundedJson`), not walked value by value.
 
 A window reads the index when its window has earlier history (`wantPromptIndex`, `src/state/prompt-index.ts`) and
-reads it again when its start moves past what it holds or its conversation's epoch changes. While the index is on its way, the
+reads it again when its start moves past what it holds, its history token changes or its conversation's epoch changes.
+A successful reply can still be missing the earlier native pages. The window shows the questions it has and
+retries an incomplete index after five seconds while mounted, doubling the interval up to 320 seconds if the
+record remains unavailable. While the index is on its way, the
 navigator fills gaps from the page's `earlierRequests` in journal order. Only requests with a turn before the page
 count. The same author and message rules exclude Fin reports and service turns. Native prompts with no request appear
 when the index arrives. The navigator keeps both the questions it knows and the reader's selection through a
@@ -115,7 +118,9 @@ through the same forwarding as its pages (`scripts/test-live-history-transport.t
 `scripts/test-peer-history-progress.ts` from an offline device's copy).
 
 The navigator draws a tick from the first question onward, and past one row a question (a row is at least 4 px), neighbouring
-questions share a row whose flyout lists them, with the days they span once at its head. Hovering a tick reads its
+questions share a row whose flyout lists them, with the days they span once at its head. Show full question opens the
+whole text in place for both single questions and grouped ones. Only the selected question needs a read, and
+the flyout scrolls when its contents exceed the rail's height. Hovering a tick reads its
 question back without moving the view: its first lines, when it was sent, its files, and a Copy of its whole words
 (read from the owner when only the head is held). The flyout opens level with its tick, measured from where the
 centred tick column actually starts, and clamped inside the rail. On its way from a tick to the flyout the pointer
@@ -161,6 +166,15 @@ open through its conversation while the check is pending or unsupported.
 A bare name waits for a match. A remote pick among ties stays in the window.
 File matches, previews and media checks are scoped to the conversation and
 owner, so a move, account change or return from a saved copy asks again.
+A browser checks the account and placement again when a file arrives and
+when its address arrives. Desktop copies belong to the viewing enrollment.
+Both clients keep up to 128 file addresses for at most 30 minutes or until
+the grant expires, whichever comes first. The desktop drops a refused
+address before the next request. A page signs the identity of its entry
+alone, so a relative asset is reused only within the same owner grant.
+A transcript can hold a full 256 KiB inline document within the window's
+four million character budget. A settled copy and a live path have separate
+reads. A late reply from a replaced read cannot satisfy the old caller.
 Activity time alone leaves the open file and its matches intact. Earlier pages
 share a limit of four simultaneous file and media checks with the visible
 answers. Each call releases its own slot. When the visible Thread gets a
@@ -417,6 +431,11 @@ says it (`WakeReport.answered`). The Overview is the side rail's own surface and
 `scripts/test-report-runs.ts` holds the rule and the words, and `scripts/test-shiver-card.tsx` the update's lines,
 the one place to answer and the Shiver card's rows.
 
+Opening a fold in Reader, Console or on a phone makes its heading the reading position. The timeline captures
+it before activation changes the layout, including a press of Enter. New text can keep arriving below the fold.
+Scrolling takes over immediately. If the reader is still at the end when the fold settles, following resumes.
+`scripts/test-phone-open-ui.mjs` exercises this with 47 folded reports and one failure outside the fold.
+
 ## Chat style
 
 Settings › Appearance › Chat style (and "Toggle Console chat style" in the palette) picks how a Thread's conversation
@@ -531,12 +550,17 @@ drafts (`QueuedEditRecord`), so another Thread opened mid-edit, or a reload,
 comes back to it. Enter or ✓ saves it in its place (`edit` carries the files
 the composer sends now), and the queue goes on; ⌘↩ saves it and sends it
 into the running turn, as the row's ↑ does, whichever way `steerOnEnter`
-turns the two keys for a new message; Escape or Cancel releases it as it
-was. Its row stays, marked Editing; another device sees it held for an edit,
-with Resume. Where it stands is read from the host's queue
+turns the two keys for a new message; Escape or Cancel releases an unchanged
+message this edit paused. Opening an existing edit hold and canceling leaves
+it held. From the pencil press until the pause answers, this window reserves
+the composer and marks the row Opening. Only a confirmed edit becomes a draft.
+The host reports a hold without naming a device or window. With no matching
+local edit, the row says “Paused for editing” and offers Resume to send the
+queued version. If the reply is lost, the window never retries or resumes
+the message on its own. The host queue determines what Save does
 (`editStanding`): one sent or removed before the save (another device, or a
 race) says "Already sent · Send this as a new message", and one another
-device saved first says "Changed on another device · Save yours over it";
+device saved first says "Queued message changed · Save yours over it";
 Enter does what the line offers, and a refused save keeps the words in the
 field. `npm run test:queued-edit-ui` plays the host's queue rule in the page
 and holds all of it, phone included.

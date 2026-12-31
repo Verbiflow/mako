@@ -123,7 +123,9 @@ the skills it doesn't load itself in Mako's note as the `skills` block
 said once and again when it changes, so a Thread skill made mid-session is
 named at the next message. It reads kept snapshots (`SkillSnapshots`), read
 again only once a skill is written through Mako (the `skill` tool, a sync,
-the account follow) or ten minutes pass, so a prompt reads no skill folder. A user skill new to `~/.agents/skills`, from the account or made on this
+the account follow) or ten minutes pass. A cold note reads skill names and descriptions
+from manifests in bounded groups. It skips command availability checks and package
+hashing. The full registry still reads the package for sync and explicit references. A user skill new to `~/.agents/skills`, from the account or made on this
 device, is also copied into those two harnesses' own user folders once, only
 where they hold none of that name (`SkillAccount`, `tools/skill-account.ts`);
 a copy the person removes from one isn't put back. `disable-model-invocation: true` marks a skill

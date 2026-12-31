@@ -10,7 +10,8 @@ import { headingInto } from "../src/components/transcript/navigator-aim"
 import { navigatorPrompts, navigatorRows, pendingPrompts, navigatorWords } from "../src/components/transcript/navigator-prompts"
 import { projectLive } from "../src/state/live-projection"
 import { snapshotPromptIndex } from "@mako/host/contracts/prompt-index"
-import { arrayBlocks } from "@mako/host/contracts/history-pages"
+import { longSnapshot } from "../src/dev/mock-long-thread"
+import { arrayBlocks, historyCapture, HistoryVersions } from "@mako/host/contracts/history-pages"
 import { writeFile } from "../src/lib/context/kinds"
 import { writeMessage } from "../src/lib/context/wire"
 import { entriesToMessages } from "../src/lib/entry-messages"
@@ -191,3 +192,43 @@ assert.deepEqual(ticks(mixedPage), ticks(finTail))
 assert.equal(mixedPage.prompts.at(-1)?.exchange, firstLoaded[0])
 assert.equal(mixedPage.adjacent("acp-request-59", -1), "acp-request-58")
 console.log("Prompt authors, attached context, folded words, jumps, paging, released turns, the prompt index and the card's aim passed.")
+
+// A native quarter and the journal's own turns with steers. Compare each id, cursor and body to
+// the authored fixture, independently of how the projection and index decide what to include.
+const long = longSnapshot()
+const expectedIds = Array.from({ length: 2400 }, (_, turn) => turn < 600
+  ? `native-user-long-user-${turn}`
+  : id(`10a90000-${String(turn).padStart(4, "0")}-4000-8000-000000000000`))
+const versions = new HistoryVersions()
+const live = arrayBlocks(long.blocks)
+for (const from of [undefined, { blocks: 1200, base: 1800 }, { blocks: 0, base: 900 }, { blocks: 0, base: 0 }]) {
+  const view = historyCapture("view", long, versions, from)
+  const start = view.history!.before
+  const prefix = start ? snapshotPromptIndex("view", long, live, start).prompts : []
+  const projected = projectLive(view)
+  const streaming = projectLive({ ...view, blocks: [...view.blocks, { type: "text", text: "Still working" }] }, projected)
+  for (const projection of [projected, streaming]) {
+    const navigation = navigatorPrompts(projection.exchanges, promptAuthors(view.requests), prefix)
+    assert.deepEqual(navigation.prompts.map(prompt => prompt.id), expectedIds)
+    for (const [i, prompt] of navigation.prompts.entries()) {
+      assert.equal(navigation.indexOf(prompt.id), i)
+      const entry = prompt.indexed
+      if (!entry) continue
+      const origin = entry.place.side === "live" ? long.blocks : long.base!.entries
+      const original = origin[entry.place.index]!
+      assert.ok(original.type === "user" && !original.steeringFor)
+      assert.equal(entry.from[entry.place.side === "live" ? "blocks" : "base"], entry.place.index)
+      const source = i < 600 ? long.base!.entries[i * 3]! : long.requests[i - 600]!
+      assert.ok("text" in source)
+      assert.equal(original.text, source.text)
+    }
+    for (const height of [32, 119, 400, 707]) {
+      const grouped = navigatorRows(expectedIds.length, height).rows.flatMap(row =>
+        navigation.prompts.slice(row.first, row.last + 1).map(prompt => prompt.id))
+      assert.deepEqual(grouped, expectedIds)
+    }
+  }
+}
+assert.deepEqual(ticks(navigatorPrompts([], authors, [...before, ...before])), ticks(navigatorPrompts([], authors, before)))
+assert.equal(navigatorPrompts([], promptAuthors([request("0", { quiet: true })]), pending.slice(0, 1)).prompts.length, 0)
+console.log("2,400 distinct questions across four page boundaries, streaming and four rail heights passed.")
