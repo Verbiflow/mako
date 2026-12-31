@@ -193,7 +193,7 @@ export function* mergeStreamSteps(record: readonly Entry[], stream: readonly Ent
     return unit.type === "user" && cut.has(unit.from) && declared(differences, "stream-only", stream[unit.from]!, true)
   }
   const same = (a: number, b: number) => !unkept(b) && sameUnit(record, left[a]!, stream, right[b]!)
-  const steps = yield* align(left.length, right.length, same)
+  const steps = yield* align({ record, left, stream, right }, same)
   if (!steps) {
     return {
       entries: [...record],
@@ -361,7 +361,7 @@ export function* recordSpanSteps(record: readonly Entry[], inherited: readonly E
   const left = yield* units(record)
   // Units of their own, so a reply that ends the copy never joins one that starts the blocks.
   const right = [...yield* units(inherited), ...(yield* units(live)).map((unit) => ({ ...unit, from: unit.from + inherited.length, to: unit.to + inherited.length }))]
-  const steps = yield* align(left.length, right.length, (a, b) => sameUnit(record, left[a]!, stream, right[b]!))
+  const steps = yield* align({ record, left, stream, right }, (a, b) => sameUnit(record, left[a]!, stream, right[b]!))
   if (!steps) return undefined
   let span = 0
   for (const step of steps) if (step.kind === "same" && right[step.stream]!.from < inherited.length) span = left[step.record]!.to
@@ -575,32 +575,99 @@ function sameRef(left: RecordRef | undefined, right: RecordRef | undefined): boo
   return left === right || (left !== undefined && right !== undefined && JSON.stringify(left) === JSON.stringify(right))
 }
 
+interface Alignment {
+  record: readonly Entry[]
+  left: readonly Unit[]
+  stream: readonly Entry[]
+  right: readonly Unit[]
+}
+
 /**
- * The shortest script from `n` items to `m` (Myers' O(ND) diff), where
- * `same` says two agree; null past `MAX_STREAM_DIFFERENCES`. What both
- * start and end with is taken first, so two sides that agree cost one pass.
+ * An upper bound on how many of the first record units can match, ignoring
+ * order. None can move right by more than the remaining insertion budget.
+ * Every pair sameUnit accepts must share at least one key. Counting both
+ * keys of an event, ignoring scopes on calls and grouping plans together
+ * can overcount matches, which just leaves the decision to the diff.
  */
-function* align(n: number, m: number, same: (a: number, b: number) => boolean): Steps<Step[] | null> {
+function* tooFewMatches({ record, left, stream, right }: Alignment, start: number, n: number, m: number,
+  deletions: number, insertions: number): Steps<boolean> {
+  const sample = Math.min(n, MAX_STREAM_DIFFERENCES)
+  let needed = sample - deletions
+  if (needed <= 0) return false
+  const counts = new Map<string, number>()
+  function count(key: string, adding: boolean) {
+    const held = counts.get(key) ?? 0
+    if (adding) counts.set(key, held + 1)
+    else if (held) {
+      counts.set(key, held - 1)
+      needed--
+    }
+  }
+  // Key collisions only increase the upper bound. Avoid hashing whole replies.
+  const short = (value: string) => value.length > 256 ? String(value.length) : value
+  function visit(unit: Unit, entry: Entry, adding: boolean) {
+    if (unit.key !== undefined) {
+      count(short(unit.key), adding)
+    } else if (entry.type === "event") {
+      count(entry.detail ? short(entry.label) + "\0" + short(entry.detail) : short(entry.label), adding)
+      if (entry.id !== undefined) count(short(entry.id), adding)
+    } else if (entry.type === "tool") {
+      const suffix = entry.id.slice(-256)
+      count(suffix.slice(suffix.lastIndexOf(":") + 1), adding)
+    } else if (entry.type === "unread") {
+      if (entry.id !== undefined) count(short(entry.id), adding)
+    } else count(entry.type, adding)
+  }
+  for (let i = 0; i < sample; i++) {
+    if (i % ITEMS_PER_STEP === 0) yield
+    const unit = left[start + i]!
+    visit(unit, record[unit.from]!, true)
+  }
+  const reach = Math.min(m, sample + insertions)
+  for (let i = 0; i < reach; i++) {
+    if (i % ITEMS_PER_STEP === 0) yield
+    const unit = right[start + i]!
+    visit(unit, stream[unit.from]!, false)
+    if (needed <= 0) return false
+  }
+  return needed > 0
+}
+
+/** Myers' shortest edit script, taking the common ends first. */
+function* align(sides: Alignment, same: (a: number, b: number) => boolean): Steps<Step[] | null> {
+  const n = sides.left.length
+  const m = sides.right.length
+  if (Math.abs(n - m) > MAX_STREAM_DIFFERENCES) return null
   let head = 0
   while (head < n && head < m && same(head, head)) if (++head % ITEMS_PER_STEP === 0) yield
   let tail = 0
   while (tail < n - head && tail < m - head && same(n - 1 - tail, m - 1 - tail)) if (++tail % ITEMS_PER_STEP === 0) yield
+  const middle = yield* diff(sides, head, tail, same)
+  if (!middle) return null
   const steps: Step[] = []
   for (let index = 0; index < head; index++) steps.push({ kind: "same", record: index, stream: index })
-  const middle = yield* diff(head, n - tail, head, m - tail, same)
-  if (!middle) return null
   steps.push(...middle)
   for (let index = tail; index > 0; index--) steps.push({ kind: "same", record: n - index, stream: m - index })
   return steps
 }
 
-function* diff(aFrom: number, aTo: number, bFrom: number, bTo: number, same: (a: number, b: number) => boolean): Steps<Step[] | null> {
-  const n = aTo - aFrom
-  const m = bTo - bFrom
+function* diff(sides: Alignment, start: number, tail: number, same: (a: number, b: number) => boolean): Steps<Step[] | null> {
+  const n = sides.left.length - start - tail
+  const m = sides.right.length - start - tail
+  if (!n && !m) return []
   const max = Math.min(n + m, MAX_STREAM_DIFFERENCES)
+  // Every path to the far corner spends exactly n - m more deletions
+  // than insertions. Neither count can decrease, so discard diagonals
+  // outside those budgets without changing any viable predecessor or tie.
+  const deletions = Math.floor((max + n - m) / 2)
+  const insertions = Math.floor((max + m - n) / 2)
+  const first = (d: number) => Math.max(-d, d - 2 * insertions)
   const offset = max + 1
   const frontier = new Int32Array(2 * max + 3)
-  const trace: Int32Array[] = []
+  // Save only this round's parity. Even a path that has stepped past
+  // the edge cannot reach a record coordinate above n + max.
+  const Row = n + max <= 65535 ? Uint16Array : Uint32Array
+  const trace: (Uint16Array | Uint32Array)[] = []
   let found = -1
   let compared = 0
   for (let d = 0; d <= max && found < 0; d++) {
@@ -610,18 +677,24 @@ function* diff(aFrom: number, aTo: number, bFrom: number, bTo: number, same: (a:
       compared = 0
       yield
     }
-    trace.push(frontier.slice(offset - d - 1, offset + d + 2))
-    for (let k = -d; k <= d; k += 2) {
+    // Ordinary small edits never build a match index.
+    if (d === 128 && n + m > max && (yield* tooFewMatches(sides, start, n, m, deletions, insertions))) return null
+    const low = first(d)
+    const high = Math.min(d, 2 * deletions - d)
+    const row = new Row((high - low) / 2 + 1)
+    trace.push(row)
+    for (let k = low; k <= high; k += 2) {
       compared++
       let x = k === -d || (k !== d && frontier[offset + k - 1]! < frontier[offset + k + 1]!) ? frontier[offset + k + 1]! : frontier[offset + k - 1]! + 1
       let y = x - k
       const from = x
-      while (x < n && y < m && same(aFrom + x, bFrom + y)) {
+      while (x < n && y < m && same(start + x, start + y)) {
         x++
         y++
       }
       compared += x - from
       frontier[offset + k] = x
+      row[(k - low) / 2] = x
       if (x >= n && y >= m) {
         found = d
         break
@@ -633,17 +706,18 @@ function* diff(aFrom: number, aTo: number, bFrom: number, bTo: number, same: (a:
   let x = n
   let y = m
   for (let d = found; d > 0; d--) {
-    const before = trace[d]!
-    const at = (k: number) => before[k + d + 1]!
+    const before = trace[d - 1]!
+    const low = first(d - 1)
+    const at = (k: number) => before[(k - low) / 2]!
     const k = x - y
     const down = k === -d || (k !== d && at(k - 1) < at(k + 1))
     const previousK = down ? k + 1 : k - 1
     const previousX = at(previousK)
     const previousY = previousX - previousK
-    while (x > previousX && y > previousY) steps.push({ kind: "same", record: aFrom + --x, stream: bFrom + --y })
-    if (down) steps.push({ kind: "stream", stream: bFrom + --y })
-    else steps.push({ kind: "record", record: aFrom + --x })
+    while (x > previousX && y > previousY) steps.push({ kind: "same", record: start + --x, stream: start + --y })
+    if (down) steps.push({ kind: "stream", stream: start + --y })
+    else steps.push({ kind: "record", record: start + --x })
   }
-  while (x > 0 && y > 0) steps.push({ kind: "same", record: aFrom + --x, stream: bFrom + --y })
+  while (x > 0 && y > 0) steps.push({ kind: "same", record: start + --x, stream: start + --y })
   return steps.reverse()
 }
