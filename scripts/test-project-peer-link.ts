@@ -178,7 +178,7 @@ try {
     held = offline ? undefined : gate.promise
     const requests = directCalls
     const payload = bytes
-    const reads = listings
+    const reads: number = listings
     const start = performance.now()
     const prompt = await second.prompt()
     console.log({ mode, ms: performance.now() - start, calls: directCalls - requests, bytes: bytes - payload,
