@@ -58,7 +58,9 @@ const bridge = getMako()
 bridge.readThreadFile = async (_thread, path) => {
   const file = fileOf(path)
   if (!file) throw new Error(removed.has(path.split("/").at(-1) ?? "") ? "The file was removed since" : `No file at ${path}`)
-  return { path, contents: file.html ?? "", size: file.html?.length ?? 80_000, binary: !file.html, truncated: false, mimeType: file.mimeType, ...file.media && { media: file.media }, ...file.url && { previewUrl: file.url }, ...file.width && { width: file.width, height: file.height } }
+  // Give the lightbox its own request, so a test can hold the original while the grid is already visible.
+  const cold = params.has("cold") && file.media === "image" && file.url
+  return { path, contents: file.html ?? "", size: file.html?.length ?? 80_000, binary: !file.html, truncated: false, mimeType: file.mimeType, ...file.media && { media: file.media }, ...file.url && { previewUrl: file.url }, ...cold && { previewUrl: cold + "?original", thumbnailUrl: cold + "?rendition=thumbnail" }, ...file.width && { width: file.width, height: file.height } }
 }
 const bundle = params.get("scene") === "bundle"
 if (bundle) {

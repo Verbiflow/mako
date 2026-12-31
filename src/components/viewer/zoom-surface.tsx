@@ -1,4 +1,5 @@
-import { use, useEffect, useImperativeHandle, useRef, useState, type CSSProperties, type PointerEvent, type Ref, type SyntheticEvent } from "react"
+import { use, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent, type Ref, type SyntheticEvent } from "react"
+import { INLINE_RENDITION_SIDE } from "@/lib/transcript-media"
 import { reducedMotion } from "@/lib/motion"
 import { cn } from "@/lib/utils"
 import type { SafariGestureEvent } from "./use-pinch-to-open"
@@ -42,6 +43,8 @@ export function ZoomImage(props: ZoomImageProps) {
 interface ZoomImageProps {
   src: string
   alt: string
+  /** The already displayed rendition, while the original travels. */
+  preview?: () => HTMLImageElement | undefined
   /** The picture's own pixels, if known before it loads; read from it once it does otherwise. */
   natural?: { width: number; height: number }
   flow?: boolean
@@ -57,10 +60,41 @@ interface ZoomImageProps {
   imageData?: Record<`data-${string}`, string>
 }
 
-function ZoomImageBody({ src, alt, natural, flow = false, className, imageClassName, imageStyle, onLoad, onError, onZoom, ref, imageData }: ZoomImageProps) {
+function ZoomImageBody({ src, alt, preview, natural, flow = false, className, imageClassName, imageStyle, onLoad, onError, onZoom, ref, imageData }: ZoomImageProps) {
   const viewport = useRef<HTMLDivElement>(null)
   const image = useRef<HTMLImageElement>(null)
   const controller = useRef<ZoomPan | null>(null)
+  const canvas = useRef<HTMLCanvasElement>(null)
+  const initialPreview = useRef(preview)
+  // A second image URL can mean another trip to the owner. Copy the displayed pixels once, without
+  // reading them back, and hold the same fitted box and controller across the decode.
+  useLayoutEffect(() => {
+    const layer = canvas.current
+    const original = image.current
+    const drawn = initialPreview.current?.()
+    if (!layer || !original || !drawn || original.complete) return
+    const context = layer.getContext("2d")
+    if (!context) return
+    // Older owners may have returned the full picture for a thumbnail request.
+    const scale = Math.min(1, INLINE_RENDITION_SIDE / Math.max(drawn.naturalWidth, drawn.naturalHeight))
+    layer.width = Math.max(1, Math.round(drawn.naturalWidth * scale))
+    layer.height = Math.max(1, Math.round(drawn.naturalHeight * scale))
+    context.drawImage(drawn, 0, 0, layer.width, layer.height)
+    original.style.opacity = "0"
+    layer.hidden = false
+    // A load error follows the owner's retry path. A retired viewer cannot reveal its pixels over the next one.
+    const reveal = () => {
+      if (image.current !== original || !original.complete || !original.naturalWidth) return
+      original.style.opacity = ""
+      layer.hidden = true
+      layer.width = 0
+    }
+    void original.decode().then(reveal, () => {
+      // A browser can reject explicit decode while still being able to display the loaded image.
+      if (original.complete) reveal()
+      else original.addEventListener("load", reveal, { once: true })
+    })
+  }, [])
   const [zoomed, setZoomed] = useState(false)
   const [spoken, setSpoken] = useState("")
   const zoomedNow = useRef(false)
@@ -100,6 +134,8 @@ function ZoomImageBody({ src, alt, natural, flow = false, className, imageClassN
         picture.style.transform = at ? `translate3d(${view.x}px, ${view.y}px, 0) scale(${view.scale})` : ""
         // Promoted only while it moves: at rest the browser draws it again at its new size, sharp.
         picture.style.willChange = moving ? "transform" : ""
+        const layer = canvas.current
+        if (layer && !layer.hidden) layer.style.transform = picture.style.transform
         const now = isZoomed(view)
         if (now !== zoomedNow.current) {
           zoomedNow.current = now
@@ -165,6 +201,8 @@ function ZoomImageBody({ src, alt, natural, flow = false, className, imageClassN
       box.removeEventListener("wheel", wheel)
       for (const [name, listener] of gestures) box.removeEventListener(name, listener)
       window.removeEventListener("keydown", keydown, true)
+      // Removing an img alone can leave its original downloading after the viewer closed.
+      if (!picture.isConnected && !picture.complete) picture.removeAttribute("src")
       zoom.destroy()
       controller.current = null
     }
@@ -225,7 +263,7 @@ function ZoomImageBody({ src, alt, natural, flow = false, className, imageClassN
         event.preventDefault()
         zoom.doubleClick(event.clientX, event.clientY)
       }}
-      style={flow ? undefined : { touchAction: "none" }}
+      style={flow ? undefined : { touchAction: "none", containerType: preview ? "size" : undefined }}
       className={cn(
         "relative overflow-hidden outline-none select-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring",
         zoomed ? "cursor-grab data-dragging:cursor-grabbing" : "cursor-zoom-in",
@@ -247,6 +285,7 @@ function ZoomImageBody({ src, alt, natural, flow = false, className, imageClassN
         className={cn("select-none", imageClassName)}
         {...imageData}
       />
+      {preview ? <canvas ref={canvas} hidden aria-hidden="true" className="asset-surface pointer-events-none absolute inset-0 m-auto" style={imageStyle} /> : null}
       <span className="sr-only" aria-live="polite">{spoken}</span>
     </div>
   )

@@ -9,7 +9,7 @@ import { TranscriptAttachments } from "./attachment-collection"
 import { useViewOnly } from "./view-only"
 import { PageBundle } from "./page-bundle"
 import { ShownVersion } from "./shown-version"
-import { usePhoneViewer } from "@/components/viewer/use-phone-viewer"
+import { usePhoneGalleryLayout } from "@/components/viewer/media-gallery-store"
 import { useVisible } from "./use-visible"
 
 /**
@@ -21,7 +21,7 @@ import { useVisible } from "./use-visible"
  */
 export const TurnMedia = memo(function TurnMedia({ media, shown }: { media: readonly MediaCandidate[]; shown?: boolean }) {
   const { ref, visible } = useVisible()
-  const phone = usePhoneViewer()
+  const phone = usePhoneGalleryLayout()
   const checks = useMemo(() => media.map(mediaCheck), [media])
   const source = useTranscriptSource()
   const viewOnly = useViewOnly()
