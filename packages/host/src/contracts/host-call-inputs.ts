@@ -3672,6 +3672,7 @@ const inputs = {
       z
         .object({
           project: z.string().optional(),
+          bindingId: z.string().optional(),
           displayText: z.string().optional(),
           hold: z
             .union([

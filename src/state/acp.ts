@@ -909,7 +909,7 @@ export const acp = {
     // Sent where the person is: an open the window held for its listing doesn't take the screen from them.
     personActed(by)
     const current = activeAcp(acpStore.get())
-    if (!current || (project && (current.kind !== "live" || current.key !== acpStore.get().projectView || current.replyBindingId))) return false
+    if (!current || (project && (current.kind !== "live" || current.key !== acpStore.get().projectView))) return false
     if (current.kind === "starting") {
       const requestId = messageRequestId(attachments)
       attachments = durableAttachments(attachments)

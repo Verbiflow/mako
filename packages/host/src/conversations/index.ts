@@ -780,7 +780,7 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
   })
   const unwatchProjects = deps.account?.()?.onThreadListings?.(notice => {
     if (notice === "account-changed") projectApexes.reset()
-    if (typeof notice !== "object" || !("event" in notice)) return
+    if (notice === "linked" || notice === "account-changed" || !("event" in notice)) return
     if (notice.event.type === "sessions-listed") projectApexes.listed(notice.event.sessions)
     if (notice.event.type === "sessions-unlisted") projectApexes.unlisted(notice.event.sessions)
   })
@@ -1664,7 +1664,7 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
   })
   // `options.actor`: Mako's own words a move carries (a wait the move ended), drawn and read as Mako's, never the
   // person's. A host that answers `mako:move-ready` with `promptActor` takes it; the device sends none to one that doesn't.
-  methods.handle("mako:live-prompt", async (id: string, requestId: string, text: string, attachments?: PromptAttachment[], tuning?: SessionSettings, options?: "queue" | "project" | { actor?: { kind: "service"; name: "turn-wait" } }, carried?: { project?: string; displayText?: string; hold?: "stop" | { at: number; after: string; since?: number } }) => {
+  methods.handle("mako:live-prompt", async (id: string, requestId: string, text: string, attachments?: PromptAttachment[], tuning?: SessionSettings, options?: "queue" | "project" | { actor?: { kind: "service"; name: "turn-wait" } }, carried?: { project?: string; bindingId?: string; displayText?: string; hold?: "stop" | { at: number; after: string; since?: number } }) => {
     const checkProject = () => {
       if (options === "project") conversations.projectApexes.admit(id, carried?.project)
     }
@@ -1689,7 +1689,7 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
     return live.admitInOrder(id, ready,
       (selected) => {
         checkProject()
-        return live.submit(id, requestId, text, attachments, selected, undefined, carried?.displayText, options === "project" ? undefined : options?.actor,
+        return live.submit(id, requestId, text, attachments, selected, options === "project" ? carried?.bindingId : undefined, carried?.displayText, options === "project" ? undefined : options?.actor,
           carried?.hold === "stop" ? { pause: "stop" } : carried?.hold ? { wake: carried.hold } : {})
       })
       .finally(() => live.releaseAttachments(requestId))

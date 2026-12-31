@@ -78,7 +78,7 @@ async function client(name: string, url: string) {
   return { world, host, launch, folder, device, open, store, release }
 }
 
-async function measure(label: string, read: () => Promise<unknown>) {
+async function measure(label: string, read: () => Promise<import("@mako/host/contracts/project-identity").ProjectBinding>) {
   const before = calls.length
   const samples: number[] = []
   const cpu = process.cpuUsage()

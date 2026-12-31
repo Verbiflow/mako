@@ -305,12 +305,15 @@ async function checkWindow() {
       const { cloudAccountStore } = await import('/src/state/cloud-account.ts')
       window.original = cloudAccountStore.get().account
       window.mako.projectApexDraft = async () => {
-        cloudAccountStore.set({ account: { ...window.original, state: { status:"signed-in", account:{ id: "different" } } } })
+        const previous = cloudAccountStore.get
+        cloudAccountStore.get = () => ({ ...previous(), account: { state: { status:"signed-in", account:{ id:"different" } } } })
+        window.restoreAccount = () => { cloudAccountStore.get = previous }
         return "${local}"
       }
     })()`)
     await click("[data-project-owner-controls] [data-open-local-draft]")
-    await until('!document.querySelector("[data-open-local-draft]")')
+    await until('!!window.restoreAccount')
+    await evaluate('window.restoreAccount()')
     assert.equal(await evaluate('!!document.querySelector("[data-project-recovery]")'), false)
     await ready("&peerFiles&offlineAgain", second, `(async () => {
       await ${filesRace}
@@ -368,7 +371,11 @@ async function checkWindow() {
       }
       window.projectReplies = []
       window.links = []
-      bridge.livePrompt = async (conversation, request, words, files, tuning, queue, proof) => window.projectReplies.push([conversation, words, proof])
+      const prompt = bridge.livePrompt
+      bridge.livePrompt = async (...args) => {
+        window.projectReplies.push([args[0], args[2], args[6], args[7]])
+        return prompt(...args)
+      }
       bridge.projectApex = async (_folder, _account, expected, link) => {
         if (link) window.links.push(link)
         if (window.lostOwner && expected) throw new Error("Reconnect the project’s device.")
@@ -380,7 +387,8 @@ async function checkWindow() {
     await capture("remote.png")
     await send("Check this on the same device")
     await until("window.projectReplies.length === 1")
-    assert.deepEqual(await evaluate("window.projectReplies"), [[target, "Check this on the same device", "held"]])
+    assert.deepEqual(await evaluate("window.projectReplies"), [[target, "Check this on the same device", "held", target]])
+    await received("Check this on the same device")
     await evaluate("window.lostOwner = true")
     await send("Keep this draft here")
     await until('document.body.innerText.includes("Reconnect the project’s device.")')

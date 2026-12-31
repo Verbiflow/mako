@@ -635,9 +635,10 @@ export function createMakoBridge(transport: BridgeTransport) {
       attachments?: PromptAttachment[],
       tuning?: SessionSettings,
       intent?: "queue",
-      project?: string
+      project?: string,
+      bindingId?: string
     ) =>
-      invokeTrustedHost<LiveRequest>("mako:live-prompt", id, requestId, text, attachments, tuning, ...project ? ["project", { project }] : intent ? [intent] : []),
+      invokeTrustedHost<LiveRequest>("mako:live-prompt", id, requestId, text, attachments, tuning, ...project ? ["project", { project, bindingId }] : intent ? [intent] : []),
     /** A message whose history its provider refused goes on in a new session on the same harness and account, the conversation handed over; null when it can't now. */
     liveContinueWithHistory: (id: string, requestId: string) => invokeTrustedHost<LiveSnapshot | null>("mako:live-continue-with-history", id, requestId),
     liveHoldUntil: (id: string, requestId: string, input: { after: string; at: number }) =>
