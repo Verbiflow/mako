@@ -1,4 +1,5 @@
 import assert from "node:assert/strict"
+import { phoneFinMessages } from "../src/dev/phone-fin-messages"
 import { navigatorPrompts } from "../src/components/transcript/navigator-prompts"
 import { reduceLiveUpdates, type LiveUpdate } from "@mako/sessions/live-content"
 import { FROM_AGENTS } from "@mako/host/contracts/children"
@@ -143,3 +144,35 @@ const afternoon: LiveUpdate[] = [
 }
 
 console.log("report runs: a run of wakes is one row, the person's turns, real answers and the newest turn stand, and its words count what needs them first")
+
+// A phone groups adjacent messages, including the last, without swallowing a short answer.
+const onPhone = () => undefined
+const updates = [
+  wake("a1", card("Build", "progress")),
+  wake("a2", card("Review", "done")),
+  wake("a3", card("Checks", "done")), text("a4", "Yes. Ship the fix."),
+  person("a5", "Leave the release paused."),
+  wake("a6", card("Tests", "failed")),
+  wake("a7", card("Release", "done", { decides: "person" })),
+  wake("a8", card("Proof", "done", { artifacts: [{ kind: "link", ref: "https://example.com/result" }] })),
+  wake("a9", card("Build", "progress")),
+  wake("a10", card("Review", "progress")),
+]
+const phoneTurns = exchangesOf(updates)
+const phoneRows = foldReportRuns(phoneTurns, none, [], onPhone)
+assert.deepEqual(drawnRows(phoneRows), [2, "turn", "turn", "turn", "turn", "turn", 2])
+assert.equal(phoneRows[0]!.run?.label, "2 Fin messages")
+assert.equal(foldReportRuns(phoneTurns, none, phoneRows, onPhone)[0], phoneRows[0])
+const beforePage = foldReportRuns(phoneTurns.slice(-2), none, [], onPhone)
+assert.equal(foldReportRuns(phoneTurns, none, beforePage, onPhone).at(-1), beforePage[0])
+
+const noisy = phoneFinMessages()
+const actual = toExchanges(entriesToMessages(noisy.blocks, { kind: "live", running: false, provider: "codex" }).messages)
+const lookup = (id: string | undefined) => noisy.requests.find((request) => request.id === id)
+const rendered = foldReportRuns(actual, none, [], lookup)
+assert.equal(rendered[1]!.run?.label, "3 Fin messages")
+assert.equal(rendered[2]!.response.length, 1, "the short answer stays out of the group")
+assert.equal(rendered[4]!.response.length, 2, "a steer and the answer to the joined prompt stay together")
+const partial = foldReportRuns(actual.slice(2), none, [], lookup)
+assert.equal(foldReportRuns(actual, none, partial, lookup)[1]!.id, partial[0]!.id, "older messages joining above keep the key")
+assert.equal(foldReportRuns(actual, none, [], () => ({ ...noisy.requests[1]!, status: "uncertain" })), actual)

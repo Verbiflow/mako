@@ -105,3 +105,8 @@ export function runPhrase(cards: readonly FinReportCard[], waits: (card: FinRepo
   }
   return phrases.join(" · ")
 }
+
+/** On phones only routine updates can disappear behind the count. Keep outcomes with things to open in sight. */
+export function routineFinReport(card: FinReportCard): boolean {
+  return (card.status === "progress" || card.status === "done") && !card.apex && !card.forPerson && !card.decides && !card.options?.length && !card.artifacts?.length && !card.unfinished
+}

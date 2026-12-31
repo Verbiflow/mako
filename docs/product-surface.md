@@ -1005,10 +1005,10 @@ A long draft in a phone Thread scrolls inside the field. Its height follows the 
 and five lines for a long message. The attachment preview and Remove each have their own 44 px target.
 The model control opens model and access choices even when the keyboard folds the status line.
 
-When you expand a group of Fin reports on a phone, each long routine update starts with two lines. Show all reveals the original
-text in place. Questions, failures and pending decisions keep their existing treatment outside the fold.
-A short report that wraps past four lines remains readable in full. Messages from other Fins use the full width
-below the sender and time. Original message still shows the entire request.
+On a phone, a routine Fin message starts closed, even when only one arrives. Tap the line to read every word.
+Adjacent messages without a reply share one count. A reply stays in place even when it is only a sentence.
+Questions, failures, decisions and reports with artifacts stay visible. Find opens a matching message.
+The transcript remembers opened groups while the window stays open.
 
 Phone Search uses the palette. Done Threads appear only for an explicit query and carry a Done label.
 Finish setting up is one row under them that unfolds; Search and the Inbox stand in the bar, so the Threads start right

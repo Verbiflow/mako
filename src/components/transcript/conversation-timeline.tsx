@@ -735,14 +735,16 @@ function Timeline({
    * below reads this list: a run is windowed, measured and keyed as any turn is.
    */
   const failedRequests = useContext(FailedRequestsContext)
+  const phone = useContext(CompactPresentationContext)?.navigator === false
+  const phoneRequests = useAcpConversation(phone ? source.liveId : undefined, (conversation) => conversation?.requests)
   const runsBefore = useRef<ExchangeData[]>([])
   const exchanges = useMemo(() => {
     const stands = (exchange: ExchangeData) =>
       exchange.id === streamingId || exchange.id === interruptedId || exchange.id === failedId ||
       exchangeRequests(exchange).some((request) => interruptedRequests?.has(request) || makoPrompts?.has(request) || failedRequests.has(request))
-    runsBefore.current = foldReportRuns(turns, stands, runsBefore.current)
+    runsBefore.current = foldReportRuns(turns, stands, runsBefore.current, phone ? (id) => phoneRequests && requestOf({ requests: phoneRequests }, id) : undefined)
     return runsBefore.current
-  }, [turns, streamingId, interruptedId, failedId, interruptedRequests, makoPrompts, failedRequests])
+  }, [turns, streamingId, interruptedId, failedId, interruptedRequests, makoPrompts, failedRequests, phone, phoneRequests])
   const sourceValue = useOwnedSource(source)
   /**
    * Which calls fold into an earlier row: a read, input or stop of a command or agent another call started, over every

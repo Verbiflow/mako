@@ -244,14 +244,15 @@ function TurnExchange({
   const began = (exchange.prompt ?? exchange.opener)?.timestamp
   const source = useTranscriptSource()
   const sourceKey = source.liveId ?? source.threadPath
-  const peerRequest = useAcpConversation(fromAgent && promptText?.startsWith("[mako · from fin:") ? source.liveId : undefined,
+  const phone = useContext(CompactPresentationContext)?.navigator === false
+  const peerRequest = useAcpConversation(fromAgent || (phone && folded) ? source.liveId : undefined,
     (conversation) => requestOf(conversation, exchange.prompt?.requestId))
   const peers = useMemo(() => peerRequest && promptText ? peerMessages(peerRequest, promptText) : undefined, [peerRequest, promptText])
   // A settled turn folds what it did behind one row and keeps its answer in
   // view; a failed one keeps everything, since its failure is the answer.
   const foldable = !streaming && !failed && Boolean(exchange.prompt || exchange.opener) && !exchange.response.some((message) => message.error)
   // A wake's reports open the turn where a prompt would stand; inside another message they stay that message's.
-  const wake = useWakeReports(!continuedPrompt && !folded && !mako ? fromAgent?.reports : undefined)
+  const wake = useWakeReports(!phone && !continuedPrompt && !folded && !mako ? fromAgent?.reports : undefined)
   // Mako's own line where a prompt would stand, and the provider's for a turn it started itself.
   const promptLine = !exchange.prompt || continuedPrompt || folded ? undefined : makoLine(mako)
   const opened = useMemo(() => (exchange.opener ? openerWords(exchange.opener, provider ? harnessLabel(provider) : undefined) : undefined), [exchange.opener, provider])
@@ -387,7 +388,7 @@ function TurnExchange({
           continuedPrompt ? (
             <TurnWentOn continued={continuedPrompt} message={exchange.prompt} provider={provider} />
           ) : peers && peerRequest ? (
-            <PeerMessages messages={peers} request={peerRequest} />
+            <PeerMessages id={exchange.id} messages={peers} request={peerRequest} within={within} />
           ) : folded ? (
             // A message several went as: each part drawn as who wrote it, apart, never one block of mixed authors: the
             // person's words as their own message, Mako's notes as their lines, an agent's or the Fins' as their cards.
@@ -400,7 +401,7 @@ function TurnExchange({
                 ) : part.kind === "wait" ? (
                   <TurnWaitNote key={index} line={part.line} detail={part.detail} timestamp={part.at ?? exchange.prompt!.timestamp} origin={exchange.prompt!.origin} />
                 ) : part.kind === "agent" ? (
-                  <AgentWordsCard key={index} words={part.words} raw={part.raw} timestamp={part.at ?? exchange.prompt!.timestamp} />
+                  <AgentWordsCard key={index} id={exchange.id + ":" + index} request={index ? undefined : peerRequest} words={part.words} raw={part.raw} timestamp={part.at ?? exchange.prompt!.timestamp} />
                 ) : (
                   <p key={index} className="whitespace-pre-wrap text-sm text-foreground">{part.text}</p>
                 ))}
@@ -412,7 +413,7 @@ function TurnExchange({
           ) : fromAutomation ? (
             <AutomationTaskLine words={fromAutomation} {...(exchange.prompt.timestamp && { timestamp: exchange.prompt.timestamp })} {...(routingConversation && { conversation: routingConversation })} {...(exchange.prompt.requestId && { request: exchange.prompt.requestId })} />
           ) : fromAgent && promptText ? (
-            <AgentWordsCard words={fromAgent} raw={promptText} timestamp={exchange.prompt.timestamp} />
+            <AgentWordsCard id={exchange.id} request={peerRequest} within={within} words={fromAgent} raw={promptText} timestamp={exchange.prompt.timestamp} />
           ) : (
             <>
               {carried ? <CarriedLine carried={carried} time={exchange.prompt.timestamp} /> : null}
@@ -746,12 +747,14 @@ function ProviderTurn({ message, provider }: { message: ChatMessage; provider?: 
 function SteerSection({ message }: { message: ChatMessage }) {
   const raw = textOf(message.blocks)
   const words = useMemo(() => agentWords(raw), [raw])
+  const source = useTranscriptSource()
+  const request = useAcpConversation(words ? source.liveId : undefined, (conversation) => requestOf(conversation, message.requestId))
   return (
     <div className="mt-1">
       <p className="mb-1 text-right text-label text-faint">
         Steered mid-turn
       </p>
-      {words ? <AgentWordsCard words={words} raw={raw} timestamp={message.timestamp} /> : <Prompt message={message} />}
+      {words ? <AgentWordsCard id={message.id} request={request} words={words} raw={raw} timestamp={message.timestamp} /> : <Prompt message={message} />}
     </div>
   )
 }

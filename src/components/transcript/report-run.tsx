@@ -3,6 +3,7 @@ import { Collapse } from "@/components/ui/collapse"
 import { CompactPresentationContext } from "@/components/transcript/compact-presentation"
 import { Exchange } from "@/components/transcript/exchange"
 import { ReportLine } from "@/components/transcript/fin-report"
+import { PhoneFinFold } from "./phone-fin-fold"
 import { FoldLine } from "@/components/transcript/fold-line"
 import { useTranscriptSource } from "@/components/transcript/source-context"
 import { useWakeReports } from "@/components/transcript/use-wake-reports"
@@ -35,6 +36,18 @@ function lastRemark(turns: readonly ExchangeData[]): string | undefined {
  * It listens to the roster once for the run, whatever it holds, and its turns mount when it's first opened.
  */
 export const ReportRun = memo(function ReportRun({ exchange }: { exchange: ExchangeData }) {
+  const run = exchange.run!
+  if (run.phone) return (
+    <article data-exchange={exchange.id} data-report-run={run.turns.length} className="contain-turn scroll-mt-6">
+      <PhoneFinFold id={exchange.id} title={run.label}>
+        {run.turns.map((turn) => <Exchange key={turn.id} exchange={turn} within />)}
+      </PhoneFinFold>
+    </article>
+  )
+  return <ReportTurns exchange={exchange} />
+})
+
+function ReportTurns({ exchange }: { exchange: ExchangeData }) {
   const { turns, cards } = exchange.run!
   const source = useTranscriptSource()
   const foldKey = turnFoldKey(source.liveId ?? source.threadPath, exchange.id, RUN_FOLD)
@@ -74,4 +87,4 @@ export const ReportRun = memo(function ReportRun({ exchange }: { exchange: Excha
       </div>
     </article>
   )
-})
+}

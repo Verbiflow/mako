@@ -76,6 +76,7 @@ export interface Exchange {
 
 /** A run's turns in order, every report they were woken with, and what the navigator calls the row. */
 export interface ReportRun {
+  phone?: boolean
   turns: readonly Exchange[]
   cards: readonly FinReportCard[]
   label: string
