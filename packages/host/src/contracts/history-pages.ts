@@ -1,6 +1,6 @@
 import { z } from "zod"
 import type { ThreadPage } from "@mako/sessions"
-import type { Entry } from "@mako/sessions/entries"
+import type { Entry, ToolEntry } from "@mako/sessions/entries"
 import type { EntryOriginal } from "@mako/sessions/record-original"
 import { changedEntryStart, isTurnStart } from "@mako/sessions/live-content"
 import { mediaFacts } from "@mako/sessions/turn-media"
@@ -146,17 +146,16 @@ export function historyPage(token: string, source: LiveSnapshot, before: LiveHis
     covered, blocks: live.length, baseStart: baseOrigin, baseEnd, revision: source.revision, epoch: source.epoch })
   const blocks: Entry[] = []
   const entries: Entry[] = []
-  let chars = 0
+  let room = PAGE_CHARS
   let blockStart = before.blocks
   let baseStart = before.base
   while (blockStart > covered && blocks.length < PAGE_ITEMS) {
     const original = live.at(blockStart - 1)!
     const preview = previewLive(original, blockStart - 1)
     const block = preview.type === "tool" && preview.historyRest ? { ...preview, historyVersion: versions.of(original) } : preview
-    const size = JSON.stringify(block).length
-    if (blocks.length && chars + size > PAGE_CHARS) break
+    room = jsonRoom(block, room)
+    if (blocks.length && room < 0) break
     blocks.push(block)
-    chars += size
     blockStart--
   }
   if (blockStart === covered) {
@@ -164,10 +163,9 @@ export function historyPage(token: string, source: LiveSnapshot, before: LiveHis
       const original = source.base!.entries[baseStart - baseOrigin - 1]!
       const preview = previewSaved(live.saved?.(original, baseStart - 1) ?? original)
       const entry = preview.type === "tool" && isPartial(preview) ? { ...preview, historyVersion: versions.of(original) } : preview
-      const size = JSON.stringify(entry).length
-      if (entries.length + blocks.length > 0 && chars + size > PAGE_CHARS) break
+      room = jsonRoom(entry, room)
+      if (entries.length + blocks.length > 0 && room < 0) break
       entries.push(entry)
-      chars += size
       baseStart--
     }
   }
@@ -338,7 +336,7 @@ function previewLive(block: Entry, index: number): Entry {
 /** A saved entry as a page carries it: a large call's head, or an unread record without its raw body; `detail` reads the whole. */
 function previewSaved(entry: Entry): Entry {
   if (entry.type === "unread") {
-    if (entry.raw === undefined || JSON.stringify(entry.raw).length <= TOOL_PREVIEW) return entry
+    if (entry.raw === undefined || jsonRoom(entry.raw, TOOL_PREVIEW) >= 0) return entry
     const preview = { ...entry, rawOmitted: true as const }
     delete preview.raw
     return preview
@@ -362,8 +360,7 @@ function previewInput(input: string | undefined): string | undefined {
   if (input === undefined || input.length <= TOOL_PREVIEW) return input
   try {
     const parsed = PreviewJson.safeParse(JSON.parse(input))
-    const cut = parsed.success ? JSON.stringify(parsed.data) : undefined
-    if (cut !== undefined && cut.length <= TOOL_PREVIEW) return cut
+    if (parsed.success && jsonRoom(parsed.data, TOOL_PREVIEW) >= 0) return JSON.stringify(parsed.data)
   } catch {
     // Not JSON: a raw command line, a patch. Its head is what there is to show.
   }
@@ -383,9 +380,56 @@ export function isPartial(entry: Entry): boolean {
     (entry.outputLength ?? 0) > (entry.output?.length ?? 0))
 }
 
-function largeTool(block: { input?: string; output?: string; details?: unknown; attachments?: unknown }): boolean {
-  return (block.input?.length ?? 0) > TOOL_PREVIEW || (block.output?.length ?? 0) > TOOL_PREVIEW ||
-    JSON.stringify([block.details, block.attachments]).length > TOOL_PREVIEW
+function largeTool(block: ToolEntry): boolean {
+  if ((block.input?.length ?? 0) > TOOL_PREVIEW || (block.output?.length ?? 0) > TOOL_PREVIEW) return true
+  if (!block.details && !block.attachments) return false
+  return jsonRoom([block.details ?? null, block.attachments ?? null], TOOL_PREVIEW) < 0
+}
+
+/**
+ * Remaining UTF-16 units after JSON encoding, negative as soon as the value cannot fit.
+ * A single diff can dwarf a page. Never build its JSON just to decide to show a preview.
+ * Arbitrarily nested raw records are measured against TOOL_PREVIEW first, so even an
+ * array of arrays runs out of room after at most 1,024 pairs of brackets.
+ */
+function jsonRoom(input: JsonValue, room: number): number {
+  if (room < 0) return room
+  if (isString(input)) return stringRoom(input, room)
+  let left = room - 2
+  if (Array.isArray(input)) {
+    for (let i = 0; i < input.length && left >= 0; i++) left = jsonRoom(input[i] ?? null, left - (i ? 1 : 0))
+    return left
+  }
+  if (!isJsonObject(input)) return room - JSON.stringify(input).length
+  let comma = 0
+  for (const key in input) {
+    if (!Object.hasOwn(input, key)) continue
+    const value = input[key]
+    if (value === undefined) continue
+    left = jsonRoom(value, stringRoom(key, left) - 1 - comma)
+    if (left < 0) break
+    comma = 1
+  }
+  return left
+}
+
+const SIMPLE_STRING = /^\w+$/
+const SIZE_SLICE = 16 * 1024
+
+/** Let the native encoder count escapes. Never split a pair into two escaped lone surrogates. */
+function stringRoom(value: string, room: number): number {
+  if (value.length + 2 > room) return -1
+  if (value.length < 64 && SIMPLE_STRING.test(value)) return room - value.length - 2
+  if (value.length <= SIZE_SLICE) return room - JSON.stringify(value).length
+  let left = room - 2
+  for (let start = 0; start < value.length && left >= 0;) {
+    let end = Math.min(start + SIZE_SLICE, value.length)
+    const last = value.charCodeAt(end - 1)
+    if (end < value.length && last >= 0xd800 && last <= 0xdbff) end--
+    left -= JSON.stringify(value.slice(start, end)).length - 2
+    start = end
+  }
+  return left
 }
 
 /**
