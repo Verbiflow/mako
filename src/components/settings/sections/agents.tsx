@@ -28,6 +28,8 @@ export const section = {
     "update",
     "connection",
     "subscription",
+    "chatgpt",
+    "copilot",
     "gateway",
     "api key",
     "openrouter",

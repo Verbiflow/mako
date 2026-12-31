@@ -1,3 +1,4 @@
+import { openAccountRow } from "@/state/account-row"
 import { useEffect, useMemo, useRef, useState } from "react"
 import { ArrowLeftIcon, CheckIcon, ChevronRightIcon, CopyIcon, ExternalLinkIcon, KeyRoundIcon, LaptopMinimalIcon, SearchIcon, ServerIcon, XIcon } from "lucide-react"
 import { AnchoredPopover, AnchoredTitle } from "@/components/ui/anchored"
@@ -49,7 +50,9 @@ function useSubscription(provider: ModelConnectionProvider) {
     account.harness === provider.harness && account.authType !== "api" && !account.missing && !account.signedOut &&
     (provider.openCodeProvider ? account.providerId === provider.openCodeProvider && account.authType === "oauth" : true)
   ).length)
-  const addable = info?.mode === "selectable" && info.nativeLogin === true && !provider.openCodeProvider
+  const addable = info?.mode === "selectable" && (provider.openCodeProvider
+    ? info.kinds?.some((kind) => kind.id === provider.openCodeProvider && kind.browser && !kind.fields.length) === true
+    : info.nativeLogin === true)
   return { info, signedIn, addable }
 }
 
@@ -76,13 +79,11 @@ export function AddConnection({ target, onClose }: { target?: HarnessModelRoutes
     : routeAccepted(target.routes, provider.kind, provider.wire ?? "openai-chat")
   ) : MODEL_CONNECTION_PROVIDERS
   const groups = connectionGroups(query, choices)
-  // Lead with methods that work here, before plans managed in the agent's own app.
-  if (target) groups.sort((a, b) => Number(a.kind === "subscription") - Number(b.kind === "subscription"))
-
   const pick = (provider: ModelConnectionProvider, addable: boolean) => {
     if (provider.kind === "subscription" && addable && provider.harness) {
       onClose()
-      void accounts.signIn(provider.harness)
+      if (!target) openAccountRow(provider.harness)
+      void accounts.signIn(provider.harness, undefined, provider.openCodeProvider ? { id: provider.openCodeProvider, fields: {} } : undefined)
       return
     }
     setPicked(provider)
@@ -132,7 +133,7 @@ export function AddConnection({ target, onClose }: { target?: HarnessModelRoutes
               return (
                 <section key={group.kind} aria-label={group.title} className="pt-2 pb-1">
                   <Eyebrow className="px-2 pb-0.5">{group.title}</Eyebrow>
-                  <p className="px-2 pb-1.5 text-label text-muted-foreground">{target && group.kind === "subscription" ? `Sign in with ${harnessLabel(target.harness)} in a terminal.` : group.note}</p>
+                  <p className="px-2 pb-1.5 text-label text-muted-foreground">{group.note}</p>
                   {rows.map((provider) => (
                     <ProviderRow key={provider.id} provider={provider} onPick={pick} />
                   ))}
@@ -163,7 +164,7 @@ export function ProviderRow({ provider, onPick }: { provider: ModelConnectionPro
   const { status, action } = providerRowStatus(provider, { signedIn: subscription.signedIn, addable: subscription.addable, connected, local })
 
   const issue = useModelConnections((state) => saved && state.snapshot?.issues.some((entry) => entry.id === saved.id))
-  const stateLabel = saved && !saved.enabled ? "Off" : issue ? "Check connection" : status
+  const stateLabel = saved && !saved.enabled ? "Off" : issue ? "Check connection" : status ?? (provider.openCodeProvider && !subscription.addable ? "Terminal" : undefined)
   return (
     <button
       type="button"

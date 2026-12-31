@@ -463,17 +463,18 @@ export const accounts = {
     const started: SignInTarget = { harness }
     if (renew !== undefined) started.renew = renew
     else if (kind) started.kind = kind
-    accountsStore.set({ signIn: { ...started, phase: "starting" }, added: undefined, renewed: undefined })
+    const starting = { ...started, phase: "starting" } as const
+    accountsStore.set({ signIn: starting, added: undefined, renewed: undefined })
     let login: AccountLogin
     try {
       login = started.kind ? await getMako().startAccountKindLogin(harness, started.kind) : await getMako().startAccountLogin(harness, renew)
     } catch (error) {
-      if (accountsStore.get().signIn?.harness === harness)
+      if (accountsStore.get().signIn === starting)
         accountsStore.set({ signIn: { ...started, phase: "failed", message: error instanceof Error ? error.message : String(error) } })
       return
     }
     const now = accountsStore.get().signIn
-    if (now?.harness !== harness || now.phase !== "starting") {
+    if (now !== starting) {
       // Cancelled while the sign-in was opening.
       void getMako().cancelAccountLogin(login.id).catch(() => {})
       return

@@ -343,7 +343,7 @@ export class HarnessAccounts {
           loginCommand: capability.loginCommand,
         }
         if (capability.mode === "selectable" && capability.nativeLogin) {
-          info.nativeLogin = true
+          if (!capability.requiresLoginKind) info.nativeLogin = true
           if (capability.loginKinds?.length) info.kinds = capability.loginKinds.map((kind) => ({ ...kind, fields: kind.fields.map((field) => ({ ...field })) }))
         }
         if (capability.mode === "selectable" && capability.addApiKey) info.apiKey = true
@@ -504,6 +504,7 @@ export class HarnessAccounts {
     if (target.renew && isApiKeyAccount(target.name)) throw new Error("Add a new API key in Settings to replace this one.")
     return this.changing(harness, target.name, async () => {
       const capability = this.nativeLogin(harness)
+      if (capability.requiresLoginKind && !target.kind) throw new Error("Choose a provider to add an account in Settings.")
       const root = this.root.provider(harness)
       for (const entry of await readdir(root).catch(() => []))
         if (!entry.startsWith(".") && entry !== target.name && loginPending(join(root, entry)))

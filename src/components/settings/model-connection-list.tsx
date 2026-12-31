@@ -33,7 +33,7 @@ export function ModelConnections() {
   const signIn = useAccounts((state) => state.signIn)
   const signingIn = useAccounts((state) => state.providers.find((provider) => provider.provider === state.signIn?.harness))
   // A harness that adds accounts itself shows its sign-in on its own row above; one that doesn't, here.
-  const ownRow = signingIn?.mode === "selectable" && signingIn.nativeLogin === true
+  const ownRow = signingIn?.mode === "selectable" && (signingIn.nativeLogin === true || Boolean(signIn?.kind))
   const [adding, setAdding] = useState(false)
   useEffect(() => {
     void modelConnections.load()

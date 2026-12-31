@@ -5,7 +5,7 @@ import type { NativeStores } from "@mako/sessions/read-only-sqlite"
 import type { Secrets } from "../../base/secrets.js"
 import type { AccountRoot } from "../accounts-common.js"
 import { withApiKeyAccounts } from "../api-key-accounts.js"
-import { openCodeAccountCapability, openCodeAuthFile } from "./accounts.js"
+import { subscriptionAccounts, openCodeAuthFile } from "./accounts.js"
 
 /**
  * OpenCode resolves a database credential before an environment key. Keep Zen sessions in a store
@@ -15,7 +15,7 @@ import { openCodeAccountCapability, openCodeAuthFile } from "./accounts.js"
 export function openCodeAccounts(stores: NativeStores, root: AccountRoot, secrets: Secrets) {
   const data = root.dir("opencode", "zen")
   const database = join(data, "opencode", "opencode.db")
-  return withApiKeyAccounts(openCodeAccountCapability(stores), root, secrets, async (key, env) => {
+  return withApiKeyAccounts(subscriptionAccounts(stores, root), root, secrets, async (key, env) => {
     env.XDG_DATA_HOME = data
     env.OPENCODE_DB = database
     delete env.OPENCODE_AUTH_CONTENT

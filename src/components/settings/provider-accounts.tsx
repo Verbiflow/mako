@@ -60,7 +60,7 @@ export function ProviderAccounts({
   const running = signIn?.phase === "starting" || signIn?.phase === "waiting"
   const ways = [
     ...(addable && group ? [{ id: "add", label: `Add ${provider.label} account`, run: () => void accountActions.signIn(providerId) }] : []),
-    ...(addable ? (provider.kinds ?? []).map((kind) => ({ id: kind.id, label: kind.action, run: () => kind.fields.length ? setForm(kind.id) : void accountActions.signIn(providerId, undefined, { id: kind.id, fields: {} }) })) : []),
+    ...(selectable ? (provider.kinds ?? []).map((kind) => ({ id: kind.id, label: kind.action, run: () => kind.fields.length ? setForm(kind.id) : void accountActions.signIn(providerId, undefined, { id: kind.id, fields: {} }) })) : []),
     ...(provider.apiKey ? [{ id: "key", label: "Use an API key", run: () => setForm("key") }] : []),
   ]
   const openKind = provider.kinds?.find((kind) => kind.id === form)
@@ -76,7 +76,7 @@ export function ProviderAccounts({
           <p className="text-label text-muted-foreground">
             {group?.accounts.some((account) => account.active && account.route === "managed" && account.authType === "api")
               ? "Your selected API key has its own catalog. Choose the terminal account to use these providers."
-              : "Connect a gateway or local server without changing your account or default model."}
+              : "Add a plan, gateway or local server. Your current account and default model stay the same."}
           </p>
           {snapshot?.connections.map((connection) => {
             const served = connection.serves.find((entry) => entry.harness === providerId)
@@ -290,7 +290,7 @@ export function SignInCard({ signIn, label, who, kind }: { signIn: AccountSignIn
   const title = checking
     ? <Shimmer text={`Checking your ${kind.label} credentials…`} />
     : !waiting
-      ? <Shimmer text={`Opening ${label} sign-in…`} />
+      ? <Shimmer text={`Opening ${kind?.label ?? label} sign-in…`} />
       : pasteFirst
         ? "Sign in, then paste the code"
         : "Continue in your browser"
@@ -300,7 +300,7 @@ export function SignInCard({ signIn, label, who, kind }: { signIn: AccountSignIn
       : `${label} is signing in with them. The account shows up here when it has, and your current login stays as it is.`
     : signIn.renew
       ? `Sign in as ${who ?? "this account"} to bring it back. Sessions already running keep the login they started with.`
-      : `Sign in with the ${label} account you want to add. It shows up here when you're done, and your current login stays as it is.`
+      : `Sign in with the ${kind?.label ?? label} account you want to add. It shows up here when you're done, and your current login stays as it is.`
   return (
     <div role="status" aria-live="polite" className={LINE} data-sign-in-line="waiting">
       <Spinner className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden />

@@ -1,6 +1,8 @@
+import { childProcessEnv } from "../../base/child-environment.js"
+import { openCodeExecutable } from "./installation.js"
 import { randomBytes } from "node:crypto"
 import { existsSync } from "node:fs"
-import { readFile } from "node:fs/promises"
+import { readFile, readdir, rm } from "node:fs/promises"
 import { homedir } from "node:os"
 import { join } from "node:path"
 import { z } from "zod"
@@ -13,6 +15,8 @@ import type {
   OpenCodeAuthType,
 } from "../../contracts/accounts.js"
 import {
+  type AccountRoot,
+  loginPending,
   credentialFingerprint,
   principalFingerprint,
   readOptionalFile,
@@ -155,8 +159,8 @@ export function parseOpenCodeAccounts(
   return accountsFrom(parseCredentials(jsonFields(contents)), path)
 }
 
-async function accountUsage(stores: NativeStores, name: string): Promise<AccountUsage> {
-  const credentials = (await openCodeCredentials(stores))?.credentials
+async function accountUsage(stores: NativeStores, name: string, env?: NodeJS.ProcessEnv): Promise<AccountUsage> {
+  const credentials = (await openCodeCredentials(stores, env))?.credentials
   const providerId = name === "default" ? credentials?.keys().next().value : name
   if (name === "default" && credentials && credentials.size > 1)
     return { status: "unavailable", detail: "Each model provider has its own limits." }
@@ -492,5 +496,92 @@ export function openCodeAccountCapability(stores: NativeStores): SelectableAccou
     },
     accountUsage: (providerId) => accountUsage(stores, providerId),
     cloudSignIn: openCodeCloudSignIn,
+  }
+}
+
+/** A subscription owns its database. OpenCode activates a new login in whichever store it runs against. */
+export function subscriptionAccounts(stores: NativeStores, root: AccountRoot): SelectableAccountCapability {
+  const terminal = openCodeAccountCapability(stores)
+  const managed = (name: string) => /^account-[a-f0-9]{8}$/.test(name)
+  const profile = (name: string, base: NodeJS.ProcessEnv = {}) => {
+    const dir = root.dir("opencode", name)
+    const env: NodeJS.ProcessEnv = { ...base, XDG_DATA_HOME: dir, OPENCODE_DB: join(dir, "opencode", "opencode.db") }
+    delete env.OPENCODE_AUTH_CONTENT
+    delete env.OPENAI_API_KEY
+    delete env.MAKO_OPENCODE_ZEN
+    return env
+  }
+  const read = (name: string) => {
+    const stored = databaseCredentials(stores, profile(name))
+    if (!stored || stored.credentials.size !== 1 || !stored.credentials.get("openai")?.access) return
+    return accountsFrom(stored.credentials, stored.path)[0]
+  }
+  return {
+    ...terminal,
+    nativeLogin: true,
+    requiresLoginKind: true,
+    loginKinds: [{ id: "openai", label: "ChatGPT", action: "Sign in with ChatGPT", browser: true, fields: [] }],
+    async prepareAccountLogin({ name, kind, renew }) {
+      if (renew || !managed(name) || kind?.id !== "openai") throw new Error("Choose ChatGPT under Add provider.")
+      const executable = openCodeExecutable()
+      if (!executable) throw new Error("Install OpenCode in Settings, then try again.")
+      return root.started("opencode", name, async (dir) => {
+        const env = profile(name, childProcessEnv(process.env))
+        // Never attach to the terminal daemon or load a project's login plugin during sign-in.
+        env.XDG_CONFIG_HOME = join(dir, "config")
+        env.OPENCODE_DISABLE_PROJECT_CONFIG = "1"
+        delete env.OPENCODE_CONFIG
+        delete env.OPENCODE_CONFIG_DIR
+        delete env.OPENCODE_CONFIG_CONTENT
+        return {
+          kind: "command" as const, executable, env,
+          args: ["auth", "login", "openai", "--standalone", "--method", "chatgpt-browser"],
+        }
+      })
+    },
+    async confirmAccountLogin({ name }) {
+      if (!managed(name) || !read(name)) throw new Error("OpenCode didn't save a ChatGPT login. Try again.")
+    },
+    async listAccounts(selection) {
+      const accounts = await terminal.listAccounts(selection)
+      const entries = await readdir(root.provider("opencode"), { withFileTypes: true }).catch(() => [])
+      for (const entry of entries) {
+        const name = entry.name
+        if (!entry.isDirectory() || !managed(name)) continue
+        const dir = root.dir("opencode", name)
+        if (loginPending(dir)) continue
+        const row = read(name)
+        if (row) accounts.push({ ...row, name, dir, kind: "openai", label: "ChatGPT", active: name === selection, source: "mako", route: "managed" })
+      }
+      return accounts
+    },
+    async accountEnv(name, base) {
+      if (!name || !managed(name)) return terminal.accountEnv(name, base)
+      if (!read(name)) throw new Error("Add your ChatGPT account again in Settings and select it for OpenCode.")
+      return profile(name, base)
+    },
+    selectedAccount: (name, env) => name && managed(name) ? { name, dir: root.dir("opencode", name) } : terminal.selectedAccount(name, env),
+    credentialRevision: (name, env) => terminal.credentialRevision(name, managed(name) ? profile(name) : env),
+    accountUsage: (name) => managed(name) ? accountUsage(stores, "default", profile(name)) : terminal.accountUsage(name),
+    async removeAccount(name) {
+      if (!managed(name)) return terminal.removeAccount(name)
+      const dir = root.dir("opencode", name)
+      if (loginPending(dir)) {
+        await rm(dir, { recursive: true, force: true })
+        return {}
+      }
+      // Published profiles also contain sessions. Only forget the login.
+      const path = join(dir, "opencode", "opencode.db")
+      if (existsSync(path)) {
+        const db = await openLogins(path)
+        try {
+          db.prepare("DELETE FROM credential WHERE integration_id = ?").run("openai")
+          db.exec("PRAGMA wal_checkpoint(TRUNCATE)")
+        } finally {
+          db.close()
+        }
+      }
+      return {}
+    },
   }
 }
