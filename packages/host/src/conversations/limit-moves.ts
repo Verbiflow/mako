@@ -264,10 +264,10 @@ export class LimitMoves {
       const pinned = this.deps.live.pinnedAccount(conversation, harness)
       const auto = "automatic" in chosen ? chosen.automatic : undefined
       const accounts = auto ? [] : await moves.accounts(harness, pinned, true)
-      const from = auto?.spent ?? accounts.find((account) => account.name === pinned) ?? accounts.find((account) => account.active)
+      const from = auto?.spent ?? sourceAccount(accounts, pinned)
       const session = this.deps.live.session(conversation)
       const model = auto?.fromModel ?? this.deps.settingsOf(conversation)?.model
-      const place: FinPlace = { harness, ...(from && { account: from.name }), ...(model && { model }) }
+      const place: FinPlace = { harness, account: pinned ?? from?.name, ...(model && { model }) }
       const step = "automatic" in chosen ? chosen.automatic.step :
         (await moves.order({ from: place, when: "mid-run", tier, ...(session?.cwd && { cwd: session.cwd }), visited: chosen.visited, accounts })).steps.find(item => stepKey(item) === chosen.place)
       const now = this.deps.now()
@@ -318,7 +318,7 @@ export class LimitMoves {
       const rerouted = edge && (store.rerouteEdge(edge.child, { from: harness, ...(until !== undefined && { until }), ...(from && { account: from.label }), ...(window && { window }), to: step, at: now, line }) ?? edge)
       moved = store.finishFinMove(thread, this.deps.generation, { visited: [placeKey(place), stepKey(step)] })
       // The way back, offered once the place it left has room: at its reset, or at the first reading with room.
-      this.keepBack(thread, { harness, ...((auto || step.why === "account") && from && { account: from.name }), ...(model && { model }), words: backWords(step, harness, from, label), to: stepKey(step), until: until ?? now })
+      this.keepBack(thread, { harness, ...((auto || step.why === "account" || !from) && { account: place.account }), ...(model && { model }), words: backWords(step, harness, from, label), to: stepKey(step), until: until ?? now })
       if (edge) this.deps.movedNote(edge.parent, `"${edge.name}" ${line.charAt(0).toLowerCase()}${line.slice(1)}.`)
       // Its Apex's transcript says it too, where the person reads the Shiver, as a line of its own.
       const apexConversation = edge && this.deps.frontOf(edge.parent, edge.parentSession)
@@ -359,7 +359,7 @@ export class LimitMoves {
     const model = this.deps.settingsOf(conversation)?.model
     const moves = this.moves!
     void moves.accounts(harness, pinned, true).then(async (accounts) => {
-      const from = accounts.find((account) => account.name === pinned) ?? accounts.find((account) => account.active)
+      const from = sourceAccount(accounts, pinned)
       const until = wait.retry?.until ?? from?.spent?.until ?? undefined
       const window = from && await moves.window(harness, from.name, model, until)
       if (!this.deps.stopped()) this.noteLimit(edge.child, { harness, ...(from && { account: from.label }), ...(until !== undefined && { until }), ...(window && { window }) }, undefined, false, true)
@@ -527,9 +527,9 @@ export class LimitMoves {
     if (!moves || !placed || !session || !wait) return undefined
     const pinned = this.deps.live.pinnedAccount(conversation, session.harness)
     const accounts = await moves.accounts(session.harness, pinned, true)
-    const from = accounts.find(account => account.name === pinned) ?? accounts.find(account => account.active)
+    const from = sourceAccount(accounts, pinned)
     const model = this.deps.settingsOf(conversation)?.model
-    const place: FinPlace = { harness: session.harness, ...(from && { account: from.name }), ...(model && { model }) }
+    const place: FinPlace = { harness: session.harness, account: pinned ?? from?.name, ...(model && { model }) }
     const order = await moves.order({ from: place, when: "mid-run", tier, ...(session.cwd && { cwd: session.cwd }), visited, accounts })
     const apex: Apex = { session: placed.session, thread: placed.thread, conversation }
     const label = (name: string) => this.deps.harnessLabel(name)
@@ -542,7 +542,7 @@ export class LimitMoves {
         const move: FinMove = { step, from: { harness: session.harness, ...(from && { account: from.label }) }, ...(until !== undefined && { until }), ...(window && { window }) }
         return {
           step, label: movedWords(move, label, now).to.slice(CONTINUED_ON.length), words: movedWords(move, label, now),
-          back: { harness: session.harness, ...(step.why === "account" && from && { account: from.name }), ...(model && { model }), words: backWords(step, session.harness, from, label), to: stepKey(step), until: until ?? now },
+          back: { harness: session.harness, ...((step.why === "account" || !from) && { account: place.account }), ...(model && { model }), words: backWords(step, session.harness, from, label), to: stepKey(step), until: until ?? now },
           target: () => this.targetOf(step, apex, tier, session.cwd),
         }
       }),
@@ -643,7 +643,7 @@ export class LimitMoves {
     const to = accounts.find(each => each.name === account)
     if (!to || to.unusable) return false
     // A withdrawn pin still names the source. The remaining default can be the destination.
-    const from = accounts.find(each => pinned === undefined ? each.active : each.name === pinned)
+    const from = sourceAccount(accounts, pinned)
     if (from?.name === account) return false
     const mark = this.deps.live.stopMark(conversation)
     const went = (await this.deps.continueOn(conversation, { kind: "move", move: { id, to: { harness: session.harness, account } } }, undefined, () => this.deps.live.stopMark(conversation) === mark &&
@@ -708,7 +708,8 @@ export class LimitMoves {
     if (session.harness !== harness || (back.to.includes(":") && pinned !== undefined && pinned !== account)) return void this.dropBack(thread, "the person moved it since")
     if (back.until > this.deps.now() || this.deps.inTurn(conversation)) return undefined
     const accounts = await moves.accounts(back.harness, back.account, true)
-    const there = accounts.find((each) => each.name === back.account) ?? accounts.find((each) => each.active)
+    const there = sourceAccount(accounts, back.account)
+    if (back.account !== undefined && (!there || there.unusable)) return undefined
     // A reading at its limit again waits for its reset; one naming none, or one that can't be read, for a reading with room.
     const spent = there ? there.spent : await this.deps.limitOf(back.harness)
     if (spent && (spent.until === null || spent.until > this.deps.now())) {
@@ -844,6 +845,11 @@ function placesWords(found: HeldPlaces): LimitPlaces {
     harness: found.harness, ...(found.from && { from: found.from.label }), ...(found.until !== undefined && { until: found.until }), ...(found.window && { window: found.window }),
     places: found.places.map(({ step, label }) => ({ place: stepKey(step), label, why: step.why, harness: step.harness, ...(step.why === "account" && { account: step.account }) })),
   }
+}
+
+/** An absent pin follows the selection. A withdrawn login still identifies which account ran out. */
+function sourceAccount(accounts: readonly FallbackAccount[], pinned?: string) {
+  return accounts.find(account => pinned === undefined ? account.active : account.name === pinned)
 }
 
 /** What "Back to …" names: the account it left on its harness, or the harness it left. */

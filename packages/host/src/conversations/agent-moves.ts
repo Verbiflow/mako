@@ -101,20 +101,7 @@ export class AgentMoves {
   }
 
   private async moveAll(apex: Apex, input: AgentsMoveInput, op: string): Promise<AgentsMoveResult> {
-    // A Fin placed elsewhere moves there, by that device's harnesses, accounts and rules (`moveAway`).
     const named = input.all ? undefined : this.callers.resolve(apex, input.child!, true)
-    // A Fin in the cloud, or every Fin of a host that is a cloud machine, moves only to a harness that runs there.
-    const keeps = this.room.cloudKept(input.harness)
-    if (keeps && (named?.placed?.target.kind === "cloud" || !this.deps.harnesses().includes(input.harness))) {
-      const nearest = await this.room.nearestCloud(input.harness)
-      return refuse(op, "unknown-harness", this.room.cloudWords(input.harness, keeps, nearest, "leaving it on the harness it runs on"))
-    }
-    if (named?.placed) {
-      const one = await this.moveAway(apex, named, input)
-      return "refused" in one ? refuse(op, one.refused, one.why) : { moved: [one] }
-    }
-    if (!this.deps.harnesses().includes(input.harness))
-      return refuse(op, "unknown-harness", `No harness named ${input.harness} runs here: ${this.deps.harnesses().join(", ")}.`)
     // Owned from here, before anything is waited for: a Stop, a stop of the Fin or a turn that comes meanwhile declines it.
     const edges = input.all ? this.store()!.edges().children(apex.thread) : [named].flatMap((edge) => edge ?? [])
     const intents = new Map(edges.map((edge) => [edge.child, this.intentOf(edge)]))
@@ -154,6 +141,8 @@ export class AgentMoves {
     const unreachable = edge.placed ? await this.callers.apiRunRefusal(edge.child, edge.placed.target) : undefined
     if (unreachable) return { refused: "place-unavailable", why: `${edge.name} doesn't move: ${unreachable} It stays as it is; agents_stop stops it.` }
     const one = { ...input, harness: accountHarness(input.harness, input.account) }
+    // Siblings on one host share their parent session. Give each forwarded request its own stable retry key.
+    if (input.all) one.clientKey = namedUuid(JSON.stringify(["move", input.clientKey, edge.child]))
     delete one.all
     const answer = await this.placed.askPlace<AgentsMoved>(apex, edge, "mako:agents-move", { ...one, child: edge.child }, "move")
     if ("refused" in answer) return answer
@@ -189,7 +178,16 @@ export class AgentMoves {
 
   private async applyMove(apex: Apex, edge: ThreadParent, input: AgentsMoveInput, op: string, wanted: () => boolean): Promise<AgentMoved | AgentRefused> {
     const { name } = edge
+    // Only the host running the Fin knows which harnesses are installed there.
+    const local = this.deps.harnesses()
+    const keeps = this.room.cloudKept(input.harness)
+    if (keeps && (edge.placed ? edge.placed.target.kind === "cloud" : !local.includes(input.harness))) {
+      const nearest = await this.room.nearestCloud(input.harness)
+      return { refused: "unknown-harness", why: this.room.cloudWords(input.harness, keeps, nearest, "leaving it on the harness it runs on") }
+    }
     if (edge.placed) return this.moveAway(apex, edge, input)
+    if (!local.includes(input.harness))
+      return { refused: "unknown-harness", why: `No harness named ${input.harness} runs here: ${local.join(", ")}.` }
     // A Fin of an API run's tree here, asked by its lead here or on another device: its key must still reach this device.
     const bound = this.callers.apiRunOf(edge.child)
     const here = bound && (await this.callers.apiRunRefusedHere(bound))

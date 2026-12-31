@@ -286,6 +286,9 @@ Apex's digest, Needs you, the phone and the Inbox read it. Today that notice is 
 - **per Fin**: "Continue on work" and "Wait", in the notice's rows;
 - **Wait for the reset** dismisses the notice; the Fins resume at the reset.
 
+If the login that ran out has been removed, the currently selected login can still appear
+as a destination. The waiting Fins keep their pins until someone chooses where to continue.
+
 The Apex's transcript shows one line per Fin: "*name* switched to work · personal hit its 5-hour limit".
 
 ### A cloud Thread
@@ -738,6 +741,10 @@ chose that login. The CLI takes `--account` on both commands. Use the saved acco
 never its credentials. To change only the account, move to the same harness and omit
 the model. A model change alone keeps the current pin. Open a Fin’s Thread to switch it
 directly in the composer.
+
+With `all: true`, each Fin’s host checks the requested harness and login independently.
+A device can move several Fins even if the device making the request lacks that harness.
+The result lists each Fin that stayed behind under `left` and says why.
 
 The host running the Fin checks the login there. An unavailable or spent choice does
 not authorize another login. Messages arriving while the host checks an account move

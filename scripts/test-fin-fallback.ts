@@ -182,7 +182,7 @@ function presser(world: AgentsWorld, apex: string): () => void {
   return () => { on = false }
 }
 
-async function run(name: string, options: Partial<WorldOptions> & { fin: FinScript; start?: { harness?: string; model?: string }; apexOn?: string; apexAccess?: AccessTier; person?: false }): Promise<Run | { refused: string }> {
+async function run(name: string, options: Partial<WorldOptions> & { fin: FinScript; start?: { harness?: string; model?: string; account?: string }; apexOn?: string; apexAccess?: AccessTier; person?: false }): Promise<Run | { refused: string }> {
   const wakes: string[] = []
   let finConversation = ""
   let turns = 0
@@ -253,6 +253,34 @@ function approvedLogins(held: ReturnType<typeof accounts>) {
 }
 
 try {
+  // The account that ran out was removed. The selected login is still a different place to go.
+  {
+    const held = accounts()
+    const r = await run("withdrawn", {
+      accounts: held, selected: { claude: "work" }, person: false,
+      start: { harness: "claude", account: "personal" },
+      fin: (turn, end) => {
+        if (turn === 1) {
+          held.claude[0]!.spentUntil = RESET
+          end({ limit: { resetsAt: RESET }, fail: LIMIT })
+        }
+        return "Labels"
+      },
+    })
+    assert.ok(!("refused" in r))
+    const tree = r.world.store.journalPlacement(r.apex.conversation)!.thread
+    await until("the pinned Fin’s notice", () => !!r.world.store.limitNotice(tree))
+    const notice = r.world.store.limitNotice(tree)!.id
+    held.claude.shift()
+    const moves = r.world.agents.limitMoves
+    const places = await moves.limitPlaces(r.apex.conversation, notice)
+    assert.equal(places?.places[0]?.place, "claude:work")
+    assert.equal(r.finTurns().length, 1)
+    assert.ok(await moves.continueNext(r.apex.conversation, randomUUID(), { notice, place: "claude:work", waits: places!.waits! }))
+    await until("the requested continuation", () => r.finTurns().length === 2)
+    assert.deepEqual(r.world.launches.filter(launch => launch.conversation === r.fin()).map(launch => launch.account), ["personal", "work"])
+    await r.world.close()
+  }
   {
     const held = accounts()
     const choices = approvedLogins(held)
