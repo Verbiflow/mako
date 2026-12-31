@@ -14,7 +14,10 @@ const grant = { threadId: "", projectId: "render", account: "one", enrollment: "
 const threads: { threadId: string; title: string }[] = []
 const view = { projectId: grant.projectId, threads, claims: [] }
 const resolve = async () => ({
-  grant, authority: { caller: () => grant, read: async () => view, canContact: () => allowed },
+  grant, authority: {
+    caller: () => grant, read: async () => view, canContact: () => allowed,
+    link: { members: async () => assert.fail("passive peer lookup"), send: async () => assert.fail("mail replay") },
+  },
 })
 const finding = "Image 413 failed at src/render.ts @ abc123"
 const world = new AgentsWorld({
@@ -65,10 +68,15 @@ try {
   const preview = await projectNotice(mail, resolve)
   const ms = performance.now() - began
   assert.ok(preview)
+  const recipientScope = peerScope(grant, view)
+  const remote = { ...recipientScope, self: "remote", members: new Map(recipientScope.members).set("remote", "Remote") }
+  assert.equal(mail.send(remote, { to: grant.threadId, topic: "device", kind: "blocker", clientKey: "phone", text: "Private reproduction" }), "stored")
   world.say(project.conversation, "Continue the renderer.")
   await world.settle()
   assert.ok(world.prompts.at(-1)!.text.includes(preview.text))
   assert.equal(preview.submit(), false)
+  assert.match(world.prompts.at(-1)!.text, /other desktops/)
+  mail.page(recipientScope).connection("phone")
   // Exercise actual note recovery. The person's prompt survives compaction, the separate mail excerpt does not.
   for (const used of [300_000, 20_000])
     world.live.observe({ type: "live-session", session: { ...world.live.session(project.conversation)!, usage: { used, size: 1_000_000 } } })
@@ -81,10 +89,14 @@ try {
   await world.restart()
   mail.close()
   mail = new ProjectPeers(path)
+  assert.equal(mail.waiting(grant.threadId), false)
+  mail.reconnected("phone")
   world.say(project.conversation, "Review the result.")
   await world.settle()
   checkNotes()
   assert.equal(world.prompts.length, 4)
+  assert.match(world.prompts.at(-1)!.text, /other desktops/)
+  assert.ok(!world.prompts.some(row => row.text.includes("Private reproduction")))
   assert.equal(world.prompts.filter(row => row.text.includes(finding)).length, 1)
   assert.equal(mail.read(peerScope(grant, view)).messages[0]?.text, finding)
   assert.equal(mail.waiting(grant.threadId), false)
@@ -97,7 +109,7 @@ try {
   assert.match(batch.text, /blocker.*\n.*resolved/)
   assert.doesNotMatch(batch.text, /progress|<|�/)
   const recipient = peerScope(grant, view)
-  mail.checkpoint(recipient, mail.read(recipient).messages[2]!.id)
+  mail.checkpoint(recipient, mail.read(recipient).messages.find(item => item.kind === "blocker")!.id)
   assert.equal(batch.submit(), false)
   const rest = await projectNotice(mail, resolve)
   assert.ok(rest && rest.text.includes("resolved") && !rest.text.includes("blocker"))

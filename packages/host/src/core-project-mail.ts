@@ -1,5 +1,6 @@
 import { existsSync } from "node:fs"
 import { join } from "node:path"
+import { hostWarn } from "./base/host-log.js"
 import { maskWritten } from "./base/written-mask.js"
 import { sessionAccessTier } from "./contracts/access.js"
 import { projectKeyOf } from "./contracts/project-identity.js"
@@ -135,6 +136,23 @@ export function openProjectMail({ methods, environment, shell, deviceInventory, 
     } catch {
       // A broken inbox must not prevent host startup. An explicit call can still open it later.
     }
+  }
+  const reconnect = (device?: string) => {
+    try {
+      mailbox?.reconnected(device)
+    } catch {
+      hostWarn("project-mail", "could not restore a deferred inbox reminder")
+    }
+  }
+  if (policies) {
+    const stop = late.cloud?.onThreadListings?.(notice => {
+      if (notice === "linked") reconnect()
+      else if (notice !== "account-changed" && "event" in notice && notice.event.type === "device-quiet" && notice.event.since === null)
+        reconnect(notice.event.deviceId)
+    })
+    shell.stopping.signal.addEventListener("abort", () => stop?.(), { once: true })
+    const state = late.cloud?.sessionAccount?.().state
+    if (state?.status === "signed-in" && state.connection === "connected") reconnect()
   }
   if (policies) late.projectNotice = async conversation => {
     if (!mailbox) return

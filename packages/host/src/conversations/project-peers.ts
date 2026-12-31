@@ -27,7 +27,7 @@ interface VerifiedRecipient {
 
 export interface PeerAuthority {
   link?: {
-    members(grant: PeerGrant, direction: "from" | "to", current: () => boolean, view: PeerView, only?: ReadonlySet<string>, verified?: (recipient: VerifiedRecipient) => void, query?: string): Promise<Map<string, string>>
+    members(grant: PeerGrant, direction: "from" | "to", current: () => boolean, view: PeerView, only?: ReadonlySet<string>, verified?: (recipient: VerifiedRecipient) => void, query?: string, offline?: (device: string) => void): Promise<Map<string, string>>
     send(grant: PeerGrant, input: PeerMessage, current: () => boolean, recipient?: VerifiedRecipient): Promise<string>
   }
   caller(): PeerGrant | undefined
@@ -109,8 +109,21 @@ export class ProjectPeers {
     `)
     if (!this.#db.prepare("SELECT 1 FROM pragma_table_info('mail') WHERE name='offered'").get())
       this.#db.exec("ALTER TABLE mail ADD COLUMN offered INTEGER")
+    if (!this.#db.prepare("SELECT 1 FROM pragma_table_info('mail') WHERE name='retryDevice'").get())
+      this.#db.exec("ALTER TABLE mail ADD COLUMN retryDevice TEXT")
+    // offered is NULL until handoff, 1 for a local excerpt and 2 for a generic remote reminder.
+    this.#db.exec("CREATE INDEX IF NOT EXISTS remote_mail ON mail(project,recipient,seq) WHERE offered=2")
+    this.#db.exec("CREATE INDEX IF NOT EXISTS deferred_mail ON mail(retryDevice) WHERE retryDevice IS NOT NULL")
     this.#db.exec(`CREATE INDEX IF NOT EXISTS waiting ON mail(recipient,project,seq)
       WHERE offered IS NULL AND kind <> 'progress'`)
+  }
+
+  /** Only a failed inbox read arms this. The account or the affected desktop returning makes
+   * its generic reminder eligible again, without reading mail, advancing a cursor or starting a turn. */
+  reconnected(device?: string) {
+    const update = "UPDATE mail INDEXED BY deferred_mail SET offered=NULL WHERE offered=2 AND retryDevice"
+    if (device) this.#db.prepare(update + "=?").run(device)
+    else this.#db.prepare(update + " IS NOT NULL").run()
   }
 
   /** One index seek before any project lookup. An explicit inbox checkpoint also retires pending notices. */
@@ -126,13 +139,13 @@ export class ProjectPeers {
     const remote: string[] = []
     const local: string[] = []
     const allowed = new Map<string, boolean>()
-    const pending = this.#db.prepare(`SELECT id,sender FROM mail WHERE project=? AND recipient=?
+    const pending = this.#db.prepare(`SELECT id,sender,retryDevice FROM mail WHERE project=? AND recipient=?
       AND offered IS NULL AND kind <> 'progress'
       AND seq > coalesce((SELECT through FROM checkpoint WHERE project=? AND recipient=?),0)
       ORDER BY seq LIMIT ?`)
     for (const item of pending.iterate(project, self, project, self, unreadLimit)) {
       const { id, sender } = header.parse(item)
-      if (!members.has(sender)) {
+      if (item.retryDevice !== null || !members.has(sender)) {
         if (authority.link) remote.push(id)
       } else if (local.length < 3) {
         if (!allowed.has(sender)) allowed.set(sender, authority.canContact(sender, self))
@@ -147,15 +160,17 @@ export class ProjectPeers {
   }
 
   /** Reserve only at handoff. This is independent of recording the facts and checkpointing the full inbox. */
-  offer(scope: PeerScope, ids: string[]) {
+  offer(scope: PeerScope, local: string[], remote: string[]) {
+    const ids = [...local, ...remote]
     // Another attempt or a checkpoint may have taken part of this batch. Leave the rest for the refold.
     try {
       const result = this.#db.prepare(`WITH pending AS MATERIALIZED (
         SELECT seq FROM mail WHERE project=? AND recipient=? AND offered IS NULL
           AND seq > coalesce((SELECT through FROM checkpoint WHERE project=? AND recipient=?),0)
           AND id IN (SELECT value FROM json_each(?))
-      ) UPDATE mail SET offered=1 WHERE seq IN pending AND (SELECT count(*) FROM pending)=?`)
-        .run(scope.project, scope.self, scope.project, scope.self, JSON.stringify(ids), ids.length)
+      ) UPDATE mail SET offered=CASE WHEN id IN (SELECT value FROM json_each(?)) THEN 1 ELSE 2 END,
+        retryDevice=NULL WHERE seq IN pending AND (SELECT count(*) FROM pending)=?`)
+        .run(scope.project, scope.self, scope.project, scope.self, JSON.stringify(ids), JSON.stringify(local), ids.length)
       return result.changes === ids.length
     } catch {
       // Refold without the notice. A later successful write enables automatic delivery again.
@@ -261,6 +276,8 @@ export class ProjectPeers {
     db.exec("BEGIN IMMEDIATE")
     try {
       const seq = this.#sequence(scope, cursor)
+      db.prepare(`UPDATE mail SET retryDevice=NULL, offered=1 WHERE project=? AND recipient=?
+        AND retryDevice IS NOT NULL AND seq<=?`).run(scope.project, scope.self, seq)
       db.prepare(`INSERT INTO checkpoint VALUES(?,?,?) ON CONFLICT(project,recipient)
         DO UPDATE SET through=max(through,excluded.through)`).run(scope.project, scope.self, seq)
       db.exec("COMMIT")
@@ -287,7 +304,22 @@ export class ProjectPeers {
     const more = rows.length > pageSize
     if (more) rows.pop()
     const page = rows.map(item => row.parse(item))
+    // One marker is enough, even when an unavailable sender on a progress-only page blocks
+    // the cursor before the first finding. Never rearm a local excerpt or a checkpointed entry.
+    const connection = (device: string | null) => {
+      if (device) {
+        this.#db.prepare(`UPDATE mail SET retryDevice=? WHERE seq=(
+          SELECT seq FROM mail WHERE project=? AND recipient=? AND offered=2
+            AND seq>max(?,coalesce((SELECT through FROM checkpoint WHERE project=? AND recipient=?),0))
+          ORDER BY seq LIMIT 1)`).run(device, project, self, start, project, self)
+      } else {
+        // A successful read of the deferred entry before the next prompt cancels its reminder.
+        this.#db.prepare(`UPDATE mail SET retryDevice=NULL,offered=2 WHERE retryDevice IS NOT NULL
+          AND id IN (SELECT value FROM json_each(?))`).run(JSON.stringify(page.map(item => item.id)))
+      }
+    }
     return {
+      connection,
       senders: new Set(page.map(item => item.sender)),
       visible(allowed: ReadonlyMap<string, string>) {
         const messages = page.filter(item => allowed.has(item.sender)).map(item => ({
@@ -339,10 +371,17 @@ async function verifiedPeers(mail: () => ProjectPeers, resolve: Resolve, directi
   const page = inbox ? mail().page(peerScope(grant, view), inbox.after) : undefined
   const only = input ? new Set([input.to]) : direction === "to" ? page?.senders ?? new Set<string>() : undefined
   let recipient: VerifiedRecipient | undefined
+  let offline: string | undefined
   const linked = await link?.members(grant, direction, current, view, only, verified => {
     if (verified.target.thread === input?.to) recipient = verified
-  }, query)
+  }, query, device => { offline = device }).catch(error => {
+    // Listing the account itself failed before we knew which route to check.
+    if (current()) page?.connection("account")
+    throw error
+  })
   if (!current()) return
+  if (offline) page?.connection(offline)
+  else if (linked?.has(self)) page?.connection(null)
   const threads = (linked ? Array.from(linked, ([threadId, title]) => ({ threadId, title })) : view.threads).filter(({ threadId }) => threadId === self || (direction === "from"
     ? authority.canContact(self, threadId) : authority.canContact(threadId, self)))
   const scope = peerScope(grant, { ...view, threads })
@@ -375,10 +414,10 @@ export async function projectNotice(mail: ProjectPeers, resolve: Resolve): Promi
       lines.push(`• ${item.kind} from ${excerpt(item.sender, 128)} · ${excerpt(item.topic, 96)} — ${excerpt(item.body, 512)}`)
   }
   if (remote.length) lines.push("Use project_inbox to check mail from other desktops when connected. Verify peer claims under your own access.")
-  const ids = [...remote, ...messages.map(item => item.id)]
+  const local = messages.map(item => item.id)
   return {
     text: lines.join("\n"),
-    submit: () => current() && messages.every(item => authority.canContact(item.sender, scope.self)) && mail.offer(scope, ids),
+    submit: () => current() && messages.every(item => authority.canContact(item.sender, scope.self)) && mail.offer(scope, local, remote),
   }
 }
 

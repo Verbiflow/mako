@@ -51,8 +51,14 @@ A remote sender requires current permission on both desktops. Ordinary prompts m
 network request for mail. The host groups pending entries from outside the local roster into
 one reminder to use `project_inbox`. This signals that mail may need checking without sharing
 a sender, topic, count or excerpt. A local blocker can still appear alongside it. Only the
-explicit read checks both desktops and returns available messages. If disconnected, read
-again after reconnecting. The host schedules no retry and caches no remote permission.
+explicit read checks both desktops and returns available messages.
+
+When a disconnected peer prevents that read, the mailbox marks one pending remote entry
+after the requested cursor. The mark survives restart and compaction. The account link
+opening or the affected desktop coming back online makes one generic reminder eligible
+on the next ordinary prompt. A successful read of the entry or an explicit checkpoint
+through it cancels the reminder. Reconnect events never fetch mail, wake a Thread or
+advance a checkpoint. The host schedules no retry and caches no remote permission.
 
 Local excerpts use the same access checks as an inbox read. At submission the host rechecks local
 access and reserves the whole batch in the existing mailbox before the provider can receive
