@@ -55,6 +55,15 @@ export class ProjectOwners {
     this.opened.clear()
   }
 
+  /** Unlisting can also mean a move or an older row leaving the sync window. It never authorizes release. */
+  unlisted(sessions: readonly string[]) {
+    if (!this.opened.size) return
+    const gone = new Set(sessions)
+    for (const [key, { state }] of this.opened) {
+      if (state.kind === "confirmed" && gone.has(state.session)) this.opened.delete(key)
+    }
+  }
+
   private remember(scope: Scope, state: Confirmed | Reserved) {
     this.opened.delete(scope.local)
     this.opened.set(scope.local, { scope, state })

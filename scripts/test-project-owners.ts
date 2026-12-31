@@ -39,8 +39,16 @@ async function client(name: string, url: string) {
       if (ask.kind === "reserve" && state.kind === "empty") {
         state = { ...base, kind: "reserved" }
         if (loseReserve) throw new Error("Lost receipt")
+      } else if (ask.kind === "release" && state.kind === "confirmed" && state.deviceId === device &&
+          state.conversationId === ask.conversationId && row?.session === state.session && row.thread === state.threadId &&
+          row.generation === state.placement && row.runsOn.kind === "device" && row.runsOn.deviceId === device) {
+        state = { kind: "released", generation: state.generation + 1 }
       } else if ("session" in ask && row?.session === ask.session && row.thread === ask.threadId && row.generation === ask.placement &&
           row.runsOn.kind === "device" && row.runsOn.deviceId === device) {
+        if (ask.kind === "transfer") {
+          assert.ok(state.kind === "confirmed" && state.session === ask.session && state.threadId === ask.threadId &&
+            ask.placement > state.placement && state.conversationId === ask.conversationId)
+        }
         state = { ...base, kind: "confirmed", threadId: ask.threadId, session: ask.session, placement: ask.placement }
       } else return { applied: false, state }
       return ProjectApexReplySchema.parse({ applied: true, state })
@@ -60,7 +68,7 @@ async function client(name: string, url: string) {
     await check()
     await world.live.start("codex", folder, input)
   })
-  return { world, host, launch, folder, device, open, store }
+  return { world, host, launch, folder, device, open, store, authority }
 }
 
 async function measure(label: string, read: () => Promise<unknown>) {
@@ -133,14 +141,35 @@ try {
   const previous = moved.execution.bind(moved)
   const here = previous(session)
   assert.ok(here?.state === "here")
-  moved.execution = key => key === session ? { ...here, generation: 2 } : previous(key)
   owner.store.here = peer.store.here
   peer.store.here = moved
-  row = { ...listed, generation: 2, runsOn: { kind: "device", deviceId: peer.device } }
+  row = { ...listed, runsOn: { kind: "device", deviceId: peer.device } }
+  await assert.rejects(peer.host.lookup(peer.folder, account))
+  assert.equal(calls.filter(c => c === "transfer").length, 0)
+  moved.execution = key => key === session ? { ...here, generation: 2 } : previous(key)
+  row = { ...row, generation: 2 }
   await assert.rejects(owner.host.lookup(owner.folder, account, id))
   assert.equal((await peer.host.lookup(peer.folder, account)).thread, thread)
   assert.equal((await owner.host.lookup(owner.folder, account)).ownerSession, session)
   assert.equal(calls.filter(c => c === "transfer").length, 1)
+  // A move keeps the binding. An explicit release is a separate operation by the current owner,
+  // while the account can still verify that owner's placement.
+  assert.equal(calls.filter(c => c === "release").length, 0)
+  const transferred = states()
+  assert.equal(transferred.kind, "confirmed")
+  const release = { kind: "release", project, generation: transferred.generation, conversationId: id } as const
+  assert.equal((await owner.authority.apex({ ...release, op: crypto.randomUUID() })).applied, false)
+  const released = await peer.authority.apex({ ...release, op: crypto.randomUUID() })
+  assert.ok(released.applied && released.state.kind === "released")
+  row = undefined
+  const afterRelease = calls.length
+  peer.host.unlisted([session])
+  owner.host.unlisted([session])
+  await assert.rejects(peer.host.lookup(peer.folder, account, id))
+  await assert.rejects(owner.host.lookup(owner.folder, account, id))
+  assert.equal(calls.length, afterRelease)
+  await assert.rejects(peer.host.lookup(peer.folder, account))
+  assert.equal(calls.at(-1), "read")
   owner.store.here = moved
   peer.store.here = peer.world.store
   const localFolder = await mkdtemp(join(root, "local-"))
@@ -175,7 +204,7 @@ try {
   assert.equal(calls.filter(c => c === "adopt").length, 1)
   await assert.rejects(owner.host.lookup(owner.folder, account), /disagree/)
   assert.equal(peer.world.prompts.length, 1)
-  console.log("Two hosts, one race winner, remote reopen, move, mixed listing, offline, uncertain reservation and explicit legacy linking passed.")
+  console.log("Two hosts, one race winner, remote reopen, transfer after placement advance, release before unlisting, mixed listing, offline, uncertain reservation and explicit legacy linking passed.")
 } finally {
   await a.world.close()
   await b.world.close()

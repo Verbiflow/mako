@@ -778,8 +778,9 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
   })
   const unwatchProjects = deps.account?.()?.onThreadListings?.(notice => {
     if (notice === "account-changed") projectApexes.reset()
-    if (typeof notice === "object" && "event" in notice && notice.event.type === "sessions-listed")
-      projectApexes.listed(notice.event.sessions)
+    if (typeof notice !== "object" || !("event" in notice)) return
+    if (notice.event.type === "sessions-listed") projectApexes.listed(notice.event.sessions)
+    if (notice.event.type === "sessions-unlisted") projectApexes.unlisted(notice.event.sessions)
   })
   const checkouts = new PlacedCheckouts({
     knownCheckout: deps.knownCheckout,

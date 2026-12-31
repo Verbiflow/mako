@@ -32,6 +32,7 @@ export class ProjectApexes {
   private readonly owners = new ProjectOwners()
 
   reset() { this.owners.reset() }
+  unlisted(sessions: readonly string[]) { this.owners.unlisted(sessions) }
   listed(rows: readonly ListedSession[]) { this.owners.listed(rows) }
 
   private readonly starting = new Set<string>()
