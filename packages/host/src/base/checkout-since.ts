@@ -1,3 +1,4 @@
+import { endChildInput } from "@mako/sessions/child-input"
 import { hostExecFile } from "./host-command.js"
 import { dirname, join, relative } from "node:path"
 import type { BranchChanges, RepositoryChanges } from "../contracts/resume-account.js"
@@ -55,11 +56,7 @@ function git(cwd: string, args: readonly string[], input?: string): Promise<stri
       { cwd, timeout: GIT_TIMEOUT_MS, maxBuffer: 16 * 1024 * 1024, env: { ...process.env, GIT_OPTIONAL_LOCKS: "0", GIT_TERMINAL_PROMPT: "0" } },
       (error, stdout) => resolve(error ? undefined : stdout),
     )
-    if (input !== undefined) {
-      // A timeout or an early exit can close the pipe before Git has read all the paths.
-      child.stdin?.on("error", () => resolve(undefined))
-      child.stdin?.end(input)
-    }
+    if (input !== undefined) endChildInput(child, input)
   })
 }
 
