@@ -1,3 +1,4 @@
+import { z } from "zod"
 import type { LiveSnapshot } from "@mako/host/contracts/live-conversations"
 import { asked, databaseOpener, done } from "./indexed-db"
 
@@ -12,8 +13,10 @@ const STORED = { name: "mako-pages", version: 1, pages: "pages" } as const
 /** How many Threads' pages are kept per account: the ones read last. */
 const PAGES_KEPT = 8
 
+const PageKey = z.tuple([z.string(), z.string(), z.string(), z.number()])
+
 interface KeptPage {
-  key: [account: string, conversation: string, owner: string, at: number]
+  key: z.infer<typeof PageKey>
   account: string
   page: LiveSnapshot
 }
@@ -46,7 +49,8 @@ export async function keepPage(account: string, page: LiveSnapshot, owner: strin
   const keys = await asked(store.index("account").getAllKeys(account))
   const others: { key: IDBValidKey; at: number }[] = []
   for (const key of keys) {
-    if (Array.isArray(key) && typeof key[3] === "number") others.push({ key, at: key[3] })
+    const parsed = PageKey.safeParse(key)
+    if (parsed.success) others.push({ key, at: parsed.data[3] })
     else store.delete(key)
   }
   others.sort((left, right) => right.at - left.at)
