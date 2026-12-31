@@ -28,7 +28,7 @@ const FreeUpLine = z.object({ at: z.string(), line: z.string() })
 const FinishedFreeUpReading = z.object({ freeUp: FreeUpLine }).loose()
 const FreeUpReading = z.object({ freeUp: z.json() }).loose()
 const person = { kind: "person" as const }
-const ActSchema = z.object({ action: z.enum(["rename", "archive", "restore", "file", "unfile", "status", "unread"]), apex: z.string().optional(), status: z.enum(["backlog", "in-progress", "in-review", "done", "none"]).optional(), title: z.string().optional(), clientKey: z.string() })
+const ActSchema = z.object({ action: z.enum(["rename", "archive", "restore", "file", "unfile", "status", "unread", "model"]), model: z.string().optional(), apex: z.string().optional(), status: z.enum(["backlog", "in-progress", "in-review", "done", "none"]).optional(), title: z.string().optional(), clientKey: z.string() })
 const operationOf = (call: { args: unknown[] } | undefined) => z.object({ id: z.string() }).parse(call?.args[0]).id
 
 const ListedSchema = z.object({ automations: z.array(z.object({ id: z.string() }).loose()) }).loose()
@@ -276,14 +276,18 @@ function world(tier: "full" | "auto" = "full", fails = false, archiveAnswer: Jso
   await client.connect(clientSide)
   const listed = (await client.listTools()).tools.find((each) => each.name === "thread")
   assert.ok(listed, "the server lists thread")
-  assert.deepEqual(Object.keys(listed.inputSchema.properties ?? {}).sort(), ["action", "apex", "clientKey", "status", "title"], "never another conversation")
+  assert.deepEqual(Object.keys(listed.inputSchema.properties ?? {}).sort(), ["action", "apex", "clientKey", "model", "status", "title"], "never another conversation")
   assert.ok(THREAD_ACT_TOOL.mcp.description.length < 700, "its description stays short")
+  const model = await client.callTool({ name: "thread", arguments: { action: "model", model: "second", clientKey: "m" } })
+  assert.match(JSON.stringify(model.content), /cannot select a model/)
   const answer = await client.callTool({ name: "thread", arguments: { action: "rename", title: "From the door", clientKey: "d" } })
   assert.match(JSON.stringify(answer.content), /renamed/)
   await client.close()
   await server.close()
 }
 
+assert.deepEqual(threadActInput(["thread", "model", "Deep", "Two", "--key", "m"]), { action: "model", model: "Deep Two", clientKey: "m" })
+assert.throws(() => threadActInput(["thread", "model", "--conversation", "other"]), /active Thread/)
 assert.deepEqual({ ...threadActInput(["thread", "rename", "Ship", "it", "--key", "k"]) }, { action: "rename", clientKey: "k", title: "Ship it" })
 assert.deepEqual({ ...threadActInput(["thread", "archive", "--conversation", "c", "--key", "k"]) }, { action: "archive", clientKey: "k", conversation: "c" })
 assert.throws(() => threadActInput(["thread", "pin"]), /needs a command/)

@@ -27,6 +27,16 @@ Settings › Models' "When a model runs out" keeps two choices: **Ask me** (the 
 hold the work and show the one-click line. Only Ask me also raises the notice in Needs you. "Continue with the next" is
 gone; how that is migrated is under [Migrations](#migrations).
 
+## Choosing a model in one Thread
+
+Say “change it to Deep Two” in the Thread. Its agent can call `thread({action: "model", model: "Deep Two", clientKey: "switch"})` directly. A named model can come from outside **Your models**, even with **Model routing** off. The agent interprets the request. The host checks for the name in the person's current message, excluding folded notes. The agent should clarify ambiguous names and report an unavailable choice without substituting a different one.
+
+With **Model routing** on, the agent can also choose for the task. Calling `thread({action: "model", clientKey: "list"})` lists the current model, the routing switch, preferred IDs from **Your models** in order and other compatible IDs on the same harness. The agent considers the preferred models first and can use the wider list when none fit. No account switch or change to global preferences comes with either operation. A Fin has the same control over its own conversation. Its parent uses `agents_move` between turns under the existing Fin access and account rules.
+
+A successful selection applies on the **next ordinary message after this turn finishes**. It starts no work. The current response stays on its original model. A manual choice on the next message wins, and Stop cancels a pending selection. The journal retains a selection through restart and recognizes the original call key. Delivery checks the same binding, login, access, options and known plan limits before sending. A failed check holds the message. Uncertain delivery gets no automatic retry.
+
+Self-selection requires a configured subscription account and an exact launchable model. API runs, separate model connections and encoded variants are unsupported. The model can use different amounts of the same plan. The tool does not authorize a new billing route or a change of harness.
+
 ## Automatic moves at a plan limit
 
 In desktop Settings › Models, **Account routing** starts on. It offers a choice of login

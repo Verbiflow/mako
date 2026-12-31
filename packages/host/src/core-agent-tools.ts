@@ -1,3 +1,7 @@
+import { resolveSessionSettings } from "@mako/sessions/settings"
+import { createHash } from "node:crypto"
+import { routingSettings } from "./contracts/limit-policy.js"
+import type { FinDefaultsStore } from "./harnesses/index.js"
 import { apiRunUnreachable } from "@mako/protocol/device-runs"
 import { SkillProposalSchema } from "./contracts/skill-tool.js"
 import { HookProposalSchema, McpProposalSchema, RuleProposalSchema } from "./contracts/config-kinds.js"
@@ -46,6 +50,7 @@ const InstalledHarnessesSchema = z.lazy(() => z.record(z.string(), z.object({ in
 
 /** What agents' Mako tools and their config proposals read of the core. */
 interface AgentToolsParts {
+  finDefaults: FinDefaultsStore
   late: LateParts
   live: Conversations["live"]
   projectVariables: ProjectVariables | undefined
@@ -82,7 +87,7 @@ interface AgentToolsParts {
  * hooks and automations, with the proposal cards the config tools put before the person. It returns the automation
  * store, which the prose guard here reads first and the automations keep.
  */
-export function openAgentTools({ late, live, projectVariables, config, fixtureDesk, git, threads, cloudConversations, workspaces, apiRunOfConversation, cloudMoves, cloudReturns, cloudContinues, returnOn, devicesLink, methods, pinApiRun, providerHost, environment, emit, machine, shell, tools, preferences, followSkills, secrets, harnesses, workspaceClients }: AgentToolsParts) {
+export function openAgentTools({ late, live, finDefaults, projectVariables, config, fixtureDesk, git, threads, cloudConversations, workspaces, apiRunOfConversation, cloudMoves, cloudReturns, cloudContinues, returnOn, devicesLink, methods, pinApiRun, providerHost, environment, emit, machine, shell, tools, preferences, followSkills, secrets, harnesses, workspaceClients }: AgentToolsParts) {
   // What an agent below full access asks the person, for every tool that acts for them.
   late.agentAsks = new AgentAskGate(live.asks)
   const agentAsks = late.agentAsks
@@ -156,8 +161,54 @@ export function openAgentTools({ late, live, projectVariables, config, fixtureDe
     tell: tellAgent,
     asked: join(environment.dataRoot, "thread-moves-asked.json"),
   })
-  // Rename, Archive and Restore for an agent's `thread` and `mako thread`, through the calls the app's menu makes.
+  // A selection can use only the existing process account. It never requests another login or a model connection.
+  const currentAccount = (id: string) => {
+    const session = live.session(id)
+    const account = session?.executionContext?.account
+    if (!session || account?.kind !== "configured" || session.executionContext?.confirmation?.kind === "differs" || apiRunOfConversation(id))
+      throw new Error("No eligible running account")
+    const pin = live.pinnedAccount(id, session.harness, "move")
+    if (pin && pin !== account.name) throw new Error("The pinned account changed")
+    return { harness: session.harness, cwd: session.cwd, name: account.name, pin, model: session.settings?.model }
+  }
+  live.models.access = {
+    owner: () => preferences.owner,
+    routing: () => config.machineAgentFd === undefined && routingSettings(finDefaults.limitApproval()).modelRouting,
+    catalog: async id => {
+      const { harness, cwd, name, model } = currentAccount(id)
+      const profile = await harnesses.profiles.get(harness, false, cwd, name)
+      if (!profile.available || profile.stale || profile.listingFailed || profile.pending || profile.signInRequired) return { models: [] }
+      const adapter = providerHost.liveDrivers.get(harness)?.modelRoutes
+      const named = adapter?.kind === "accepts" ? adapter.model : undefined
+      const connections = new Set(named ? (await providerHost.modelConnections.snapshot()).connections.flatMap(connection =>
+        connection.models.map(model => named(connection.id, model.id))) : [])
+      if (model && connections.has(model)) return { models: [] }
+      return {
+        models: profile.models.filter(model => !connections.has(model.id)),
+        order: preferences.value("models.order"),
+        preferred: resolveSessionSettings({
+          context: "new", phase: "launch", models: profile.models, defaults: profile.settings,
+          preference: preferences.value("models.defaults")?.[harness],
+        }).settings.model,
+      }
+    },
+    login: async id => {
+      const { harness, name, pin } = currentAccount(id)
+      const state = await harnesses.accounts.signInState(harness, name)
+      if (!pin && state.selected !== name) throw new Error("The account changed")
+      return createHash("sha256").update(JSON.stringify([harness, name, state.credential])).digest("hex")
+    },
+    validate: async (id, settings) => {
+      const { harness, name, cwd } = currentAccount(id)
+      const resolved = await harnesses.profiles.resolveLaunch(harness, cwd, settings, { account: name, exactModel: settings.model })
+      if (resolved?.model !== settings.model) return false
+      const account = (await harnesses.accounts.standing(harness, name, false, settings.model)).find(item => item.name === name)
+      const standing = await harnesses.accounts.heldStanding(harness, name)
+      return Boolean(account && !account.unusable && !account.spent && standing.route === "subscription")
+    },
+  }
   late.threadActs = new ThreadActTool({
+    model: (id, key, asked) => live.models.select(id, key, asked),
     conversationOf: (session) => threads.store?.conversationsOf(session).at(-1),
     named: (ref) => (threads.store ? conversationNamed(threads.store, ref) : { conversation: ref }),
     threadOf: (id) => threads.store?.journalPlacement(id)?.thread,

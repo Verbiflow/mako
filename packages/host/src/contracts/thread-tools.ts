@@ -54,10 +54,11 @@ export type ThreadsMoveResult =
   | ThreadMoveRefused
 
 /** What the app does to a Thread from its menu, for `thread`: `file` is Part of an Apex, `unfile` its Undo. */
-type ThreadAction = "rename" | "archive" | "restore" | "file" | "unfile" | "status" | "unread"
+type ThreadAction = "rename" | "archive" | "restore" | "file" | "unfile" | "status" | "unread" | "model"
 
 export interface ThreadActInput {
   action: ThreadAction
+  model?: string
   /** Rename: the new title. */
   title?: string
   /** File: the Apex by its name, handle or Thread ID, as `apex list` names it. */
@@ -73,6 +74,8 @@ export interface ThreadActInput {
 type ThreadActRefusal = "unavailable" | "no-thread" | "not-yours" | "no-title" | "no-apex" | "no-status" | "failed"
 
 export type ThreadActResult =
+  | { outcome: "choices"; harness: string; current?: string; routing: boolean; preferred: string[]; other: string[] }
+  | { outcome: "selected" | "unchanged"; model: string; next: string }
   | { outcome: "renamed"; title: string }
   | { outcome: "archived"; next: string }
   | { outcome: "restored" }
@@ -316,9 +319,10 @@ export const THREAD_ACT_TOOL: ThreadToolDefinition = {
   filled: ["conversation"],
   mcp: {
     name: "thread",
-    description: "Mark status or unread immediately. Rename, archive, restore, file under an Apex as its Fin or unfile when asked. You can also name the Thread for its work. Below full access, Mako asks before these changes. Archive is refused while this Thread or its Fins are working or waiting.",
+    description: "Change your own model with action model. When the person says ‘change it to X’, pass X as model even outside their list. No route command needed. Report when it takes effect. Omit model to list IDs. For autonomous changes routing must be on. Use preferred first, then other if none fit. For a Fin you manage use agents_move. Mark status or unread immediately. Rename, archive, restore, file under an Apex as its Fin or unfile when asked. You can also name the Thread for its work. Below full access, Mako asks before renaming, archiving, restoring or filing. Archive is refused while this Thread or its Fins are working or waiting.",
     fields: {
-      action: "rename, archive, restore, file, unfile, status or unread.",
+      action: "rename, archive, restore, file, unfile, status, unread or model.",
+      model: "model: name or ID on this harness. Use the person's own words. Clarify ambiguous choices, never substitute. Applies on the next ordinary message after this turn.",
       status: "status: backlog, in-progress, in-review, done or none. status and unread mark it in the list, at once.",
       title: "rename: the new title.",
       apex: "file: the Apex by name or handle; apex list names them.",
@@ -334,7 +338,7 @@ export const SETTINGS_TOOL: ThreadToolDefinition = {
   filled: [],
   mcp: {
     name: "settings",
-    description: "Read or set sleep, restart, model order, run-out, commit, wake, theme or storage settings on request. Below full access, Mako asks before changes. Sign-ins, access and spend stay with the person.",
+    description: "Read or set global preferences on request. For one Thread’s model use thread with action model. Below full access, Mako asks before changes. Sign-ins, access and spend stay with the person.",
     fields: {
       action: "read or set.",
       setting: "set: which one: hand-off-on-sleep, continue-after-restart, models (Your models: the order Mako picks and falls back through, and ⌃⌘1–5), run-out (wait or ask when a model runs out), commit-model, commit-attribution (agents' commits and pull requests credit Mako, not their harness), keep-awake, keep-awake-lid-closed, theme, hot-days (days Threads stay whole here) or free-space (now: Storage's Free up).",

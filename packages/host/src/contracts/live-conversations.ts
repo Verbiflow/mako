@@ -367,6 +367,9 @@ export function foldedParts(text: string): { by?: FoldedBy; at?: string; text: s
 }
 
 export interface LiveRequest {
+  /** A selection belongs to its originating turn. Only the immediately following eligible request can use it. */
+  nextModel?: { key: string; asked: string; model: string; options?: SessionSettings["options"]; scope: string; login: string; automatic: boolean }
+  modelFrom?: string
   /**
    * Who sent it, assigned by the host at admission. Absent in older journals:
    * some of their requests came from the relay or an automatic continuation,
