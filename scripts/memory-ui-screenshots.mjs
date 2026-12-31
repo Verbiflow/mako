@@ -99,22 +99,25 @@ async function shoot() {
     assert.match(await text("[data-memory-kind=lessons][data-memory-group='folder:/Users/you/api']"), /test database Start it with npm run db:up/)
     const learned = await evaluate(`[...document.querySelectorAll('[data-memory-entry^="learned:"]')].map(${UNACTIONED})`)
     assert.equal(learned.length, 2, "each lesson the Apex learned on its own")
-    assert.match(learned[0], /^Learned The iPad sheet case needs the landscape run too.*RULES\.md · a correction Mobile polish wrote down · written \d+ days ago$/)
+    assert.match(learned[0], /^Learned The iPad sheet case needs the landscape run too.*RULES\.md · Learned · written \d+ days ago$/)
     assert.match(await text("[data-memory-entry^='apex-fins:']"), /Its Fins' rules Open pull requests as drafts.*FIN-RULES\.md/)
     const overflow = await evaluate("[...document.querySelectorAll('[data-memory-entry]')].filter((row) => [...row.querySelectorAll('.truncate')].some((each) => each.getBoundingClientRect().right > row.getBoundingClientRect().right + 0.5)).length")
     assert.equal(overflow, 0, "no row's words run past its edge")
     await capture(`memory-${theme}.png`)
     assert.match(await text("[data-memory-group=you]"), /All your Threads across projects/)
-    assert.doesNotMatch(await text("[data-memory-section]"), /on this Mac|Written by you/)
-    assert.match(await text("[data-memory-kind=rules][data-memory-group='folder:/Users/you/mako']"), /This device only.*GitHub project/)
+    assert.doesNotMatch(await text("[data-memory-section]"), /on this Mac|written by|wrote down|shared rule/i)
+    assert.match(await text("[data-memory-kind=rules][data-memory-group='folder:/Users/you/mako']"), /This device only.*GitHub project.*Applies to every Thread in this project/)
     await evaluate("document.querySelector('[data-memory-section] summary').click(); true")
     await capture(`sync-${theme}.png`)
     await evaluate("document.querySelector('[data-memory-section] summary').click(); true")
-    window.setContentSize(720, 860)
-    await capture(`narrow-${theme}.png`)
-    assert.equal(await evaluate("document.querySelector('[data-memory-section]').scrollWidth > document.querySelector('[data-memory-section]').clientWidth"), false)
+    for (const [name, width] of [["narrow", 720], ["compact", 480], ["small", 390]]) {
+      window.setContentSize(width, 860)
+      await capture(`${name}-${theme}.png`)
+      assert.equal(await evaluate("document.querySelector('[data-memory-section]').scrollWidth > document.querySelector('[data-memory-section]').clientWidth"), false, `no horizontal overflow at ${width}px`)
+    }
+    await evaluate("document.querySelector('[data-memory-kind=rules][data-memory-group^=\"apex:\"]').scrollIntoView({ block: 'center' }); true")
+    await capture(`apex-small-${theme}.png`)
     window.setContentSize(1440, 960)
-
 
     // Edit opens the lesson in place.
     await evaluate("document.querySelector('[data-memory-entry=\"memory:m1\"] [data-memory-edit]').focus(); true")

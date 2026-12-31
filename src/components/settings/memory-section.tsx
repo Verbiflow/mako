@@ -175,7 +175,7 @@ function MemoryPage({ local }: { local: boolean }) {
 function MemoryGroup({ group, entries, lessons }: { group: Group; entries: Entry[]; lessons: boolean }) {
   return (
     <section data-memory-group={group.key} data-memory-kind={lessons ? "lessons" : "rules"} aria-label={group.label} className="flex flex-col gap-1">
-      <div className="flex flex-wrap items-baseline gap-x-2 border-b border-hairline pb-2">
+      <div className="flex flex-wrap items-baseline gap-x-2 pb-1">
         <h3 className="text-title font-medium">{group.label}</h3>
         <span className="text-label text-muted-foreground">{group.readers}</span>
       </div>
@@ -349,7 +349,7 @@ function notesGroup(notes: KeptNotes): Group {
     key: `apex:${notes.thread}`,
     title: `Rules for ${notes.name}`,
     text: above,
-    source: `RULES.md · written by ${notes.name} or you`,
+    source: "RULES.md",
     ...(notes.rulesAt !== undefined && { at: notes.rulesAt }),
     edit: { kind: "text", max: RULE_LAYER_CHARS, placeholder: `What ${notes.name} follows: what to report, what never to do`, save: (text) => saveRules(withRulesAbove(rules, text)) },
     forget: async () => ((await saveRules(withRulesAbove(rules, ""))) ? () => void saveRules(rules) : undefined),
@@ -362,7 +362,7 @@ function notesGroup(notes: KeptNotes): Group {
       learned: true,
       text: item.text,
       named: item.text,
-      source: `RULES.md · a correction ${notes.name} wrote down`,
+      source: "RULES.md · Learned",
       ...(Number.isFinite(day) && { at: day, atWord: "written" }),
       edit: { kind: "text", max: RULE_LAYER_CHARS, placeholder: "What it learned", save: (text) => saveRules(withLearned(rules, item.index, text)) },
       forget: async () => ((await saveRules(withLearned(rules, item.index))) ? () => void saveRules(rules) : undefined),
@@ -418,7 +418,7 @@ function rememberedGroups(kept: Remembered): Group[] {
     const shared = kept.layers.find((layer) => layer.layer === "folder" && layer.folder === folder)
     const entries: Entry[] = []
     if (own) entries.push(layerEntry(`layer:you-folder:${folder}`, `Your rules in ${name}`, own.text, own.at, "Your Threads in this project", "How you like work done in this folder", (text) => saveRule("you-folder", text, { folder })))
-    if (shared) entries.push(layerEntry(`layer:folder:${folder}`, `Rules for ${name}`, shared.text, shared.at, "Shared rule · Every Thread in this project", "What every Thread here follows: commands, checks, conventions", (text) => saveRule("folder", text, { folder })))
+    if (shared) entries.push(layerEntry(`layer:folder:${folder}`, `Rules for ${name}`, shared.text, shared.at, "Applies to every Thread in this project", "What every Thread here follows: commands, checks, conventions", (text) => saveRule("folder", text, { folder })))
     for (const memory of read.filter((each) => each.folder === folder && each.scope !== "you").sort(newest)) {
       entries.push(lessonEntry(memory, kept, memory.scope === "you-folder" ? `for you in ${name}` : `for every Thread in ${name}`))
     }
