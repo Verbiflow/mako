@@ -1,6 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, useContext } from "react"
 import { ChevronDownIcon, ExpandIcon, RotateCwIcon } from "lucide-react"
 import { FileIcon } from "@/components/ui/file-icon"
+import { usePhoneViewer } from "@/components/viewer/use-phone-viewer"
 import { ExpandedFilePreview } from "@/components/viewer/expanded-file-preview"
 import { heldTranscriptFile, imageReadPoint, readTranscriptFile, whenImageAvailable } from "@/state/transcript-media"
 import { CATCH_UP_STALLED, CATCHING_UP, readBeganAt, useRepairStalled, whenReadAgain } from "@/state/transcript-owner"
@@ -66,7 +67,15 @@ export function InlineFilePreview({
   const tile = useContext(MediaTileContext)
   const [requested, setRequested] = useState(false)
   const [mediaFailed, setMediaFailed] = useState<{ attempt: number; final: boolean }>()
-  const galleryOpen = useContext(AssetPreviewContext)?.enlarged || requested
+  const owner = useContext(AssetPreviewContext)
+  const galleryOpen = owner?.enlarged || requested
+  const phone = usePhoneViewer()
+  // A collection already waits for its chip. A standalone page must also
+  // wait before asking the owner for its contents or starting its scripts.
+  const compactPage = phone && !owner && purpose === "preview" && filePreviewFormat(path, mimeType) === "html"
+  const [shownPage, setShownPage] = useState<string>()
+  const pageKey = compactPage ? JSON.stringify([context.liveId, context.threadPath, context.owner, spelled]) : undefined
+  const deferred = compactPage && shownPage !== pageKey
   const [pageId, setPageId] = useState<string>()
   const host = useRef<HTMLDivElement>(null)
   const body = useRef<HTMLDivElement>(null)
@@ -107,7 +116,7 @@ export function InlineFilePreview({
   )
   useEffect(() => {
     const element = host.current
-    if (!element || resolvedFile || held || loaded?.key === key) return
+    if (deferred || !element || resolvedFile || held || loaded?.key === key) return
     const controller = new AbortController()
     const read = () => {
         const point = context.liveId && context.owner?.remote ? imageReadPoint(context.liveId) : undefined
@@ -151,7 +160,7 @@ export function InlineFilePreview({
       controller.abort()
       observer.disconnect()
     }
-  }, [path, context.liveId, context.threadPath, context.owner, key, resolvedFile, held, attempt, galleryOpen, loaded?.key, purpose, tile?.kind])
+  }, [deferred, path, context.liveId, context.threadPath, context.owner, key, resolvedFile, held, attempt, galleryOpen, loaded?.key, purpose, tile?.kind])
   const answered = loaded?.key === key ? loaded : held ? { key, file: held, error: undefined } : undefined
   // A read refused while the host couldn't confirm its conversation (its listing was being read again) asks once more
   // when the host says it can (`readAgain`), with nothing for the person to do.
@@ -210,10 +219,21 @@ export function InlineFilePreview({
     retry,
   } : null, [visual, collection, name, openPath, file, failure, retry])
   const openInGallery = useGalleryItem(galleryItem)
+  const disclosure = compactPage ? (
+    <button data-page-toggle={spelled} type="button" aria-expanded={!deferred} onClick={() => setShownPage(deferred ? pageKey : undefined)}
+      className="not-prose pressable my-2 flex min-h-11 w-full items-center gap-2 bg-fill-hover px-3 text-left text-ui">
+      <FileIcon path={name} className="size-4 shrink-0 text-muted-foreground" />
+      <span className="min-w-0 flex-1 truncate font-medium">{name}</span>
+      <span className="text-label text-muted-foreground">{deferred ? "Preview" : "Hide"}</span>
+      <ChevronDownIcon aria-hidden className={`size-4 shrink-0 text-muted-foreground ${deferred ? "" : "rotate-180"}`} />
+    </button>
+  ) : null
+  if (deferred) return disclosure
   if (visual)
     return (
       <PreviewRecoveryContext value={recovery}>
         <InlineMedia
+          phone={phone}
           hostRef={host}
           path={path}
           name={name}
@@ -231,12 +251,14 @@ export function InlineFilePreview({
         {file && !collection && !openInGallery ? <ExpandedFilePreview file={file} name={name} mode={mode} open={enlarged} onOpenChange={changeEnlarged} focusTarget={() => host.current?.querySelector<HTMLButtonElement>("button") ?? null} /> : null}
       </PreviewRecoveryContext>
     )
-  // A page by URL, or one about to be read from a path: the page itself, never a card first, asked what its link asked.
+  // A page by URL keeps the query its link asked for.
   if (format === "html" && (file ? Boolean(file.previewUrl && !file.previewUrl.startsWith("data:")) : !resolvedFile)) {
     const page = file?.previewUrl && query ? { ...file, previewUrl: withPageQuery(file.previewUrl, query) } : file
     return (
       <>
+        {disclosure}
         <InlinePage
+          phone={phone}
           key={JSON.stringify([key, page?.previewUrl, query])}
           reportKey={JSON.stringify([key, query, window.innerWidth])}
           hostRef={host}
@@ -276,7 +298,7 @@ export function InlineFilePreview({
       data-inline-file-preview={path}
       className="not-prose my-3 overflow-hidden asset-surface bg-raised text-ui"
     >
-      <div className="flex items-center gap-2 px-3 py-2.5">
+      <div className={phone ? "flex items-center gap-1 px-2 [&_button]:min-h-11 [&_button:not(:first-of-type)]:min-w-11 [&_a]:min-h-11" : "flex items-center gap-2 px-3 py-2.5"}>
         <FileIcon path={name} mimeType={file?.mimeType ?? mimeType} className="size-4 shrink-0 text-muted-foreground" />
         <button
           type="button"
@@ -299,7 +321,7 @@ export function InlineFilePreview({
             <ExpandIcon className="size-3.5" />
           </button>
         ) : null}
-        {file && sizeKnown ? (
+        {file && sizeKnown && !phone ? (
           <span className="text-label text-faint tabular-nums">
             {formatBytes(file.size)}
           </span>
