@@ -239,7 +239,17 @@ brief for a new conversation. These references grant no file access. Delegation 
 is an instruction to the harness. Host budgets, access and stop controls still apply. Project records
 and each coordinator's shared notes stay separate.
 
-**Project details** opens history, decisions, permissions and staging. The host resolves membership
+**Project details** puts requests first, followed by the queue, work in progress, failed runs
+and recent Threads. A running Session takes priority over an older failure in the same Thread.
+Times show last activity. Open a row to review the request or the run. The three most recent
+failures are visible until you expand the list.
+
+Project controls and context sit beside the work on wide screens and below it on narrow ones.
+**Saved instructions and memory** shows folder instructions, decisions and lessons on the desk.
+**Shared by threads** shows decisions and findings from the project record, with their sources.
+Either can be empty while the other has entries.
+
+The host resolves membership
 from local Sessions. A historical row alone cannot represent a project for memory or permissions.
 A failed memory read leaves the composer available. Permissions load only on opening Thread messaging.
 

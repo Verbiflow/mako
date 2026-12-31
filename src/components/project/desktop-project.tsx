@@ -8,7 +8,9 @@ import { ProjectRules } from "./project-record"
 import { threadName } from "@mako/host/contracts/thread-names"
 import { harnessLabel } from "@/components/rail/harness-meta"
 import { threadFolderKey } from "@/lib/thread-folders"
-import { sameAcpPresence, selectAcpPresence } from "@/state/acp-presence"
+import { selectAcpPresence } from "@/state/acp-presence"
+import { agentAskDetail } from "@/state/agent-asks"
+import { finAskLine } from "@/state/fin-asks"
 import { useRailAcp } from "@/state/acp-state"
 import { inboxView, useInboxView, type ProjectPage } from "@/state/inbox-view"
 import { useRailProjects } from "@/state/rail-projects"
@@ -20,7 +22,7 @@ import { useThreadTitleLookup } from "@/state/thread-titles"
 import { threadStatus, useThreads } from "@/state/threads"
 import { ProjectView, type ProjectWork } from "./project-view"
 
-const priority = { waiting: 4, failed: 3, working: 2, moving: 2, idle: 1, offline: 0 }
+const priority = { waiting: 4, failed: 2, working: 3, moving: 3, idle: 1, offline: 0 }
 
 export function DesktopProject() {
   const project = useInboxView(state => state.project)
@@ -30,7 +32,8 @@ export function DesktopProject() {
 function Project({ project }: { project: ProjectPage }) {
   const { folderMap } = useRailProjects()
   const listing = useThreads(state => state)
-  const live = useRailAcp(selectAcpPresence, sameAcpPresence)
+  const rail = useRailAcp(state => state)
+  const live = selectAcpPresence(rail)
   const threadOf = useThreadGroups(state => state.threadOf)
   const titleOf = useThreadTitleLookup()
   const marks = useThreadMarks(state => state.byThread)
@@ -40,15 +43,25 @@ function Project({ project }: { project: ProjectPage }) {
     if (threadFolderKey(row, folderMap) !== project.cwd) continue
     const id = rowThread(row, threadOf)
     if (!id || marks[id]?.status === "done") continue
-    const status = "path" in row ? threadStatus(row, listing).kind : row.status
-    const standing = status === "needs-permission" ? "waiting" : status === "failed" ? "failed"
+    const catalog = "path" in row ? threadStatus(row, listing) : undefined
+    const session = "path" in row ? undefined : rail.conversations[row.key]
+    const current = session?.kind === "live" ? session : undefined
+    const status = "path" in row ? catalog?.kind ?? "idle" : row.status
+    const standing = !("path" in row) && row.quietSince ? "offline" : status === "needs-permission" ? "waiting" : status === "failed" ? "failed"
       : ["running", "starting", "background", "working", "external-active"].includes(status) ? "working" : "idle"
     const previous = work.get(id)
-    if (previous && priority[previous.status] >= priority[standing]) continue
+    const activityAt = catalog?.kind === "failed" ? catalog.at : "path" in row
+      ? Date.parse(row.updatedAt ?? "") || undefined : row.movedAt ?? current?.activityAt ?? current?.updatedAt
+    if (previous && (priority[previous.status] > priority[standing] ||
+      (previous.status === standing && (previous.activityAt ?? 0) >= (activityAt ?? 0)))) continue
     work.set(id, {
       id, title: previous?.title ?? titleOf(id, "path" in row ? row.path : row.threadPath) ?? threadName("path" in row ? undefined : row.threadTitle, row, harnessLabel),
       where: "path" in row ? undefined : row.elsewhere,
-      status: standing,
+      status: standing, activityAt,
+      fin: previous?.fin || Boolean(current?.parent),
+      request: catalog?.kind === "needs-permission" ? catalog.detail : standing === "waiting" && current
+        ? current.permission?.title ?? finAskLine(rail, current) ?? agentAskDetail(current) ?? current.waitingOn : undefined,
+      failure: catalog?.kind === "failed" ? catalog.detail : current?.session.error,
     })
   }
   const anchor = localProjectThreads(live.filter(row => threadFolderKey(row, folderMap) === project.cwd))[0]?.thread
@@ -61,11 +74,15 @@ function Project({ project }: { project: ProjectPage }) {
     }}
     onNew={() => void actions.newConversationIn(inboxView.beginOpen(), project.cwd, project.remote ? "remote" : "rail")}
   >
-    {!project.remote && canManageLocalProject() && <ProjectOwner key={JSON.stringify([account, project.cwd])} name={project.name} folder={project.cwd} account={account} />}
-    {!project.remote && anchor && canManageLocalProject() && <>
-      <ProjectMail key={JSON.stringify([account, anchor])} anchor={anchor} />
-      <ProjectStaging key={account ?? "local"} threads={[...work.values()].filter(row => !row.where)} />
+    {!project.remote && <>
+      {canManageLocalProject() && <section aria-label="Project controls" className="bg-fill-hover p-1">
+        <ProjectOwner key={JSON.stringify([account, project.cwd])} name={project.name} folder={project.cwd} account={account} />
+        {anchor && <>
+          <ProjectMail key={JSON.stringify([account, anchor])} anchor={anchor} />
+          <ProjectStaging key={account ?? "local"} threads={[...work.values()].filter(row => !row.where)} />
+        </>}
+      </section>}
+      <ProjectRules key={account} folder={project.cwd} onThread={open} />
     </>}
-    {!project.remote && <ProjectRules key={account} folder={project.cwd} onThread={open} />}
   </ProjectView>
 }

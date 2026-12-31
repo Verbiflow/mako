@@ -462,11 +462,22 @@ async function checkWindow() {
     await send("Continue without saved decisions")
     await until('document.body.innerText.includes("Continue without saved decisions") && document.querySelector("[data-project-chat]")')
     await capture("offline-send.png")
+    await evaluate(`import('/src/lib/bridge.ts').then(({getMako}) => {
+      getMako().ruleLayers = async () => ({ memories: [
+        { id: "saved", topic: "Release cadence", lesson: "Ship weekly", scope: "folder", kind: "decision", confirmedAt: 1 },
+      ] })
+    })`)
     await click("[data-project-details]")
     await until('document.querySelector("[data-project-view]")')
     await evaluate(`[...document.querySelectorAll("summary")].find(row => row.innerText.includes("Thread messaging")).click()`)
     await until('document.body.innerText.includes("Retry loading permissions")')
     await capture("details.png")
+    await evaluate(`import('/src/lib/bridge.ts').then(({getMako}) => {
+      getMako().projectCoordination = async () => ({ threads: [], claims: [], decisions: [], evidence: [] })
+    })`)
+    await click('[aria-label="Refresh shared decisions and findings"]')
+    await until('document.querySelector("[data-project-view]").innerText.includes("Threads haven’t shared")')
+    assert.match(await evaluate('document.querySelector("[data-project-view]").innerText'), /Saved instructions and memory.*Release cadence.*Shared by threads/s)
     await evaluate(`import('/src/lib/bridge.ts').then(({getMako}) => {
       window.releaseCalls = []
       getMako().projectApexRelease = async (_folder, _account, choice) => {
@@ -751,8 +762,13 @@ async function checkWindow() {
     const page = document.querySelector("[data-project-view]")
     const left = node => node.getBoundingClientRect().left + parseFloat(getComputedStyle(node).paddingLeft)
     const title = left(page.querySelector("[data-list-header] h1"))
-    return title - page.getBoundingClientRect().left <= 32 && [...page.querySelectorAll("h2")].every(node => Math.abs(left(node) - title) < 1)
-  })()`), true, "Project headings share the list title's left gutter")
+    const work = page.querySelector("[data-project-work]")
+    const context = page.querySelector("aside")
+    return title - page.getBoundingClientRect().left <= 32 && work.querySelector("h2") &&
+      [...work.querySelectorAll("h2")].every(node => Math.abs(left(node) - title) < 1) &&
+      (!context || context.getBoundingClientRect().left >= work.getBoundingClientRect().right ||
+        context.getBoundingClientRect().top >= work.getBoundingClientRect().bottom)
+  })()`), true, "Project work shares the title gutter and context sits alongside or below it")
   await click('[data-project-view] [aria-label="Back"]')
   await until('document.activeElement?.hasAttribute("data-open-project")')
   await click('button[aria-label="New thread in api"]')

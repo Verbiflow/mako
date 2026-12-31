@@ -1,3 +1,5 @@
+import { GitMergeIcon } from "lucide-react"
+import { ProjectControl } from "./project-control"
 import { useEffect, useState } from "react"
 import type { StagingRequest, StagingView } from "@mako/host/contracts/project-coordination"
 import { Action } from "@/components/ui/kit"
@@ -9,8 +11,8 @@ export function ProjectStaging({ threads }: { threads: ProjectWork[] }) {
   const [chosen, setChosen] = useState("")
   const threadId = threads.find(row => row.id === chosen)?.id ?? threads[0]?.id
   const [open, setOpen] = useState(false)
-  return <details className="space-y-3 px-2 [overflow-wrap:anywhere]" onToggle={event => setOpen(event.currentTarget.open)}>
-    <summary className="cursor-pointer py-1 font-medium">Local staging</summary>
+  return <details className="group/control space-y-3 px-2 [overflow-wrap:anywhere]" onToggle={event => setOpen(event.currentTarget.open)}>
+    <ProjectControl icon={GitMergeIcon} label="Local staging" />
     {open && <>
       <p className="text-muted-foreground">Stage commits in a private copy on this computer. Your branches and remotes stay unchanged.</p>
       {threads.length > 1 && <label className="block space-y-1">
