@@ -24,6 +24,8 @@ import { startConversationMcp } from "@mako/host/tools/conversation-mcp"
 import { claudeFailureEvidence } from "@mako/host/harnesses/claude/failure-evidence"
 import { HostMethods } from "@mako/host/transport/methods"
 import { z } from "zod"
+import { claudeSdkOptions } from "@mako/host/harnesses/claude/sdk-options"
+import { ProviderLaunchTrace } from "@mako/host/harnesses/provider-launch"
 import { LiveJournal } from "@mako/host/conversations/live-journal"
 import { createHarnessHost, detachedHarnessContext } from "@mako/host/harnesses/harness-host"
 import { HarnessProfiles } from "@mako/host/harnesses/harness-profiles"
@@ -613,7 +615,7 @@ delete loader.runtimeStamp
 const discover = async () => ({ id: "claude", label: "Claude", available: true, transport: "sdk" as const, models })
 mock.method(loader, "load", discover)
 loader.loadForSend = discover
-const tuning = { model: "claude-opus-5-6", options: { effort: "high" } }
+const tuning = { model: "claude-opus-5-6", options: { fast: false } }
 const repair = new AgentsWorld({
   profiles,
   resumeInSlices: true,
@@ -680,8 +682,8 @@ try {
   await repair.settle()
   for (let i = 0; i < 49; i++) await start("sibling-" + i)
   await repair.settle()
-  // Restore both a failed session and a closed one. The scripted driver normally
-  // reports no session settings, so write the native ID its binding already has.
+  // The picker omits a disabled fast switch. Restored native settings can still
+  // explicitly say fast is off, with no effort, on both session and binding.
   const children = [denied, closed]
   const sessions = children.map(child => repair.store.journalPlacement(child.conversation!)!.session)
   const prompts = repair.prompts.length
@@ -690,14 +692,15 @@ try {
   const saved = children.map((child, index) => {
     const journal = new LiveJournal(join(recoveryRoot, "journals"), child.conversation!)
     const before = journal.read()!
-    const binding = before.control!.bindings.find(item => item.id === before.control!.activeBindingId)!
+    const control = before.control!
+    const binding = control.bindings.find(item => item.id === control.activeBindingId)!
     assert.ok(binding.nativeId)
     assert.equal(binding.account, "team")
     assert.equal(binding.approvedLogin, undefined)
     assert.equal(before.session.lastStop, "failed")
     assert.equal(before.session.failureEvidence?.kind, "permission")
     assert.equal(before.requests.at(-1)?.status, "failed")
-    assert.deepEqual(binding.tuning, tuning)
+    assert.equal(binding.tuning?.model, tuning.model)
     const requests: LiveRequest[] = child === closed ? [
       { id: crypto.randomUUID(), status: "uncertain", text: "Unconfirmed", attachments: [], createdAt: before.createdAt },
       { id: crypto.randomUUID(), status: "held", pause: "stop", text: "Paused", tuning, attachments: [], createdAt: before.createdAt },
@@ -705,6 +708,7 @@ try {
     ] : before.requests
     journal.commit({
       ...before, revision: before.revision + 1, requests,
+      control: { ...control, bindings: control.bindings.map(item => item === binding ? { ...item, tuning } : item) },
       session: { ...before.session, settings: tuning, status: child === closed ? "closed" : "failed" },
     }, before)
     journal.close()
@@ -716,7 +720,8 @@ try {
   const resolve = (model: string, effort = "high") =>
     profiles.resolveLaunch("claude", recoveryRoot, { model, options: { effort } }, { ...target, exactModel: model })
   assert.equal((await profiles.resolveLaunch("claude", recoveryRoot, tuning, target))?.model, "opus")
-  assert.deepEqual(await resolve(tuning.model), tuning)
+  assert.deepEqual(await profiles.resolveLaunch("claude", recoveryRoot, tuning, { ...target, exactModel: tuning.model }), tuning)
+  assert.deepEqual(await resolve(tuning.model), { model: tuning.model, options: { effort: "high" } })
   assert.equal((await resolve(tuning.model + "[1m]"))?.model, tuning.model + "[1m]")
   await assert.rejects(resolve(tuning.model, "invalid"), /not supported/)
   await assert.rejects(resolve("withdrawn"), /unavailable/)
@@ -729,6 +734,8 @@ try {
   loader.nativeModelIds = true
   for (const child of children) {
     const conversation = child.conversation!
+    const control = repair.live.snapshot(conversation)!.control!
+    assert.deepEqual(control.bindings.find(item => item.id === control.activeBindingId)?.tuning, tuning)
     if (repair.live.loaded(conversation)) repair.live["records"].release(conversation)
     assert.equal(repair.live.loaded(conversation), false)
     assert.equal(repair.live.stopMark(conversation), 0)
@@ -764,13 +771,24 @@ try {
   assert.deepEqual(repair.launches.slice(launches).filter(item => item.conversation !== parent.conversation), [{
     account: "default", harness: "claude", conversation: id, resume: saved[0]!.binding.nativeId,
   }])
-  assert.deepEqual(repair.starts.filter(item => item.conversation === id).at(-1)?.tuning, tuning)
+  const resumed = repair.starts.filter(item => item.conversation === id).at(-1)!
+  assert.deepEqual(resumed.tuning, tuning)
+  // Translate the captured launch without opening an SDK session.
+  const { options } = await claudeSdkOptions(recoveryRoot, {
+    conversationId: id, resume: resumed.resume, tuning: resumed.tuning,
+    mcpSnapshot: async () => ({ cwd: recoveryRoot, generatedAt: Date.now(), servers: [], providers: [] }),
+    accountLaunch: { env: { HOME: recoveryRoot }, account: { name: "default" }, selection: { kind: "unavailable" } },
+  }, new ProviderLaunchTrace({ provider: "claude", conversation: id }))
+  assert.equal(options.resume, saved[0]!.binding.nativeId)
+  assert.equal(options.model, tuning.model)
+  assert.equal(options.effort, undefined)
+  assert.deepEqual(z.object({ fastMode: z.boolean() }).parse(options.settings), { fastMode: false })
   assert.deepEqual(repair.live.snapshot(closed.conversation!)?.requests, saved[1]!.requests)
   assert.equal(repair.prompts.filter(item => item.conversation === closed.conversation).length, 1)
   assert.ok(edgeStopped(repair.store.edges().of(other.child!)))
   assert.equal(repair.live.pinnedAccount(other.conversation!, "claude"), "team")
   assert.equal(repair.prompts.filter(item => item.conversation === other.conversation).length, 1)
-  console.log("Claude parent moved failed and closed Fins through MCP. Two restarts kept model, IDs, stopped and uncertain rows. One fresh prompt resumed on default.")
+  console.log("Claude parent moved failed and closed Fins through MCP. Two restarts kept model, IDs, stopped and uncertain rows. One fresh prompt resumed on default with claude-opus-5-6, fast=false and no effort.")
   await client.close()
 } finally {
   await profiles.stop()
