@@ -3,6 +3,7 @@ import { WorkerPoolContext } from "@pierre/diffs/react"
 import { WorkerPoolManager } from "@pierre/diffs/worker"
 import HighlightWorker from "@pierre/diffs/worker/worker.js?worker"
 import { DIFF_THEME } from "@/lib/diff-theme"
+import { clearReviewHighlightKeys } from "@/lib/review-highlight-keys"
 import { idlePool, TIMERS } from "@/lib/idle-pool"
 
 /**
@@ -22,7 +23,10 @@ const POOL_SIZE = Math.max(1, Math.min(3, Math.floor((globalThis.navigator?.hard
  */
 const shared = idlePool(
   () => new WorkerPoolManager({ workerFactory: () => new HighlightWorker(), poolSize: POOL_SIZE }, { theme: DIFF_THEME }),
-  (workers) => workers.terminate(),
+  (workers) => {
+    clearReviewHighlightKeys()
+    workers.terminate()
+  },
   IDLE_MS,
   TIMERS
 )
