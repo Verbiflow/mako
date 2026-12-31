@@ -19,12 +19,12 @@ import { sameRunsOn, type ListedSession } from "@mako/protocol/thread-listing"
 import { z } from "zod"
 import { JsonSchema } from "@mako/protocol/ids"
 import { answerLiveApproval } from "@/state/live-approvals"
-import { applyLiveBatch, hydrateLive, keepLivePages, listLive, previewKeptPage, unloadLive } from "@/state/live-recovery"
+import { applyLiveBatch, closeLiveConversation, forgetLive, hydrateLive, keepLivePages, listLive, previewKeptPage, unloadLive } from "@/state/live-recovery"
 import { keepPage, keptPage } from "./kept-pages"
 import { watchLiveResidency } from "@/state/live-residency"
 import { acp } from "@/state/acp"
 import { toolStepped } from "@/state/tool-steps"
-import { acpStore } from "@/state/acp-state"
+import { acpStore, replaceAcpConversation, type LiveAcpConversation } from "@/state/acp-state"
 import { threadsStore } from "@/state/thread-store"
 import { CONSOLE_LOG, type Gateway } from "./gateway"
 import { whileBusy } from "./busy"
@@ -121,8 +121,8 @@ export class WebConversations {
   #stopped = false
   /** Hold the newest page of a burst until the screen has drawn it. */
   readonly #keeping = new Map<string, ReturnType<typeof setTimeout>>()
-  // A closed Fin can still have a warm transcript. Do not reuse it for a journal on a different device.
-  readonly #finStreams = new Map<string, string>()
+  // Only the exact transcript left on screen can vouch for its origin. Unloading or replacing it drops that proof.
+  readonly #warmFins = new WeakMap<LiveAcpConversation, ListedSession>()
   readonly #fins = new Map<string, { root: ListedSession; row: ListedSession }>()
   readonly #row: (conversation: string) => ListedSession | undefined
   readonly #listeners = new Set<(event: HostEvent) => void>()
@@ -578,10 +578,40 @@ export class WebConversations {
   stopKeeping(): void {
     this.#stopped = true
     this.#fins.clear()
-    this.#finStreams.clear()
     this.#stopKeeping()
     for (const timer of this.#keeping.values()) clearTimeout(timer)
     this.#keeping.clear()
+  }
+
+  /** A previous listing or peek can have the same journal ID. Retire its reads before admitting the new owner. */
+  #prepareFin(session: WebSession): "keep" | "relisted" | "refused" {
+    const { row, owner, finRoot } = session
+    const id = row.conversation
+    const previous = acpStore.get().conversations[id]
+    if (!finRoot && !(previous?.kind === "live" && previous.parent && !previous.accountListed)) return "keep"
+    const root = finRoot ?? row
+    if (!this.#currentRoot(root, this.#row(root.conversation)) || !sameRunsOn(root.runsOn, row.runsOn) ||
+        listedOwner(row).stream !== owner.stream || (finRoot && (this.#row(id) || accountListStore.get().rows.some(other => other.thread === row.thread))))
+      return "refused"
+    if (!previous) return "keep"
+    if (previous.kind !== "live" || previous.threadId !== row.thread || previous.sessionId !== row.session ||
+        previous.harness !== row.harness) return "refused"
+    const warm = this.#warmFins.get(previous)
+    if (finRoot && warm && sameRunsOn(warm.runsOn, row.runsOn) && warm.generation === row.generation &&
+        previous.parent?.thread === session.summary.parent?.thread) return "keep"
+
+    // The browser's drafts and durable outbox live outside the transcript. Preserve local pending work too,
+    // without carrying over the old owner's blocks, approvals, projection, revision or read refusal.
+    closeLiveConversation(id, () => acpStore.batch(() => {
+      forgetLive(id)
+      listLive([session.summary])
+      const listed = acpStore.get().conversations[id]
+      if (listed?.kind === "live") replaceAcpConversation(id, {
+        ...listed, draftKey: previous.draftKey, pendingPrompts: previous.pendingPrompts,
+        queued: previous.queued, sending: previous.sending,
+      })
+    }))
+    return "relisted"
   }
 
   /**
@@ -592,18 +622,11 @@ export class WebConversations {
   open(session: WebSession): () => void {
     const conversation = session.row.conversation
     const fin = session.finRoot && { root: session.finRoot, row: session.row }
-    if (fin) {
-      const previous = acpStore.get().conversations[conversation]
-      if (previous && (this.#finStreams.get(conversation) !== session.owner.stream || previous.threadId !== fin.row.thread || previous.sessionId !== fin.row.session ||
-          previous.kind !== "live" || previous.accountListed || previous.parent?.thread !== session.summary.parent?.thread))
-        throw new Error("This Fin changed while opening.")
-      if (!this.#currentRoot(fin.root, this.#row(fin.root.conversation)) || this.#row(conversation))
-        throw new Error("This Fin changed while opening.")
-      this.#finStreams.set(conversation, session.owner.stream)
-      this.#fins.set(conversation, fin)
-    }
+    const prepared = this.#prepareFin(session)
+    if (prepared === "refused") throw new Error("This Fin changed while opening.")
+    if (fin) this.#fins.set(conversation, fin)
     threadsStore.set({ descriptors: webHarnessDescriptors() })
-    if (this.#lists(session)) listLive([session.summary])
+    if (prepared === "keep" && this.#lists(session)) listLive([session.summary])
     const stop = this.#hold(session.owner, conversation)
     // What this page kept of it paints at once; the read that catches it up says "Syncing…" while it runs.
     acp.activate(personNow(), conversation, false)
@@ -620,7 +643,12 @@ export class WebConversations {
       }, () => undefined)
     return () => {
       closed = true
-      if (fin && this.#fins.get(conversation) === fin) this.#fins.delete(conversation)
+      if (fin && this.#fins.get(conversation) === fin) {
+        const current = acpStore.get().conversations[conversation]
+        if (current?.kind === "live" && current.blocks.length && this.#row(conversation) === fin.row)
+          this.#warmFins.set(current, fin.row)
+        this.#fins.delete(conversation)
+      }
       stop()
       if (acpStore.get().activeKey === conversation) acp.deactivate(personNow())
     }
@@ -636,9 +664,13 @@ export class WebConversations {
    */
   peek(session: WebSession): () => void {
     const conversation = session.row.conversation
-    if (!this.#lists(session)) return this.#hold(session.owner, conversation)
-    threadsStore.set({ descriptors: webHarnessDescriptors() })
-    listLive([session.summary])
+    const prepared = this.#prepareFin(session)
+    if (prepared === "refused") return () => undefined
+    if (prepared === "keep") {
+      if (!this.#lists(session)) return this.#hold(session.owner, conversation)
+      threadsStore.set({ descriptors: webHarnessDescriptors() })
+      listLive([session.summary])
+    }
     const stop = this.#hold(session.owner, conversation)
     const held = acpStore.get().conversations[conversation]
     if (held?.kind !== "live" || !held.hydrated) this.#sync(conversation, true)
@@ -936,6 +968,8 @@ export class WebConversations {
       return undefined
     }
     if (head.type !== "live-batch") return undefined
+    const fin = this.#fins.get(head.conversation)
+    if (fin && (listedOwner(fin.row).stream !== owner.stream || !this.#row(head.conversation))) return undefined
     // SAFETY: the owner's host encoded this line from its own `live-batch` event, as its windows read it: whole, or in
     // the compact live form this browser said it reads.
     const event = JSON.parse(head.payload) as { type: "live-batch"; batch: HeardLiveBatch }

@@ -361,9 +361,13 @@ On a phone, tapping a running Fin keeps its Thread ID in the address
 alongside the listed Session and any intervening Fins. The owner resolves
 each step through its roster before the browser reads the final conversation
 or previews its saved page. A local Fin has no separate account row. Its
-device stream follows its own journal. A separately placed Fin opens through
-its own listing. A queued Fin or an ask in the list still takes the person
-to the parent that can act on it. Back cancels the remaining lookups.
+device stream follows its own journal. Only the exact warm transcript left by
+the validated owner can paint again.
+If it came from a peek or a different device, the browser retires its reads
+and starts with the new listing, retaining the draft and pending messages.
+A separately placed Fin opens through its own listing. A queued Fin or an
+ask in the list still takes the person to the parent that can act on it.
+Back cancels the remaining lookups.
 
 The conversation bridge uses the same code loader as the Thread screen.
 An interrupted download offers Retry and Reload and tries again online.

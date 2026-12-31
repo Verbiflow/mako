@@ -31,10 +31,16 @@ try {
   const fin = { thread: id(5001), session: id(5002), conversation: id(5003) }
   const watched = new Set()
   const reads = []
+  const nextDevice = { ...device, id: id(3), name: "Laptop" }
+  let account
+  let moved = false
   let interrupt = false
   await context.routeWebSocket("**/*", socket => socket.onMessage(message => {
     const frame = decodeClientFrame(message)
-    if (frame.type === "subscribe") watched.add(frame.stream)
+    if (frame.type === "subscribe") {
+      watched.add(frame.stream)
+      if (frame.stream === "account:demo") account = socket
+    }
     if (frame.type !== "call") return
     const operation = frame.operation
     if (operation.op !== "host.live-read" && operation.op !== "host.live-fin") return
@@ -53,7 +59,7 @@ try {
         session: { id: conversation, harness: root.harness, cwd: root.folder, connection: "connected", status: "ready",
           modes: [], currentMode: null, configOptions: [], settings: { options: {} } },
         base: null, permissions: [], requests: [{ id: id(999), text: "Review", attachments: [], status: "completed" }],
-        blocks: [{ type: "user", text: "Review", requestId: id(999) }, { type: "text", text: row === fin ? "Fin result" : "Thread result" }],
+        blocks: [{ type: "user", text: "Review", requestId: id(999) }, { type: "text", text: row === ordinary ? "Thread result" : moved ? "Transferred result" : "Fin result" }],
         control: { activeBindingId: conversation, bindings: [], merges: [], transfers: [], actions: [] },
       })
       answer = { data, total: data.length, offset: 0, next: null, record: "page" }
@@ -81,7 +87,7 @@ try {
       return route.fulfill({ json: { sessions, seq: 1 } })
     }
     if (path === "/v1/attention") return route.fulfill({ json: {} })
-    if (path === "/v1/devices") return route.fulfill({ json: { devices: [device] } })
+    if (path === "/v1/devices") return route.fulfill({ json: { devices: [device, nextDevice] } })
     if (path === "/v1/preferences") return route.fulfill({ json: { preferences: {}, revision: 0 } })
     if (!/^\/[\w.-]+\.(js|css)$|^\/fonts\/[\w.-]+\.woff2$/.test(path)) return route.abort()
     const file = fileURLToPath(new URL(`./dist${path}`, import.meta.url))
@@ -137,6 +143,31 @@ try {
   await phone.locator("[data-thread-screen]").waitFor({ state: "detached" })
   await phone.goForward()
   await transcript.getByText("Fin result").first().waitFor()
+  // Return to the same journal through a newly listed owner. No old frame, even before its read arrives.
+  const message = phone.locator('textarea[aria-label="Message"]')
+  await message.fill("Draft for the Fin")
+  await phone.goBack()
+  await phone.locator("[data-thread-screen]").waitFor({ state: "detached" })
+  moved = true
+  assert.ok(account)
+  account.send(encodeGatewayClientFrame({ type: "event", event: {
+    v: 1, stream: "account:demo", seq: 2, at: new Date().toISOString(),
+    event: Payload.of({ type: "sessions-listed", sessions: [{
+      ...root, title: "Transferred review", generation: 2, runsOn: { kind: "device", deviceId: nextDevice.id },
+    }] }),
+  } }))
+  await phone.getByText("Transferred review").first().waitFor()
+  await phone.evaluate(() => {
+    window.stale = false
+    new MutationObserver(() => {
+      if (document.querySelector("[data-transcript-viewport]")?.textContent.includes("Fin result")) window.stale = true
+    }).observe(document.body, { childList: true, subtree: true, characterData: true })
+  })
+  await phone.goForward()
+  await transcript.getByText("Transferred result").first().waitFor()
+  assert.ok(watched.has(`session:d-${nextDevice.id}:${fin.conversation}`))
+  assert.equal(await phone.evaluate(() => window.stale), false)
+  assert.equal(await message.inputValue(), "Draft for the Fin")
   assert.deepEqual(errors, [])
   console.log(`Phone loaded ${beforeList} bytes of gzipped JS, opened with ${first} rows, searched beyond them and reached all ${sessions.length} in order in each view.`)
 } finally {

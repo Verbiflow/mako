@@ -52,6 +52,7 @@ import { listedHeads, listedSummaries, listingChanges } from "../src/web-client/
 import { selectAcpPresence } from "../src/state/acp-presence"
 import { presenceThreadStatus } from "../src/lib/thread-fold"
 import { acpStore } from "../src/state/acp-state"
+import { stagePrompt } from "../src/state/acp-pending"
 import { readingLive, receivingLive } from "../src/state/live-door"
 import { failAroundTheDoor } from "./live-door-watch"
 import { threadFolderKey, threadBelongsToWorkspace } from "../src/lib/thread-folders"
@@ -552,6 +553,78 @@ test("a phone opens a nested Fin through its listed owner and drops stale or amb
     gateway.close()
   }
 })
+
+test("a Fin reopens cold on a verified new owner, including after a peek, without dropping the draft", t => withStorage(async () => {
+  const before = accountListStore.get()
+  const gateway = new Gateway({ origin: "https://example.test", connect: async () => { throw Error("No network") } })
+  t.mock.method(gateway.session, "subscribe", (): Subscription => ({ next: () => new Promise<never>(() => undefined), close: () => {} }))
+  const root = row(81, { thread: uuid(810), runsOn: { kind: "device", deviceId: STUDIO } })
+  const moved = row(81, { thread: root.thread, runsOn: { kind: "device", deviceId: uuid(901) } })
+  const child = row(82, { thread: uuid(820), runsOn: root.runsOn })
+  const id = child.conversation
+  const key = threadDraftKey(uuid(2), id)
+  const web = new WebConversations({ gateway, deviceId: uuid(7), account: uuid(2),
+    row: conversation => accountListStore.get().rows.find(entry => entry.conversation === conversation) })
+  t.mock.method(web, "call", async () => ({
+    parent: { thread: root.thread, session: root.session },
+    agent: { bindingId: "mako:children", provider: child.harness, title: "Inspect", child },
+  }))
+  const resolve = (owner: ListedSession) => web.resolveFin(listedSession(owner, accountListStore.get()), [child.thread], new AbortController().signal)
+  const held = () => acpStore.get().conversations[id]
+  const close: (() => void)[] = []
+  try {
+    accountListStore.set({ accountId: uuid(2), phase: "live", rows: [root], quiet: new Map() })
+    const a = await resolve(root)
+    const paint = (summary: typeof a.summary, text: string) => applyLiveSnapshot({
+      ...summary, revision: 4, base: null, permissions: [], requests: [], blocks: [{ type: "text", text }],
+    })
+    const peek = web.peek(a)
+    paint(a.summary, "unverified")
+    peek()
+    const first = web.open(a)
+    assert.deepEqual(held()?.blocks, [], "a peek without a verified origin must not paint")
+    paint(a.summary, "A")
+    stagePrompt(id, { id: "pending", text: "Unconfirmed", attachments: [] })
+    first()
+    const warm = web.open(a)
+    assert.deepEqual(held()?.blocks, [{ type: "text", text: "A" }])
+    warm()
+    noteSending(key, "pending", "Unconfirmed")
+    writeDraft(key, "Next question")
+    const draft = readDraft(key)
+    assert.equal(draft?.text, "Next question")
+    assert.equal(draft.sending?.pending, "Unconfirmed")
+    accountListStore.set({ rows: [moved] })
+    assert.throws(() => web.open(a), /changed/)
+    const b = await resolve(moved)
+    assert.throws(() => web.open({ ...b, owner: a.owner }), /changed/)
+    const opening = web.open(b)
+    assert.deepEqual(held()?.blocks, [], "no frame of A while B answers")
+    assert.equal(held()?.projection, undefined)
+    assert.equal(held()?.pendingPrompts?.[0]?.id, "pending")
+    paint(b.summary, "B")
+    opening()
+    const reopened = web.open(b)
+    assert.deepEqual(held()?.blocks, [{ type: "text", text: "B" }])
+    reopened()
+    // A local Fin can later have its own independent account row on another device.
+    accountListStore.set({ rows: [moved, child] })
+    assert.throws(() => web.open(b), /changed/)
+    const listed = listedSession(child, accountListStore.get())
+    const release = web.peek(listed)
+    assert.deepEqual(held()?.blocks, [])
+    paint(listed.summary, "Independent")
+    close.push(web.open(listed), release)
+    assert.deepEqual(held()?.blocks, [{ type: "text", text: "Independent" }])
+    assert.deepEqual(readDraft(key), draft)
+  } finally {
+    for (const stop of close) stop()
+    web.stopKeeping()
+    unlistLive([id])
+    accountListStore.set(before)
+    gateway.close()
+  }
+}))
 
 test("a browser drops a page that moved during its read or grant", async t => {
   const before = accountListStore.get()
