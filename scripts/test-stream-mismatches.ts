@@ -7,6 +7,8 @@ import { mock } from "node:test"
 import { setImmediate as nextTurn } from "node:timers/promises"
 import { HostStopping } from "@mako/host/base/host-stopping"
 import type { Entry, RecordRef } from "@mako/sessions/entries"
+import { inSlices } from "@mako/sessions/slices"
+import { mergeStreamSteps } from "@mako/sessions/stream-merge"
 import { retainMismatches, StreamMismatches, STREAM_MISMATCH_BYTES, STREAM_MISMATCH_LINE_BYTES } from "@mako/host/base/stream-mismatches"
 
 const root = await fs.mkdtemp(join(tmpdir(), "mako-mismatch-"))
@@ -16,6 +18,26 @@ const stop = log.follow()
 function report(version: string, stream: Entry[], record: Entry[] = []) {
   retainMismatches({ harness: "test", version, conversation: "sample", path, mismatches: [{ kind: "changed", type: "text", at: 0, stream, record }] })
 }
+
+// With --expose-gc, test what the diagnostic queue keeps while the disk is
+// stalled. An unaligned refresh gives it both histories in a single finding.
+async function refresh(version: string) {
+  const history = (source: string): Entry[] => Array.from({ length: 4096 }, (_, index) => ({
+    type: "event", label: `${source}-${version}-${index}`, body: String(index).padStart(128, source),
+  }))
+  const record = history("record")
+  const stream = history("stream")
+  const merged = await inSlices(mergeStreamSteps(record, stream))
+  assert.equal(merged.unaligned, true)
+  retainMismatches({ harness: "test", version, conversation: "sample", path, mismatches: merged.mismatches })
+  const mismatch = merged.mismatches[0]!
+  const arrays = [record, stream, merged.entries, mismatch.record, mismatch.stream]
+  return [
+    ...arrays.map((entries) => new WeakRef(entries)),
+    ...[record, stream].flatMap((entries) => [new WeakRef(entries[0]!), new WeakRef(entries.at(-1)!)]),
+  ]
+}
+
 async function lines() {
   const text = await fs.readFile(log.path, "utf8")
   assert.ok(Buffer.byteLength(text) <= STREAM_MISMATCH_BYTES)
@@ -81,11 +103,19 @@ try {
   syncBuiltinESMExports()
   report("slow", [normal])
   await started.promise
+  if (globalThis.gc) {
+    const histories: Awaited<ReturnType<typeof refresh>> = []
+    for (let index = 0; index < 10; index++) histories.push(...await refresh(`refresh-${index}`))
+    await nextTurn()
+    globalThis.gc()
+    assert.equal(histories.filter((item) => item.deref() !== undefined).length, 0, "neither queued nor deferred samples retain history arrays or their entries")
+  }
+  const beforeBurst = log.kinds().length
   const turn = nextTurn()
   for (let index = 0; index < 100; index++) report(String(index), [large])
   await turn
   assert.equal(appends.mock.callCount(), 1, "foreground work advanced while the first append remained blocked")
-  assert.equal(log.kinds().length, 106, "all counts are available before the disk recovers")
+  assert.equal(log.kinds().length, beforeBurst + 100, "all counts are available before the disk recovers")
   gate.resolve()
   await log.flush()
   assert.equal((await lines()).length, 9, "one earlier line and at most eight queued")
