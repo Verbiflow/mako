@@ -44,10 +44,12 @@ try {
     record: { entries: [], record: [], stream: [], originals: { record: [], stream: [] } },
   })
   const OTHER = "9e8d7c6b-5a49-4382-9170-6f5e4d3c2b1a"
+  const legacy = mismatch(ago(4), "codex", "0.159.3", "changed", "provider-turn")
+  await writeFile(join(logs, "stream-mismatches.jsonl.1"), legacy.replace("said", "x".repeat(3 * 1024 * 1024)) + "\n")
   await writeFile(join(logs, "stream-mismatches.jsonl"), [
     mismatch(ago(30), "codex", "0.150.0", "stream-only", "text"),
     mismatch(ago(3), "codex", "0.159.3", "stream-only", "text"),
-    mismatch(ago(2), "codex", "0.159.3", "changed", "provider-turn"),
+    JSON.stringify({ at: ago(2), harness: "codex", version: "0.159.3", kind: "changed", type: "provider-turn", conversation: CONVERSATION, omitted: "Encoded sample exceeds the line limit." }),
     mismatch(ago(1), "codex", "0.159.3", "stream-only", "text", OTHER),
     "not json",
   ].join("\n") + "\n")
@@ -105,7 +107,7 @@ try {
   assert.equal(harness("grok").unread?.groups.length, 0)
   assert.deepEqual(codex.logs.mismatches, [
     { version: "0.159.3", kind: "stream-only", type: "text", count: 2, newest: ago(1), conversation: OTHER },
-    { version: "0.159.3", kind: "changed", type: "provider-turn", count: 1, newest: ago(2), conversation: CONVERSATION },
+    { version: "0.159.3", kind: "changed", type: "provider-turn", count: 2, newest: ago(2), conversation: CONVERSATION },
   ], "differences between stream and record group by version, kind and type inside the window, naming the newest's conversation")
   assert.deepEqual(harness("grok").logs.mismatches, [], "a harness the file doesn't name has none")
   assert.match(formatReport({ ...report, harnesses: [codex] }), new RegExp(`stream-only text {2}0\\.159\\.3 {2}×2 {2}newest ${ago(1).replace(/\./g, "\\.")} in ${OTHER}`))

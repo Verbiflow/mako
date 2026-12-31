@@ -57,6 +57,21 @@ Mac and three on a Windows PC, so yesterday couldn't be read. An older build's `
 rotation an exit left plain is compressed then too. A rename that Windows refuses because another program holds the
 file loses no line: lines keep going to the current file, which rotates at the next write that can.
 
+### Stream and record differences
+
+The host counts undeclared differences by harness, version, kind and entry type. It queues up to eight samples
+at once for `stream-mismatches.jsonl`. If the disk falls behind, `deferred` in the host log counts occurrences
+without a sample. A later occurrence can still supply one. The file rotates at 2 MiB with one backup.
+
+Each side keeps up to eight entries, 128 field values, 4,096 UTF-16 code units of field text and eight ranges.
+Only direct reads of plain files qualify, up to 4 KiB per side including line boundary checks. Database rows,
+unread raw objects and oversized fields are omitted whole. Look for `omitted` counts and `missing` originals.
+Complete JSON lines are re-encoded with credential fields scrubbed. Samples can still contain private conversation
+content. If escaping or UTF-8 encoding pushes a line over 64 KiB including its newline, only the identifying
+fields and an omission reason survive. `npm run harness:doctor` groups the saved samples by those fields.
+It reads at most 2 MiB per file and keeps only the first 8,192 characters per line so it can also report a
+legacy oversized sample without loading all its evidence.
+
 ## How much is written
 
 Every line is written whole, so a trace has every hop on every device, except periodic totals listed by name in
