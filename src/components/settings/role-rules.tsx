@@ -17,10 +17,12 @@ import { NewerWords } from "./newer-words"
 export function RoleRules({ target, filter = "" }: { filter?: string; target: (target: FinTarget) => string }) {
   const policy = useFinDefaults((state) => state.reading?.policy)
   if (!policy) return null
+  const matches = ROLE_FIELDS.filter(({ role }) => !filter || [roleLabel(role), policy[role], "account rules", "role rules"].some((text) => text?.toLowerCase().includes(filter)))
   return (
     <section className="flex flex-col gap-6" aria-label="Your rules for Fins, the Threads that start them, and Apexes">
+      {!matches.length ? <p className="text-label text-muted-foreground">No role rules match.</p> : null}
       {ROLE_FIELDS.map((field) => (
-        <div key={field.role} hidden={!!filter && ![roleLabel(field.role), policy[field.role], "account rules"].some((text) => text?.toLowerCase().includes(filter))}>
+        <div key={field.role} hidden={!matches.includes(field)}>
           <RoleField {...field} policy={policy} target={target} />
         </div>
       ))}
@@ -111,7 +113,7 @@ function RoleField({ role, description, placeholder, policy, target }: (typeof R
         onBlur={commit}
         onKeyDown={keys}
         aria-describedby={field.newer !== undefined ? `${id}-newer` : unsaved ? `${id}-unsaved` : undefined}
-        className={cn(FIELD, "h-auto min-h-14 resize-none py-2.5 leading-snug [field-sizing:content]")}
+        className={cn(FIELD, "h-auto min-h-14 max-h-60 resize-none py-2.5 leading-snug [field-sizing:content]")}
       />
       {field.newer !== undefined ? (
         <NewerWords

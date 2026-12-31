@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server"
 import { ORCHESTRATION_INSTRUCTIONS } from "@mako/host/contracts/agent-tools"
 import { finPolicyNote, roleRuleLines, roleRulesPreview, type FinChoicesReading, type FinPolicy, type FinTarget, type RoleRules } from "@mako/host/contracts/fin-tuning"
 import { RoleRules as RoleRulesFields } from "../src/components/settings/role-rules"
+import { forgetMemory } from "../src/state/apexes"
 import { FIELD } from "../src/components/ui/kit"
 import { loadFinDefaults, saveRoleRules } from "../src/state/fin-defaults"
 import { RoleRulesGroups } from "../src/web-client/fins"
@@ -25,6 +26,7 @@ const sent: unknown[][] = []
 Object.assign(globalThis, {
   window: {
     mako: {
+      forgetMemory: async (id: string) => id === "kept",
       finDefaults: async () => reading,
       saveRoleRules: async (role: RoleRules, text: string) => {
         sent.push([role, text])
@@ -82,6 +84,12 @@ const textOf = (markup: string) => markup.replace(/<textarea[^>]*>[^<]*<\/textar
   const bare = renderToStaticMarkup(<RoleRulesGroups policy={{ rules: [] }} target={target} onSave={() => {}} />)
   assert.ok(!bare.includes("reads</span>"), "with nothing to add, no toggle")
 }
+
+assert.equal(await forgetMemory("missing"), false, "a refused Forget must not offer Undo")
+assert.equal(await forgetMemory("kept"), true)
+const filtered = renderToStaticMarkup(<RoleRulesFields target={target} filter="plan" />)
+assert.equal(filtered.match(/ hidden=""/g)?.length, 2, "a role search hides other fields without discarding drafts")
+assert.match(renderToStaticMarkup(<RoleRulesFields target={target} filter="unmatched" />), /No role rules match/)
 
 await saveRoleRules("forFins", "Write a test for every fix.")
 assert.deepEqual(sent, [["forFins", "Write a test for every fix."]], "the desk saves one role's words, alone")

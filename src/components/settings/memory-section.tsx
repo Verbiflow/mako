@@ -16,7 +16,6 @@ import { RoleRules } from "./role-rules"
 import { targetLine } from "./agent-reads"
 import { providers, useProviders } from "@/state/providers"
 import { capitalized } from "@mako/host/contracts/children"
-import { localWords } from "@mako/protocol/computer-words"
 import { Action, FIELD, Field, SettingRow, Toggle } from "@/components/ui/kit"
 import { setPref, usePrefs } from "@/state/prefs"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -28,16 +27,6 @@ import { forgetMemory, putMemory, readRemembered, saveRule, useApexes } from "@/
 import { loadFinDefaults, useFinDefaults } from "@/state/fin-defaults"
 import { useSyncedText } from "@/lib/synced-text"
 import { NewerWords } from "./newer-words"
-
-/*
- * Settings › Rules & memory: everything agents are told to remember, in one place, by who reads it. The person's rules that
- * follow their account (every Apex, every Fin), their own layers on this Mac (everywhere, and in each folder), the
- * lessons agents saved with `memory_save`, and each Apex's notes (its rules, what it learned, its Fins' rules). Each
- * says where it came from and when, and edits or forgets in place, into the one file or preference it's kept in:
- * the account’s for its role rules, `rule-layers.json` for the layers and lessons, the Apex's RULES.md and FIN-RULES.md.
- * Nothing here is a copy, so what's forgotten is gone from every agent's next note (it's told the old words no longer
- * apply), on every window, and on every device the account reaches for its role rules.
- */
 
 interface Entry {
   key: string
@@ -70,18 +59,19 @@ interface Group {
   label: string
   /** Who reads what's in it. */
   readers: string
-  /** What the person should know about where it reaches: a folder whose rules can't follow the account. */
+  path?: string
   note?: string
   entries: Entry[]
 }
-
-/** Why a folder's rules and lessons stay on this device, said where they're listed (`Remembered.staying`): the same words on every platform. */
-const STAYS_ON_DEVICE = "Stays on this device: this folder isn't a GitHub repository or a project folder of them, so your other devices can't tell it's the same folder."
 
 const folderName = (folder: string) => folder.split(/[\\/]/).filter(Boolean).at(-1) ?? folder
 
 export function MemorySection() {
   const scope = usePreferenceScope()
+  return <MemoryPage key={scope.generation} local={scope.localScope === "local"} />
+}
+
+function MemoryPage({ local }: { local: boolean }) {
   const editRules = usePrefs((state) => state.agentsEditRules)
   const changed = useApexes((state) => state.rulesAt)
   const profiles = useProviders((state) => state.profiles)
@@ -93,7 +83,7 @@ export function MemorySection() {
   useEffect(() => {
     void providers.loadListed()
     void loadFinDefaults()
-  }, [scope.generation])
+  }, [])
   useEffect(() => {
     let live = true
     void readRemembered().then((read) => {
@@ -108,56 +98,76 @@ export function MemorySection() {
   const groups = useMemo(() => (kept ? rememberedGroups(kept) : []), [kept])
   const term = query.trim().toLowerCase()
   const matches = (lessons: boolean) => groups.flatMap((group) => {
-    const entries = group.entries.filter((entry) =>
-      Boolean(entry.learned) === lessons && (!term || [entry.title, entry.text, entry.source, entry.quote, group.label, group.readers]
-        .some((words) => words?.toLowerCase().includes(term)))
-    )
+    const entries = group.entries.filter((entry) => {
+      if (Boolean(entry.learned) !== lessons) return false
+      return !term || [entry.title, entry.text, entry.source, entry.quote, group.label, group.readers, group.path, group.note]
+        .some((words) => words?.toLowerCase().includes(term))
+    })
     return entries.length ? [<MemoryGroup key={group.key} group={group} entries={entries} lessons={lessons} />] : []
   })
   const rules = matches(false)
   const lessons = matches(true)
   return (
-    <div data-memory-section className="flex flex-col gap-8">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <p className="max-w-[28rem] text-ui leading-relaxed text-muted-foreground">
-          Rules tell agents how to work. Memory holds lessons they’ve saved. Changes apply with the next message.
+    <div data-memory-section className="flex min-w-0 flex-col gap-6 [overflow-wrap:anywhere]">
+      <div className="flex flex-col gap-3">
+        <p className="text-ui leading-relaxed text-muted-foreground">
+          Rules guide agents from your next message. Agents recall saved lessons when relevant.
         </p>
-        <Field value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Filter rules and lessons" aria-label="Search what agents remember" className="w-48" />
-      </div>
-      <SettingRow title="Agents may change rules" description="When off, you review changes to personal and folder rules in the Inbox. Agents can still save lessons.">
-        <Toggle label="Agents may change rules" on={editRules} onChange={() => setPref("agentsEditRules", !editRules)} />
-      </SettingRow>
-      {!kept ? (
-        failed ? (
-          <p className="flex items-center gap-2 text-label text-faint">
-            Mako couldn't read what agents remember.
-            <Action size="xs" tone="quiet" onClick={() => setAgain((count) => count + 1)}>Read again</Action>
-          </p>
-        ) : (
-          <div className="flex flex-col gap-3" aria-hidden>
-            <Skeleton className="h-3 w-40" />
-            <Skeleton className="h-3 w-72" />
-            <Skeleton className="h-3 w-56" />
+        <details className="text-label text-muted-foreground">
+          <summary className="w-fit cursor-pointer font-medium text-foreground">
+            {local ? "This device only · How sync works" : "What syncs across devices?"}
+          </summary>
+          <div className="mt-2 flex flex-col gap-2 leading-relaxed">
+            <p>Personal rules, role rules and personal lessons follow your account. Signed-out changes stay separate on this device.</p>
+            <p>Project rules and lessons sync when Mako can match the GitHub repository or group of repositories. Offline changes can take time to reach other devices.</p>
+            <p>Agents save lessons by topic in MEMORY.md. An Apex follows its own RULES.md. Its Fins follow FIN-RULES.md. These files move with the Thread, along with its working notes in NOTES.md.</p>
+            <p>Project instructions like AGENTS.md live in the repository. Edit those files in the project.</p>
           </div>
-        )
+        </details>
+        <div className="flex flex-wrap items-center gap-2">
+          <Field value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search rules and lessons" aria-label="Search what agents remember" className="min-w-0 flex-1" />
+          {term ? <Action size="sm" tone="quiet" onClick={() => setQuery("")}>Clear search</Action> : null}
+        </div>
+      </div>
+      {failed ? (
+        <p className="flex items-center gap-2 text-label text-faint">
+          Mako couldn't read what agents remember.
+          <Action size="xs" tone="quiet" onClick={() => setAgain((count) => count + 1)}>Read again</Action>
+        </p>
+      ) : !kept ? (
+        <div className="flex flex-col gap-3" aria-hidden>
+          <Skeleton className="h-3 w-40" />
+          <Skeleton className="h-3 w-72" />
+          <Skeleton className="h-3 w-56" />
+        </div>
       ) : rules.length ? rules : (
         <p data-memory-none className="text-label text-faint">No personal, folder or Apex rules match “{query.trim()}”.</p>
       )}
-      <section id="account-rules" className="flex scroll-mt-6 flex-col gap-4 border-t border-hairline pt-5">
-        <div>
-          <h3 className="text-title font-medium">Account rules</h3>
-          <p className="text-label text-muted-foreground">These instructions follow your account across devices. Leaving a field saves it.</p>
-        </div>
-        {failedRoles ? <Action className="self-start" tone="tonal" onClick={() => void loadFinDefaults()}>Retry loading account rules</Action> : null}
-        <RoleRules key={scope.generation} target={(target) => targetLine(target, profiles)} filter={term} />
-      </section>
-      <GlobalInstructionsRow />
       <section id="saved-lessons" className="flex scroll-mt-6 flex-col gap-4 border-t border-hairline pt-5">
-        <h3 className="text-title font-medium">Saved lessons</h3>
+        <div>
+          <h3 className="text-title font-medium">Saved lessons</h3>
+          <p className="text-label text-muted-foreground">Agents can recall these when relevant. Forget removes a lesson from future recall.</p>
+        </div>
         {kept && !lessons.length ? (
-          <p className="text-label text-muted-foreground">{term ? `No lessons match “${query.trim()}”.` : "Agents haven’t saved any lessons yet."}</p>
+          <p className="text-label text-muted-foreground">{term ? `No lessons match “${query.trim()}”.` : "No lessons yet. Try asking an agent to remember how to run your tests."}</p>
         ) : lessons}
       </section>
+      <section id="account-rules" className="flex scroll-mt-6 flex-col gap-4 border-t border-hairline pt-5">
+        <div>
+          <h3 className="text-title font-medium">Role rules</h3>
+          <p className="text-label text-muted-foreground">These rules apply by role across projects. Leaving a field saves it.</p>
+        </div>
+        {failedRoles ? <Action className="self-start" tone="tonal" onClick={() => void loadFinDefaults()}>Retry loading role rules</Action> : null}
+        <RoleRules target={(target) => targetLine(target, profiles)} filter={term} />
+      </section>
+      {!term ? (
+        <div className="flex flex-col gap-4 border-t border-hairline pt-5">
+          <SettingRow title="Agents may change rules" description="When off, you review changes to personal and folder rules in the Inbox. Agents can still save lessons.">
+            <Toggle label="Agents may change rules" on={editRules} onChange={() => setPref("agentsEditRules", !editRules)} />
+          </SettingRow>
+          <GlobalInstructionsRow />
+        </div>
+      ) : null}
     </div>
   )
 }
@@ -165,11 +175,12 @@ export function MemorySection() {
 function MemoryGroup({ group, entries, lessons }: { group: Group; entries: Entry[]; lessons: boolean }) {
   return (
     <section data-memory-group={group.key} data-memory-kind={lessons ? "lessons" : "rules"} aria-label={group.label} className="flex flex-col gap-1">
-      <div className="flex flex-wrap items-baseline gap-x-2 px-2 pb-1">
-        <h3 className="truncate text-ui font-medium">{group.label}</h3>
-        <span className="truncate text-label text-faint" title={group.readers}>{group.readers}</span>
+      <div className="flex flex-wrap items-baseline gap-x-2 border-b border-hairline pb-2">
+        <h3 className="text-title font-medium">{group.label}</h3>
+        <span className="text-label text-muted-foreground">{group.readers}</span>
       </div>
-      {group.note ? <p className="px-2 pb-1 text-label text-muted-foreground">{group.note}</p> : null}
+      {group.path ? <p className="text-label text-faint">{group.path}</p> : null}
+      {group.note ? <p className="pb-1 text-label text-muted-foreground">{group.note}</p> : null}
       {entries.map((entry) => (
         <MemoryRow key={entry.key} entry={entry} />
       ))}
@@ -179,6 +190,8 @@ function MemoryGroup({ group, entries, lessons }: { group: Group; entries: Entry
 
 function MemoryRow({ entry }: { entry: Entry }) {
   const [editing, setEditing] = useState(false)
+  const [expanded, setExpanded] = useState(false)
+  const long = entry.text.length > 180 || entry.text.split("\n").length > 3
   const when = entry.at ? `${entry.atWord ?? "changed"} ${copyAge(entry.at)}` : undefined
   const forget = async () => {
     const undo = await entry.forget?.()
@@ -191,11 +204,11 @@ function MemoryRow({ entry }: { entry: Entry }) {
     })
   }
   return (
-    <div data-memory-entry={entry.key} data-setting-row={entry.key === "layer:you" ? "your-rules" : undefined} className="group/memory flex flex-col px-2 py-2 transition-colors duration-100 hover:bg-fill-hover focus-within:bg-fill-hover">
+    <div data-memory-entry={entry.key} data-setting-row={entry.key === "layer:you" ? "your-rules" : undefined} className="flex flex-col py-2 transition-colors duration-100 hover:bg-fill-hover focus-within:bg-fill-hover">
       <div className="flex items-baseline gap-3">
-        <span className="min-w-0 flex-1 truncate text-ui text-foreground">{entry.title}</span>
+        <span className="min-w-0 flex-1 text-ui text-foreground">{entry.title}</span>
         {!editing ? (
-          <span className={cn("flex shrink-0 items-center gap-0.5 transition-opacity duration-100", entry.text && "md:opacity-0 group-hover/memory:opacity-100 group-focus-within/memory:opacity-100")}>
+          <span className="flex shrink-0 items-center gap-0.5">
             <Action size="xs" tone="quiet" data-memory-edit onClick={() => setEditing(true)}>{entry.text ? "Edit" : "Write"}</Action>
             {entry.forget && entry.text ? <Action size="xs" tone="quiet" data-memory-forget onClick={() => void forget()}>Forget</Action> : null}
           </span>
@@ -205,13 +218,14 @@ function MemoryRow({ entry }: { entry: Entry }) {
         <MemoryEditor entry={entry} done={() => setEditing(false)} />
       ) : entry.text ? (
         <>
-          <p className="mt-0.5 line-clamp-3 text-label leading-relaxed whitespace-pre-wrap text-muted-foreground">{entry.text}</p>
-          {entry.quote ? <p data-memory-quote className="mt-1 line-clamp-2 text-label leading-relaxed text-faint italic">“{entry.quote}”</p> : null}
+          <p className={cn("mt-0.5 text-ui leading-relaxed whitespace-pre-wrap text-muted-foreground", long && !expanded && "line-clamp-3")}>{entry.text}</p>
+          {long ? <button type="button" className="w-fit text-label font-medium" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>{expanded ? "Show less" : "Show more"}</button> : null}
+          {entry.quote ? <p data-memory-quote className="mt-1 text-label leading-relaxed text-faint italic">“{entry.quote}”</p> : null}
         </>
       ) : (
         <p className="mt-0.5 text-label text-faint">{entry.edit.kind === "text" ? entry.edit.placeholder : ""}</p>
       )}
-      {entry.text && !editing ? <p className="mt-1 truncate text-label text-faint">{[entry.source, when].filter(Boolean).join(" · ")}</p> : null}
+      {entry.text && !editing ? <p className="mt-1 text-label text-faint">{[entry.source, when].filter(Boolean).join(" · ")}</p> : null}
     </div>
   )
 }
@@ -260,7 +274,7 @@ function MemoryEditor({ entry, done }: { entry: Entry; done: () => void }) {
         onKeyDown={keys}
         aria-label={entry.title}
         aria-describedby={field.newer !== undefined ? newerId : undefined}
-        className={cn(FIELD, "h-auto min-h-16 resize-none py-2 leading-snug [field-sizing:content]")}
+        className={cn(FIELD, "h-auto min-h-16 max-h-64 resize-none py-2 leading-snug [field-sizing:content]")}
       />
       {field.newer !== undefined ? (
         <NewerWords
@@ -274,8 +288,8 @@ function MemoryEditor({ entry, done }: { entry: Entry; done: () => void }) {
           take={field.reset}
         />
       ) : null}
-      <div className="flex items-center gap-1 text-label text-faint">
-        <span>⌘↩ saves · Esc puts it back</span>
+      <div className="flex flex-wrap items-center gap-1 text-label text-faint">
+        <span>Esc cancels</span>
         <span className="flex-1" />
         <Action size="xs" tone="quiet" onClick={done}>Cancel</Action>
         <Action size="xs" tone="quiet" data-memory-save onClick={() => void save()}>Save</Action>
@@ -308,13 +322,12 @@ function lessonEntry(memory: Memory, kept: Pick<Remembered, "memories" | "titles
     atWord: memory.kind === "decision" ? (memory.confirmedAt > memory.savedAt ? "confirmed" : "decided") : memory.confirmedAt > memory.savedAt ? "confirmed" : "saved",
     edit: { kind: "lesson", topic: memory.topic, save: (topic, lesson) => putMemory({ ...memory, topic, lesson, confirmedAt: Date.now() }) },
     forget: async () => {
-      await forgetMemory(memory.id)
+      if (!(await forgetMemory(memory.id))) return undefined
       return () => void putMemory(memory)
     },
   }
 }
 
-/** One of the person's own layers on this Mac, saved whole into `rule-layers.json`. */
 function layerEntry(key: string, title: string, text: string, at: number | undefined, source: string, placeholder: string, save: (text: string) => Promise<boolean>): Entry {
   return {
     key,
@@ -372,12 +385,13 @@ function notesGroup(notes: KeptNotes): Group {
     key: `apex:${notes.thread}`,
     label: notes.name,
     readers: notes.deliberate ? `${APEX_WORD}${notes.folder ? ` in ${folderName(notes.folder)}` : ""}` : `Leads ${FIN_WORD}s${notes.folder ? ` in ${folderName(notes.folder)}` : ""}`,
+    note: "These files move with this Thread.",
     entries: entries.filter((entry) => entry.text || entry.key.startsWith("apex:")),
   }
 }
 
 /**
- * What Settings › Rules & memory lists, by who reads it, most general first: everywhere on this Mac, each
+ * What Settings › Rules & memory lists, by who reads it, most general first: personal rules, each
  * folder, each Apex. "Your rules" is always offered, so there's a first thing to write before anything is kept.
  */
 function rememberedGroups(kept: Remembered): Group[] {
@@ -388,9 +402,9 @@ function rememberedGroups(kept: Remembered): Group[] {
   groups.push({
     key: "you",
     label: "Personal",
-    readers: localWords("Every Thread you start on this Mac"),
+    readers: "All your Threads across projects",
     entries: [
-      layerEntry("layer:you", "Your rules", you?.text ?? "", you?.at, "Written by you", "How you like work done, everywhere: tone, reviews, what never to do", (text) => saveRule("you", text, {})),
+      layerEntry("layer:you", "Your rules", you?.text ?? "", you?.at, "Personal rules", "For example, ask before pushing changes.", (text) => saveRule("you", text, {})),
       ...read.filter((memory) => memory.scope === "you").sort(newest).map((memory) => lessonEntry(memory, kept, "for you everywhere")),
     ],
   })
@@ -403,13 +417,13 @@ function rememberedGroups(kept: Remembered): Group[] {
     const own = kept.layers.find((layer) => layer.layer === "you-folder" && layer.folder === folder)
     const shared = kept.layers.find((layer) => layer.layer === "folder" && layer.folder === folder)
     const entries: Entry[] = []
-    if (own) entries.push(layerEntry(`layer:you-folder:${folder}`, `Your rules in ${name}`, own.text, own.at, "Written by you · Threads you start here", "How you like work done in this folder", (text) => saveRule("you-folder", text, { folder })))
-    if (shared) entries.push(layerEntry(`layer:folder:${folder}`, `Rules for ${name}`, shared.text, shared.at, "Written by you · every Thread here, whoever starts it", "What every Thread here follows: commands, checks, conventions", (text) => saveRule("folder", text, { folder })))
+    if (own) entries.push(layerEntry(`layer:you-folder:${folder}`, `Your rules in ${name}`, own.text, own.at, "Your Threads in this project", "How you like work done in this folder", (text) => saveRule("you-folder", text, { folder })))
+    if (shared) entries.push(layerEntry(`layer:folder:${folder}`, `Rules for ${name}`, shared.text, shared.at, "Shared rule · Every Thread in this project", "What every Thread here follows: commands, checks, conventions", (text) => saveRule("folder", text, { folder })))
     for (const memory of read.filter((each) => each.folder === folder && each.scope !== "you").sort(newest)) {
       entries.push(lessonEntry(memory, kept, memory.scope === "you-folder" ? `for you in ${name}` : `for every Thread in ${name}`))
     }
     const stays = kept.staying?.includes(folder)
-    groups.push({ key: `folder:${folder}`, label: name, readers: `Project folder · ${folder}`, ...(stays && { note: STAYS_ON_DEVICE }), entries })
+    groups.push({ key: `folder:${folder}`, label: name, readers: "Project", path: folder, ...(stays && { note: "This device only · Mako couldn’t match this folder to a GitHub project." }), entries })
   }
 
   for (const notes of [...kept.notes].sort((left, right) => left.name.localeCompare(right.name))) groups.push(notesGroup(notes))

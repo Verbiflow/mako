@@ -10,11 +10,11 @@ export const section = {
   icon: BookMarkedIcon,
   keywords: ["memory", "remember", "remembered", "forget", "lesson", "lessons", "learned", "rules", "RULES.md", "FIN-RULES.md", "memory_save", "notes", "instructions", "apex", "fin", "CLAUDE.md", "AGENTS.md", "cloud"],
   rows: [
-    { title: "Agents may change rules", keywords: ["approve", "inbox", "permission"] },
-    { title: "Account rules", shortcut: "Account rules", keywords: ["fin rules", "apex rules", "role", "every fin", "every apex"] },
     { title: "Your rules", keywords: ["personal rules", "my rules", "this device"] },
-    { title: "Your instruction files in the cloud", keywords: ["cloud instructions", "global instructions", "agents.md", "claude.md"] },
     { title: "Saved lessons", shortcut: "Saved lessons", keywords: ["memory", "remembered", "forget", "learned", "notes"] },
+    { title: "Role rules", anchor: "account-rules", shortcut: "Role rules", keywords: ["account rules", "fin rules", "apex rules", "role", "every fin", "every apex"] },
+    { title: "Agents may change rules", keywords: ["approve", "inbox", "permission"] },
+    { title: "Your instruction files in the cloud", keywords: ["cloud instructions", "global instructions", "agents.md", "claude.md"] },
   ],
   Component: MemorySection,
 } as const satisfies SettingsSection
