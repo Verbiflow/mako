@@ -1217,7 +1217,7 @@ function ComposerEditor({ here }: { here: ReturnType<typeof useOnScreen> }) {
   const submit = useCallback(async (mode?: SendMode, pick?: PickGuard) => {
     // The press, taken before anything awaits: every send and open below lands as it (`Origin`).
     const by = personNow()
-    if (preparingSends.current.has(draftKey)) return
+    if (chat?.recovering || preparingSends.current.has(draftKey)) return
     preparingSends.current.add(draftKey)
     try {
       if (pick) {
@@ -1265,7 +1265,7 @@ function ComposerEditor({ here }: { here: ReturnType<typeof useOnScreen> }) {
     } finally {
       preparingSends.current.delete(draftKey)
     }
-  }, [draftKey, ownDraftKey, saveEdit, submitDraft, planDecision, draft, attachments.items.length, cwd])
+  }, [draftKey, ownDraftKey, saveEdit, submitDraft, planDecision, draft, attachments.items.length, cwd, chat?.recovering])
   // An explicit confirmation to send here uses the current draft.
   useEffect(() => {
     const send = () => void submit()
@@ -2011,7 +2011,7 @@ function ComposerEditor({ here }: { here: ReturnType<typeof useOnScreen> }) {
                 action={primaryAction}
                 resumeLabel={resume?.resume.label}
                 onResume={() => void resume?.run()}
-                ready={hasContent && !held && hostConnected && !recovery && !(liveOwnsComposer && draftPlaceholder) && editStand?.kind !== "missing"}
+                ready={hasContent && !chat?.recovering && !held && hostConnected && !recovery && !(liveOwnsComposer && draftPlaceholder) && editStand?.kind !== "missing"}
                 waiting={sendWaitingWords(held, confirmingRoute)}
                 stopping={recovery ? "This Thread needs recovery" : liveOwnsComposer ? stopping : undefined}
                 steerTitle={steerTitle}

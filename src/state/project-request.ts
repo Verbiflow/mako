@@ -1,7 +1,8 @@
 import { toast } from "sonner"
 import { ACTION_TOAST_MS } from "@/lib/toast-duration"
 import { getMako } from "@/lib/bridge"
-import { draftsStore } from "./drafts"
+import { draftsStore, useDrafts } from "./drafts"
+import { useSendRecovery } from "./send-recovery"
 import { projectApexDraft } from "./project-draft"
 import { threadFolderKey } from "@/lib/thread-folders"
 import { selectAcpPresence, type AcpPresence } from "./acp-presence"
@@ -20,6 +21,8 @@ import { threadMarksStore } from "./thread-marks"
 export interface ProjectChat extends ProjectPage {
   account?: string
   ownerSession?: string
+  localDraft?: string
+  recovering?: true
   anchor?: string
   draft?: string
   thread?: string
@@ -78,12 +81,12 @@ export async function openProjectChat(page: ProjectPage, link?: string) {
       const draftKey = acpStore.get().conversations[conversation]?.draftKey
       const original = projectApexDraft(target.localDraft ?? first ?? conversation)
       const { rejected } = draftsStore.get()
-      if (draftKey && rejected.some(item => item.key === original)) {
+      if (!ownerSession && draftKey && rejected.some(item => item.key === original)) {
         draftsStore.set({ rejected: rejected.map(item =>
           item.key === original && item.project?.account === (account ?? null) && item.project.local === page.cwd &&
-            (!ownerSession || !item.attachments.length) && !item.attachments.some(file => file.feedback) ? { ...item, key: draftKey } : item) })
+            !item.attachments.some(file => file.feedback) ? { ...item, key: draftKey } : item) })
       }
-      chats.set({ current: { ...page, account, thread, conversation, ownerSession } })
+      chats.set({ current: { ...page, account, thread, conversation, ownerSession, localDraft: ownerSession ? original : undefined } })
       return
     }
     const draft = projectApexDraft(conversation)
@@ -96,6 +99,24 @@ export async function openProjectChat(page: ProjectPage, link?: string) {
       duration: ACTION_TOAST_MS,
       action: { label: "Project details", onClick: () => inboxView.project(page) } })
   }
+}
+
+/** Never attach local files or a recovery copy to the winning device's conversation. */
+export function useLocalProjectDraft(chat: ProjectChat) {
+  const matches = (item: { key: string; project?: { local?: string; account: string | null } }) =>
+    item.key === chat.localDraft && item.project?.account === (chat.account ?? null) && item.project.local === chat.cwd
+  const saved = useDrafts(state => !!chat.localDraft && (state.rejected.some(matches) || state.drafts.some(matches)))
+  const interrupted = useSendRecovery(state => !!chat.localDraft && state.interrupted.some(matches))
+  return saved || interrupted
+}
+
+export async function openLocalProjectDraft(chat: ProjectChat) {
+  const { account, cwd, localDraft: key } = chat
+  const current = () => chats.get().current === chat && accountId(cloudAccountStore.get()) === account
+  if (!key || !chat.ownerSession || !current()) return
+  const by = inboxView.pendingOpen()
+  const opened = await actions.resumeProjectDraft(by, { key, account: account ?? null, local: cwd, folder: cwd, cloud: false })
+  if (opened && by.mine() && current()) chats.set({ current: { name: chat.name, cwd, account, draft: key, recovering: true } })
 }
 
 export function useProjectChat(thread: string | undefined, conversation: string | undefined, draft: string | undefined) {

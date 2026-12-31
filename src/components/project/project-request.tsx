@@ -2,7 +2,7 @@ import { ChevronRightIcon, FolderIcon } from "lucide-react"
 import { CONTEXT_HEADING, projectBrief } from "@/lib/project-request"
 import { inboxView } from "@/state/inbox-view"
 import { readProject } from "@/state/project-coordination"
-import type { ProjectChat } from "@/state/project-request"
+import { openLocalProjectDraft, openProjectChat, useLocalProjectDraft, type ProjectChat } from "@/state/project-request"
 import { useProjectRead } from "./use-project-read"
 
 interface ChatProps {
@@ -13,7 +13,13 @@ interface ChatProps {
 
 export function ProjectRequest(props: ChatProps) {
   const { chat } = props
+  const local = useLocalProjectDraft(chat)
   const anchor = chat.thread ?? chat.anchor
+  if (chat.recovering) return <div data-project-recovery className="flex items-center gap-2 px-4 pt-2 text-label text-muted-foreground">
+    <span className="truncate">{chat.name} · Local draft</span>
+    <button type="button" className="ml-auto h-6 shrink-0 hover:text-foreground"
+      onClick={() => void openProjectChat({ name: chat.name, cwd: chat.cwd })}>Back to project</button>
+  </div>
   return <div data-project-chat className="px-4 pt-2 text-label text-muted-foreground">
     <div className="flex items-center gap-2">
       <FolderIcon className="size-3.5 shrink-0" />
@@ -22,6 +28,8 @@ export function ProjectRequest(props: ChatProps) {
       <button type="button" data-project-details className="ml-auto flex h-6 shrink-0 items-center gap-1 hover:text-foreground"
         onClick={() => inboxView.project(chat)}>Project details <ChevronRightIcon className="size-3" /></button>
     </div>
+    {local && <button type="button" data-open-local-draft className="h-6 font-medium hover:text-foreground"
+      onClick={() => void openLocalProjectDraft(chat)}>Open local draft</button>}
     {anchor && <Context key={anchor} {...props} anchor={anchor} />}
   </div>
 }

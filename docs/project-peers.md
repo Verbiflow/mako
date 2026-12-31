@@ -148,7 +148,10 @@ A local draft belongs to the current principal, account and canonical folder. Fo
 project with an account project key, the draft also includes that key. The first send reserves it
 before launch. An account listing with the new Session lets the owner confirm the reservation.
 Two first sends cannot both start it. A competing message stays unsent. Reopen the project and choose **Restore** to append it to the
-current draft without replacing newer words. The normal outbox checks a lost reply by
+current draft without replacing newer words. When another device wins, choose **Open local draft**
+and then **Restore**. The words and files stay in the original composer on this device.
+**Back to project** returns to the other device’s conversation without sending anything or changing
+its reply draft. The normal outbox checks a lost reply by
 request ID. If the original Thread is unavailable, check project details before continuing. The
 project does not restore old Sessions, promote existing Threads or change parents.
 
