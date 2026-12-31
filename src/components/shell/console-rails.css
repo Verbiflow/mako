@@ -1,12 +1,48 @@
 /* The desk follows the chosen style even when there is no open chat. Keep the transcript's
    measurements and the tab bar's fit independent of the rail rows. */
 [data-console-rails] {
-  & [data-rail] :is([data-rail-top], [data-rail-scroller], [data-rail-threads-heading]),
-  & .companion-panel :is([data-side-rail], [data-apex-counts], [data-overview-section], [data-changes-header], [data-change-list], [data-turn-bar], [data-review-tools], [data-review-file]) {
+  & [data-rail] :is([data-rail-top], [data-rail-section], [data-row-end], [data-rail-threads-heading]),
+  & .companion-panel :is([data-side-rail], [data-apex-counts], [data-child-group], [data-scope-toggle], [data-changes-header], [data-change-list], [data-turn-bar], [data-review-tools], [data-review-file]) {
     font-family: var(--font-mono);
     font-variant-numeric: tabular-nums;
     font-variant-ligatures: none;
     letter-spacing: 0;
+  }
+
+  & [data-rail] {
+    container: navigation / inline-size;
+  }
+
+  /* The view menu keeps its full accessible name beside the four header actions. */
+  @container navigation (width < 310px) {
+    & [data-rail-threads-heading] > span {
+      display: none;
+    }
+
+    & [data-rail-threads-heading]::before {
+      content: "View";
+      order: 1;
+    }
+
+    & [data-rail-threads-heading] > svg:last-child {
+      order: 2;
+    }
+  }
+
+  @container navigation (width < 240px) {
+    & [data-rail-threads-heading] > svg:first-child,
+    & [data-row-age] {
+      display: none;
+    }
+
+    & [data-row-end] {
+      min-width: 0;
+    }
+  }
+
+  & .companion-panel [data-apex-counts] {
+    height: auto;
+    min-height: 28px;
   }
 
   /* The mono face is wider. Keep the two-line rows and their status slots at their usual heights. */

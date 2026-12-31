@@ -1,3 +1,4 @@
+import { ConsoleRails } from "@/components/shell/console-rails"
 import { archiveBlockedBy } from "@/lib/rail-listing"
 import { personNow } from "@/state/screen-origin"
 import { useHarnessIdentity } from "@/lib/harness-label"
@@ -121,7 +122,7 @@ export function RowEnd({ status, updatedAt, finsWorking, work, dot, children }: 
       {dot}
       {status.kind === "failed" ? (
         <span data-status-end="failed" className="text-label text-faint">Failed</span>
-      ) : (children ?? (updatedAt ? <span className="tabular text-label text-faint">{formatRelative(updatedAt)}</span> : null))}
+      ) : (children ?? (updatedAt ? <span data-row-age className="tabular text-label text-faint">{formatRelative(updatedAt)}</span> : null))}
       <JumpCap />
     </span>
   )
@@ -480,16 +481,14 @@ export const ThreadRow = memo(function ThreadRow({
           <span className="flex min-w-0 flex-1 flex-col">
             {/* Two lines: the time stands beside the name, so the line under it has the row's whole width. */}
             <span className="flex min-w-0 items-center gap-2">
-              <span
-                data-row-title
+              <RailTitle
+                title={title}
                 onDoubleClick={(event) => {
                   event.stopPropagation()
                   setEditing(named ?? ref.title ?? "")
                 }}
-                className={cn("rail-fade min-w-0 flex-1 text-ui", titleTone(lit, status, { work, unread: unreadMark }))}
-              >
-                {title}
-              </span>
+                tone={titleTone(lit, status, { work, unread: unreadMark })}
+              />
               {archived ? <span className="shrink-0 text-label text-faint">Archived</span> : null}
               {twoLines ? end : null}
             </span>
@@ -518,3 +517,19 @@ export const ThreadRow = memo(function ThreadRow({
     </>
   )
 })
+
+/** Keep the last word when two Threads share a long opening. The row's tip still gives the whole name. */
+export function RailTitle({ title, tone, onDoubleClick }: { title: string; tone: string; onDoubleClick?: React.MouseEventHandler<HTMLSpanElement> }) {
+  const split = use(ConsoleRails) ? title.lastIndexOf(" ") : -1
+  const keepEnd = split > 0 && split !== title.indexOf(" ")
+  return (
+    <span data-row-title onDoubleClick={onDoubleClick} className={cn("rail-fade min-w-0 flex-1 text-ui", tone, keepEnd && "flex")}>
+      {keepEnd ? (
+        <>
+          <span className="line-clamp-1 min-w-0 whitespace-normal">{title.slice(0, split)}</span>
+          <span className="max-w-1/2 shrink-0 truncate whitespace-pre">{title.slice(split)}</span>
+        </>
+      ) : title}
+    </span>
+  )
+}

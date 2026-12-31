@@ -266,9 +266,26 @@ async function checkWindows() {
   await until(second, "!!document.querySelector('[data-console-rails] [data-transcript-column][data-chat-style=console]')", "Console on the desk")
   const mono = await font("[data-transcript-column][data-chat-style=console]")
   assert.notEqual(reader, mono)
-  assert.equal(await font(thread), mono)
-  assert.equal(await font(fin), mono)
+  assert.equal(await font("[data-rail-top-row]"), mono)
+  assert.equal(await font(".companion-panel [data-child-group]"), mono)
+  assert.equal(await font(thread), reader)
+  assert.equal(await font(fin), reader)
+  assert.equal(await evaluate(second, `(() => {
+    const title = [...document.querySelectorAll('[data-row-title]')].find(node => node.textContent === 'Wire the payments retry queue')
+    const end = title?.lastElementChild
+    return end?.textContent.trim() === 'queue' && end.clientWidth >= end.scrollWidth
+  })()`), true, "a long Thread title keeps its distinguishing last word")
+  assert.equal(await evaluate(second, `(() => {
+    const counts = document.querySelector('[data-apex-counts] [role=group]')
+    const total = document.querySelector('.companion-panel [data-apex-fins]').dataset.finCounts
+    return counts.getAttribute('aria-label') === total && counts.innerText.includes('2 need you')
+      && [...counts.children].every(item => item.offsetLeft + item.offsetWidth <= counts.offsetLeft + counts.offsetWidth)
+  })()`), true, "Overview fits whole counts and keeps the complete accessible breakdown")
   assert.equal(await evaluate(second, `document.activeElement.matches('${thread}') && document.activeElement.offsetHeight === ${height}`), true)
+  const description = "(document.querySelector('.companion-panel [data-apex-purpose]')?.offsetHeight ?? 0)"
+  assert.equal(await evaluate(second, description), 0)
+  await press(second.webContents, "[data-scope-toggle]")
+  await until(second, `${description} > 0`, "the whole scope opens for editing")
   await chatStyle("reader")
   await until(second, "!document.querySelector('[data-console-rails]')", "Reader on the desk")
   assert.equal(await font(thread), reader)

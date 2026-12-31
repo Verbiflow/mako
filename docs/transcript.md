@@ -423,10 +423,11 @@ Settings › Appearance › Chat style (and "Toggle Console chat style" in the p
 is drawn on a computer: Reader, Mako's own look and the default, or Console, a terminal log. A phone and a pane drawn
 compact (`CompactPresentationContext`) keep Reader whatever the setting says.
 
-On the desk, Console also sets navigation, Overview rows and Review headings in the code face. A prompt marks
-the current Thread. The shell reads the preference once for both rails (`data-console-rails`) so opening a file
-or switching Threads keeps the same look. Row heights, shortcuts and status colours stay the same. The tab bar
-still measures what fits, and the inspector still covers the workbench when there is too little room beside it.
+On the desk, Console sets navigation, counts and Review headings in the code face. Titles and prose keep the
+reading face. A prompt marks the current Thread. Longer names reserve room for their last word, and a narrow
+rail drops the age before the status. Overview wraps whole counts, with the full breakdown in the tooltip and
+accessible name. “What it handles” opens the Apex description for reading or editing. The shell supplies the
+style to both rails, so opening a file or switching Threads keeps the same look.
 
 Console is a skin over the one transcript, never a second renderer. The timeline marks its column and the composer
 marks its own root with `data-chat-style="console"`; `src/components/transcript/console.css` restyles the rows the

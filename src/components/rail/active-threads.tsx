@@ -14,7 +14,7 @@ import { ApexAsks } from "@/components/rail/apex-asks"
 import { harnessLabel } from "@/components/rail/harness-meta"
 import { ArchiveButton, DoneButton, ThreadActions, ThreadContextMenu, type ThreadMenuProps } from "@/components/rail/thread-actions"
 import { ApexesOpen } from "@/components/rail/apexes-open"
-import { ApexFold, ApexLine, ROW_ACTIONS, ROW_SURFACE, RowEnd, TWO_LINE_ACTIONS } from "@/components/rail/thread-row"
+import { ApexFold, ApexLine, RailTitle, ROW_ACTIONS, ROW_SURFACE, RowEnd, TWO_LINE_ACTIONS } from "@/components/rail/thread-row"
 import { purposeWords, titleTone } from "@/lib/rail-marks"
 import { useApexFins, useLeadsFins, useShownApexAsk } from "@/state/fin-pips"
 import { useIsMadeApex } from "@/state/apexes"
@@ -276,9 +276,7 @@ export const LiveAgentRow = memo(function LiveAgentRow({
         <span className="flex min-w-0 flex-1 flex-col">
           {/* Two lines: the time stands beside the name, so the line under it has the row's whole width. */}
           <span className="flex min-w-0 items-center gap-2">
-            <span data-row-title className={cn("rail-fade min-w-0 flex-1 text-ui", titleTone(lit, status, { work, unread: unreadMark }))}>
-              {title}
-            </span>
+            <RailTitle title={title} tone={titleTone(lit, status, { work, unread: unreadMark })} />
             {presence.processes && status.kind === "idle" ? (
               <TerminalIcon aria-hidden data-row-processes={presence.processes} className="size-3 shrink-0 text-faint/80" />
             ) : null}

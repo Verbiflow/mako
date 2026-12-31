@@ -1,12 +1,13 @@
+import { ConsoleRails } from "@/components/shell/console-rails"
 import { ExitScene } from "@/components/ui/exit"
 import { useExit } from "@/components/ui/exit-motion"
-import { Fragment, memo, useCallback, useMemo, useState, type ReactNode } from "react"
+import { Fragment, memo, use, useCallback, useMemo, useState, type ReactNode } from "react"
 import { DIGEST_HEADINGS, PLAN_NEEDS_HEADING, withoutNew } from "@mako/host/contracts/apexes"
 import { ApexHeader, NewSection, PlanNeeds, PlanSection, BetweenSection, RulesSection } from "@/components/apexes/apex-overview-parts"
 import { openPromoteApex, useApex, useApexElsewhere, useApexNews, usePlanNeedsCount, usePromoteOffered } from "@/state/apexes"
 import { ChevronRightIcon, GitPullRequestDraftIcon, GitPullRequestIcon, ListTreeIcon } from "lucide-react"
 import { LEAD_ROLE, APEX_WORD, FIN_WORD, finsWord, placeDevice } from "@mako/host/contracts/agents"
-import { askWords, childStateOf, childWord, finGroup, finLine, landingLine, personQuestions, rollup, rollupLabel, rollupLine, sameRollup, type OpenAsk } from "@mako/host/contracts/children"
+import { askWords, childStateOf, childWord, finGroup, finLine, landingLine, personQuestions, rollup, rollupChip, rollupLabel, rollupLine, sameRollup, type OpenAsk } from "@mako/host/contracts/children"
 import { finTuningLine } from "@mako/host/contracts/fin-tuning"
 import type { NativeAgent } from "@mako/host/contracts/native-agents"
 import { WindowedFins } from "@/components/inspector/overview-window"
@@ -84,6 +85,7 @@ export function ApexOverview({
   open?: string
   onOpen?: (agent: NativeAgent) => void
 }) {
+  const consoleRails = use(ConsoleRails)
   const source = useRailAcp((state) => overviewSource(state, thread, conversation), shallowEqual)
   // Only a locally held Apex or one explicitly listed with its account plan has notes here.
   const listed = useApexElsewhere(thread)
@@ -103,10 +105,18 @@ export function ApexOverview({
     <section data-apex-fins={counts.total} data-fin-counts={rollupLabel(counts)} data-deliberate-apex={deliberate ? "" : undefined} aria-label={`${apexTitle}'s ${FIN_WORD}s`} className="mb-1">
       {deliberate ? <ApexHeader apex={deliberate} /> : null}
       <div data-apex-counts className="flex h-7 items-center gap-1.5 px-2 text-label text-faint">
-        <span className="tabular min-w-0 flex-1 truncate text-muted-foreground" title={rollupLabel(counts)}>
-          <span className="font-medium text-foreground">{finsWord(counts.total)}</span>
-          {counts.total ? ` · ${rollupLine(counts)}` : null}
-        </span>
+        {consoleRails ? (
+          <span role="group" aria-label={rollupLabel(counts)} title={rollupLabel(counts)} className="flex min-w-0 flex-1 flex-wrap gap-x-2 text-muted-foreground">
+            {rollupChip(counts).split(" · ").map((part) => (
+              <span key={part} aria-hidden className="whitespace-nowrap first:font-medium first:text-foreground">{part}</span>
+            ))}
+          </span>
+        ) : (
+          <span className="tabular min-w-0 flex-1 truncate text-muted-foreground" title={rollupLabel(counts)}>
+            <span className="font-medium text-foreground">{finsWord(counts.total)}</span>
+            {counts.total ? ` · ${rollupLine(counts)}` : null}
+          </span>
+        )}
         {onOpen && source.rows > OVERVIEW_SHOWN ? <FindFin thread={thread} conversation={conversation} onOpen={onOpen} /> : null}
         {stoppable && source.action ? (
           <button

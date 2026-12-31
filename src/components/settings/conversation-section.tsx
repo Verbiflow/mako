@@ -70,7 +70,7 @@ export function ConversationDisplay() {
         title="Chat style"
         description={
           chatStyle === "console"
-            ? "A terminal log with a glyph for each line. The desktop sidebars use the same monospaced type. Phones keep Reader."
+            ? "A terminal log with a glyph for each line. Desktop navigation and counts use the same monospaced type. Phones keep Reader."
             : "Answers set for reading, with the work folded under each one."
         }
       >

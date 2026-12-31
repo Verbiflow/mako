@@ -15,6 +15,7 @@ import { CommandPaletteSlot, OpenProjectPaletteSlot } from "@/components/palette
 import { Guide } from "@/components/onboarding/guide"
 import { ConversionOverlay } from "@/components/viewer/conversion-overlay"
 import { usePlugins } from "@/extend/use-plugins"
+import { ConsoleRails } from "@/components/shell/console-rails"
 import "./console-rails.css"
 import { SessionRail } from "@/components/rail/session-rail"
 import { TitleBar } from "@/components/shell/title-bar"
@@ -177,7 +178,7 @@ export function AppShell() {
                   style={{ width: prefsStore.get().railWidth }}
                   className="flex min-h-0 shrink-0 flex-col overflow-hidden"
                 >
-                  {railBody}
+                  <ConsoleRails value={consoleRails}>{railBody}</ConsoleRails>
                 </div>
                 <Divider
                   side="left"
@@ -215,7 +216,7 @@ export function AppShell() {
               <div ref={stageColumn} className="relative flex min-h-0 min-w-0 flex-1 flex-col">
                 {/* Keep tabs, drafts and scroll in place while disconnecting the workbench's window listeners. */}
                 <Activity mode={page ? "hidden" : "visible"}>
-                  <Stage />
+                  <ConsoleRails value={consoleRails}><Stage /></ConsoleRails>
                 </Activity>
                 <InboxView />
                 <AutomationsView />
