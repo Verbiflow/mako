@@ -1,5 +1,8 @@
 import { chunk } from "@/lib/code-chunk"
 
+/** Prefetch and opening share a read so a missing bridge uses the same retry and reload UI as the screen. */
+export const conversationsChunk = chunk(() => import("./conversations"))
+
 /** A Thread's transcript: read as soon as the list has painted, and drawn by its screen in the frame it's opened. */
 export const transcriptChunk = chunk(() => import("./live-session"))
 

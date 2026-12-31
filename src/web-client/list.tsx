@@ -17,7 +17,7 @@ import { RailRow } from "@/components/rail/rail-row"
 import { WorkGlyph } from "@/components/rail/work-status"
 import { apexMark, finMarkState, liveMarkWord } from "@/lib/live-mark-state"
 import { ProjectAvatar } from "@/components/rail/rail-avatars"
-import { threadChildren, useAcp } from "@/state/acp-state"
+import { acpStore, remoteFinParent, threadChildren, useAcp } from "@/state/acp-state"
 import { createHook, createStore, shallowEqual } from "@/state/store"
 import { Avatar } from "@/components/ui/avatar"
 import { useRowFlip } from "@/components/rail/use-row-flip"
@@ -376,7 +376,7 @@ function ProjectGroup({ wide, group, rowProps, apexes, placedByApex, onOpen }: {
   const rows = (threads: readonly WebThread[]) =>
     <ThreadRows wide={wide} threads={threads}>{(thread) => (
       <li key={thread.id} data-flip-key={thread.id}>
-        <ListedThread {...rowProps(thread)} made={apexes.has(thread.id)} placed={placedByApex.get(thread.id)} onOpenThread={onOpen} />
+        <ListedThread wide={wide} {...rowProps(thread)} made={apexes.has(thread.id)} placed={placedByApex.get(thread.id)} onOpenThread={onOpen} />
       </li>
     )}</ThreadRows>
   return (
@@ -435,7 +435,7 @@ function useApexRoster(thread: WebThread): readonly NativeAgent[] {
 }
 
 /** A Thread's row, and when it's an Apex or leads Fins, its Fins hung under it. */
-function ListedThread({ made, placed = NO_THREADS, onOpenThread, ...row }: RowProps & { made: boolean; placed?: readonly WebThread[]; onOpenThread: (thread: WebThread) => void }) {
+function ListedThread({ wide, made, placed = NO_THREADS, onOpenThread, ...row }: RowProps & { wide: boolean; made: boolean; placed?: readonly WebThread[]; onOpenThread: (thread: WebThread) => void }) {
   const roster = useApexRoster(row.thread)
   const open = useFolds((state) => state.openApexes.has(row.thread.id))
   const hung = useMemo(() => hungFins(roster, placed, open), [roster, placed, open])
@@ -447,7 +447,7 @@ function ListedThread({ made, placed = NO_THREADS, onOpenThread, ...row }: RowPr
   return (
     <>
       <ThreadRow {...row} apex={{ made, open, hangs, fins: counts, counts: rollupLabel(counts), ...(workedAt !== undefined && { workedAt }), onToggle: () => toggleFold("openApexes", row.thread.id) }} />
-      {hangs ? <ApexFins apex={row.thread} hung={hung} open={open} onOpen={onOpenThread} /> : null}
+      {hangs ? <ApexFins wide={wide} apex={row.thread} hung={hung} open={open} onOpen={onOpenThread} /> : null}
     </>
   )
 }
@@ -456,10 +456,19 @@ const NO_THREADS: readonly WebThread[] = []
 
 /**
  * An Apex's Fins under its row, as the desk's rail hangs them: a 1 px line from the Apex's fin and a square elbow into
- * each, the finished as one line at the end. A Fin opens its Apex, where its card answers it; one placed on another
+ * each, the finished as one line at the end. A running Fin opens through the Session whose roster named it. A Fin placed on another
  * device opens its own Thread, where that device answers.
  */
-function ApexFins({ apex, hung, open, onOpen }: { apex: WebThread; hung: HungFins; open: boolean; onOpen: (thread: WebThread) => void }) {
+function ApexFins({ wide, apex, hung, open, onOpen }: { wide: boolean; apex: WebThread; hung: HungFins; open: boolean; onOpen: (thread: WebThread) => void }) {
+  const client = useWebClient()
+  const openFin = (agent: NativeAgent, asking: boolean) => {
+    const fin = agent.child?.thread
+    if (!fin || wide || asking || childStateOf(agent).kind === "queued") return onOpen(apex)
+    const parent = remoteFinParent(acpStore.get(), fin)
+    const session = apex.sessions.find(each => each.row.conversation === parent) ??
+      apex.sessions.find(each => each.row.fins?.some(child => child.thread === fin))
+    goTo({ kind: "thread", thread: apex.id, ...(session && { session: session.row.session }), fins: [fin] }, client.options.base)
+  }
   const count = hung.placed.length + hung.fins.length
   const last = (index: number) => index === count - 1 && !hung.finished
   // A Fin that finishes or is answered leaves its place and those under it come up (`exit.tsx`); folding or opening
@@ -472,7 +481,7 @@ function ApexFins({ apex, hung, open, onOpen }: { apex: WebThread; hung: HungFin
         <PlacedFinRow key={thread.id} thread={thread} last={last(index)} onOpen={() => onOpen(thread)} />
       ))}
       {hung.fins.map(({ agent, ask }, index) => (
-        <FinRow key={agent.nativeId} agent={agent} ask={ask} last={last(hung.placed.length + index)} onOpen={() => onOpen(apex)} />
+        <FinRow key={agent.nativeId} agent={agent} ask={ask} last={last(hung.placed.length + index)} onOpen={() => openFin(agent, !!ask)} />
       ))}
       </ExitScene>
       {hung.finished ? (
@@ -956,7 +965,7 @@ function FlatList({ wide, view, threads, apexes, rowProps, placedByApex, onOpen,
   const rows = (list: readonly WebThread[], flat: boolean) =>
     <ThreadRows wide={wide} threads={list}>{(thread) => (
       <li key={thread.id} data-flip-key={thread.id}>
-        <ListedThread {...rowProps(thread)} made={apexes.has(thread.id)} flat={flat && !apexes.has(thread.id)} projectShown placed={placedByApex.get(thread.id)} onOpenThread={onOpen} />
+        <ListedThread wide={wide} {...rowProps(thread)} made={apexes.has(thread.id)} flat={flat && !apexes.has(thread.id)} projectShown placed={placedByApex.get(thread.id)} onOpenThread={onOpen} />
       </li>
     )}</ThreadRows>
   return (

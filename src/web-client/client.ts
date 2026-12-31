@@ -3,6 +3,7 @@ import { WebPreferences } from "./account-preferences"
 import { createContext, useContext } from "react"
 import { AccountList } from "./account-list"
 import { reportAttention } from "./attention"
+import { conversationsChunk } from "./chunks"
 import type { WebConversations } from "./conversations"
 import { ARCHIVE_PLANS, HELD_MESSAGES, Gateway, type WebAccount, type WebConnection } from "./gateway"
 import { WebPush } from "./push"
@@ -47,7 +48,6 @@ export class WebClient {
   readonly appViews: RemoteAppViews
   /** The preferences that follow the account: the theme, the Fin settings and the harness order, read from it directly. */
   readonly preferences: WebPreferences
-  #conversations: Promise<WebConversations> | undefined
   /** The conversations once read: what a return wakes, and what hiding lets go of. */
   #loaded: WebConversations | undefined
   #ended = false
@@ -116,15 +116,14 @@ export class WebClient {
    * read once a Thread is first opened, so the list paints without them. Installed as the renderer's bridge, which its
    * live state and transcript call as they call a Mac's host.
    */
-  conversations(): Promise<WebConversations> {
-    this.#conversations ??= import("./conversations").then(({ WebConversations }) => {
-      const conversations = new WebConversations({ gateway: this.gateway, deviceId: this.deviceId, account: this.account.id, row: (conversation) => this.list.byConversation(conversation), appHint: (owner, hint) => this.appViews.heard(owner, hint), appsReconnected: (owner) => this.appViews.reconnected(owner) })
-      if (this.#ended) conversations.stopKeeping()
-      window.mako = conversations.bridge
-      this.#loaded = conversations
-      return conversations
-    })
-    return this.#conversations
+  async conversations(): Promise<WebConversations> {
+    const { WebConversations } = await conversationsChunk.read()
+    if (this.#ended) throw new Error("This account is no longer open.")
+    if (this.#loaded) return this.#loaded
+    const conversations = new WebConversations({ gateway: this.gateway, deviceId: this.deviceId, account: this.account.id, row: (conversation) => this.list.byConversation(conversation), appHint: (owner, hint) => this.appViews.heard(owner, hint), appsReconnected: (owner) => this.appViews.reconnected(owner) })
+    window.mako = conversations.bridge
+    this.#loaded = conversations
+    return conversations
   }
 
   /**

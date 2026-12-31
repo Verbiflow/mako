@@ -24,7 +24,7 @@ import { ReviewLayer } from "./review-layer"
 import { FilesLayer } from "./files-layer"
 import { arrivedUpdated, takeUpdates } from "./update"
 import { chunk } from "@/lib/code-chunk"
-import { deskComposerChunk, filesScreenChunk, rowMenuChunk, transcriptChunk } from "./chunks"
+import { conversationsChunk, deskComposerChunk, filesScreenChunk, rowMenuChunk, transcriptChunk } from "./chunks"
 import { LazyBoundary } from "@/components/ui/lazy-boundary"
 import { ScreenFailed, ScreenLoading } from "./code-unavailable"
 import { Sheet } from "./sheet"
@@ -37,7 +37,6 @@ import { askSettingsSection } from "./settings-asked"
  * list has painted (`afterFirstPaint`), so they're there by the time one is tapped, and at once when the app opens on one.
  */
 const threadChunk = chunk(() => import("./thread"))
-const conversationsChunk = chunk(() => import("./conversations"))
 const startChunk = chunk(() => import("./new-thread"))
 /** The desk, a laptop's browser's form: the desktop app's rail, transcript, composer and palette, its own chunk. */
 const deskChunk = chunk(() => import("./desk"))
@@ -131,6 +130,8 @@ export function WebApp() {
   const startCode = startChunk.use()
   const deskCode = deskChunk.use()
   // Each read again by Retry, or by itself once online, when it failed (`CodeLine`).
+  const conversationsFailed = conversationsChunk.useFailed()
+  const conversationsSlow = conversationsChunk.useSlow()
   const threadFailed = threadChunk.useFailed()
   const startFailed = startChunk.useFailed()
   const deskFailed = deskChunk.useFailed()
@@ -138,7 +139,7 @@ export function WebApp() {
   const threadSlow = threadChunk.useSlow()
   const startSlow = startChunk.useSlow()
   const deskSlow = deskChunk.useSlow()
-  const readThread = useCallback(() => Promise.all([threadChunk.read(), transcriptChunk.read()]).then(() => undefined), [])
+  const readThread = useCallback(() => Promise.all([threadChunk.read(), transcriptChunk.read(), conversationsChunk.read()]).then(() => undefined), [])
   const readStart = useCallback(() => startChunk.read().then(() => undefined), [])
   const readDesk = useCallback(() => deskChunk.read().then(() => undefined), [])
   // A laptop's browser: the desk, and with it the desktop's composer, its main input, read together from the first
@@ -149,14 +150,18 @@ export function WebApp() {
     void deskComposerChunk.read().catch(() => undefined)
   }, [desk, deskCode])
   // The Thread on screen is read, here: a run that finishes while it's open never lists as "Done".
-  const shownThread = useThread(route.kind === "thread" ? route.thread : route.kind === "new" && route.over?.kind === "thread" ? route.over.thread : "")
-  useSeenWhileOpen(shownThread)
+  const viewing = route.kind === "new" ? route.over : route
+  const shownThread = useThread(viewing?.kind === "thread" ? viewing.thread : "")
+  const readingFin = viewing?.kind === "thread" && !!viewing.fins?.length
+  useSeenWhileOpen(readingFin ? undefined : shownThread)
   // And on every device: a Mark as unread on it, here or elsewhere, is dropped on its owner as it opens (the desk's
   // rail does so itself).
-  useReadOnOwnerWhenOpened(client, desk ? undefined : shownThread)
-  const wantsThread = route.kind === "thread" || (route.kind === "new" && route.over?.kind === "thread")
+  useReadOnOwnerWhenOpened(client, desk || readingFin ? undefined : shownThread)
+  const wantsThread = viewing?.kind === "thread"
   useEffect(() => {
-    if (!wantsThread || threadCode) return
+    if (!wantsThread) return
+    void conversationsChunk.read().catch(() => undefined)
+    if (threadCode) return
     void transcriptChunk.read().catch(() => undefined)
     void threadChunk.read().catch(() => undefined)
   }, [wantsThread, threadCode])
@@ -228,10 +233,11 @@ export function WebApp() {
       <ScreenLoading what="New" slow={startSlow} />
     )
   ) : under.kind === "thread" ? (
-      threadCode ? (
+      threadCode && !conversationsFailed && !conversationsSlow ? (
         <threadCode.ThreadScreen
           key={under.thread}
           threadId={under.thread}
+          fins={under.fins}
           sessionId={under.session}
           wide={wide}
           onBack={back}
@@ -239,7 +245,7 @@ export function WebApp() {
           onOpenThread={(thread) => open({ kind: "thread", thread })}
         />
       ) : (
-        <ThreadShell title={shownThread?.title} onBack={wide ? undefined : back} failed={threadFailed} slow={threadSlow} retry={readThread} />
+        <ThreadShell title={readingFin ? "Fin" : shownThread?.title} onBack={wide ? undefined : back} failed={threadFailed || conversationsFailed} slow={threadSlow || conversationsSlow} retry={readThread} />
       )
     ) : under.kind === "settings" && under.section === "usage" ? (
       // Back is Settings: the entry before on a phone, the pane's Settings again beside the list.

@@ -17,6 +17,7 @@ import type { Owner } from "./start"
 
 /** One Session of a Thread, as the phone lists it: its row, who answers it, and how a window lists it. */
 export interface WebSession {
+  finRoot?: ListedSession
   row: ListedSession
   owner: ListedOwner
   /** The host's own mapping of the row (`listedSummary`), so a browser lists it as a Mac's window does. */

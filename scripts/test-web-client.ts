@@ -8,7 +8,7 @@ import { answerVariables, setVariablesWriter } from "../src/state/project-variab
 import { webVariablesWriter } from "../src/web-client/variables-writer"
 import { threadChildren } from "../src/state/apex-fins"
 import { rollup } from "@mako/host/contracts/children"
-import { foldThreads, openingSession, projectOf, sessionTarget, subtitle } from "../src/web-client/threads"
+import { foldThreads, openingSession, projectOf, sessionOf as listedSession, sessionTarget, subtitle } from "../src/web-client/threads"
 import { listedApexOf } from "@mako/host/contracts/listed-conversations"
 import { railGroups } from "../src/web-client/rail-groups"
 import { askedMarksStore, settleAskedMarks, shownMarks } from "../src/web-client/thread-marks"
@@ -52,6 +52,7 @@ import { listedHeads, listedSummaries, listingChanges } from "../src/web-client/
 import { selectAcpPresence } from "../src/state/acp-presence"
 import { presenceThreadStatus } from "../src/lib/thread-fold"
 import { acpStore } from "../src/state/acp-state"
+import { stagePrompt } from "../src/state/acp-pending"
 import { readingLive, receivingLive } from "../src/state/live-door"
 import { failAroundTheDoor } from "./live-door-watch"
 import { threadFolderKey, threadBelongsToWorkspace } from "../src/lib/thread-folders"
@@ -236,7 +237,7 @@ test("archived cloud Threads fold apart, as the account keeps them", () => {
 })
 
 test("a route survives its address: Back, a reload and a notification land where they should", () => {
-  const routes: WebRoute[] = [{ kind: "list" }, { kind: "thread", thread: uuid(1) }, { kind: "thread", thread: uuid(1), session: uuid(2) }, { kind: "new" }, { kind: "settings" }, { kind: "settings", section: "usage" }]
+  const routes: WebRoute[] = [{ kind: "list" }, { kind: "thread", thread: uuid(1) }, { kind: "thread", thread: uuid(1), session: uuid(2) }, { kind: "thread", thread: uuid(1), session: uuid(2), fins: [uuid(3), uuid(4)] }, { kind: "new" }, { kind: "settings" }, { kind: "settings", section: "usage" }]
   // At the root of the app's own host, and under a path of another's.
   for (const base of ["/", "/app/"])
     for (const route of routes) {
@@ -496,6 +497,134 @@ test("New lists one project folder of several repositories as one project on eve
   assert.equal(setUpOf("/Users/someone/notes"), undefined)
   assert.equal(setUpOf("set-up:not json"), undefined)
 })
+
+test("a phone opens a nested Fin through its listed owner and drops stale or ambiguous answers", async t => {
+  const before = accountListStore.get()
+  const gateway = new Gateway({ origin: "https://example.test", connect: async () => { throw Error("No network") } })
+  const root = row(1, { runsOn: { kind: "device", deviceId: STUDIO } })
+  const first = row(2, { thread: uuid(101) })
+  const leaf = row(3, { thread: uuid(102) })
+  const web = new WebConversations({ gateway, deviceId: uuid(7), account: uuid(2),
+    row: id => accountListStore.get().rows.find(entry => entry.conversation === id) })
+  try {
+    accountListStore.set({ accountId: uuid(2), phase: "live", rows: [root], quiet: new Map() })
+    const session = listedSession(root, accountListStore.get())
+    const path = [first.thread, leaf.thread]
+    const signal = new AbortController().signal
+    const location = (parent: ListedSession, child: ListedSession) => ({
+      parent: { thread: parent.thread, session: parent.session },
+      agent: { bindingId: "mako:children", provider: child.harness, title: "Inspect", child: {
+        thread: child.thread, session: child.session, conversation: child.conversation,
+      } },
+    })
+    const calls = t.mock.method(web, "call", async (_id: string, _channel: string, args: string[]) =>
+      args[0] === root.conversation ? location(root, first) : location(first, leaf))
+    const opened = await web.resolveFin(session, path, signal)
+    assert.deepEqual(calls.mock.calls.map(call => call.arguments), [
+      [root.conversation, "mako:live-fin", [root.conversation, first.thread]],
+      [root.conversation, "mako:live-fin", [first.conversation, leaf.thread]],
+    ])
+    assert.equal(opened.row.conversation, leaf.conversation)
+    assert.equal(opened.owner.stream, session.owner.stream.replace(root.conversation, leaf.conversation))
+    assert.equal(opened.summary.accountListed, undefined)
+    assert.deepEqual(opened.summary.parent, { thread: first.thread, session: first.session })
+    const resolve = () => web.resolveFin(session, path, signal)
+    await assert.rejects(web.resolveFin(session, [first.thread, root.thread], signal))
+    const leaving = new AbortController()
+    const left = web.resolveFin(session, path, leaving.signal)
+    leaving.abort()
+    await assert.rejects(left)
+    assert.equal(calls.mock.callCount(), 3)
+    for (const rows of [[root, first], [root, root], [{ ...root, generation: 2 }], [row(1, {})], []]) {
+      const pending = resolve()
+      accountListStore.set({ rows })
+      await assert.rejects(pending)
+      accountListStore.set({ rows: [root] })
+    }
+    const pending = resolve()
+    accountListStore.set({ accountId: uuid(3) })
+    await assert.rejects(pending)
+    accountListStore.set({ accountId: uuid(2) })
+    calls.mock.mockImplementation(async () => location(leaf, first))
+    await assert.rejects(resolve())
+  } finally {
+    web.stopKeeping()
+    accountListStore.set(before)
+    gateway.close()
+  }
+})
+
+test("a Fin reopens cold on a verified new owner, including after a peek, without dropping the draft", t => withStorage(async () => {
+  const before = accountListStore.get()
+  const gateway = new Gateway({ origin: "https://example.test", connect: async () => { throw Error("No network") } })
+  t.mock.method(gateway.session, "subscribe", (): Subscription => ({ next: () => new Promise<never>(() => undefined), close: () => {} }))
+  const root = row(81, { thread: uuid(810), runsOn: { kind: "device", deviceId: STUDIO } })
+  const moved = row(81, { thread: root.thread, runsOn: { kind: "device", deviceId: uuid(901) } })
+  const child = row(82, { thread: uuid(820), runsOn: root.runsOn })
+  const id = child.conversation
+  const key = threadDraftKey(uuid(2), id)
+  const web = new WebConversations({ gateway, deviceId: uuid(7), account: uuid(2),
+    row: conversation => accountListStore.get().rows.find(entry => entry.conversation === conversation) })
+  t.mock.method(web, "call", async () => ({
+    parent: { thread: root.thread, session: root.session },
+    agent: { bindingId: "mako:children", provider: child.harness, title: "Inspect", child },
+  }))
+  const resolve = (owner: ListedSession) => web.resolveFin(listedSession(owner, accountListStore.get()), [child.thread], new AbortController().signal)
+  const held = () => acpStore.get().conversations[id]
+  const close: (() => void)[] = []
+  try {
+    accountListStore.set({ accountId: uuid(2), phase: "live", rows: [root], quiet: new Map() })
+    const a = await resolve(root)
+    const paint = (summary: typeof a.summary, text: string) => applyLiveSnapshot({
+      ...summary, revision: 4, base: null, permissions: [], requests: [], blocks: [{ type: "text", text }],
+    })
+    const peek = web.peek(a)
+    paint(a.summary, "unverified")
+    peek()
+    const first = web.open(a)
+    assert.deepEqual(held()?.blocks, [], "a peek without a verified origin must not paint")
+    paint(a.summary, "A")
+    stagePrompt(id, { id: "pending", text: "Unconfirmed", attachments: [] })
+    first()
+    const warm = web.open(a)
+    assert.deepEqual(held()?.blocks, [{ type: "text", text: "A" }])
+    warm()
+    noteSending(key, "pending", "Unconfirmed")
+    writeDraft(key, "Next question")
+    const draft = readDraft(key)
+    assert.equal(draft?.text, "Next question")
+    assert.equal(draft.sending?.pending, "Unconfirmed")
+    accountListStore.set({ rows: [moved] })
+    assert.throws(() => web.open(a), /changed/)
+    const b = await resolve(moved)
+    assert.throws(() => web.open({ ...b, owner: a.owner }), /changed/)
+    const opening = web.open(b)
+    assert.deepEqual(held()?.blocks, [], "no frame of A while B answers")
+    assert.equal(held()?.projection, undefined)
+    assert.equal(held()?.pendingPrompts?.[0]?.id, "pending")
+    paint(b.summary, "B")
+    opening()
+    const reopened = web.open(b)
+    assert.deepEqual(held()?.blocks, [{ type: "text", text: "B" }])
+    reopened()
+    // A local Fin can later have its own independent account row on another device.
+    accountListStore.set({ rows: [moved, child] })
+    assert.throws(() => web.open(b), /changed/)
+    const listed = listedSession(child, accountListStore.get())
+    const release = web.peek(listed)
+    assert.deepEqual(held()?.blocks, [])
+    paint(listed.summary, "Independent")
+    close.push(web.open(listed), release)
+    assert.deepEqual(held()?.blocks, [{ type: "text", text: "Independent" }])
+    assert.deepEqual(readDraft(key), draft)
+  } finally {
+    for (const stop of close) stop()
+    web.stopKeeping()
+    unlistLive([id])
+    accountListStore.set(before)
+    gateway.close()
+  }
+}))
 
 test("a browser drops a page that moved during its read or grant", async t => {
   const before = accountListStore.get()
