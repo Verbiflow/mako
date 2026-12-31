@@ -348,6 +348,30 @@ async function checkOpen() {
       await until(viewport + ".innerText.includes('Update 5')", "a new update arrived")
       await settled()
       assert.ok(await evaluate(distance) <= 1, "follow the end again")
+      if (style === "phone") {
+        const words = "document.querySelector('[data-fin-report=done] [data-fin-report-line]')"
+        const preview = await evaluate(words + ".offsetHeight")
+        const tail = await evaluate(words + ".textContent.slice(-36)")
+        await evaluate(`(() => {
+          const root = ${viewport}
+          root.focus({ preventScroll: true })
+          const mac = navigator.platform.toLowerCase().includes("mac")
+          root.dispatchEvent(new KeyboardEvent("keydown", { key: "f", metaKey: mac, ctrlKey: !mac, bubbles: true, cancelable: true }))
+        })()`)
+        await until("document.activeElement.matches('[data-transcript-find] input')", "the transcript Find field")
+        await send("Input.insertText", { text: tail })
+        await until(`(() => {
+          const range = [...(CSS.highlights.get("mako-find-current") ?? [])][0]
+          const line = range?.startContainer.parentElement.closest("[data-fin-report-line]")
+          if (!line) return false
+          const hit = range.getBoundingClientRect()
+          const box = line.getBoundingClientRect()
+          const screen = ${viewport}.getBoundingClientRect()
+          return hit.height > 0 && hit.top >= box.top + ${preview} && hit.bottom <= box.bottom && hit.top >= screen.top && hit.bottom <= screen.bottom
+        })()`, "Find reveals a match beyond the two-line preview")
+        await evaluate("document.querySelector('[data-transcript-find] [aria-label=\"Close find\"]').click()")
+        await until(words + ".offsetHeight === " + preview, "closing Find restores the preview")
+      }
     }
     await send("Emulation.setDeviceMetricsOverride", { width: 900, height: 760, deviceScaleFactor: 1, mobile: false })
     await send("Emulation.setTouchEmulationEnabled", { enabled: false })

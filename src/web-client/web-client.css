@@ -1165,6 +1165,7 @@
   /* While searching, every matching word must have a visible box in the report. */
   .web-live [data-transcript-find] ~ [data-transcript-viewport] [data-fin-report-line] {
     display: block;
+    -webkit-line-clamp: unset;
   }
   .web-live [data-transcript-find] ~ [data-transcript-viewport] [data-fin-report-whole] {
     display: none;

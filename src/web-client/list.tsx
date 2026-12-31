@@ -816,7 +816,11 @@ export function ThreadRow({ thread, selected, named, onOpen, context = {}, marks
               {apex.fins.total > 0 && (!apex.made || separate) ? (
                 <span data-fin-count={apex.fins.total} className="flex flex-col items-end text-label tabular">
                   {finsWord(apex.fins.total)}
-                  {separate && apex.fins.working ? <span data-fin-working-count className="text-muted-foreground">{apex.fins.working} working</span> : null}
+                  {separate && apex.fins.working ? (
+                    <span data-fin-working-count className="text-muted-foreground">
+                      {apex.fins.working === apex.fins.total ? "working" : `${apex.fins.working} working`}
+                    </span>
+                  ) : null}
                 </span>
               ) : null}
               <ChevronRightIcon className={cn("size-3.5 transition-transform duration-200 ease-[var(--ease-out)]", apex.open && "rotate-90")} />

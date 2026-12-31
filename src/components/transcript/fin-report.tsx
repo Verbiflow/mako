@@ -143,7 +143,7 @@ export const FinReport = memo(function FinReport({ card, timestamp, block }: { c
   // A short message can still wrap past four lines on a phone. Never clip text without a way to read it.
   const phone = use(CompactPresentationContext)?.navigator === false
   const routine = !card.decides && !card.waiting && !card.forPerson && !card.apex && (card.status === "progress" || card.status === "done")
-  const preview = card.line.length > LONG_REPORT && (block || (phone && routine))
+  const preview = card.line.length > LONG_REPORT && (phone ? routine : block)
   const made = (card.artifacts ?? []).filter((artifact) => artifact.kind === "pull-request" || artifact.kind === "link")
   return (
     <div data-fin-report={card.status} data-fin={card.fin} data-report-block={block ? "" : undefined} className={cn("flex w-full gap-2.5", block ? "items-start" : "items-end justify-end")}>

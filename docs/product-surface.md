@@ -988,7 +988,8 @@ one request to its owner. Hold a row to mark it Done or reopen it. A new complet
 
 On the phone, Recent and the flat Threads list name each project under its title unless an ask needs that line.
 Tap the title to open a Thread. Tap the Fin count or its chevron to expand the roster in place. The total includes
-finished Fins. A second line counts those working, so an idle parent needs no spinning ring for their work.
+finished Fins. The second line says working when all are busy and gives a count when only some are.
+An idle parent needs no spinning ring for their work.
 Back from a Fin keeps the roster open. Listed changes arrive as before. Relative times share the minute clock
 with Needs you so one working Thread no longer refreshes the whole list every second.
 
