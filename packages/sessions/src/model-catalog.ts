@@ -1,3 +1,4 @@
+import { z } from "zod"
 export { cursorModelSettings } from "./providers/cursor-settings.js"
 import {
   modelByIdentity,
@@ -92,32 +93,23 @@ interface CursorModelListResponse {
   models?: CursorModelRow[]
 }
 
-interface GrokReasoningEffort {
-  value?: string
-  label?: string
-  description?: string
-  default?: boolean
-}
-
-interface GrokModelInfo {
-  name?: string
-  description?: string | null
-  context_window?: number | null
-  max_completion_tokens?: number | null
-  reasoning_effort?: string
-  reasoning_efforts?: GrokReasoningEffort[]
-}
-
-interface GrokCachedModel {
-  info?: GrokModelInfo
-}
-
-interface GrokModelMap {
-  [id: string]: GrokCachedModel
-}
+// Grok shares its cache across accounts and builds. Ignore unreadable metadata one listed model at a time.
+const GrokModelInfo = z.lazy(() => z.object({
+  name: z.string().optional(),
+  description: z.string().nullish(),
+  context_window: z.number().nullish(),
+  max_completion_tokens: z.number().nullish(),
+  reasoning_effort: z.string().nullish(),
+  reasoning_efforts: z.array(z.object({
+    value: z.string().optional(),
+    label: z.string().nullish(),
+    description: z.string().nullish(),
+    default: z.boolean().optional(),
+  })).nullish(),
+}))
 
 export interface GrokModelCache {
-  models?: GrokModelMap
+  models?: Record<string, { info?: z.input<typeof GrokModelInfo> }>
 }
 
 interface OpenCodeModelRow {
@@ -424,14 +416,14 @@ export function normalizeGrokModels(
     if (explicitDefault?.[1]) defaultModel = explicitDefault[1]
   }
   const models = [...listed].map((id): HarnessModel => {
-    const info = cache?.models?.[id]?.info
+    const info = GrokModelInfo.safeParse(cache?.models?.[id]?.info).data
     const efforts: HarnessSelectValue[] = []
     for (const entry of info?.reasoning_efforts ?? []) {
       const value = presentString(entry.value)
-      if (!value) continue
+      if (!value || efforts.some((effort) => effort.value === value)) continue
       const effort: HarnessSelectValue = {
         value,
-        label: presentString(entry.label) ?? effortLabel(value),
+        label: presentString(entry.label ?? undefined) ?? effortLabel(value),
       }
       if (entry.description) effort.description = entry.description
       if (entry.default) effort.default = true
@@ -453,7 +445,7 @@ export function normalizeGrokModels(
         id: "effort",
         label: "Reasoning",
         role: "reasoning",
-        current: presentString(info?.reasoning_effort),
+        current: efforts.find((entry) => entry.value === info?.reasoning_effort)?.value,
         values: efforts,
       })
     }
