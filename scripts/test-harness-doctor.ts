@@ -1,5 +1,8 @@
 import assert from "node:assert/strict"
 import { UNREAD_INDEX_FILE, UnreadIndex } from "@mako/sessions/unread-index"
+import fs from "node:fs"
+import { syncBuiltinESMExports } from "node:module"
+import { mock } from "node:test"
 import { mkdir, mkdtemp, rm, utimes, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -86,7 +89,14 @@ try {
     { type: "unread", kind: "response_item image_generation_call", reason: "undrawn", id: "@30" },
   ])
   index.close()
+  const reads = mock.method(fs, "createReadStream")
+  syncBuiltinESMExports()
   const report = await doctorReport({ dataDir: root, days: 7, now, installed, streams, views, records: join(root, "no-records") })
+  reads.mock.restore()
+  syncBuiltinESMExports()
+  const legacyReads = reads.mock.calls.filter((call) => call.arguments[0] === join(logs, "stream-mismatches.jsonl.1"))
+  assert.equal(legacyReads.length, 1)
+  assert.ok(legacyReads[0]!.result!.bytesRead <= 2 * 1024 * 1024, "doctor never reads beyond one rotation of a legacy line")
   const harness = (name: string) => {
     const found = report.harnesses.find((entry) => entry.harness === name)
     assert.ok(found, `reports ${name}`)

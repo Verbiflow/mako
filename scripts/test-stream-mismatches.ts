@@ -4,6 +4,7 @@ import { syncBuiltinESMExports } from "node:module"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { mock } from "node:test"
+import { setImmediate as nextTurn } from "node:timers/promises"
 import { HostStopping } from "@mako/host/base/host-stopping"
 import type { Entry, RecordRef } from "@mako/sessions/entries"
 import { retainMismatches, StreamMismatches, STREAM_MISMATCH_BYTES, STREAM_MISMATCH_LINE_BYTES } from "@mako/host/base/stream-mismatches"
@@ -72,7 +73,7 @@ try {
   const gate = Promise.withResolvers<void>()
   const started = Promise.withResolvers<void>()
   const append = fs.appendFile
-  mock.method(fs, "appendFile", async (...args: Parameters<typeof append>) => {
+  const appends = mock.method(fs, "appendFile", async (...args: Parameters<typeof append>) => {
     started.resolve()
     await gate.promise
     await append(...args)
@@ -80,11 +81,14 @@ try {
   syncBuiltinESMExports()
   report("slow", [normal])
   await started.promise
+  const turn = nextTurn()
   for (let index = 0; index < 100; index++) report(String(index), [large])
+  await turn
+  assert.equal(appends.mock.callCount(), 1, "foreground work advanced while the first append remained blocked")
+  assert.equal(log.kinds().length, 106, "all counts are available before the disk recovers")
   gate.resolve()
   await log.flush()
   assert.equal((await lines()).length, 9, "one earlier line and at most eight queued")
-  assert.equal(log.kinds().length, 106)
   report("99", [normal])
   await log.flush()
   assert.equal((await lines()).at(-1).version, "99", "a later occurrence supplies deferred evidence")
@@ -100,6 +104,21 @@ try {
   assert.equal(privateLine.stream.omitted.rows, 1)
   assert.equal(privateLine.stream.omitted.fields, 1)
   assert.equal(privateLine.stream.entries[0].output, "Bearer … …")
+  const frame = JSON.stringify({ message: "kept 🌍", authorization: "sensitive" }) + "\n"
+  const folder = join(root, "test")
+  await fs.mkdir(folder)
+  await fs.writeFile(join(folder, "frames.jsonl"), raw + frame)
+  const from = Buffer.byteLength(raw)
+  const to = from + Buffer.byteLength(frame)
+  report("stream", [{
+    type: "text", text: "kept 🌍",
+    stream: { file: "mako-streams:test/frames.jsonl", ranges: [[from, to], [from + 1, to], [to, to + 255179950]] },
+  }])
+  await log.flush()
+  const frames = (await lines()).at(-1).stream.originals.stream
+  assert.deepEqual(JSON.parse(frames[0].text), { message: "kept 🌍", authorization: "[redacted]" })
+  assert.equal(frames[1].kind, "missing", "the preceding byte must end a line")
+  assert.equal(frames[2].kind, "missing", "oversized stream ranges are never read")
   console.log("Stream mismatch budgets, privacy, rotation and backpressure passed.")
 } finally {
   mock.restoreAll()
