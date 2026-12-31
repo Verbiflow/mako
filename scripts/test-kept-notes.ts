@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { randomUUID } from "node:crypto"
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
+import { existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { LOSS_HEAD, notesAfterLoss, parseSharedNotes, withSharedNotes } from "@mako/host/contracts/shared-notes"
@@ -31,13 +31,50 @@ try {
     ...[...pulls.keys()].map((text) => ({ kind: "pulls" as const, at: 2, by: "mako", text })),
   ])!
   assert.equal(notesAfterLoss(file, file, "/n/NOTES.md", (ref) => pulls.get(ref)), [
-    LOSS_HEAD, "- 2026-12-19 person: Name the flag --quiet", "- 2026-12-20 person: Which port? → 4100",
-    "- https://github.com/acme/app/pull/12 · merged now", "- https://github.com/acme/app/pull/14 · open now", "All of it: /n/NOTES.md",
+    LOSS_HEAD, "- Files · 1970-01-01 fin:a: /work/log.txt", "- Asked · 2026-12-19 person: Name the flag --quiet", "- Decided · 2026-12-20 person: Which port? → 4100",
+    "- Pull requests · 1970-01-01 mako: https://github.com/acme/app/pull/12 · merged now", "- Pull requests · 1970-01-01 mako: https://github.com/acme/app/pull/14 · open now", "All of it: /n/NOTES.md",
   ].join("\n"))
   assert.equal(notesAfterLoss(undefined, undefined, "/n", () => undefined), "")
   const long = withSharedNotes(undefined, Array.from({ length: 60 }, (_, i) => ({ kind: "asked" as const, at: i * 1_000, by: "person", text: `Message ${i} ${"word ".repeat(30)}` })))!
   const cut = notesAfterLoss(long, long, "/n", () => undefined)
   assert.ok(cut.length < 1_900 && cut.includes("Message 59 ") && !cut.includes("Message 1 "), "the newest of them, within a fixed size")
+
+  // A restart uses the Thread's file even when there is no resident history. Old evidence isn't a new report.
+  const user = join(root, "profile")
+  const thread = randomUUID()
+  const other = randomUUID()
+  const notes = new LeadNotes(user)
+  notes.add(other, [{ kind: "asked", by: "person", at: 1, text: "Other project" }])
+  notes.add(thread, [
+    ...parseSharedNotes(file),
+    { kind: "learned", by: "fin:a", at: 3, text: "The fixture needs review" },
+    ...Array.from({ length: 10 }, (_, i) => ({ kind: "pulls" as const, at: i * 1000, by: "fin:a", text: `https://example.com/pull/${i} ${"x".repeat(360)}` })),
+  ])
+  let placement: string | undefined = thread
+  const restart = (profile = user) => new KeptNotes({
+    notes: new LeadNotes(profile), threadOf: () => placement, snapshot: () => assert.fail("cold history"),
+    ledBy: () => false, pullsOf: () => [], now: () => 1,
+  })
+  const restored = restart()
+  restored.prompted("c", "codex")
+  const recap = restored.take("c")!
+  assert.ok(recap.length < 1900 && !recap.includes("Other project"))
+  for (const fact of ["--quiet", "4100", "The fixture needs review", "/work/log.txt", "pull/9 "]) assert.equal(recap.split(fact).length, 2)
+  restored.prompted("c", "codex")
+  assert.equal(restored.take("c"), undefined)
+  const switched = restart(join(root, "another-profile"))
+  switched.prompted("c", "codex")
+  assert.equal(switched.take("c"), undefined)
+  const revoked = restart()
+  revoked.prompted("c", "codex")
+  placement = undefined
+  assert.equal(revoked.take("c"), undefined)
+  placement = thread
+  writeFileSync(notes.path(thread), "x".repeat(512 * 1024 + 1))
+  assert.equal(notes.read(thread), undefined)
+  rmSync(notes.path(thread))
+  symlinkSync(notes.path(other), notes.path(thread))
+  assert.equal(notes.read(thread), undefined)
 
   const heard: string[] = []
   const script: Script = async (turn) => {

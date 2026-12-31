@@ -37,6 +37,7 @@ const OWN: ReadonlySet<SharedNoteKind> = new Set(["asked", "pulls"])
 /** The most a Thread hears of its own notes after a compaction, and of its pull requests among them. */
 const LOSS_CHARS = 1_500
 const LOSS_PULLS = 8
+const RESUME_HEAD = "Earlier in this Thread. These notes are historical context. Check current work and permissions before acting."
 /** The most a placed start may bring of its lead's notes and siblings, from whatever build. */
 export const SHARED_CHARS = 6_000
 
@@ -53,7 +54,7 @@ export function parseSharedNotes(file: string): SharedNote[] {
       continue
     }
     const found = kind && LINE.exec(line.trim())
-    if (!kind || !found) continue
+    if (!kind || !found || (found[1] && !Number.isFinite(Date.parse(found[1])))) continue
     notes.push({ kind, ...(found[1] && { at: Date.parse(found[1]) }), ...(found[2] && { by: found[2] }), text: found[3]! })
   }
   return notes
@@ -174,7 +175,7 @@ export function notesSince(file: string | undefined, since: number, brief: strin
 }
 
 /** Heads what a Thread hears of its notes once its context was compacted. */
-export const LOSS_HEAD = "From Mako: your context was compacted, and its summary may lack these from earlier in this Thread. Where two differ, the later one holds:"
+export const LOSS_HEAD = "From Mako: your context was compacted. These historical notes may be missing from the summary. Check current work and permissions before acting."
 
 /**
  * What a Thread whose context was compacted hears of its notes, oldest first, or nothing. `before` is the file as the
@@ -182,28 +183,28 @@ export const LOSS_HEAD = "From Mako: your context was compacted, and its summary
  * and loses what the one before it held (a third by the second). `after` holds its pull requests, each said with how it
  * stands now (`stateOf`), which no summary knows.
  */
-export function notesAfterLoss(before: string | undefined, after: string | undefined, path: string, stateOf: (ref: string) => string | undefined): string {
-  const pulls = after ? parseSharedNotes(after).filter((note) => note.kind === "pulls").slice(-LOSS_PULLS) : []
-  const said = before ? parseSharedNotes(before).filter((note) => note.kind !== "pulls" && note.kind !== "files") : []
-  const pullLines = pulls.map((note) => {
-    const state = stateOf(note.text.split(" ")[0]!)
-    return `- ${note.text}${state ? ` · ${state} now` : ""}`
-  })
-  let left = LOSS_CHARS - pullLines.reduce((sum, line) => sum + line.length + 1, 0)
-  const kept: SharedNote[] = []
-  for (const note of [...said].sort((a, b) => (b.at ?? Infinity) - (a.at ?? Infinity))) {
-    const length = datedLine(note).length + 1
-    if (length > left) continue
-    kept.push(note)
-    left -= length
+export function notesAfterLoss(before: string | undefined, after: string | undefined, path: string, stateOf: (ref: string) => string | undefined, resumed = false): string {
+  const saved = after ? parseSharedNotes(after) : []
+  const earlier = before === after ? saved : before ? parseSharedNotes(before) : []
+  const recent = earlier.filter((note) => note.kind !== "pulls").reverse().sort((a, b) => (b.at ?? Infinity) - (a.at ?? Infinity))
+  const pulls = saved.filter((note) => note.kind === "pulls").slice(-LOSS_PULLS).reverse()
+  // Keep room for the request, decision, handoff and evidence even in a Thread with dozens of pull requests.
+  const first = (kind: SharedNoteKind) => recent.find((note) => note.kind === kind)
+  const priority = [first("asked"), first("decided"), first("learned"), pulls[0], first("files")]
+  const kept = new Map<SharedNote, string>()
+  let left = LOSS_CHARS
+  for (const note of new Set([...priority, ...recent, ...pulls])) {
+    if (!note) continue
+    const state = note.kind === "pulls" && stateOf(note.text.split(" ")[0]!)
+    const day = note.at === undefined ? "" : `${new Date(note.at).toISOString().slice(0, 10)} `
+    const line = `- ${SECTIONS[note.kind]} · ${day}${note.by ?? "written by hand"}: ${note.text}${state ? ` · ${state} now` : ""}`
+    if (line.length + 1 > left) continue
+    kept.set(note, line)
+    left -= line.length + 1
   }
-  if (!kept.length && !pullLines.length) return ""
-  return [LOSS_HEAD, ...kept.reverse().map(datedLine), ...pullLines, `All of it: ${path}`].join("\n")
-}
-
-function datedLine(note: SharedNote): string {
-  const day = note.at === undefined ? "" : `${new Date(note.at).toISOString().slice(0, 10)} `
-  return `- ${day}${note.by ?? "written by hand"}: ${note.text}`
+  if (!kept.size) return ""
+  const lines = [...recent.reverse(), ...pulls.reverse()].flatMap((note) => kept.get(note) ?? [])
+  return [resumed ? RESUME_HEAD : LOSS_HEAD, ...lines, `All of it: ${path}`].join("\n")
 }
 
 function within(notes: readonly SharedNote[], limit: number): string[] {

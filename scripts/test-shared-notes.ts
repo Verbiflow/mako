@@ -173,6 +173,18 @@ try {
   rmSync(path)
   world.apexes.adoptNotes(thread, carriedNotes)
   assert.equal(readFileSync(path, "utf8"), carriedNotes.files["NOTES.md"])
+  await world.settle(300)
+  await world.restart()
+  world.say(lead.conversation, "What did we decide about the router?")
+  await world.settle(300)
+  const resumed = heard(lead.conversation).at(-1)!
+  assert.match(resumed, /Decided .*The router stays in Go/)
+  assert.match(resumed, /Learned .*fin:second: The gateway's idle timer/)
+  assert.equal(resumed.split("/data/gateway.csv").length, 2)
+  world.say(lead.conversation, "Anything else?")
+  await world.settle(300)
+  assert.ok(!heard(lead.conversation).at(-1)!.includes("/data/gateway.csv"))
+  assert.equal(readFileSync(path, "utf8"), carriedNotes.files["NOTES.md"])
   await world.close()
 } finally {
   rmSync(root, { recursive: true, force: true })

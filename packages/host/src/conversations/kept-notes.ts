@@ -32,7 +32,7 @@ export interface KeptNotesDeps {
 export class KeptNotes {
   readonly #deps: KeptNotesDeps
   /** What each conversation has still to hear. */
-  readonly #due = new Map<string, string>()
+  readonly #due = new Map<string, { thread: string; text: string }>()
   /** The harness each conversation last took a prompt on. */
   readonly #harness = new Map<string, string>()
 
@@ -59,7 +59,13 @@ export class KeptNotes {
   prompted(conversation: string, harness: string): void {
     const last = this.#harness.get(conversation)
     this.#harness.set(conversation, harness)
-    if (last !== undefined && last !== harness) this.#keep(conversation, true)
+    if (last === undefined && !this.#due.has(conversation)) {
+      // A fresh host lost the in-memory reminder. Read only this Thread's file, never a cold transcript.
+      const thread = this.#deps.threadOf(conversation)
+      if (!thread) return
+      const file = this.#deps.notes.read(thread)
+      if (file) this.#remember(conversation, thread, file, file, true)
+    } else if (last !== undefined && last !== harness) this.#keep(conversation, true)
   }
 
   /** What it has to hear of its notes, once. */
@@ -67,12 +73,13 @@ export class KeptNotes {
     const due = this.#due.get(conversation)
     if (due === undefined) return undefined
     this.#due.delete(conversation)
-    hostLog("agents", "a Thread heard its notes", { conversation, chars: due.length })
-    return due
+    if (this.#deps.threadOf(conversation) !== due.thread) return undefined
+    hostLog("agents", "a Thread heard its notes", { conversation, chars: due.text.length })
+    return due.text
   }
 
   #keep(conversation: string, moved: boolean): void {
-    const { notes, threadOf, snapshot, ledBy, pullsOf, stateOf, now } = this.#deps
+    const { notes, threadOf, snapshot, ledBy, pullsOf, now } = this.#deps
     const thread = threadOf(conversation)
     // A move is seen as the message that made it goes, which needs no repeating.
     const requests = snapshot(conversation)?.requests.filter((request) => !moved || request.status !== "dispatching")
@@ -80,11 +87,16 @@ export class KeptNotes {
     const before = notes.read(thread)
     notes.add(thread, [...requests.flatMap((request) => toldNote(request, (session) => ledBy(thread, session))), ...pullsOf(thread).map((pull) => pullNote(pull, now()))])
     const after = notes.read(thread)
-    const due = notesAfterLoss(moved ? after : before, after, notes.path(thread), (ref) => {
+    this.#remember(conversation, thread, moved ? after : before, after, moved)
+  }
+
+  #remember(conversation: string, thread: string, before: string | undefined, after: string | undefined, resumed: boolean): void {
+    const { notes, stateOf } = this.#deps
+    const text = notesAfterLoss(before, after, notes.path(thread), (ref) => {
       const pull = pullRef(ref)
       return pull && stateOf?.(pullKey(pull))
-    })
-    if (due) this.#due.set(conversation, due)
+    }, resumed)
+    if (text) this.#due.set(conversation, { thread, text })
   }
 }
 

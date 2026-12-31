@@ -1,5 +1,5 @@
-import { mkdirSync, readFileSync } from "node:fs"
-import { join } from "node:path"
+import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readSync } from "node:fs"
+import { dirname, join } from "node:path"
 import { errorMessage } from "../base/error-message.js"
 import { hostWarn } from "../base/host-log.js"
 import { publishFileSync } from "../base/published-files.js"
@@ -9,6 +9,9 @@ import { ThreadIdSchema } from "../contracts/thread-identity.js"
 
 /** The most files one report adds: its evidence, not everything it made. */
 const REPORT_FILES = 3
+
+// Even 290 full lines of four-byte characters and their attribution fit. Leave a larger file untouched.
+const MAX_BYTES = 512 * 1024
 
 /**
  * The notes of each Thread that has some (`contracts/shared-notes.ts`): NOTES.md in its folder of the person's
@@ -28,19 +31,40 @@ export class LeadNotes {
 
   read(thread: string): string | undefined {
     try {
-      return readFileSync(this.path(thread), "utf8")
+      return this.#read(this.path(thread))
     } catch {
       return undefined
+    }
+  }
+
+  // A first prompt can read this without an explicit request. Never follow links out of the Thread.
+  #read(path: string): string | undefined {
+    if (!lstatSync(this.#root).isDirectory() || !lstatSync(dirname(path)).isDirectory()) throw new Error("Invalid notes folder")
+    const named = lstatSync(path, { throwIfNoEntry: false })
+    if (!named) return undefined
+    if (!named.isFile() || named.nlink !== 1 || named.size > MAX_BYTES) throw new Error("Invalid notes file")
+    const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
+    try {
+      const file = fstatSync(fd)
+      if (file.dev !== named.dev || file.ino !== named.ino || file.size !== named.size) throw new Error("Notes changed while opening")
+      const bytes = Buffer.alloc(file.size)
+      if (readSync(fd, bytes) !== file.size) throw new Error("Incomplete notes")
+      return bytes.toString("utf8")
+    } finally {
+      closeSync(fd)
     }
   }
 
   add(thread: string, notes: readonly SharedNote[]): void {
     if (!notes.length) return
     try {
-      const text = withSharedNotes(this.read(thread), notes)
+      const path = this.path(thread)
+      mkdirSync(this.#root, { recursive: true })
+      if (!lstatSync(this.#root).isDirectory()) return
+      mkdirSync(dirname(path), { recursive: true })
+      const text = withSharedNotes(this.#read(path), notes)
       if (text === undefined) return
-      mkdirSync(join(this.#root, ThreadIdSchema.parse(thread)), { recursive: true })
-      publishFileSync(this.path(thread), text, { foreignFolder: true })
+      publishFileSync(path, text, { foreignFolder: true })
     } catch (error) {
       hostWarn("agents", "a shared note wasn't kept", { thread, error: errorMessage({ error }) })
     }

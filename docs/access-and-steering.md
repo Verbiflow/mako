@@ -475,6 +475,23 @@ each fact once and drops the oldest. A Fin at work reads what's new and bears on
 (`notesSince`); a note alone wakes nobody. The file moves with its Thread (`move-carry.ts`). It doesn't make a plain
 Thread the keeper of a plan (`Apexes.keeperOf`).
 
+**Which memory to use.** A project Apex, a Thread coordinating Fins and each Fin have separate Thread IDs.
+Opening any one directly uses its own context.
+
+| Scope | What survives and how to find it |
+| --- | --- |
+| Personal | `memory_recall` with `you` searches lessons across folders. |
+| Project | `you-folder` and `folder` select the personal and shared folder layers of the current project. [Account rules](agent-abilities.md#5-rules-and-memory-follow-the-account) describe identity, storage and sync. |
+| Thread | `NOTES.md` records past requests, decisions and evidence. Check live reports and pending actions for current status. Where present, `PLAN.md` holds current work and rules files hold instructions. |
+| Device only | Lessons for a folder without a portable project identity stay here. A local evidence path names where to look and gives no access. |
+
+Use a brief or a message for the next Fin's assignment. A report returns evidence to its parent. Use `note` only for
+a line that other Fins may hear. A parent's notes never become a project's lessons just because it is an Apex.
+A saved line is historical context, even when it quotes a person. For the original exchange use `thread_search`
+and `thread_read` within current grants. Cold or remote history may be partial or unavailable. Recovery does
+no history search and follows no evidence paths. Account lessons stay in the existing lesson store. There is no
+second `MEMORY.md` to reconcile.
+
 **Fin to Fin.** Fins of one lead write to each other by name on any device. Only the lead's device knows them all, so a
 Fin elsewhere sends its words up as a progress report that hands them on, and that device passes them to the sibling
 (`FinMessages.passPeerOn`) without waking the lead, or wakes it when it can't. A place that can't tell a peer's words from
@@ -601,14 +618,20 @@ A harness's summary keeps what was just said and loses what the summary before i
 two 65%; a pull request 96%, then 43% after three and 8% after five. Answers to questions stayed. 201 of the 204 came in
 the middle of a turn, and the agent then worked on for a median of 52 records before the next prompt.
 
-So a compaction makes the Thread's notes (`KeptNotes`, `conversations/kept-notes.ts`), and nothing is written before one:
+A compaction adds to the Thread's shared notes (`KeptNotes`, `conversations/kept-notes.ts`). Briefs and reports
+can already have left notes before the first compaction.
 
 - **Kept**: what the person or its lead told it since the last one (secrets out, 400 characters each, none under 24),
   and its branches' pull requests. A Fin's report adds the ones it names to its lead's.
-- **Given back** (`notesAfterLoss`): what the notes held before this compaction, newest first within 1,500 characters
-  and read oldest first, then the last eight pull requests with how each stands now, and the file's path. A first
-  compaction gives back only pull requests, since its summary still holds the rest. A Thread that goes on in another
-  harness gets them all with its first message there.
+- **Given back** (`notesAfterLoss`) uses 1,500 characters for the lines together. The latest request, decision,
+  reported learning, pull request and file get first consideration. Earlier lines follow as space allows.
+  The reader sees the section, date and speaker when known, oldest first, then up to eight pull requests
+  with their last known state and a path to the file. Newly compacted requests wait until the next compaction.
+- **Restart and continuation.** On the first prompt for a conversation in a fresh host, the Thread gets one
+  historical reminder from its own existing file. Switching harnesses also includes requests from the current
+  session before the switch. Neither path replays a report, changes a plan or resolves an outstanding action.
+  A missing file yields nothing. The reader skips links and files over 512 KiB. The existing move has its own
+  64 KiB limit per file, so a destination may have less than the source.
 - **When**: once, with its next tool call that Mako's hook hears, any on Claude Code and mostly shell commands elsewhere;
   otherwise, as on Cursor, with its next message (`Agents.frontDoor`). Claude Code's hook reads `ProviderStartOptions.keptNotes`, Grok's
   goes over ACP, and the others post to the call gate.
