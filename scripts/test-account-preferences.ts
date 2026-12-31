@@ -1,3 +1,4 @@
+import { routingSettings } from "@mako/host/contracts/limit-policy"
 import assert from "node:assert/strict"
 import { existsSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
@@ -310,6 +311,14 @@ test("automatic moves require fresh local approval from the same signed-in owner
   assert.throws(() => first.limitApproval({ ...initial, interchangeable: [{ harness: "demo", login: "default" }] }))
   const saved = first.limitApproval({ ...initial, interchangeable: ["a", "b"].map(id => ({ harness: "demo", login: "login:" + id.repeat(64) })) })
   assert.deepEqual(new FinDefaultsStore(file, host).limitApproval(), saved)
+  assert.deepEqual(routingSettings(initial), { accountRouting: true, modelRouting: false })
+  const legacy = first.limitApproval({ ...saved, fins: saved.interchangeable.map((item, index) => ({ ...item, harness: "demo" + index, model: "small" })) })
+  assert.deepEqual(routingSettings(legacy), { accountRouting: true, modelRouting: true })
+  const paused = first.limitApproval({ ...legacy, accountRouting: false, modelRouting: false })
+  assert.deepEqual(new FinDefaultsStore(file, host).limitApproval(), paused)
+  assert.deepEqual(paused.fins, legacy.fins)
+  assert.deepEqual(paused.interchangeable, legacy.interchangeable)
+  assert.deepEqual(routingSettings(paused), { accountRouting: false, modelRouting: false })
   assert.throws(() => first.limitApproval(initial), /changed/)
   assert.deepEqual(host.values(), {})
   host.bind(account(undefined, "bea").end)

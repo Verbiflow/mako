@@ -1,5 +1,5 @@
 import type { AgentsDeps } from "./agent-deps.js"
-import type { LimitApproval } from "../contracts/limit-policy.js"
+import { routingSettings, type LimitApproval } from "../contracts/limit-policy.js"
 import { hostWarn } from "../base/host-log.js"
 import { errorMessage } from "../base/error-message.js"
 import type { AccessTier } from "../contracts/access.js"
@@ -71,9 +71,25 @@ export class FinMoves {
     }
   }
 
+  accountRouting(): boolean {
+    return this.deps.approval?.().accountRouting ?? true
+  }
+
+  async canRecover(harness: string, account: string, login: string, model: string, cwd?: string): Promise<boolean> {
+    if (!cwd || !this.accountRouting() || !login.startsWith("login:") || await this.deps.login?.(harness, login) !== account) return false
+    const catalog = await this.deps.choices?.(harness, cwd, account)
+    if (!catalog?.models.some(entry => entry.id === model && !entry.unavailable)) return false
+    const target = (await this.deps.accounts(harness, account, false, model)).find(entry => entry.name === account)
+    return !!target && !target.unusable && !target.spent
+  }
+
   approval(): LimitApproval | undefined {
     const policy = this.deps.approval?.()
-    return policy && (policy.interchangeable.length || policy.fins.length) ? policy : undefined
+    if (!policy) return
+    const { accountRouting, modelRouting } = routingSettings(policy)
+    const interchangeable = accountRouting ? policy.interchangeable : []
+    const fins = modelRouting ? policy.fins : []
+    if (interchangeable.length || fins.length) return { ...policy, interchangeable, fins }
   }
 
   /** Only named logins participate. The source must itself belong to each rule that could move it. */
@@ -183,7 +199,7 @@ export class FinMoves {
       from: { ...from, ...(account !== undefined && { account }) },
       when,
       on: true,
-      accounts,
+      accounts: this.accountRouting() ? accounts : [],
       ...(continuation && { continuation }),
       connections,
       harnesses,

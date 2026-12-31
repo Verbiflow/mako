@@ -29,7 +29,18 @@ gone; how that is migrated is under [Migrations](#migrations).
 
 ## Automatic moves at a plan limit
 
-In desktop Settings › Models, open **Automatic moves** and choose **Configure**. Both lists start empty.
+In desktop Settings › Models, **Account routing** starts on. It offers a choice of login
+for the same model and harness. **Model routing** starts off. To approve automatic
+moves, choose **Configure**. Both lists start empty. Switching either route off pauses
+its approvals and keeps the list. Upgrades keep approved model routes with at least two
+entries enabled. Changing one switch leaves the other alone.
+
+A sign-in failure never grants permission to switch. A local Thread with a known model
+can offer **Continue on** a verified replacement login. The click rechecks the pause,
+login and model before moving. A Stop or an uncertain delivery keeps its own recovery.
+For a harness that cannot resume a cut turn on a different login, use its sign-in recovery.
+Explicit changes in the model picker remain available independently of these switches.
+
 Only **Approve moves** grants permission. To revoke everything, choose **Clear all** and **Save**.
 This device keeps the lists for the signed-in Mako account. They do not sync. The web, agents’ settings tool,
 machines and other devices cannot grant permission here. A stale editor must reopen Settings.

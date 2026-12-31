@@ -1,9 +1,9 @@
 import { useEffect, useState } from "react"
 import { ChevronUpIcon, PlusIcon, XIcon } from "lucide-react"
 import { finLogin, finLoginName } from "@mako/host/contracts/fin-tuning"
-import type { LimitApproval } from "@mako/host/contracts/limit-policy"
+import { routingSettings, type LimitApproval } from "@mako/host/contracts/limit-policy"
 import { ModelList } from "@/components/composer/agent-model-picker"
-import { Action } from "@/components/ui/kit"
+import { Action, SettingRow, Toggle } from "@/components/ui/kit"
 import { Menu, MenuContent, MenuItem, MenuLabel, MenuSub, MenuSubContent, MenuSubTrigger, MenuTrigger } from "@/components/ui/menu"
 import { accountLabel } from "@/lib/account-health"
 import { harnessLabel } from "@/lib/harness-label"
@@ -36,11 +36,12 @@ export function AutomaticMoves() {
     if (finLoginName(peers, login) !== entry.name) return []
     return [{ harness, login, label: harnessLabel(harness) + " · " + accountLabel(entry, peers) }]
   })
-  const changed = draft && JSON.stringify(draft) !== JSON.stringify(saved)
+  const changed = draft && JSON.stringify({ ...draft, ...routingSettings(draft) }) !== JSON.stringify({ ...saved, ...routingSettings(saved) })
   const { interchangeable, fins } = draft ?? saved
   const available = choices.filter(item => !interchangeable.some(row => row.login === item.login))
   const destinations = choices.filter(item => !fins.some(row => row.harness === item.harness))
-  const enabled = fins.length > 1 || interchangeable.some(item => interchangeable.filter(row => row.harness === item.harness).length > 1)
+  const { accountRouting, modelRouting } = routingSettings(draft ?? saved)
+  const accountApproved = interchangeable.some(item => interchangeable.filter(row => row.harness === item.harness).length > 1)
   async function save() {
     if (!draft) return
     setBusy(true)
@@ -55,11 +56,20 @@ export function AutomaticMoves() {
   return (
     <div className="flex flex-col gap-2 px-1 text-ui">
       <div className="flex items-center justify-between gap-2">
-        <span>Automatic moves <span className="text-muted-foreground">· {enabled ? "On" : "Off"}{changed && " · Unsaved"}</span></span>
-        {!draft && <Action size="xs" onClick={() => { accounts.load(); setDraft(saved) }}>Configure</Action>}
+        <h4 className="font-medium">Routing on this device</h4>
+        {!draft && <Action size="xs" onClick={() => { accounts.load(); setDraft({ ...saved, accountRouting, modelRouting }) }}>Configure</Action>}
+      </div>
+      <div className="divide-y divide-hairline">
+        <SettingRow title="Account routing" description={!accountRouting ? "Keep the current login." : accountApproved ? "Use approved logins at a plan limit. Keep the same model." : "Offer another login for the same model. You choose before it switches."}>
+          <Toggle label="Account routing" on={accountRouting} disabled={busy} onChange={() => setDraft({ ...(draft ?? saved), accountRouting: !accountRouting, modelRouting })} />
+        </SettingRow>
+        <SettingRow title="Model routing" description={!modelRouting ? "Keep the current model unless you choose another." : fins.length > 1 ? "Unattended Fins can follow your approved order at a plan limit." : "Choose at least two models on different harnesses for unattended Fins."}>
+          <Toggle label="Model routing" on={modelRouting} disabled={busy} onChange={() => setDraft({ ...(draft ?? saved), accountRouting, modelRouting: !modelRouting })} />
+        </SettingRow>
       </div>
       {draft && <fieldset disabled={busy} className="flex min-w-0 flex-col gap-2">
-        <p className="text-label text-muted-foreground">On this device, try these choices before asking or waiting. The conversation goes with the work and stays there. The new login’s plan or prepaid credits may be used.</p>
+        {(accountRouting || modelRouting) && <p className="text-label text-muted-foreground">Automatic moves require approval. They carry the conversation and may use the new login’s credits.</p>}
+        {accountRouting && <>
         <h4 className="mt-1 font-medium">Same model, another login</h4>
         <p className="text-label text-muted-foreground">Choose at least two logins for the same harness. Threads and Fins can switch between them in Accounts order.</p>
         {interchangeable.map(item => (
@@ -75,6 +85,8 @@ export function AutomaticMoves() {
             {available.map(({ harness, login, label }) => <MenuItem key={login} onSelect={() => setDraft({ ...draft, interchangeable: [...interchangeable, { harness, login }] })}>{label}</MenuItem>)}
           </MenuContent>
         </Menu>
+        </>}
+        {modelRouting && <>
         <h4 className="mt-2 font-medium">Another harness for unattended Fins</h4>
         <p className="text-label text-muted-foreground">Add the starting login and model first, then a different harness. A Fin on this list can move only to a later entry, after trying interchangeable logins.</p>
         {fins.map((item, index) => (
@@ -98,10 +110,11 @@ export function AutomaticMoves() {
             </MenuSub>)}
           </MenuContent>
         </Menu>
-        <div className="flex items-center justify-end gap-2">
+        </>}
+        <div className="flex flex-wrap items-center justify-end gap-2">
           {(fins.length > 0 || interchangeable.length > 0) && <Action size="xs" className="mr-auto" onClick={() => setDraft({ ...draft, fins: [], interchangeable: [] })}>Clear all</Action>}
           <Action size="xs" onClick={() => { setDraft(undefined); setError("") }}>Cancel</Action>
-          <Action size="xs" disabled={!changed} onClick={() => void save()}>{enabled ? "Approve moves" : "Save"}</Action>
+          <Action size="xs" disabled={!changed} onClick={() => void save()}>{(accountRouting && accountApproved) || (modelRouting && fins.length > 1) ? "Approve moves" : "Save"}</Action>
         </div>
         {error && <p role="alert" className="text-label">{error}</p>}
       </fieldset>}

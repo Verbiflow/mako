@@ -1603,7 +1603,20 @@ const inputs = {
       z.object({ child: z.string(), reason: z.string().optional() }),
     ]),
   "mako:agents-switch-account": () =>
-    z.tuple([z.string(), z.string(), z.string()]),
+    z.tuple([
+      z.string(),
+      z.string(),
+      z.string(),
+      z
+        .object({
+          hold: z.string().optional(),
+          at: z.number(),
+          harness: z.string(),
+          model: z.string(),
+          login: z.string(),
+        })
+        .optional(),
+    ]),
   "mako:agents-thread-spend": () => z.tuple([z.string()]),
   "mako:agents-wait-until": () =>
     z.tuple([
@@ -3410,6 +3423,8 @@ const inputs = {
                 model: z.string(),
               })
             ),
+            accountRouting: z.boolean().optional(),
+            modelRouting: z.boolean().optional(),
           }),
           z.object({ revision: z.string() })
         )

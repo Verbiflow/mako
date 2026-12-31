@@ -28,6 +28,7 @@ export interface ThreadMove {
   first?: string
   /** It yields to a Stop: an automatic move sets this, and is declined while the Stop's latch stands. */
   unlessStopped?: true
+  recoverSignIn?: true
   exactModel?: string
   recheck?(): Promise<boolean>
 }

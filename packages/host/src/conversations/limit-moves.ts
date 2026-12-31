@@ -1,3 +1,5 @@
+import { signInPause } from "../contracts/sign-in-hold.js"
+import type { LoginRecovery } from "../contracts/limit-policy.js"
 import type { SessionSettings } from "@mako/sessions/settings"
 import { checkoutSince } from "../base/checkout-since.js"
 import { errorMessage } from "../base/error-message.js"
@@ -633,12 +635,32 @@ export class LimitMoves {
    * to `account`, and its session goes on natively where the harness can (`AccountContinuation`), else in a new one with
    * the conversation handed over. The transcript says "Running on work".
    */
-  async switchAccount(conversation: string, id: string, account: string): Promise<boolean> {
+  async switchAccount(conversation: string, id: string, account: string, recovery?: LoginRecovery): Promise<boolean> {
     this.deciding.delete(conversation)
     const session = this.deps.live.session(conversation)
     const moves = this.moves
     if (!session || !moves || this.deps.inTurn(conversation)) return false
     const pinned = this.deps.live.pinnedAccount(conversation, session.harness, "move")
+    if (recovery) {
+      const settings = this.deps.settingsOf(conversation)
+      const mark = this.deps.live.stopMark(conversation)
+      const valid = () => {
+        const snapshot = this.deps.live.snapshot(conversation)
+        const pause = snapshot && signInPause(snapshot.requests)
+        return !!snapshot && !!pause && !snapshot.requests.some(row => row.pause === "stop" || row.editing) && pause.hold.id === recovery.hold && pause.hold.at === recovery.at && pause.hold.harness === recovery.harness &&
+          pause.hold.account !== account && !pause.hold.ready && pause.cut?.outcome !== "review" &&
+          this.deps.live.stopMark(conversation) === mark && !this.deps.inTurn(conversation) &&
+          this.deps.live.pinnedAccount(conversation, session.harness, "move") === pinned &&
+          this.deps.settingsOf(conversation)?.model === recovery.model && moves.accountRouting()
+      }
+      if (session.harness !== recovery.harness || !valid()) return false
+      const recheck = () => moves.canRecover(session.harness, account, recovery.login, recovery.model, session.cwd)
+      if (!await recheck()) return false
+      return !!await this.deps.continueOn(conversation, { kind: "move", move: {
+        id, unlessStopped: true, exactModel: recovery.model, recheck, recoverSignIn: true,
+        to: { harness: session.harness, account, approvedLogin: recovery.login, tuning: settings },
+      } }, undefined, valid)
+    }
     const accounts = await moves.accounts(session.harness, pinned)
     const to = accounts.find(each => each.name === account)
     if (!to || to.unusable) return false
@@ -666,7 +688,7 @@ export class LimitMoves {
     const accounts = await moves.accounts(harness, account, true)
     const from = accounts.find(each => account === undefined ? each.active : each.name === account)
     if (!from?.spent) return null
-    const instead = accounts.find(each => each !== from && !each.spent && !each.unread && !each.unusable)
+    const instead = moves.accountRouting() && accounts.find(each => each !== from && !each.spent && !each.unread && !each.unusable)
     return { account: from.name, label: from.label, until: from.spent.until, ...(instead && { instead: { name: instead.name, label: instead.label } }) }
   }
 

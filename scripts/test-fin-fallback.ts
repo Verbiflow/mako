@@ -1,3 +1,4 @@
+import { HostFailureError } from "@mako/host/contracts/provider-failure"
 import { heldTuning } from "@mako/host/conversations/limit-moves"
 import type { LiveRequest } from "@mako/host/contracts/live-conversations"
 import "./test-approved-accounts.ts"
@@ -253,6 +254,59 @@ function approvedLogins(held: ReturnType<typeof accounts>) {
 }
 
 try {
+  {
+    const held = accounts()
+    const [, replacement] = approvedLogins(held)
+    let signedOut = true
+    let enabled = false
+    const r = await run("lost-login", {
+      accounts: held, selected: { claude: "personal" }, person: false,
+      start: { harness: "claude", account: "personal", model: "claude-model" },
+      approval: () => ({ revision: "kept", accountRouting: enabled, interchangeable: [], fins: [] }),
+      refusePromptWith: () => signedOut ? new HostFailureError("auth", "Signed out") : undefined,
+      fin: () => "Done",
+    })
+    assert.ok(!("refused" in r))
+    const hold = () => r.world.live.snapshot(r.fin())?.requests.find(row => row.signIn)?.signIn
+    await until("a sign-in hold", () => !!hold())
+    held.claude.shift()
+    signedOut = false
+    const recovery = { ...replacement!, hold: hold()!.id, at: hold()!.at }
+    const move = (choice = recovery) => r.world.agents.limitMoves.switchAccount(r.fin(), randomUUID(), "work", choice)
+    assert.equal(await move(), false, "off disables the shortcut")
+    enabled = true
+    assert.equal(await move({ ...recovery, model: "other" }), false)
+    assert.equal(await move({ ...recovery, at: recovery.at - 1 }), false)
+    assert.equal(await move({ ...recovery, login: "login:" + "d".repeat(64) }), false)
+    assert.equal(r.finTurns().length, 0)
+    assert.ok(await move())
+    await until("the unsent message on the replacement", () => r.finTurns().length === 1)
+    assert.equal(await move(), false, "a stale click cannot release the work twice")
+    assert.equal(r.world.live.pinnedAccount(r.fin(), "claude"), "work")
+    assert.equal(r.world.prompts.find(prompt => prompt.conversation === r.fin())?.settings?.model, "claude-model")
+    assert.equal(hold(), undefined)
+    await r.world.close()
+    console.log("lost login: one explicit click sends the unsent message on the same model")
+  }
+  {
+    const held = accounts()
+    const choices = approvedLogins(held)
+    const r = await run("model-routing-off", {
+      accounts: held, selected: { claude: "personal" }, person: false,
+      start: { harness: "claude", model: "claude-model" },
+      approval: () => ({ revision: "paused", interchangeable: choices.slice(0, 2), fins: choices.slice(1), modelRouting: false }),
+      fin: (turn, end) => {
+        held.claude[turn - 1]!.spentUntil = RESET
+        end({ limit: { resetsAt: RESET }, fail: LIMIT })
+        return ""
+      },
+    })
+    assert.ok(!("refused" in r))
+    await until("the second login to reach its limit", () => r.finTurns().length === 2 && !!r.world.live.held(r.fin())?.requests.some(row => row.status === "held"))
+    await r.world.settle(200, 20_000, "ignore")
+    assert.deepEqual(r.world.launches.filter(item => item.conversation === r.fin()).map(item => item.account), ["personal", "work"])
+    await r.world.close()
+  }
   // The account that ran out was removed. The selected login is still a different place to go.
   {
     const held = accounts()
@@ -345,7 +399,7 @@ try {
     await r.world.close()
     console.log("a CLI login replaced during model resolution keeps the original wait")
   }
-  for (const scenario of ["approved", "target only", "ambiguous login", "revoked", "stop", "different model", "unsupported"] as const) {
+  for (const scenario of ["approved", "account routing off", "target only", "ambiguous login", "revoked", "stop", "different model", "unsupported"] as const) {
     const held = accounts()
     const choices = approvedLogins(held)
     const interchangeable = choices.slice(scenario === "target only" ? 1 : 0, 2)
@@ -354,7 +408,7 @@ try {
     let limited = false
     const world = new AgentsWorld({
       root: join(root, "top-" + scenario), now: clock, catalogs: CATALOGS, accounts: held, selected: { claude: "personal" },
-      approval: () => ({ revision, interchangeable, fins: choices.slice(0, 1).concat(choices.slice(2)) }),
+      approval: () => ({ revision, accountRouting: scenario !== "account routing off", interchangeable, fins: choices.slice(0, 1).concat(choices.slice(2)) }),
       ...(scenario === "unsupported" && { continuation: { claude: { kind: "unsupported", reason: "fixture" } } }),
       readingAccounts: async (_harness, all) => {
         if (!all || !limited) return

@@ -70,7 +70,13 @@ export function saveFinPolicy(policy: FinPolicy, scope = preferenceScope.get()):
   return saveReading(scope, (before) => ({ ...before, policy }), () => getMako().saveFinPolicy(policy, scope.localScope))
 }
 
+const routing = createStore<{ scope?: PreferenceScope; enabled: boolean }>({ enabled: true })
+export const useAccountRouting = createHook(routing)
+
 export function limitApproval(scope: PreferenceScope, edit?: import("@mako/host/contracts/limit-policy").LimitApproval) {
   if (scope !== preferenceScope.get() || !scope.localScope) return Promise.reject(new Error("Reopen Settings to check the account."))
-  return getMako().limitApproval(scope.localScope, edit)
+  return getMako().limitApproval(scope.localScope, edit).then(result => {
+    if (scope === preferenceScope.get()) routing.set({ scope, enabled: result.accountRouting ?? true })
+    return result
+  })
 }

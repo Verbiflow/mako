@@ -1,3 +1,4 @@
+import type { LoginRecovery } from "./limit-policy.js"
 import type { ProjectMailRequest, ProjectMailView, ProjectCoordination, ProjectRead, ProjectEdit, StagingRequest, StagingView } from "./project-coordination.js"
 import type { LimitApproval } from "./limit-policy.js"
 import type { LandCancelled } from "./native-agents.js"
@@ -1488,7 +1489,7 @@ export function createMakoBridge(transport: BridgeTransport) {
     agentsContinueAt: (conversation: string, id: string, place?: string) =>
       invokeTrustedHost<boolean>("mako:agents-continue-at", conversation, id, ...place === undefined ? [] : [place]),
     /** A Thread between turns moves to another account of its harness and stays there. */
-    agentsSwitchAccount: (conversation: string, id: string, account: string) => invokeTrustedHost<boolean>("mako:agents-switch-account", conversation, id, account),
+    agentsSwitchAccount: (conversation: string, id: string, account: string, recovery?: LoginRecovery) => invokeTrustedHost<boolean>("mako:agents-switch-account", conversation, id, account, ...(recovery ? [recovery] : [])),
     /** Whether `harness`'s account (`account`, else the selected one) is out now, and one with room: the line before sending. */
     agentsAccountRoom: (harness: string, account?: string) =>
       invokeTrustedHost<AccountRoom | null>("mako:agents-account-room", harness, ...account === undefined ? [] : [account]),

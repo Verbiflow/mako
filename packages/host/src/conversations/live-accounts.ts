@@ -185,6 +185,27 @@ export class LiveAccounts {
     return resident.signInResume
   }
 
+  signInContinuation(resident: Resident, pause: NonNullable<ReturnType<typeof signInPause>>, actor?: Actor) {
+    const cut = pause.cut?.outcome === "continue"
+      ? resident.snapshot.requests.find((request) => request.id === pause.cut?.requestId)
+      : undefined
+    const continuation = cut
+      ? LiveRequestSchema.parse({
+          actor: this.access.actor(actor),
+          id: randomUUID(),
+          createdAt: Date.now(),
+          text: continueTurnPrompt("signed-out", "mako"),
+          attachments: [],
+          tuning: cut.tuning,
+          status: "queued",
+          continues: { requestId: cut.id, reason: "signed-out", auto: true },
+        })
+      : undefined
+    if (continuation)
+      continuation.inputDigest = promptFingerprint(continuation.text, continuation.attachments, continuation.tuning)
+    return continuation
+  }
+
   private async resumeSignInNow(resident: Resident, anyway: boolean, actor?: Actor, verified?: { hold: SignInHold; receipt: string }): Promise<SignInResume> {
     this.access.admission.assert()
     const before = signInPause(resident.snapshot.requests)
@@ -209,23 +230,7 @@ export class LiveAccounts {
       })
       return "resumed"
     }
-    const cut = pause.cut?.outcome === "continue"
-      ? resident.snapshot.requests.find((request) => request.id === pause.cut?.requestId)
-      : undefined
-    const continuation = cut
-      ? LiveRequestSchema.parse({
-          actor: this.access.actor(actor),
-          id: randomUUID(),
-          createdAt: Date.now(),
-          text: continueTurnPrompt("signed-out", "mako"),
-          attachments: [],
-          tuning: cut.tuning,
-          status: "queued",
-          continues: { requestId: cut.id, reason: "signed-out", auto: true },
-        })
-      : undefined
-    if (continuation)
-      continuation.inputDigest = promptFingerprint(continuation.text, continuation.attachments, continuation.tuning)
+    const continuation = this.signInContinuation(resident, pause, actor)
     const session = resident.snapshot.session
     this.commitSignIn(resident, {
       ...resident.snapshot,

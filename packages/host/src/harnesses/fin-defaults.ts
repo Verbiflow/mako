@@ -125,7 +125,7 @@ export class FinDefaultsStore {
     }
     if (!edit) return current
     if (current.revision !== edit.revision) throw new Error("These choices changed. Reopen Settings to review them.")
-    const next = { ...LimitPolicySchema.parse({ interchangeable: edit.interchangeable, fins: edit.fins }), revision: randomUUID() }
+    const next = LimitPolicySchema.extend({ revision: z.uuid() }).parse({ ...edit, revision: randomUUID() })
     if (new Set(next.fins.map(item => item.harness)).size !== next.fins.length) throw new Error("Choose one model and login per harness.")
     publishFileSync(file, JSON.stringify(next))
     return next

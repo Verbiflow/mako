@@ -106,6 +106,12 @@ assert.doesNotMatch(terminal, />Sign in again</, "Mako can't renew the terminal'
 assert.doesNotMatch(terminal, />Resume</, "no plain Resume before a new sign-in is seen")
 assert.match(terminal, /data-sign-in-recovery="checking"/)
 
+session.settings = { model: "same-model" }
+accountsStore.set({ accounts: [{ ...accounts[1]!, active: true, portableIdentity: "b".repeat(64) }] })
+assert.match(render(held), /Continue on work@example.com/)
+assert.doesNotMatch(render([unknown]), /Continue on work/)
+assert.doesNotMatch(render(held.map(row => ({ ...row, pause: "stop" }))), /Continue on work/)
+accountsStore.set({ accounts })
 const work = { ...hold, account: "account-work" }
 const kept = render(held.map((request) => request.signIn ? { ...request, signIn: work } : request))
 assert.match(kept, /Claude Code signed out of work@example\.com/)
