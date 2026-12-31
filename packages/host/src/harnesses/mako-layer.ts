@@ -1,3 +1,4 @@
+import { onWindows } from "../base/platform.js"
 import type { ToolDelivery } from "./tool-delivery.js"
 import { applyControlEnvironment } from "../base/control-launch.js"
 import { hostLog } from "../base/host-log.js"
@@ -64,7 +65,7 @@ export function applyLayerEnvironment(env: NodeJS.ProcessEnv, options: Pick<Prov
   const held = protectedNames.map(name => [name, env[name]] as const)
   applyControlEnvironment(env, options.conversationTools?.control)
   applyThreadEnvironment(env, options.threadEnvironment)
-  if (process.platform === "win32" && held.length) {
+  if (held.length && onWindows()) {
     // Windows folds names when spawning, even though this environment is a plain object.
     const names = new Set(protectedNames.map(name => name.toUpperCase()))
     for (const name of Object.keys(env)) if (names.has(name.toUpperCase())) delete env[name]
