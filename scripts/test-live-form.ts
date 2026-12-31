@@ -138,6 +138,17 @@ assert.equal(reading.mock.callCount(), 0, "nothing read again while every batch 
   const latest = payloadFor(event, ACTION_PATCH_LIVE_FORM)!
   assert.equal(batchPayloadForm(latest), ACTION_PATCH_LIVE_FORM)
   assert.ok(latest.length * 10 < older.length)
+  // An earlier dispatch can settle after newer actions have been accepted.
+  const earlier: ConversationControl = { ...changed, actions: changed.actions!.map((a, i) => i === 7 ? { ...a, state: { kind: "completed" } } : a) }
+  const late = conversation.send({ updates: [], control: earlier })
+  assert.equal(late.actionPatch?.keep, 7)
+  assert.deepEqual(expandLiveBatch(late, { blocks: [], control: changed }).batch.control, earlier)
+  same("an earlier action changed and every later receipt survived")
+  const first: ConversationControl = { ...earlier, actions: earlier.actions!.map((a, i) => i === 0 ? { ...a, state: { kind: "completed" } } : a) }
+  const replaced = conversation.send({ updates: [], control: first })
+  assert.equal(replaced.actionPatch, undefined)
+  assert.deepEqual(replaced.control, first)
+  same("a change to the first action leaves no prefix to reuse")
   assert.equal(reading.mock.callCount(), 0)
 }
 
