@@ -71,6 +71,14 @@ function withCloudKeys(provider: string, native: CloudSignInCapability | undefin
   return adapter
 }
 
+// Discovery skips a separate credential lookup. The key read for this exact launch already has a revision.
+// Keep that opaque identifier outside the environment, only for as long as the launch is held.
+const keyRevisions = new WeakMap<NodeJS.ProcessEnv, string>()
+
+export function apiKeyRevision(env: NodeJS.ProcessEnv): string | undefined {
+  return keyRevisions.get(env)
+}
+
 /**
  * Each pasted key is a separate selectable account, its key in the keychain alone: never in settings or account metadata.
  * Its account is listed by the key's last four characters (`apiKeyLabel`), held in memory by the record's version: read
@@ -86,6 +94,11 @@ export function withApiKeyAccounts(
   const records = async () => (await secrets.list("saved-key")).filter((r) => r.name.startsWith(prefix))
   const keyUsage = async () => ({ status: "unavailable" as const, detail: "Usage is billed to your API key." })
   const cloudKeyTokens = new KeyTokens()
+  async function keyEnvironment(value: string, base: NodeJS.ProcessEnv, name: string, revision: string) {
+    const env = await configure(value, { ...base }, root.dir(native.provider, name))
+    keyRevisions.set(env, revision)
+    return env
+  }
   const keyName = native.keyName ?? `${native.label} API key`
   const labels = new Map<string, string | null>()
   const labelOf = async (record: SecretListing): Promise<string | undefined> => {
@@ -118,13 +131,13 @@ export function withApiKeyAccounts(
       if (!name || !isApiKeyAccount(name)) {
         // A cloud machine given a key runs its default account on it, as the Mac runs the key account it came from.
         const given = !name || name === "default" ? await cloudKey(native.provider, cloudKeyTokens) : null
-        return given ? configure(given.key, { ...base }, root.dir(native.provider, CLOUD_KEY_ACCOUNT)) : native.accountEnv(name, base)
+        return given ? keyEnvironment(given.key, base, CLOUD_KEY_ACCOUNT, given.revision) : native.accountEnv(name, base)
       }
       // The device reads its own saved key for a launch, as Cursor's are read. `base` is the host's environment: a
       // MAKO_THREAD_ID or PWD in it came from whatever started the host, never the launching Thread, so no lease names it.
       const record = await secrets.read("saved-key", prefix + name)
       if (!record) throw new Error(`The selected ${native.label} API key is missing. Choose an account in Settings.`)
-      return configure(record.value, { ...base }, root.dir(native.provider, name))
+      return keyEnvironment(record.value, base, name, record.version)
     },
     selectedAccount: (name, env) => name && isApiKeyAccount(name) ? { name, dir: root.dir(native.provider, name) } : native.selectedAccount(name, env),
     credentialRevision: async (name, env, hold) => {
