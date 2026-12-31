@@ -1575,6 +1575,13 @@ export class Agents implements AgentOperations, ConversationChildren {
     return this.finMessages.direct(conversation, input)
   }
 
+  async sendProject(caller: AgentCaller, input: AgentsSendInput, check: (conversation: string) => boolean): Promise<AgentsSendResult> {
+    const sender = this.callers.apexOf(caller)
+    if ("refused" in sender) return sender
+    if (this.callers.bindingOf(sender)) return { refused: "access", why: "A bound run cannot delegate a project." }
+    return this.messages.sendToApex(sender, input, performance.now(), check)
+  }
+
   send(caller: AgentCaller, input: AgentsSendInput): Promise<AgentsSendResult> {
     return this.finMessages.send(caller, input)
   }

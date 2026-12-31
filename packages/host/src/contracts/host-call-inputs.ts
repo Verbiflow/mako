@@ -1643,6 +1643,7 @@ const inputs = {
         action: z.union([
           z.literal("plan"),
           z.literal("rules"),
+          z.literal("coordinate"),
           z.literal("list"),
           z.literal("update"),
           z.literal("create"),
