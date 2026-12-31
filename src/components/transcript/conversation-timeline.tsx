@@ -2540,10 +2540,13 @@ function Timeline({
   const wholeWords = useCallback(async (prompt: NavigatorPrompt) => {
     if (holdsWholeWords(prompt) || !liveId) return navigatorWords(prompt, promptAuthors)
     const place = prompt.indexed?.place ?? releasedPromptPlace(liveId, prompt.id)
-    if (!place) return navigatorWords(prompt, promptAuthors)
+    if (!place) throw new Error("This question is no longer available.")
     const whole = await readPromptWords(liveId, place)
+    if (prompt.indexed && !whole.text.startsWith(prompt.indexed.text)) throw new Error("This question changed.")
     const requestId = prompt.indexed?.requestId ?? prompt.exchange?.prompt?.requestId
-    return indexedPromptWords({ requestId, text: whole.text, attachments: whole.attachments }, promptAuthors) ?? whole.text
+    const words = indexedPromptWords({ requestId, text: whole.text, attachments: whole.attachments }, promptAuthors)
+    if (!words) throw new Error("This question is no longer available.")
+    return words
   }, [liveId, promptAuthors])
   // What `show` versioned by name: each turn is read once (`shownVersions`), and only a named show reads this.
   const versions = useMemo(() => ({ versions: shownVersions(exchanges), jump: jumpTo }), [exchanges, jumpTo])
