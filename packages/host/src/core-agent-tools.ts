@@ -1,3 +1,5 @@
+import { modelGrantLogin } from "./base/model-grant.js"
+import type { SessionSettings } from "@mako/sessions/settings"
 import { apiRunUnreachable } from "@mako/protocol/device-runs"
 import { SkillProposalSchema } from "./contracts/skill-tool.js"
 import { HookProposalSchema, McpProposalSchema, RuleProposalSchema } from "./contracts/config-kinds.js"
@@ -161,6 +163,35 @@ export function openAgentTools({ late, live, projectVariables, config, fixtureDe
     if (apiRunOfConversation(id)) return []
     const profile = harnesses.profiles.held(harness)
     return profile?.available && !profile.signInRequired && !profile.stale && !profile.listingFailed ? profile.models : []
+  }
+  const validateModel = async (id: string, settings: SessionSettings) => {
+    const session = live.session(id)
+    if (!session) throw new Error("This Thread closed. Reopen it and choose again.")
+    const resolved = await harnesses.profiles.resolveLaunch(session.harness, session.cwd, settings, {
+      account: live.pinnedAccount(id, session.harness, "move"), exactModel: settings.model,
+    })
+    if (resolved?.model !== settings.model) throw new Error("This choice changed. Keep the current model and ask again.")
+  }
+  if (config.machineAgentFd === undefined) live.asks.delegation = {
+    owner: () => preferences.owner,
+    login: async id => {
+      const session = live.session(id)
+      const context = session?.executionContext
+      if (!session || context?.account.kind !== "configured" || apiRunOfConversation(id)) throw new Error("Choose a signed-in account for this Thread.")
+      const account = context.account
+      const pin = live.pinnedAccount(id, session.harness, "move")
+      const device = await late.cloud?.deviceId()
+      const standing = await harnesses.accounts.heldStanding(session.harness, account.name)
+      const principal = await harnesses.accounts.principal(session.harness, account.name)
+      const state = await harnesses.accounts.signInState(session.harness, account.name)
+      return modelGrantLogin({ device, context, pin, principal, route: standing.route, ...state })
+    },
+    validate: async (id, settings) => {
+      await validateModel(id, settings)
+      const session = live.session(id)
+      if (!session || await harnesses.accounts.limited(session.harness, settings.model))
+        throw new Error("Choose an available model before continuing.")
+    },
   }
   late.threadActs = new ThreadActTool({
     proposeModel: (id, model) => live.asks.proposeModel(id, model, agentAsks),
@@ -413,13 +444,9 @@ export function openAgentTools({ late, live, projectVariables, config, fixtureDe
   }
   late.agentAsks.runs = {
     model: async (id, want) => {
-      const session = live.session(id)
       const settings = live.asks.modelSettings(id, want)
-      if (!session || !settings) throw new Error("This proposal expired. Keep the current model and continue.")
-      const resolved = await harnesses.profiles.resolveLaunch(session.harness, session.cwd, settings, {
-        account: live.pinnedAccount(id, session.harness, "move"), exactModel: want.model,
-      })
-      if (resolved?.model !== want.model) throw new Error("This choice changed. Keep the current model and ask again.")
+      if (!settings) throw new Error("This proposal expired. Keep the current model and continue.")
+      await validateModel(id, settings)
     },
     command: async (id, want, ask) => {
       const agents = late.conversations?.agents

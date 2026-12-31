@@ -3905,6 +3905,16 @@ export function installMockBridge() {
       if (approved && asked.implementsPlan)
         await window.mako!.recordPlanBuild(asked.implementsPlan.plan, { at: Date.now(), conversation: id })
     },
+    liveModelGrant: async (id, _owner, binding, previous, models) => {
+      const snapshot = liveSnapshots.get(id)
+      if (!snapshot?.control || snapshot.control.activeBindingId !== binding || (snapshot.control.modelGrant?.id ?? null) !== previous)
+        throw new Error("Reopen the Thread's model picker.")
+      const modelGrant = models.length ? { id: crypto.randomUUID(), scope: "fixture", login: "fixture", models } : undefined
+      const control = { ...snapshot.control, modelGrant }
+      const revision = snapshot.revision + 1
+      liveSnapshots.set(id, { ...snapshot, control, revision })
+      emit({ type: "live-batch", batch: { id, revision, updates: [], control } })
+    },
     liveSetMode: async (id: string, modeId: string) => {
       const session = acpSessions.get(id)
       if (!session) return

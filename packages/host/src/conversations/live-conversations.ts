@@ -531,7 +531,7 @@ export class LiveConversations {
     this.sideQuestions = new LiveSideQuestions(access)
     const { actions, approvals, questions, checkpoints, assets, transfers, records } = this
     this.events = new LiveEvents(access, { compactions: this.compactions, actions, approvals, questions, checkpoints, assets })
-    this.dispatch = new LiveDispatch(access, { actions, checkpoints, transfers })
+    this.dispatch = new LiveDispatch(access, { actions, checkpoints, transfers, asks: this.asks })
     this.closing = new LiveClosing(access, { records, actions, approvals, transfers, restarts: this.restarts })
     this.threads.registerJournals(records.open())
     this.stopSignInEvents = dependencies.signInEvents?.(receipt => this.recoverSignedIn(receipt))
@@ -2244,7 +2244,7 @@ export class LiveConversations {
         ...(recovering && previous.session.status === "failed" && { status: "ready" as const, error: undefined, failureEvidence: undefined }),
         ...(retune && { settings: retune }),
       },
-      control: { ...control, bindings: to.account || retune ? control.bindings.map(pinned) : control.bindings },
+      control: { ...control, modelGrant: undefined, bindings: to.account || retune ? control.bindings.map(pinned) : control.bindings },
     }
     try {
       this.flush(resident)

@@ -15,6 +15,17 @@ import { OutdatedRestoreSchema, type OutdatedRestore } from "./restore-plan.js"
 export { PromptAttachmentSchema } from "./prompt-attachments.js"
 export { compactionPending, compactionRecovering, quietSwitch } from "./conversation-control-states.js"
 
+/** A local permission for one conversation. The person's selection never changes the model by itself. */
+export const ModelGrantSchema = z.object({
+  id: z.string().uuid(),
+  scope: z.string(),
+  login: z.string(),
+  models: z.array(z.string().min(1).max(300)).min(1),
+  picked: ModelProposalSchema.optional(),
+  pending: z.object({ request: z.string().uuid(), model: z.string() }).optional(),
+})
+export type ModelGrant = z.infer<typeof ModelGrantSchema>
+
 export const ProviderSelectionSchema = SessionSettingsSchema
 export const TransferInputSchema = z.lazy(() => z.object({
   /** Explicit retry of a failed compaction handoff; the host verifies the exact episode and destination. */
@@ -324,6 +335,7 @@ export const ConversationControlSchema = z.lazy(() => z.object({
   /** New episodes and phases use a new wire field so older hosts can still read the rest of the journal. */
   pendingCompactionRecovery: CompactionRecoverySchema.optional(),
   /** What its agent asked the person to let it do through Mako's tools, until they answer (`LiveAsks`). */
+  modelGrant: ModelGrantSchema.optional(),
   modelDecision: z.object({ proposal: ModelProposalSchema, allow: z.boolean() }).optional(),
   asks: z.array(AgentAskSchema).max(32).optional(),
   merges: z

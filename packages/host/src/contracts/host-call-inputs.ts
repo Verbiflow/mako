@@ -3617,6 +3617,14 @@ const inputs = {
   "mako:live-locate": () => z.tuple([z.string(), z.string()]),
   "mako:live-merge-fork": () => z.tuple([z.string(), z.string()]),
   "mako:live-mode": () => z.tuple([z.string(), z.string()]),
+  "mako:live-model-grant": () =>
+    z.tuple([
+      z.string(),
+      z.string(),
+      z.string(),
+      z.union([z.null(), z.string()]),
+      z.array(z.string()),
+    ]),
   "mako:live-page-bundle": () =>
     z.tuple([
       z.string(),
@@ -7048,6 +7056,7 @@ const domains = /* @__PURE__ */ new Map<HostChannel, HostMethodDomain>([
   ["mako:live-locate", "conversations"],
   ["mako:live-merge-fork", "conversations"],
   ["mako:live-mode", "conversations"],
+  ["mako:live-model-grant", "conversations"],
   ["mako:live-page-bundle", "media"],
   ["mako:live-permission", "conversations"],
   ["mako:live-prewarm", "conversations"],

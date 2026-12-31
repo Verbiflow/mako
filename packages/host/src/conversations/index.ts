@@ -1813,6 +1813,10 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
     return desktopProjectSource(project, conversations.projectLinks, deps.peerHistory, threads.store, request, identity)
   })
   const desktopOnly = () => !hostClient().startsWith("gateway:") && !hostSocketCall()?.sessionProof
+  methods.handle("mako:live-model-grant", (id: string, owner: string, binding: string, previous: string | null, models: string[]) => {
+    if (!localHost || !desktopOnly()) throw new Error("Choose models on the computer running this Thread.")
+    return live.asks.delegate(id, owner, binding, previous, models)
+  })
   methods.handle("mako:saved-worktree", async (request: SavedWorktreeRequest) => {
     const started = performance.now()
     const result = desktopOnly() && deps.savedWorktree ? await deps.savedWorktree(request) : null

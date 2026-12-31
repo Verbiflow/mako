@@ -381,6 +381,7 @@ export const HOST_CHANNELS = [
   "mako:live-locate",
   "mako:live-merge-fork",
   "mako:live-mode",
+  "mako:live-model-grant",
   "mako:live-page-bundle",
   "mako:live-permission",
   "mako:live-prewarm",

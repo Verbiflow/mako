@@ -1,3 +1,4 @@
+import type { LiveAsks } from "./live-asks.js"
 import { randomUUID } from "node:crypto"
 import { errorMessage } from "../base/error-message.js"
 import { hostLog, hostWarn } from "../base/host-log.js"
@@ -57,8 +58,9 @@ export function nextQueued(snapshot: Pick<LiveSnapshot, "session" | "requests">)
 }
 
 /** The note and roster travel in the same write as the submitted prompt. */
-function submittedControl(control: ConversationControl, changed: boolean, rosterCleared: boolean): ConversationControl {
+function submittedControl(control: ConversationControl, changed: boolean, rosterCleared: boolean, selected: boolean): ConversationControl {
   const rest = { ...control }
+  if (selected && rest.modelGrant) rest.modelGrant = { ...rest.modelGrant, pending: undefined }
   if (changed) delete rest.noteHeard
   if (rosterCleared) delete rest.rosterForgotten
   return rest
@@ -247,6 +249,7 @@ type DispatchAccess = Pick<LiveAccess,
 
 /** The parts that can hold a conversation's next prompt back, or carry it. */
 interface DispatchParts {
+  asks: LiveAsks
   actions: LiveActions
   checkpoints: LiveCheckpoints
   transfers: LiveTransfers
@@ -481,6 +484,8 @@ export class LiveDispatch {
     const previousCharacters = resident.pendingCharacters
     const previousDisplayPrompt = resident.displayPrompt
     const control = this.access.control(resident)
+    const delegated = !request.tuning && control.modelGrant?.pending?.request === request.id ? control.modelGrant : undefined
+    let tuning = request.tuning
     const driver = resident.driver
     const review = request.review && driver.review.kind === "native" && driver.review.start.via === "call"
       ? { run: driver.review.start.run, target: request.review }
@@ -592,6 +597,8 @@ export class LiveDispatch {
       if (handoff && (!own || target?.status !== "dispatching" || target.nativeDelivery?.evidence.kind !== "prepared")) throw new HandoffRefused("superseded")
       if (handoff && target?.pause === "stop") throw new HandoffRefused("stopped")
       if (handoff && target && dependencies.agents?.()?.admits?.(resident.snapshot.session.id, target) === false) throw new HandoffRefused("withdrawn")
+      // Check before any mail is receipted. Revoking while a transport prepares the turn still stops this send.
+      if (handoff && delegated && !this.parts.asks.authorized(resident, delegated)) throw new HandoffRefused("superseded")
       // Each note it was to carry is admitted again here, as its own send would be: one withdrawn since the fold was
       // planned sends the carrier back to the queue, to be worked out again without it (and refused there alone).
       if (handoff && folded?.requests.some((planned) => planned.joinedInto === request.id && dependencies.agents?.()?.admits?.(resident.snapshot.session.id, resident.snapshot.requests.find((each) => each.id === planned.id) ?? planned) === false))
@@ -614,14 +621,15 @@ export class LiveDispatch {
       const control = this.access.control(resident)
       // An unanswered change may still have replaced the old instructions. Retire their receipt atomically with
       // submission, even if the next message changes them back. A preflight refusal leaves the receipt untouched.
+      const selected = handoff && Boolean(delegated)
       const changed = handoff && noteChanged
       const rosterCleared = handoff && rosterWent && control.rosterForgotten === true
       resident.snapshot = {
         ...resident.snapshot,
         requests: resident.snapshot.requests.map((item) =>
-          item === target ? { ...item, nativePrompt: prompt, nativeDelivery: { ...delivery, evidence: next, ...origin && { origin } } } : item
+          item === target ? { ...item, ...selected && { tuning }, nativePrompt: prompt, nativeDelivery: { ...delivery, evidence: next, ...origin && { origin } } } : item
         ),
-        ...(changed || rosterCleared) && { control: submittedControl(control, changed, rosterCleared) },
+        ...(changed || rosterCleared || selected) && { control: submittedControl(control, changed, rosterCleared, selected) },
       }
       // The handoff commits the fold with the send, in the one write: the carrier takes the words it sends and the
       // messages folded into it leave the queue, each pointing at it. One the person changed meanwhile stays as it is.
@@ -634,7 +642,7 @@ export class LiveDispatch {
       // nor was anything folded into it.
       const unsent = () => {
         if (folded && drawn) resident.updates = resident.updates.filter((update) => update !== drawn)
-        if (rosterCleared || changed) resident.snapshot = { ...resident.snapshot, control }
+        if (rosterCleared || changed || selected) resident.snapshot = { ...resident.snapshot, control }
         const was = new Map(beforeFold.map((item) => [item.id, item]))
         resident.snapshot = { ...resident.snapshot, requests: resident.snapshot.requests.map((item) => (item.id === request.id ? target : folded && was.has(item.id) && item.joinedInto === request.id ? was.get(item.id)! : item)) }
       }
@@ -672,6 +680,10 @@ export class LiveDispatch {
       .prompt(resident, current, async () => {
         timing.gate()
         const active = this.access.control(resident).activeBindingId
+        if (delegated) {
+          tuning = await this.parts.asks.preflight(resident, delegated).catch(() => undefined)
+          if (!tuning) throw new HandoffRefused("superseded")
+        }
         if (review) return review.run(active, review.target, request.tuning, dispatch)
         // A Fin's brief carried again: a Continue goes in its place when the harness's own transcript shows the brief.
         // Read now, in its place in the queue, and sent through the same handoff and Stop as any message.
@@ -754,7 +766,7 @@ export class LiveDispatch {
           ? await timing.wait("attachments", () => preparePromptAsync(dispatch, () => this.access.driverAttachments(request.attachments)))
           : { files: request.attachments, unattached: [] }
         const sent = [text, unattachedNote(unattached)].filter(Boolean).join("\n\n")
-        return stagedCall(resident.snapshot.session.id, "driver.prompt", () => driver.prompt(active, sent, attachments, request.tuning, dispatch))
+        return stagedCall(resident.snapshot.session.id, "driver.prompt", () => driver.prompt(active, sent, attachments, tuning, dispatch))
       })
       .finally(() => timing.done())
       .catch(async (error) => {
@@ -774,6 +786,9 @@ export class LiveDispatch {
         // Refused at its handoff, so never sent: it waits, held, and a Stop's mark on it keeps it the Stop's. One whose
         // reason went away is canceled, never to go.
         if (error instanceof HandoffRefused) {
+          const latest = this.access.control(resident)
+          if (delegated && latest.modelGrant?.id === delegated.id && error.why === "superseded")
+            resident.snapshot = { ...resident.snapshot, control: { ...latest, modelGrant: undefined } }
           const status = error.why === "withdrawn" ? "canceled" : error.why === "refold" ? "queued" : "held"
           resident.snapshot = { ...resident.snapshot, requests: resident.snapshot.requests.map((candidate) =>
             // Refolded, it goes again as never sent: no delivery of its own was attempted, and it drew nothing.

@@ -1,3 +1,4 @@
+import { ModelGrantMenu } from "./model-grant"
 import { isSwitch } from "@/lib/inline-options"
 import { matchesFavorite, type Favorite } from "@/lib/model-favorites"
 import { useModelFavorites } from "@/state/model-favorites"
@@ -273,6 +274,7 @@ function ComposerModels({ view, advanced }: { view: PickerView; advanced(): void
         return row(entry, status.label, profile, status.kind === "unavailable" ? status.reason : undefined)
       })}
       <MenuSeparator />
+      <ModelGrantMenu view={view} />
       <MenuItem ref={allModels} data-all-models className="text-muted-foreground" onSelect={showCatalog}>
         <SearchIcon className="size-4" />
         <span className="flex-1">All models</span>

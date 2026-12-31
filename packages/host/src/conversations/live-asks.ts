@@ -1,7 +1,7 @@
 import { isDeepStrictEqual } from "node:util"
-import { createHash } from "node:crypto"
-import { optionAccepts, type SessionModel } from "@mako/sessions/settings"
-import type { ConversationControl } from "../contracts/conversation-control.js"
+import { createHash, randomUUID } from "node:crypto"
+import { optionAccepts, type SessionModel, type SessionSettings } from "@mako/sessions/settings"
+import { ModelGrantSchema, type ConversationControl, type ModelGrant } from "../contracts/conversation-control.js"
 import type { LiveRequest } from "../contracts/live-conversations.js"
 import type { ThreadActResult } from "../contracts/thread-tools.js"
 import type { AgentAskGate } from "./agent-ask-gate.js"
@@ -25,6 +25,101 @@ export class LiveAsks {
   /** Only exact, available choices on the current harness. An empty catalog grants nothing. */
   models?: (id: string, harness: string) => readonly SessionModel[]
 
+  /** The same device, owner and verified login must still be in use before every delegated send. */
+  delegation?: {
+    owner(): string
+    login(id: string): Promise<string>
+    validate(id: string, settings: SessionSettings): Promise<void>
+  }
+
+  private grantScope(resident: Resident): string {
+    const { session } = resident.snapshot
+    const control = this.host.control(resident)
+    const binding = control.bindings.find(item => item.id === control.activeBindingId)
+    return createHash("sha256").update(JSON.stringify([
+      this.delegation?.owner(), session.id, session.harness, binding?.id, binding?.account, binding?.approvedLogin,
+      session.executionContext?.account, session.executionContext?.identity, session.currentMode, session.launchMode, (session.settings ?? binding?.tuning)?.options,
+    ])).digest("hex")
+  }
+
+  private offered(resident: Resident, model: string, current?: SessionSettings): boolean {
+    const target = this.models?.(resident.snapshot.session.id, resident.snapshot.session.harness).find(item => item.id === model)
+    if (!target || target.unavailable || target.variants?.length || (target.launchId && target.launchId !== model)) return false
+    for (const [id, value] of Object.entries(current?.options ?? {})) {
+      const option = target.options.find(item => item.id === id)
+      if (!option || option.disabledReason || option.change === "launch" || !optionAccepts(option, value)) return false
+    }
+    return true
+  }
+
+  private write(resident: Resident, control: ConversationControl): void {
+    const previous = resident.snapshot
+    resident.snapshot = { ...previous, control }
+    try {
+      this.host.flush(resident)
+    } catch (error) {
+      resident.snapshot = previous
+      throw error
+    }
+  }
+
+  /** Stop and a manual send also cancel a picker edit still waiting for its login check. */
+  private readonly edits = new WeakMap<Resident, symbol>()
+
+  async delegate(id: string, owner: string, binding: string, previous: string | null, models: string[]): Promise<void> {
+    const resident = this.host.require(id)
+    const policy = this.delegation
+    const session = resident.snapshot.session
+    const scope = this.grantScope(resident)
+    const check = () => {
+      const control = this.host.control(resident)
+      if (!policy || !owner || policy.owner() !== owner || control.activeBindingId !== binding ||
+          (control.modelGrant?.id ?? null) !== previous || this.grantScope(resident) !== scope || this.host.require(id) !== resident)
+        throw new Error("The Thread changed. Reopen its model picker.")
+      return control
+    }
+    const before = check()
+    if (!models.length) {
+      this.edits.delete(resident)
+      this.write(resident, { ...before, modelGrant: undefined })
+      return
+    }
+    const current = session.settings ?? before.bindings.find(item => item.id === binding)?.tuning
+    if (!policy || owner === "local" || before.modelDecision || before.asks?.some(ask => ask.want.kind === "model") ||
+        !models.every(model => this.offered(resident, model, current)))
+      throw new Error("Resolve pending model choices and select available models on this harness.")
+    const edit = Symbol()
+    this.edits.set(resident, edit)
+    const login = await policy.login(id)
+    if (resident.stopping || this.edits.get(resident) !== edit) throw new Error("Reopen the picker to allow model choices.")
+    this.edits.delete(resident)
+    const grant = ModelGrantSchema.parse({ id: randomUUID(), scope, login, models: [...new Set(models)] })
+    const latest = check()
+    if (latest.modelDecision || latest.asks?.some(ask => ask.want.kind === "model"))
+      throw new Error("Resolve the new model request first.")
+    this.write(resident, { ...latest, modelGrant: grant })
+  }
+
+  /** Checked again at the synchronous handoff before a message or its mail can be consumed. */
+  authorized(resident: Resident, grant: ModelGrant): boolean {
+    const current = this.host.control(resident).modelGrant
+    return Boolean(this.delegation && current?.id === grant.id && current.pending?.request === grant.pending?.request &&
+      current.pending?.model === grant.pending?.model && this.grantScope(resident) === grant.scope)
+  }
+
+  async preflight(resident: Resident, grant: ModelGrant): Promise<SessionSettings | undefined> {
+    const id = resident.snapshot.session.id
+    const control = this.host.control(resident)
+    const current = resident.snapshot.session.settings ?? control.bindings.find(item => item.id === control.activeBindingId)?.tuning
+    const model = grant.pending?.model
+    if (!model || !grant.models.includes(model) || !this.delegation || !this.authorized(resident, grant) ||
+        !this.offered(resident, model, current)) return undefined
+    if (await this.delegation.login(id) !== grant.login || !this.authorized(resident, grant)) return undefined
+    const settings = { ...current, model }
+    await this.delegation.validate(id, settings)
+    return await this.delegation.login(id) === grant.login && this.authorized(resident, grant) ? settings : undefined
+  }
+
   private choice(resident: Resident, model: string): ModelProposal | undefined {
     const { session, requests } = resident.snapshot
     const control = this.host.control(resident)
@@ -34,25 +129,29 @@ export class LiveAsks {
     if (requests.some(item => item.status === "held" || item.status === "queued" || item.status === "uncertain")) return undefined
     const current = session.settings ?? binding.tuning
     if (current?.model === model || !model || model.length > 300) return undefined
-    const target = this.models?.(session.id, session.harness).find(item => item.id === model)
-    if (!target || target.unavailable || target.variants?.length || (target.launchId && target.launchId !== model)) return undefined
-    for (const [id, value] of Object.entries(current?.options ?? {})) {
-      const option = target.options.find(item => item.id === id)
-      if (!option || option.disabledReason || option.change === "launch" || !optionAccepts(option, value)) return undefined
-    }
+    if (!this.offered(resident, model, current)) return undefined
     const scope = createHash("sha256").update(JSON.stringify([session.id, session.harness, binding.account, binding.approvedLogin, session.executionContext?.account, session.currentMode, current, binding.tuning])).digest("hex")
     return { kind: "model", request: source.id, binding: binding.id, model, scope }
   }
 
   proposeModel(id: string, model: string, gate: AgentAskGate): ThreadActResult {
     const resident = this.host.require(id)
+    const control = this.host.control(resident)
+    const grant = control.modelGrant
+    const valid = grant && this.authorized(resident, grant)
+    if (!model) return { outcome: "choices", models: valid ? grant.models : [] }
     const want = this.choice(resident, model)
     if (!want || resident.snapshot.requests.at(-1)?.status !== "dispatching" || resident.stopping)
       return { refused: "unavailable", why: "Propose an available model on this harness during a running turn with no waiting messages." }
-    const control = this.host.control(resident)
     const open = control.asks?.find(item => item.want.kind === "model")
     if (control.modelDecision || (open && !isDeepStrictEqual(open.want, want)))
       return { refused: "failed", why: "This turn already proposed a model. Leave the choice to the person." }
+    if (grant) {
+      if (!valid || !grant.models.includes(model) || grant.picked && !isDeepStrictEqual(grant.picked, want))
+        return { refused: "unavailable", why: "Choose within the current delegation, once per turn. Omit model to read the choices." }
+      if (!grant.picked) this.write(resident, { ...control, modelGrant: { ...grant, picked: want } })
+      return { outcome: "selected", model, next: "Finish normally. The next message can use this model if the grant still applies." }
+    }
     const ask = gate.ask(id, want)
     return { outcome: "asked", ask: ask.id, next: "Only the person can approve this. Finish your turn normally. Approval starts no work." }
   }
@@ -67,6 +166,16 @@ export class LiveAsks {
 
   /** Consume with admission, after fingerprinting the caller's original input so a retry still finds its receipt. */
   takeModel(resident: Resident, control: ConversationControl, request?: LiveRequest): ConversationControl {
+    if (!request || request.tuning) this.edits.delete(resident)
+    const grant = control.modelGrant
+    if (grant) {
+      if (!request || request.tuning || !this.authorized(resident, grant)) return { ...control, modelGrant: undefined }
+      const picked = grant.picked
+      if (!picked) return control
+      const eligible = request.status === "queued" && !request.pause && !request.continues && !request.review && !request.wake &&
+        resident.snapshot.requests.at(-1)?.status === "completed" && this.modelSettings(resident.snapshot.session.id, picked)
+      return { ...control, modelGrant: { ...grant, picked: undefined, pending: eligible ? { request: request.id, model: picked.model } : undefined } }
+    }
     const decision = control.modelDecision
     if (!decision && !control.asks?.some(item => item.want.kind === "model")) return control
     const next = decision?.allow ? decision.proposal : undefined
@@ -127,15 +236,8 @@ export class LiveAsks {
     const found = control.asks?.find((item) => item.id === ask)
     if (!found) return undefined
     const asks = control.asks?.filter((item) => item !== found)
-    const previous = resident.snapshot
     const modelDecision = found.want.kind === "model" ? { proposal: found.want, allow } : control.modelDecision
-    resident.snapshot = { ...previous, control: { ...control, modelDecision, asks: asks?.length ? asks : undefined } }
-    try {
-      this.host.flush(resident)
-    } catch (error) {
-      resident.snapshot = previous
-      throw error
-    }
+    this.write(resident, { ...control, modelDecision, asks: asks?.length ? asks : undefined })
     return found
   }
 }

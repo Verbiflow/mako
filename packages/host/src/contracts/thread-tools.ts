@@ -74,6 +74,8 @@ export interface ThreadActInput {
 type ThreadActRefusal = "unavailable" | "no-thread" | "not-yours" | "no-title" | "no-apex" | "no-status" | "failed"
 
 export type ThreadActResult =
+  | { outcome: "choices"; models: string[] }
+  | { outcome: "selected"; model: string; next: string }
   | { outcome: "renamed"; title: string }
   | { outcome: "archived"; next: string }
   | { outcome: "restored" }
@@ -317,10 +319,10 @@ export const THREAD_ACT_TOOL: ThreadToolDefinition = {
   filled: ["conversation"],
   mcp: {
     name: "thread",
-    description: "Propose a model for this Thread's next message. Only the person can approve it, even on full access. Mark status or unread immediately. Rename, archive, restore, file under an Apex as its Fin or unfile when asked. You can also name the Thread for its work. Below full access, Mako asks before these changes. Archive is refused while this Thread or its Fins are working or waiting.",
+    description: "Choose an approved model for this Thread's next message. Without delegation, propose one for personal approval. Mark status or unread immediately. Rename, archive, restore, file under an Apex as its Fin or unfile when asked. You can also name the Thread for its work. Below full access, Mako asks before these changes. Archive is refused while this Thread or its Fins are working or waiting.",
     fields: {
       action: "rename, archive, restore, file, unfile, status, unread or model.",
-      model: "model: exact model ID on this harness. Approval starts no work. A message with its own tuning takes precedence.",
+      model: "model: omit to read delegated IDs. Pick one exact ID. No work starts. An explicit choice takes precedence.",
       status: "status: backlog, in-progress, in-review, done or none. status and unread mark it in the list, at once.",
       title: "rename: the new title.",
       apex: "file: the Apex by name or handle; apex list names them.",
