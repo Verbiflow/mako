@@ -121,6 +121,8 @@ export interface Resident {
   transferOpening?: { bindingId: string; said: LiveBatch["updates"] }
   snapshot: LiveSnapshot
   journalSnapshot?: LiveSnapshot
+  /** The last published roster included Fins the journal omits. Send the next roster whole. */
+  resendRoster?: boolean
   journal: LiveJournal
   driver: AdmittedLiveDriver | null
   storageFault?: boolean

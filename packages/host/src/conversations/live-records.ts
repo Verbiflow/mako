@@ -83,9 +83,16 @@ const UNNAMED_READER = "unnamed work"
 /** The largest conversations in memory the readout lists. */
 const HELD_SHOWN = 12
 
+/** A reader may still show these Fins even if the journal advances while the parent is away. */
+export interface UnloadedChildren {
+  revision: number
+  entries: readonly WeakRef<object>[]
+}
+
 /** What an unloaded conversation keeps that its journal does not. */
 interface Unloaded {
   review?: { from: number; through: number }
+  children?: UnloadedChildren
   generation: number
   commands: LiveSnapshot["session"]["commands"]
   activityAt?: number
@@ -99,7 +106,7 @@ interface RecordHooks {
   flush(resident: Resident): void
   storageFailed(resident: Resident, boundary: FailureBoundary): void
   /** A journal was read in; what it names but doesn't keep is read now (`LiveSources.readBase`). */
-  loaded(resident: Resident, reviewed?: number): void
+  loaded(resident: Resident, reviewed?: number, children?: UnloadedChildren): void
   reviewed?(snapshot: LiveSnapshot): number | undefined
   /** Preserve recovery intent before healing a crash's journal; queued inputs still have their original provenance here. */
   recovered?(previous: LiveSnapshot, snapshot: LiveSnapshot): void
@@ -708,7 +715,7 @@ export class LiveRecords {
     this.unloaded.delete(id)
     this.ownBindings(resident)
     this.scheduleSweep()
-    this.hooks.loaded(resident, reviewed)
+    this.hooks.loaded(resident, reviewed, unloaded.children)
     return resident
   }
 
@@ -989,7 +996,10 @@ export class LiveRecords {
     if (tookWorkAt === undefined) this.workAtRest.delete(id)
     else this.workAtRest.set(id, tookWorkAt)
     const reviewed = this.hooks.reviewed?.(snapshot)
+    // The engine owns the Fin entries. Keep only identity evidence for the roster this revision showed.
+    const children = snapshot.nativeAgents?.agents.filter(agent => agent.child)
     this.unloaded.set(id, {
+      children: children?.length ? { revision: snapshot.revision, entries: children.map(agent => new WeakRef(agent)) } : undefined,
       review: reviewed === undefined ? undefined : { from: reviewed, through: snapshot.revision },
       generation: resident.generation,
       commands: snapshot.session.commands,

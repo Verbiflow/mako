@@ -33,6 +33,12 @@ cannot grant access. It has no machine route, archive client, provider, credenti
   Background reads use the same local counter. It stays off the wire. A Fin withdrawal can
   share the previous transcript revision, so only a later issued read at that revision can
   replace it. Background synchronization never holds up a foreground answer.
+- On the owner, reading an evicted parent restores its Fins from their engine. Restoring
+  the same ordered entries at the same journal revision leaves the display revision alone.
+  Otherwise the read itself would advertise a change and queue another read. The owner
+  keeps only weak references for this comparison. A lost reference or a changed roster
+  requires a fresh update, including when the last Fin goes away. Access checks still run
+  on every request.
 - Set `busy: true` only for an owner-confirmed working or waiting row. Keep its actual activity
   timestamp through restarts and clear the flag on settlement. The ordinary seven-day limit then
   applies immediately, including the usual hold for an open reader.
