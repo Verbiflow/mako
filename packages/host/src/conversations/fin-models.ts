@@ -165,13 +165,16 @@ export class FinModels {
   }
 
   /** Only destination slot names are tool arguments. Labels may be email addresses. */
-  async accountOptions(harness: string, model?: string, pinned?: string): Promise<string> {
+  async accountOptions(harness: string, model?: string, pinned?: string, child?: string): Promise<string> {
     const rows = await this.deps.accounts?.(harness, undefined, true, model).catch(() => undefined)
-    const names = rows?.filter(row => !row.unusable && !row.spent && !row.unread && /^[a-z0-9][a-z0-9_-]{0,63}$/i.test(row.name))
-      .map(row => row.name + (row.active ? " (active)" : "") + (row.name === pinned ? " (pinned)" : ""))
-    return names?.length
-      ? `After the person chooses, pass account with an exact name from this destination: ${names.join(", ")}.`
-      : "Ask the person to check the sign-in where the Fin runs."
+    const choices = rows?.filter(row => !row.unusable && !row.spent && !row.unread && /^[a-z0-9][a-z0-9_-]{0,63}$/i.test(row.name))
+    if (!choices?.length) return "Ask the person to check the sign-in where the Fin runs."
+    const names = choices.map(row => row.name + (row.active ? " (active)" : "") + (row.name === pinned ? " (pinned)" : ""))
+    const options = `After the person chooses, pass account with an exact name from this destination: ${names.join(", ")}.`
+    if (!child || !pinned) return options
+    const alternatives = choices.filter(row => row.name !== pinned)
+      .map(row => `agents_move ${JSON.stringify({ child, harness, account: row.name })}`)
+    return alternatives.length ? `${options} To keep this Fin’s model, use ${alternatives.join(" or ")}.` : options
   }
 
   /** Read the named login where the Fin runs. An absent login must never resolve to the active one. */

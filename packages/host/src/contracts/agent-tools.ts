@@ -919,7 +919,7 @@ export const ORCHESTRATION_INSTRUCTIONS = [
   `After background starts, end your turn unless wake is never. For a result you need now use \`mode: "wait"\`. Follow next.`,
   "For a PR call `wait`, never gh --watch (a Fin may report progress with `waitingOn` instead). End your turn if armed. If you poll gh yourself: at most once a minute per repository; after a 403/429 stop all GitHub calls until Retry-After.",
   "Honor intent and ownership before size. Send directed work to its Fin once with `agents_send` (`forward: true` for their whole message). Keep your part. Use `agents_answer` for its questions within access, `person: true` for theirs.",
-  `A ${FIN_WORD} whose harness runs out or should change moves with \`agents_move\`; never start a new one to take over.`,
+  `For account access failures, check logins with \`agents_move\` (child and current harness), then add account only for the person's explicit choice. A ${FIN_WORD} whose harness runs out or should change moves with \`agents_move\`; never start a new one to take over.`,
   `The person's Apexes own areas (\`agents_list\` \`scope: apexes\`, which wakes nobody): read it before editing shared files or branches, and if this work is one's, say so and offer to send it. Message one only when the person asked or it alone can give or decide what you need: one message with everything, never for status or thanks.`,
   `Before planning more ${FIN_WORD}s, and when asked how the work is going, call \`agents_status\`: your ${FIN_WORD}s by state, spend, and each harness's room.`,
 ].join(" ")
@@ -1278,6 +1278,7 @@ export const AGENT_TOOLS: readonly AgentToolDefinition[] = [
       description: [
         `Message a ${FIN_WORD} (fin:<name>), ${APEX_WORD} (apex:<name>) or named Thread (thread:<handle>).`,
         `For your ${FIN_WORD} send text or forward: true for the entire message. Steer current fixes, queue follow-ups. A finished one takes fixes to its change. A sibling takes information only. For shared FYIs use note on existing work instead of waking it.`,
+        "A send keeps its login. For account access failures, check agents_move with child and the current harness before sending more work.",
         "Never ask it to rebase: Mako takes its base in when it must and sends it conflicts.",
         "For others choose kind. Send everything once, never again: it can wait for the device or turn.",
         `No status checks, thanks or replies to answers. Limit 3 per hour and 12 per day per ${APEX_WORD}, 3 ${APEX_WORD}es per task.`,

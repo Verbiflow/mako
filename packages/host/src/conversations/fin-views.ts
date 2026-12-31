@@ -310,7 +310,10 @@ export class FinViews {
         cloudWorking.unconfirmedAt === (cloudWorking.epoch ?? 1) ? "The last check could not confirm this Fin. List it again to check its owner without waking it." :
         !cloud?.unavailable && cloud?.running === 0 ? "The account last reported no running machines." : undefined)
       )
+      const recovery = state.kind === "ended" && state.outcome === "failed" && reading.conversation
+        ? this.states.accountRecovery(edge, reading.conversation) : undefined
       fins.push({
+        ...(recovery && { recovery }),
         ...(unconfirmed && { unconfirmed: `Last known working. ${unconfirmed}` }),
         ...(asleep && { asleep: CLOUD_FIN_ASLEEP }),
         name: edge.name,

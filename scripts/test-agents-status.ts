@@ -12,7 +12,7 @@ import o200kBase from "js-tiktoken/ranks/o200k_base"
 import { unwatchedWork } from "@mako/host/base/event-loop"
 import type { HarnessStanding } from "@mako/host/contracts/account-usage"
 import { AGENT_TOOL_ROLES, STATUS_LISTED, STATUS_SPEND_BASIS, type AgentsStartInput, type AgentsStatusInput } from "@mako/host/contracts/agent-tools"
-import type { AgentRefused, ChildState } from "@mako/host/contracts/agents"
+import { edgeStopped, type AgentRefused, type ChildState } from "@mako/host/contracts/agents"
 import type { LiveRequest } from "@mako/host/contracts/live-conversations"
 import type { LiveSessionState, TokenCounts } from "@mako/host/contracts/providers-acp"
 import { decodeRuntimeValue } from "@mako/host/contracts/runtime-value"
@@ -21,6 +21,7 @@ import { conversationBuckets, harnessRow, spendOf, statusAnswer, threadSpendOf, 
 import { AgentAnswerSchema, declareAgentMethods, registerAgentTools } from "@mako/host/conversations/agent-tools"
 import { StartQueue } from "@mako/host/conversations/start-queue"
 import { startConversationMcp } from "@mako/host/tools/conversation-mcp"
+import { claudeFailureEvidence } from "@mako/host/harnesses/claude/failure-evidence"
 import { HostMethods } from "@mako/host/transport/methods"
 import { z } from "zod"
 import { AgentsWorld, type WorldAccount } from "./lib/agents-world.ts"
@@ -381,6 +382,18 @@ for (const role of AGENT_TOOL_ROLES) {
 }
 
 // ── An Apex on the scripted model calls it through its `mako` server ──
+async function parentTools(host: AgentsWorld, parent: Awaited<ReturnType<AgentsWorld["apex"]>>) {
+  const methods = new HostMethods({ fixtureDesk: false, route: async () => ({ handled: false }), presentHistory: (value) => value, breadcrumb: () => {}, declaring: async () => {}, work: unwatchedWork })
+  declareAgentMethods(methods, () => host.agents)
+  const server = new McpServer({ name: "mako", version: "1.0.0" })
+  registerAgentTools(server, { invoke: async (channel, args) => AgentAnswerSchema.parse(decodeRuntimeValue(await methods.invoke(channel, args))), caller: () => parent.caller, filled: () => ({ cwd: host.root }) }, "lead")
+  const [serverSide, clientSide] = InMemoryTransport.createLinkedPair()
+  await server.connect(serverSide)
+  const client = new Client({ name: "apex", version: "1.0.0" })
+  await client.connect(clientSide)
+  return client
+}
+
 const root = mkdtempSync(join(tmpdir(), "mako-agents-status-"))
 const LIMIT = "You've hit your usage limit"
 const RESET = Date.now() + 3 * 60 * MINUTE
@@ -470,14 +483,7 @@ try {
   await start("waits", "codex", { queue: true })
   await start("next", "codex", { after: ["busy-1"] })
 
-  const methods = new HostMethods({ fixtureDesk: false, route: async () => ({ handled: false }), presentHistory: (value) => value, breadcrumb: () => {}, declaring: async () => {}, work: unwatchedWork })
-  declareAgentMethods(methods, () => world.agents)
-  const server = new McpServer({ name: "mako", version: "1.0.0" })
-  registerAgentTools(server, { invoke: async (channel, args) => AgentAnswerSchema.parse(decodeRuntimeValue(await methods.invoke(channel, args))), caller: () => apex.caller, filled: () => ({ cwd: root }) }, "lead")
-  const [serverSide, clientSide] = InMemoryTransport.createLinkedPair()
-  await server.connect(serverSide)
-  const client = new Client({ name: "apex", version: "1.0.0" })
-  await client.connect(clientSide)
+  const client = await parentTools(world, apex)
   const call = async (args: AgentsStatusInput) => {
     const answer = await client.callTool({ name: "agents_status", arguments: { ...args } })
     const text = ToolText.parse(answer.content)[0]!.text
@@ -584,4 +590,81 @@ try {
   for (const conversation of world.live.listed().map((summary) => summary.session.id)) world.release(conversation)
   await world.close()
   rmSync(root, { recursive: true, force: true })
+}
+
+// Both logins still exist. A plan refusal is visible to a Claude parent even in compact MCP output.
+const recoveryRoot = mkdtempSync(join(tmpdir(), "mako-account-status-"))
+const repair = new AgentsWorld({
+  root: recoveryRoot,
+  catalogs: CATALOGS,
+  defaults: { claude: { model: "claude-opus" } },
+  accounts: { claude: [{ name: "default" }, { name: "team" }] },
+  selected: { claude: "default" },
+  script: turn => {
+    if (turn.text.includes("You're fin:denied"))
+      turn.world.endWith(turn.conversation, { fail: "Your subscription does not allow access to this organization." })
+    if (turn.text.includes("New instruction")) {
+      const fail = 'API Error: 403 {"error":{"type":"oauth_org_not_allowed"}}'
+      turn.world.endWith(turn.conversation, { fail, failureEvidence: claudeFailureEvidence(fail, undefined) })
+    }
+    return "Done."
+  },
+})
+try {
+  const parent = await repair.apex("claude", "auto")
+  const client = await parentTools(repair, parent)
+  const tool = async (name: string, args: Record<string, string>) => {
+    const result = ToolResult.parse(await client.callTool({ name, arguments: args }))
+    const text = result.content[0]!.text
+    assert.ok(!result.isError, text)
+    return text
+  }
+  const offered = (await client.listTools()).tools.find(item => item.name === "agents_move")
+  assert.ok(offered?.inputSchema.properties?.account)
+  const start = async (name: string) => kept(await repair.agents.start(parent.caller, {
+    name, harness: "claude", account: "team", clientKey: name, cwd: recoveryRoot, brief: { objective: name },
+  }))
+  const other = await start("other")
+  await repair.settle()
+  kept(await repair.agents.stop(parent.caller, { child: "other", reason: "Pause" }))
+  const denied = await start("denied")
+  const id = denied.conversation!
+  await until("subscription refusal", () => repair.live.session(id)?.status === "failed")
+  await repair.settle()
+  const check = { child: denied.child!, harness: "claude" }
+  const status = DoorStatus.parse(JSON.parse(await tool("agents_status", {})))
+  const row = status.list.find(item => item.name === "denied")
+  assert.ok(String(row?.why).includes("agents_move " + JSON.stringify(check)), JSON.stringify(row))
+  const preview = await tool("agents_move", check)
+  assert.match(preview, /default .*active.*team .*pinned/)
+  const choice = { ...check, account: "default" }
+  const reply = z.object({ moved: z.array(z.object({ hears: z.string() })) }).parse(JSON.parse(preview))
+  assert.ok(reply.moved[0]!.hears.includes("agents_move " + JSON.stringify(choice)))
+  assert.equal(repair.live.pinnedAccount(id, "claude"), "team")
+  const turns = () => repair.prompts.filter(prompt => prompt.conversation === id)
+  assert.equal(turns().length, 1)
+  assert.match(await tool("agents_send", { to: denied.child!, text: "New instruction" }), /agents_move/)
+  await repair.settle()
+  assert.equal(repair.live.pinnedAccount(id, "claude"), "team")
+  assert.equal(turns().length, 2)
+  assert.equal(repair.live.session(id)?.failureEvidence?.kind, "permission")
+  assert.match(await tool("agents_status", {}), /agents_move/)
+  assert.match(await tool("agents_move", choice), /"state":"moved"/)
+  assert.equal(repair.live.pinnedAccount(id, "claude"), "default")
+  assert.equal(repair.live.session(id)?.settings?.model, "claude-opus")
+  assert.equal(turns().length, 2)
+  assert.doesNotMatch(await tool("agents_status", {}), /agents_move/)
+  assert.doesNotMatch(await tool("agents_send", { to: denied.child!, text: "Fresh task" }), /agents_move/)
+  await repair.settle()
+  assert.equal(turns().length, 3)
+  assert.match(turns()[2]!.text, /Fresh task/)
+  assert.equal(repair.launches.filter(item => item.conversation === id).at(-1)?.account, "default")
+  assert.ok(edgeStopped(repair.store.edges().of(other.child!)))
+  assert.equal(repair.live.pinnedAccount(other.conversation!, "claude"), "team")
+  assert.equal(repair.prompts.filter(item => item.conversation === other.conversation).length, 1)
+  console.log("Claude parent on Auto checked a refused pin and moved only that Fin through MCP. No replay or stop release.")
+  await client.close()
+} finally {
+  await repair.close()
+  rmSync(recoveryRoot, { recursive: true, force: true })
 }

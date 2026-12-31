@@ -32,6 +32,7 @@ const BASE_WATCH_ACTOR: Actor = { kind: "service", name: "apex" }
 
 /** What a message into a Fin's Thread attaches: what `reachOf` passed, or with `passedOn` what the person's own message granted. */
 interface Attaching {
+  fromParent?: boolean
   closes?: readonly string[]
   refs?: readonly string[]
   passedOn?: string[]
@@ -231,13 +232,14 @@ export class FinDeliveries {
         const result = await moving
         if ("refused" in result) return result
       }
+      const recovery = attaching.fromParent && conversation && this.states.accountRecovery(stopped, conversation)
       const sent = await this.sendInto(stopped, request, text, attachments, actor, want, crossing, automatic, attaching)
-      if ("refused" in sent) return sent
+      if ("refused" in sent) return recovery ? { ...sent, why: `${sent.why} ${recovery}` } : sent
       const transfer = conversation ? this.deps.live.held(conversation)?.control?.transfers.find(item => item.input.id === request) : undefined
       const fresh = transfer?.state.kind === "accepted" && transfer.state.manifest.includesBase
       const continuity = sent.continuity ?? (fresh ? "fresh" : sent.deduped ? undefined : sent.delivery === "queued" && !warm ? "pending" : warm ? "reuse" : "reopen")
       const hears = fresh ? `A fresh session received the transcript and message for ${stopped.name}.` : sent.hears
-      return { ...sent, ...(continuity && { continuity }), hears: hears + (crossing.worktree ? ` ${crossing.worktree}` : "") }
+      return { ...sent, ...(continuity && { continuity }), hears: [hears, crossing.worktree, recovery].filter(Boolean).join(" ") }
     } finally {
       crossings.delete(crossing)
       if (!crossings.size) this.crossings.delete(stopped.child)

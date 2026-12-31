@@ -388,6 +388,23 @@ export class FinStates {
     return { reading, state: childState(edge, reading, this.journalOf(edge.child)) }
   }
 
+  /** Point the parent at the destination's own account list without probing a provider during status or delivery. */
+  accountRecovery(edge: ThreadParent, conversation: string): string | undefined {
+    if (edge.placed || edgeStopped(edge)) return undefined
+    const live = this.deps.live
+    const session = live.session(conversation)
+    if (session?.status !== "failed") return undefined
+    const failure = session.failureEvidence?.kind ?? lastRequest(live.held(conversation)?.requests, request => request.status !== "held" && request.status !== "queued")?.failure
+    if (failure !== "plan" && failure !== "permission" && failure !== "auth" && failure !== "wrong-account") return undefined
+    const harness = session.harness
+    // A same-harness move can leave the failed session connected until the next message.
+    const pinned = live.pinnedAccount(conversation, harness)
+    const ran = session.executionContext?.account
+    if (!pinned || (ran?.kind === "configured" && ran.name !== pinned)) return undefined
+    const check = JSON.stringify({ child: edge.child, harness })
+    return `A turn failed on the pinned login. Check with agents_move ${check}. Add only account with the exact login the person chooses in this Thread. Keep the model and never replay a turn.`
+  }
+
   stateOf(edge: ThreadParent): ChildState {
     return this.snapshot(edge).state
   }
