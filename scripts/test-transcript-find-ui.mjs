@@ -192,6 +192,40 @@ async function checkFind() {
     assert.deepEqual(prompt, { text: "Turn 21: ", inView: true })
     console.log(`PASS (${look}): ordinary transcript text is found and lit`)
 
+    // WebKit can return an empty rect even after a skipped peer disclosure opens. Model that one
+    // measurement in Chromium so the test fails if Find scrolls to zero and loses the selected turn.
+    await evaluate(`(() => {
+      const box = document.createElement("div")
+      box.id = "peer-scroll"
+      box.style.cssText = "height:100px;overflow:auto"
+      box.innerHTML = '<div style="height:800px"></div><div data-exchange="peer" style="content-visibility:auto"><details data-peer-messages><summary>2 messages</summary><p>Receipt withheld</p></details></div>'
+      const host = ${TURN}
+      host.prepend(box)
+      box.scrollTop = 200
+      const measure = Range.prototype.getBoundingClientRect
+      Range.prototype.getBoundingClientRect = function () {
+        if (box.contains(this.startContainer) && box.lastElementChild.style.contentVisibility === 'auto' && box.scrollTop === 200) return new DOMRect()
+        return measure.call(this)
+      }
+      window.restorePeer = () => { Range.prototype.getBoundingClientRect = measure; box.remove() }
+      document.querySelector('[data-transcript-find] input').select()
+      return true
+    })()`)
+    try {
+      page.insertText("Receipt withheld")
+      await until(`(() => {
+        const hit = [...CSS.highlights.get('mako-find-current')][0]
+        if (hit?.toString() !== "Receipt withheld") return false
+        const box = document.querySelector("#peer-scroll")
+        const turn = hit.startContainer.parentElement.closest("[data-exchange]")
+        const at = hit.getBoundingClientRect(), frame = box.getBoundingClientRect()
+        return turn?.dataset.exchange === "peer" && turn.style.contentVisibility === "auto" &&
+          turn.querySelector("details").open && at.height > 0 && at.top >= frame.top && at.bottom <= frame.bottom
+      })()`, `${look}: the same peer message is open, visible and lit after scrolling`)
+    } finally {
+      await evaluate("window.restorePeer(), true")
+    }
+
     // Escape closes the bar, the lights go out and the focus goes back.
     key("Escape")
     await until("document.querySelector('[data-transcript-find]') === null", `${look}: the bar closes`)

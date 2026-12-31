@@ -250,7 +250,18 @@ export const TranscriptFind = memo(function TranscriptFind({ viewport, onReveal 
       // The browser opens a matching disclosure for native Find. Our range walk must do the same before measuring.
       const peers = range.startContainer.parentElement?.closest<HTMLDetailsElement>("details[data-peer-messages]")
       if (peers) peers.open = true
-      scrollRangeIntoView(range, root)
+      // WebKit can still skip the offscreen turn after opening its disclosure. A zero rect would scroll
+      // toward the start and unmount the very match we found. Lay out just this turn for the measurement.
+      const turn = peers?.closest<HTMLElement>("[data-exchange]")
+      if (turn && !range.getBoundingClientRect().height) {
+        const previous = turn.style.contentVisibility
+        turn.style.contentVisibility = "visible"
+        try {
+          scrollRangeIntoView(range, root)
+        } finally {
+          turn.style.contentVisibility = previous
+        }
+      } else scrollRangeIntoView(range, root)
     }
     light()
   }, [viewport, light])
