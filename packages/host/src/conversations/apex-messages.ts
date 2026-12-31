@@ -121,7 +121,7 @@ export class ApexMessages {
    * owed outlast this host.
    */
   async sendToApex(sender: Apex, input: AgentsSendInput, began: number, projectReady?: (conversation: string) => boolean): Promise<AgentsSendResult> {
-    const op = `send:${sender.session}:${input.clientKey}`
+    const op = `${projectReady ? "coordinate" : "send"}:${sender.session}:${input.clientKey}`
     const store = this.deps.store()!
     const above = store.edges().of(sender.thread)
     if (above) return this.deps.refuse(op, "access", `Only a Thread at the top of a tree messages another, and this Thread is a ${FIN_WORD} of ${above.parent}. Report what you need from ${input.to} to your lead with agents_report: whether to ask is its call. Nothing was sent.`)
@@ -215,11 +215,15 @@ export class ApexMessages {
         queueMicrotask(() => this.deps.apexes()?.healthMoved())
         if (files.length) await this.deps.live.holdAttachments?.(request, files)
         try {
+          if (projectReady) store.recordProjectHandoff(input.clientKey, conversation)
           this.deps.live.submit(conversation, request, text, files, undefined, undefined, undefined, { kind: "agent", session }, input.reply === "none" ? { notification: true } : {})
         } catch (error) {
           if (!existed) store.dropApexMessage(request)
           throw error
         }
+        // A kept outgoing message alone proves no acceptance. Record it only after submit
+        // returns, outside the catch that drops a refused message.
+        if (projectReady) store.recordProjectHandoff(input.clientKey, conversation, request)
         const queued = this.deps.queuedDelivery(conversation, name, ready)
         sent = queued
         if (ready !== "idle" && input.deliver === "steer") {

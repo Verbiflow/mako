@@ -6,6 +6,11 @@ import { accessModeId } from "@mako/host/contracts/access"
 import type { ApexActInput } from "@mako/host/contracts/apexes"
 import { Apexes } from "@mako/host/conversations/apexes"
 import { ProjectApexes } from "@mako/host/conversations/project-apex"
+import { registerThreadTools, ThreadMoveAnswerSchema } from "@mako/host/conversations/thread-move-tool"
+import { hostCallSchema } from "@mako/host/contracts/host-call-inputs"
+import { Client } from "@modelcontextprotocol/sdk/client/index.js"
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { AgentsWorld } from "./lib/agents-world.ts"
 
 const root = await mkdtemp(join(process.env.MAKO_THREAD_SCRATCH_DIR ?? tmpdir(), "project-delegation-"))
@@ -71,16 +76,67 @@ try {
       throw new Error("Lost reply")
     },
   })
+  const server = new McpServer({ name: "mako", version: "0" })
+  let active = failed
+  registerThreadTools(server, {
+    caller: () => world.caller(draft.conversation),
+    invoke: async (channel, args) => {
+      assert.equal(channel, "mako:apex-act")
+      const [actor, input] = hostCallSchema("mako:apex-act").parse(args)
+      return ThreadMoveAnswerSchema.parse(await active.act(actor, input))
+    },
+  })
+  const [ends, starts] = InMemoryTransport.createLinkedPair()
+  await server.connect(starts)
+  const client = new Client({ name: "test", version: "0" })
+  await client.connect(ends)
+  const inspect = async (input: ApexActInput) => {
+    const result = await client.callTool({ name: "apex", arguments: { ...input } })
+    assert.ok(Array.isArray(result.content))
+    const message = result.content[0]?.text
+    assert.equal(typeof message, "string")
+    return ThreadMoveAnswerSchema.parse(JSON.parse(message.replace(/^refused: [^\n]+\n/, "")))
+  }
   const lost = { action: "coordinate", name: "Review", text: "Review statement", clientKey: "lost" } as const
-  const uncertain = await failed.act(caller, lost)
+  const uncertain = await inspect(lost)
   assert.ok("refused" in uncertain && uncertain.refused === "failed")
   const rows = world.live.listed().length
-  assert.ok("refused" in await apexes.act(caller, lost))
+  active = apexes
+  await world.settle()
+  const empty = await inspect(lost)
+  assert.equal(empty.status, "launched", JSON.stringify(empty))
+  assert.equal(typeof empty.thread, "string")
   assert.equal(world.live.listed().length, rows)
   assert.equal(world.prompts.length, beforeRefusal)
+  const accepted = { ...lost, name: "Ledger", text: "Check the ledger", clientKey: "ledger" }
+  const send = world.agents.sendProject.bind(world.agents)
+  let request: string | undefined
+  world.agents.sendProject = async (...args) => {
+    const reply = await send(...args)
+    if ("request" in reply) request = reply.request
+    throw new Error("Lost acknowledgement")
+  }
+  assert.equal((await inspect(accepted)).refused, "failed")
+  world.agents.sendProject = send
+  assert.ok(request)
+  const ledger = store.apexMessage(request)!
+  await world.settle()
+  assert.equal((await inspect(accepted)).request, request)
+  assert.equal((await inspect({ ...accepted, text: "Different brief" })).refused, "invalid")
+  world.archived.add(ledger.conversation)
+  assert.equal((await inspect(accepted)).refused, "unavailable")
+  world.archived.delete(ledger.conversation)
+  const interrupted = { ...lost, name: "Totals", text: "Check monthly totals", clientKey: "totals" }
+  const submit = world.live.submit.bind(world.live)
+  world.live.submit = () => { throw new Error("Submission interrupted") }
+  assert.ok((await inspect(interrupted)).refused)
+  world.live.submit = submit
+  const unknown = await inspect(interrupted)
+  assert.equal(unknown.status, "unconfirmed", JSON.stringify(unknown))
+  assert.equal(typeof unknown.thread, "string")
   const create = { name: "Receipts", text: "Verify receipts", clientKey: "receipts" }
   const answers = await Promise.all([delegate(create), delegate(create)])
-  assert.equal(answers.filter(row => "refused" in row).length, 1)
+  assert.equal(answers.filter(row => "outcome" in row && row.outcome === "coordinated").length, 1)
   const started = answers.find(row => "outcome" in row && row.outcome === "coordinated")
   assert.ok(started && "outcome" in started && started.outcome === "coordinated", JSON.stringify(answers))
   await world.settle()
@@ -93,7 +149,8 @@ try {
   assert.ok("conversation" in child && child.conversation)
   await world.settle()
   assert.equal(store.edges().of(store.journalPlacement(child.conversation)!.thread)?.parent, started.thread)
-  assert.ok("refused" in await delegate(create))
+  const prior = await delegate(create)
+  assert.ok("outcome" in prior && prior.outcome === "handoff-status" && prior.status === "accepted")
   assert.equal(world.prompts.filter(row => row.conversation === conversation && row.text.includes("Verify receipts")).length, 1)
   world.archived.add(existing.conversation)
   assert.ok("refused" in await delegate({ ...task, clientKey: "archive" }))
@@ -119,9 +176,22 @@ try {
   const stopped = await reopened.act(world.caller(draft.conversation), { ...task, to: started.thread, clientKey: "cold", action: "coordinate" })
   assert.ok("refused" in stopped, "a cold recipient cannot be woken by project selection")
   const repeated = await reopened.act(world.caller(draft.conversation), { ...create, action: "coordinate" })
-  assert.ok("refused" in repeated && repeated.why.includes("already attempted"), JSON.stringify(repeated))
+  assert.ok("outcome" in repeated && repeated.outcome === "handoff-status" && repeated.status === "accepted", JSON.stringify(repeated))
+  active = reopened
+  const beforeInspection = world.prompts.length
+  assert.deepEqual(await inspect(lost), empty)
+  assert.deepEqual(await inspect(interrupted), unknown)
+  const receipt = await inspect(accepted)
+  assert.equal(receipt.status, "accepted")
+  assert.equal(receipt.thread, ledger.thread)
+  assert.equal(receipt.request, request)
+  assert.equal((await inspect({ ...accepted, name: "Other" })).refused, "invalid")
+  await client.close()
+  await world.settle()
+  assert.equal(world.prompts.length, beforeInspection)
+  assert.equal(world.live.snapshot(ledger.conversation)?.requests.filter(row => row.id === request).length, 1)
   assert.equal(world.live.snapshot(conversation)?.requests.filter(request => request.text.includes("Verify receipts")).length, 1)
-  console.log("Direct project work, ordinary Thread reuse and creation, nested Fin, dedupe, archive and stop protections passed.")
+  console.log("Project work, ordinary Thread reuse and creation, nested Fin, dedupe, archive, stop and MCP receipt recovery across restart passed.")
 } finally {
   await world.close()
   await rm(root, { recursive: true, force: true })

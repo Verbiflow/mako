@@ -176,8 +176,11 @@ cross-Thread channel. It keeps its own notes. Only include evidence the recipien
 This operation is local. It checks the project, account and access, and refuses archived, stopped,
 cold, ambiguous or nested recipients. An older Thread with multiple Sessions remains available
 through its direct conversation. No Thread is moved or promoted. A binding change or an uncertain
-response never triggers a second send or a replacement Thread. A repeated key is refused even
-after restart. Check the original Thread before taking further action.
+response never triggers a second send or a replacement Thread. Repeat the same inputs and key to inspect the
+receipt after a lost reply, even after restart. The original Session and current access must still
+match. A launch identifies the new Thread. Acceptance identifies its request and does not promise
+that the work finished. An unconfirmed send requires checking the recipient before any further
+action. Inspection never wakes a Thread, resends the assignment or deletes an empty launch.
 
 Run `node_modules/.bin/tsx --tsconfig tsconfig.scripts.json scripts/test-project-delegation.ts` for the
 scripted project Apex, an existing Thread, a new independent Thread and its Fin.

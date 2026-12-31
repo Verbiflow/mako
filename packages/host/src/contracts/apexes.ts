@@ -1016,6 +1016,7 @@ export interface ApexActInput {
 }
 
 export type ApexActResult =
+  | { outcome: "handoff-status"; status: "accepted" | "launched" | "unconfirmed"; thread?: string; request?: string; next: string }
   | { outcome: "coordinated"; thread: string; request: string; delivery: import("./agent-tools.js").AgentsSent["delivery"]; hears: string; deduped?: true }
   | { outcome: "created"; apex: { thread: string; name: string; conversation: string }; next: string }
   | { outcome: "promoted" | "updated"; apex: ApexEntry; next: string }

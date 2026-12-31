@@ -86,10 +86,9 @@ export class ProjectApexes {
     if (!canLead()) return unavailable
     const key = namedUuid(JSON.stringify(["coordinate", own.thread, input.clientKey]))
     try {
-      if (!store.reserveProjectHandoff(key, caller.session, { to, name, text }))
-        return { refused: "invalid", why: "This handoff was already attempted. Check the original receipt or Thread. Nothing was sent again." }
-      if (store.journalPlacement(key)) return unavailable
-      if (name) {
+      const { first, result } = store.reserveProjectHandoff(key, caller.session, { to, name, text })
+      if (first && store.journalPlacement(key)) return unavailable
+      if (first && name) {
         const worktree = await runtime.worktrees?.(key, folder, name)
         if (!canLead()) return unavailable
         await runtime.startLive(source.harness, folder, {
@@ -98,12 +97,29 @@ export class ProjectApexes {
         })
       }
       const thread = to ?? store.journalPlacement(key)?.thread
+      if (!thread && !first) return { outcome: "handoff-status", status: "unconfirmed", next: "No launch confirmed. Check this same key later. Do not repeat the task." }
       if (!thread || thread === own.thread) return unavailable
       const id = ThreadIdSchema.parse(thread)
       const sessions = store.thread(id)?.sessions
       const sessionId = sessions?.length === 1 ? sessions[0] : undefined
       const conversation = sessionId && store.conversationsOf(sessionId).at(-1)
       if (!sessionId || !conversation || (!to && conversation !== key)) return unavailable
+      const inScope = () => !this.deps.archived?.(conversation) && !store.apex(id) && !store.edges().of(id) && !boundTreeOf(store, id) &&
+        store.markEntry(id)?.status !== "done" && store.journalBelongsTo(conversation, owner) &&
+        store.thread(id)?.sessions.length === 1 && store.journalPlacement(conversation)?.thread === id &&
+        store.conversationsOf(sessionId).at(-1) === conversation
+      if (!first) {
+        // Listed metadata suffices even after restart. Never load or wake a recipient to check a receipt.
+        const session = runtime.live.session(conversation)
+        const access = sessionAccessTier(session)
+        if (!session || !access || !childAccess(tier, access) || !inScope() || checkoutKey(this.deps.project(session.cwd)) !== checkoutKey(folder) ||
+            (result !== true && "conversation" in result && result.conversation !== conversation)) return unavailable
+        if (result !== true && result.stage === "accepted")
+          return { outcome: "handoff-status", status: "accepted", thread, request: result.request, next: "The Thread accepted this request. Check its reply for progress. Do not resend." }
+        if (!to && result !== true && result.stage === "reserved")
+          return { outcome: "handoff-status", status: "launched", thread, next: "The Thread was created. No send was recorded yet. Inspect this Thread before assigning work. Do not start another." }
+        return { outcome: "handoff-status", status: "unconfirmed", thread, next: "Check this Thread for the assignment. Do not repeat it automatically." }
+      }
       const ready = (selected: string) => {
         const session = runtime.live.session(conversation)
         // An empty new root can still be launching. Only its own first handoff can queue
@@ -115,18 +131,16 @@ export class ProjectApexes {
           !!held && !held.elsewhere && !held.permissions?.length &&
           (launching || (session.connection === "connected" && (session.status === "ready" || session.status === "running"))) &&
           !/cancel|interrupt|abort|fail/i.test(session.lastStop ?? "") && !held.requests.some(request => request.status === "held") &&
-          !this.deps.archived?.(conversation) && !store.apex(id) && !store.edges().of(id) && !boundTreeOf(store, id) &&
-          store.markEntry(id)?.status !== "done" && store.journalBelongsTo(conversation, owner) &&
-          store.thread(id)?.sessions.length === 1 && store.journalPlacement(conversation)?.thread === id &&
-          store.conversationsOf(sessionId).at(-1) === conversation &&
-          checkoutKey(this.deps.project(session.cwd)) === checkoutKey(folder)
+          inScope() && checkoutKey(this.deps.project(session.cwd)) === checkoutKey(folder)
       }
       if (!ready(conversation)) return unavailable
       const sent = await agents.sendProject(caller, { to: "thread:" + thread, text, kind: "handoff", clientKey: key }, ready)
       if ("refused" in sent) return { refused: "unavailable", why: sent.why }
       return { outcome: "coordinated", thread: sent.child, request: sent.request, delivery: sent.delivery, hears: sent.hears, deduped: sent.deduped }
-    } catch {
-      return { refused: "failed", why: "The handoff could not be confirmed. Check the project and the receiving Thread before sending anything else." }
+    } catch (error) {
+      if (error instanceof Error && error.name === "ThreadOperationConflictError")
+        return { refused: "invalid", why: "This key belongs to a different handoff. Inspect it with the original inputs." }
+      return { refused: "failed", why: "The handoff could not be confirmed. Inspect it with the same inputs and key before taking further action." }
     }
   }
 

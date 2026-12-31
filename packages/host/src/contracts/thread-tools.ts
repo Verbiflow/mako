@@ -492,7 +492,7 @@ const APEX_TOOL: ThreadToolDefinition = {
     name: "apex",
     description: [
       "Apexes are agents the person keeps for an area of work, each with a description of what it handles, a plan, rules and Fins.",
-      "From a local project Apex, do work directly or use agents_start for Fins. When independent work needs its own lasting Thread, coordinate with text and a stable clientKey. Use the to field for an exact existing Thread ID. Supply a name instead to start one only when no owner fits. Never replace a refused target automatically.",
+      "From a local project Apex, do work directly or use agents_start for Fins. When independent work needs its own lasting Thread, coordinate with text and a stable clientKey. Use the to field for an exact existing Thread ID. Supply a name instead to start one only when no owner fits. Never replace a refused target automatically. Repeat identical inputs to inspect a lost receipt without sending again.",
       "For the person, when they ask: create one (name, description, folder), promote this Thread into one, demote it, update its name, list or get them.",
       `For yourself as an Apex: plan reads ${PLAN_FILE}, your memory between turns; plan_write replaces it, plan_edit swaps old for new, plan_check ticks an item. Update it before ending a turn where what you do, wait on or decided changed.`,
       "rules reads every layer you and your Fins read; rules_write sets layer apex (RULES.md, how you work) or fins (FIN-RULES.md, what your Fins follow) whole; rules_edit swaps old for new. Write one when the person gives a lasting instruction, or a mistake would repeat.",

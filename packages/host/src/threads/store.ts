@@ -340,6 +340,13 @@ const WaitStartSchema = z.lazy(() => z.object({
   answer: JsonText.pipe(z.object({ outcome: z.literal("already-done"), met: z.array(z.string()), next: z.string() })).nullable(),
 }))
 const DoneRequestSchema = z.uuidv4()
+const HandoffReceipt = z.lazy(() => z.union([
+  z.literal(true), // Earlier reservations carried no evidence of submission.
+  z.object({ stage: z.literal("reserved") }),
+  z.object({ stage: z.literal("sending"), conversation: z.string() }),
+  z.object({ stage: z.literal("accepted"), conversation: z.string(), request: z.string().uuid() }),
+]))
+
 const MarkReceipt = z.lazy(() => z.object({ thread: ThreadIdSchema }))
 const ArrivedOwnersSchema = z.lazy(() => JsonText.pipe(z.tuple([z.number().int(), z.string()])))
 const ArrivedHandoffSchema = z.lazy(() => JsonText.pipe(HandoffSchema))
@@ -5544,13 +5551,21 @@ export class ThreadStore {
   }
 
   /** Reserve before starting or messaging. Only the digest sees the brief. A lost reply cannot authorize another send. */
-  reserveProjectHandoff(id: string, session: string, handoff: NonNullable<OperationContent["handoff"]>): boolean {
+  reserveProjectHandoff(id: string, session: string, handoff: NonNullable<OperationContent["handoff"]>) {
     let first = false
-    this.write(() => this.receipt(id, "project-handoff", { handoff }, { kind: "agent", session: SessionIdSchema.parse(session) }, () => {
+    const result = this.write(() => this.receipt<z.infer<typeof HandoffReceipt>>(id, "project-handoff", { handoff }, { kind: "agent", session: SessionIdSchema.parse(session) }, () => {
       first = true
-      return true
-    }, z.boolean()))
-    return first
+      return { stage: "reserved" }
+    }, HandoffReceipt))
+    return { first, result }
+  }
+
+  /** Only the reserving call advances the receipt. Keep the original actor and digest for every inspection. */
+  recordProjectHandoff(id: string, conversation: string, request?: string): void {
+    const result = HandoffReceipt.parse(request ? { stage: "accepted", conversation, request } : { stage: "sending", conversation })
+    this.write(() => {
+      this.sql("UPDATE operations SET result = ? WHERE id = ? AND kind = 'project-handoff'").run(JSON.stringify(result), id)
+    })
   }
 
   /** Check one coordinator without reading the entire account inventory. An unclaimed journal stays local. */
