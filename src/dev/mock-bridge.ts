@@ -538,6 +538,7 @@ export function installMockBridge() {
   let openedCwd: string | undefined
 
   const nativeRequests: NativeRequest[] = []
+  const projectChats = new Map<string, string>()
   const liveSnapshots = new Map<string, LiveSnapshot>()
   /** Each folder the away-device scene's desk asked another device to prove its link for. */
   const linkAsks: string[] = []
@@ -1616,12 +1617,19 @@ export function installMockBridge() {
     projectCoordination: async ({ threadId }) => {
       if (new URLSearchParams(globalThis.location?.search).has("memoryError")) throw new Error("Reconnect this project.")
       if (scene === "apex" && threadId === APEX_THREAD) return {
-        projectId: "fixture", version: 1, threads: [{ threadId: APEX_THREAD, title: APEX_TITLE }], claims: [],
+        projectId: "fixture", version: 1, threads: [{ threadId: APEX_THREAD, title: APEX_TITLE }],
+        claims: [{ id: "mobile", ownerThreadId: APEX_THREAD, path: "ios", updatedAt: 1 }],
         decisions: [{ id: "refresh", version: 1, updatedAt: 1, ownerThreadId: APEX_THREAD, summary: "Refresh the account list when the app returns.", evidenceIds: [] }], evidence: [],
       }
       return (scene === "rail" && railProject(threadId)) || { projectId: "fixture", version: 0, threads: [], claims: [], decisions: [], evidence: [] }
     },
     projectCoordinate: async () => { throw new Error("Open a Thread on a host with project coordination.") },
+    projectApex: async (folder, account) => {
+      const key = JSON.stringify([account, folder])
+      const conversation = projectChats.get(key) ?? crypto.randomUUID()
+      projectChats.set(key, conversation)
+      return { conversation, thread: liveSnapshots.get(conversation)?.threadId }
+    },
     projectIdentities: async (folders: string[]) => Object.fromEntries(folders.map((folder) => {
       const named = sceneIdentity(folder)
       return [folder, named !== undefined ? named : new URLSearchParams(globalThis.location?.search).get("remote") === "none" ? null : `github.com/acme/${folder.split("/").filter(Boolean).at(-1)?.toLowerCase() ?? "shop"}`]

@@ -52,6 +52,8 @@ export function startNamesThread(options: Pick<LiveStartOptions, "title" | "plac
 }
 
 export interface LiveStartOptions {
+  /** First send from the local project composer. Null names the signed-out profile. */
+  projectApexAccount?: string | null
   initialRequest?: { id: string; text: string; attachments: PromptAttachment[]; grants?: string[] }
   conversationId: string
   resume?: string

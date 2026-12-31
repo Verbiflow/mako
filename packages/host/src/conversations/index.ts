@@ -12,6 +12,7 @@ export { projectPeerLink } from "./project-peer-link.js"
 export { ProjectPeers, projectNotice, type ProjectNotice, registerDesktopPeers } from "./project-peers.js"
 export { ProjectSync, publishedProject, publicationMismatch } from "./project-sync.js"
 export { ProjectAnswers } from "./project-answers.js"
+import { ProjectApexes } from "./project-apex.js"
 import { ProjectLinks } from "./project-links.js"
 import { ProjectIdentities, type ProjectFolderBook } from "./project-identities.js"
 import { checkoutKey, pathInside, projectFolderOf, worktreeIn } from "../contracts/worktree-paths.js"
@@ -273,6 +274,7 @@ export interface Conversations {
   folderSource(folder: string): Promise<FolderSource>
   /** Each folder's project identity on every device (`project-identities.ts`): the rail, the listing and the index's. */
   projectCoordination: ProjectCoordinationStore
+  projectApexes: ProjectApexes
   projectIdentities: ProjectIdentities
   /** What credits Mako, and no harness, on each agent commit and pull request (`commit-attribution.ts`). */
   commitAttribution: CommitAttribution
@@ -1157,6 +1159,12 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
     checkouts,
     projectLinks: new ProjectLinks(environment.userRoot),
     folderSource: sourceOf,
+    projectApexes: new ProjectApexes({
+      store: () => threads.store ?? undefined,
+      account: () => deps.account?.()?.accountId?.(),
+      project: projectFolder,
+      archived: deps.archived,
+    }),
     projectIdentities,
     projectCoordination: new ProjectCoordinationStore(join(dataRoot, "project-coordination.sqlite"), {
       owner: () => {
@@ -1325,7 +1333,8 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
     if (result.transport === "unavailable") throw new RuntimeDisconnectedError(false)
     return result.transport === "attached" ? result.snapshot : null
   })
-  methods.handle("mako:live-start", async (harness: string, asked: string, options: LiveStartOptions) => {
+  methods.handle("mako:project-apex", (folder: string, account: string | null) => conversations.projectApexes.lookup(folder, account))
+  const startLive = async (harness: string, asked: string, options: LiveStartOptions, checkProject?: () => Promise<void>) => {
     // Only the account router can confirm a listed project. A disconnected router cannot turn it into a local start.
     if (options.listedProject) throw new Error("Reconnect to the project’s device before starting a Thread.")
     if (options.webSource && (options.resume || options.threadPath || options.parent || options.apex || options.apiRun || options.worktree || options.worktreeStart || options.device || options.cloud || options.purpose || !options.initialRequest))
@@ -1410,6 +1419,7 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
       const modeId = options.modeId ?? (options.resume ? undefined : deps.accessMode?.(harness))
       // A Fin its Apex stopped while its worktree and profile were prepared writes no edge: its worktree goes back below.
       if (options.parent && !options.resume && conversations.agents && !conversations.agents.startWanted(options.parent.op)) throw new Error("The Thread that started it stopped it before it started.")
+      if (checkProject) await checkProject()
       await live.start(
         harness,
         startCwd,
@@ -1437,6 +1447,11 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
     if (worktree && !opened && !options.parent && snapshot?.session.cwd === worktree.cwd && hostClient().startsWith("gateway:desktop:"))
       return { ...snapshot, rail: { project: { folder: cwd }, worktree: { branch: worktree.branch } } }
     return snapshot
+  }
+  methods.handle("mako:live-start", (harness: string, asked: string, options: LiveStartOptions) => {
+    if (options.projectApexAccount === undefined) return startLive(harness, asked, options)
+    if (!localHost || hostClient().startsWith(GATEWAY_CLIENT)) throw new Error("Open this project on its computer.")
+    return conversations.projectApexes.start(asked, options, (input, check) => startLive(harness, asked, input, check))
   })
   methods.handle("mako:native-receipt", (id: string) => native.receipt(id) ?? null)
   methods.handle("mako:native-dismiss", (id: string) => native.dismiss(id))

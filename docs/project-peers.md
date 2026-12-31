@@ -180,17 +180,18 @@ read during dispatch, agent discovery, delivery, project search and revocation.
 
 ## Project chat on the desktop
 
-Click a local project name to write in the normal composer. The plus beside it still starts a separate
-Thread. In this window the project returns to the live local conversation it opened for this account,
-or resumes its unsent draft. It never picks an unrelated Thread by recency or title. The usual transcript,
-attachments and send controls still apply. Opening the project sends nothing.
+Click a local project name to talk to its Apex. Opening it sends nothing. The first message starts
+a normal Thread with an Apex profile. The plus beside the project still starts a separate Thread.
+Neither path calls the draft router. Claims, other Apexes and historical matches never choose the
+recipient. An explicit address or a direct Thread reply keeps its own destination.
 
-An initial request can name a claimed path. Mako follows the claim to the root of its tree. Otherwise
-the existing router can suggest a clear match. Only a current local Apex in this project with an
-available conversation can receive an automatic address. The project name stays above the match.
-**Use new thread** removes the existing Apex from the draft and keeps the text. Sending then starts a
-new Thread. Matching alone creates nothing.
-The composer checks project membership and the Apex conversation again before sending.
+On this host the first conversation ID comes from the local principal, current account and canonical
+project folder. Its journal identifies the Thread, whose current Session opens on return. Two first
+sends cannot both start it. A competing message stays unsent. Reopen the project and choose **Restore** to append it to the
+current draft without replacing newer words. The normal outbox checks a lost reply by
+request ID. If the original Thread is unavailable, check project details before continuing. The
+project does not restore old Sessions, promote existing Threads or change parents. Another device
+cannot yet reserve or locate this binding through the account.
 
 The latest decision opens above the input. You can add it and up to three cited findings to an editable
 brief for a new conversation. These references grant no file access. Delegation guidance in a brief

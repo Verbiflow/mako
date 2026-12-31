@@ -37,7 +37,7 @@ import { accountId } from "./run-place"
 import { cloudAccountStore } from "./cloud-account"
 import { sendRecoveryStore, takeInterruptedSend } from "./send-recovery"
 import { savedAttachment } from "@/lib/draft-persistence"
-import { newDraftKey, type ProjectDraft } from "./project-draft"
+import { newDraftKey, projectApexId, type ProjectDraft } from "./project-draft"
 import { draftsStore, projectDraftKey, restoreEmptyDraft, retainRejectedDraft } from "@/state/drafts"
 import { restorePendingPlan, takePendingPlan, withNativePlan } from "@/state/plan-choice"
 import { beginDelivery, commandId, deliveryState, durableAttachments, messageRequestId, pendingMessages, refusedDelivery, saveMessage, settleMessage, startRecovery, type OutboxCommand } from "@/state/message-outbox"
@@ -102,7 +102,7 @@ interface BeginStartInput {
 export function beginStart(by: Origin, input: BeginStartInput): StartingAcpConversation {
   const now = Date.now()
   revealWorkedProject(input.cwd)
-  const key = crypto.randomUUID()
+  const key = (input.projectDraft && projectApexId(input.projectDraft.key)) ?? crypto.randomUUID()
   const conversation: StartingAcpConversation = {
     kind: "starting",
     projectDraft: input.projectDraft,
@@ -261,6 +261,7 @@ export async function launch(
         modeId: options.modeId ?? chosenAccessModes()[starting.harness],
         tuning,
       }),
+      ...(starting.projectDraft && projectApexId(starting.projectDraft.key) && { projectApexAccount: starting.projectDraft.account }),
       conversationId: starting.key,
       threadPath: starting.threadPath,
       session: starting.sessionId,
@@ -394,10 +395,11 @@ function adoptStart(starting: StartingAcpConversation, snapshot: LiveSnapshot, i
 }
 
 function deliverStart(starting: StartingAcpConversation, input: LiveStartOptions, check = false): Promise<boolean> {
-  const existing = startDeliveries.get(starting.key)
+  const deliveryKey = input.projectApexAccount !== undefined && input.initialRequest ? input.initialRequest.id : starting.key
+  const existing = startDeliveries.get(deliveryKey)
   if (existing) return existing
-  const delivery = attemptStart(starting, input, check).finally(() => startDeliveries.delete(starting.key))
-  startDeliveries.set(starting.key, delivery)
+  const delivery = attemptStart(starting, input, check).finally(() => startDeliveries.delete(deliveryKey))
+  startDeliveries.set(deliveryKey, delivery)
   return delivery
 }
 
@@ -484,7 +486,8 @@ function restoreStartDraft(starting: StartingAcpConversation, input: LiveStartOp
   const original = startRecovery(id)
   const draftKey = starting.projectDraft?.key ?? projectDraftKey(starting.cwd)
   let returned = true
-  failStart(starting.key)
+  // A sibling window's successful start can already have replaced this placeholder.
+  if (input.projectApexAccount === undefined || acpStore.get().conversations[starting.key]?.kind === "starting") failStart(starting.key)
   restorePendingPlan(starting.settingsTarget, starting.key)
   // A late refusal gives the original chips back exactly once. Never turn expanded notes into another draft.
   const { pending, interrupted } = sendRecoveryStore.get()
@@ -499,7 +502,7 @@ function restoreStartDraft(starting: StartingAcpConversation, input: LiveStartOp
     const key = project?.key ?? draftKey
     const text = original?.text ?? input.initialRequest?.text ?? ""
     // Files return through the unsent message notice. Never pin a newer draft occupying this slot.
-    returned = original?.attachments.length
+    returned = projectApexId(key) ? false : original?.attachments.length
       ? !draftsStore.get().drafts.some(draft => draft.key === key)
       : restoreEmptyDraft(key, text, original?.plans, project)
     if (project && (original?.attachments.length || !returned))
