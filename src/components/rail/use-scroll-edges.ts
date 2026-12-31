@@ -109,8 +109,6 @@ function watchEdges(node: HTMLElement): () => void {
       const start = line.top - top
       const end = start + line.height
       if (end <= 0 || start >= height) continue
-      // Only edge rows need gradient stops. Skip allocating and sorting them for every full line on each frame.
-      if ((!above || start >= FADE_ABOVE) && (!below || end <= height - FADE_BELOW)) continue
       const fade = rowFade(start, end, height, above, below)
       if (!fade) continue
       next.add(line.element)
