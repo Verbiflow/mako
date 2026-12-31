@@ -338,10 +338,12 @@ function unread(showing: boolean, what: string, cause: unknown): Partial<ViewerD
   return showing ? { loading: false } : { loading: false, error }
 }
 
-/** A new signature alone says nothing about the page. Never infer equality
- * from a path, byte count, or just the first part of a large document. */
-function samePage(previous: FileContents | undefined, file: FileContents) {
-  return previous?.previewUrl && file.previewUrl && !file.withheld && !previous.withheld &&
+/** The signed path also scopes sibling assets. Even identical HTML can load a
+ * different chart under a fresh grant. Inline URLs have already been resolved. */
+function samePage(previous: FileContents | undefined, file: FileContents, from: "inline" | "tab") {
+  if (!previous?.previewUrl || !file.previewUrl) return false
+  const grant = from === "inline" ? viewerFileUrl(file.previewUrl) : file.previewUrl
+  return previous.previewUrl === grant && !file.withheld && !previous.withheld &&
     !file.truncated && !previous.truncated && !file.binary && !previous.binary &&
     file.path === previous.path && file.size === previous.size && file.contents === previous.contents &&
     file.generatedSha256 === previous.generatedSha256
@@ -399,7 +401,7 @@ export const viewer = {
       if (!requestIsCurrent(document.id, mine)) return
       if (liveId && transcriptOwner(liveId).generation !== fileOwner) return
       const patch: Partial<ViewerDocument> = { file, loading: false }
-      if (page && samePage(page.file, file)) patch.pageOrigin = page.id
+      if (page && samePage(page.file, file, "inline")) patch.pageOrigin = page.id
       if (file.withheld === NO_TRANSCRIPT_COPY || file.withheld === OFFLINE_FILE) patch.missingImage = point
       // A `path#section` link resolves its heading to a line once the file is
       // read, so both source and preview scroll to it.
@@ -492,7 +494,7 @@ export const viewer = {
               ? await getMako().readThreadFile(target.threadPath, targetPath)
               : await getMako().readFile(targetPath)
           if (!requestIsCurrent(target.id, token)) return
-          const pageOrigin = reason === "focus" && target.fileOwner === fileOwner && target.pageOrigin && samePage(target.file, file)
+          const pageOrigin = reason === "focus" && target.fileOwner === fileOwner && target.pageOrigin && samePage(target.file, file, "tab")
             ? target.pageOrigin : undefined
           updateDocument(target.id, { file, fileOwner, pageOrigin, loading: false, error: undefined })
         } catch {

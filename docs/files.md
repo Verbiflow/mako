@@ -180,7 +180,8 @@ covers only that file. A saved gallery page can also load the assets kept in its
 
 A page in an answer keeps its running document when opened full screen or in a tab in the same pane
 on browsers with `moveBefore`. Its inline box holds the reading position. The tab still asks the owner
-for the file, and only reuses the frame when the complete page matches. A different page, a truncated
+for the file and only reuses the frame when both the complete page and its grant match. A fresh grant
+can serve different assets even when the HTML is identical, so it reloads the page. A truncated
 read, a retired inline frame, another pane or a browser without that operation uses the tab's own
 preview. Re-read from disk reloads the page even when only an asset beside it changed. Returning the
 frame leaves its sandbox and original grant intact. No page state is copied between devices.

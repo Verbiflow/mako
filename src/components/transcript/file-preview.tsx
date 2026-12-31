@@ -253,7 +253,7 @@ export function InlineFilePreview({
               setEnlarged(true)
             }
           }}
-          onOpen={(id) => void viewer.open(personNow(), path, undefined, context.threadPath, context.liveId, undefined, query, page && { id, file: page })}
+          onOpen={(id) => void viewer.open(personNow(), path, undefined, context.threadPath, context.liveId, undefined, query, file && { id, file })}
           onRetry={() => setAttempt(attempt + 1)}
         />
         {page && !collection ? <ExpandedFilePreview pageOrigin={pageId} file={page} name={name} mode="preview" open={enlarged} onOpenChange={changeEnlarged} focusTarget={() => host.current?.querySelector<HTMLButtonElement>('button[title="Full screen"]') ?? null} /> : null}
