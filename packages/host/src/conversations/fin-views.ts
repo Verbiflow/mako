@@ -64,6 +64,18 @@ function stripChange(strip: AgentStrip): ChangeFacts {
   return { state: strip.state, unconfirmed: strip.unconfirmed, ...(strip.report && { report: { status: strip.report.status, at: strip.report.at } }), ...(strip.openPRs && { pulls: strip.openPRs }), questions: strip.pendingQuestions ?? 0, actions: strip.pendingActions ?? 0, owes: strip.owes ?? 0 }
 }
 
+function finTopic(edge: ThreadParent): string {
+  return noteLine(edge.asked.brief.objective, 160)
+}
+
+/** Match only what a sibling can see, before reading state and reports for a row. */
+function matchesMate(edge: ThreadParent, query: string): boolean {
+  if (!query) return true
+  const name = edge.name.toLowerCase()
+  if (query.startsWith("fin:")) return name === query.slice(4)
+  return name.includes(query) || finTopic(edge).toLowerCase().includes(query)
+}
+
 /** A Fin as another Fin of its Apex reads it: the person's words to it directly stay its own. */
 function shiverMate(fin: FrontDoorChild): ShiverMate {
   return { name: fin.name, harness: fin.harness, state: fin.state, topic: fin.topic, ...(fin.branch && { branch: fin.branch }), ...(fin.report && { report: fin.report }), ...(fin.idleFor !== undefined && { idleFor: fin.idleFor }), ...(fin.openPRs && { openPRs: fin.openPRs }) }
@@ -161,7 +173,7 @@ export class FinViews {
     const apex = this.callers.apexOf(caller)
     if ("refused" in apex) return apex
     if (input.scope === "threads") return this.reach.threadsMatching(apex, input.query)
-    if (input.scope === "shiver" || input.scope === LEGACY_SHIVER_SCOPE) return this.shiverOf(apex, input.ended === true)
+    if (input.scope === "shiver" || input.scope === LEGACY_SHIVER_SCOPE) return this.shiverOf(apex, input)
     if (input.scope === "apexes") {
       await this.deps.readAccountApexes?.()
       return this.apexesOf(apex)
@@ -800,7 +812,7 @@ export class FinViews {
   }
 
   /** A Fin's Apex as it stands, and the other open Fins it started, as its front-door note names them: no transcript is read. */
-  private shiverOf(fin: Apex, ended: boolean): AgentsShiver | AgentRefused {
+  private shiverOf(fin: Apex, { ended, query }: AgentsListInput): AgentsShiver | AgentRefused {
     const store = this.store()!
     const edge = store.edges().of(fin.thread)
     if (!edge) return { refused: "no-parent", why: `This Thread has no lead: scope shiver is for a ${FIN_WORD}. Leave scope out for this Thread's own ${FIN_WORD}s.` }
@@ -814,7 +826,10 @@ export class FinViews {
     const title = session?.title ?? store.thread(ThreadIdSchema.parse(edge.parent))?.title
     const above = store.edges().of(edge.parent)
     const acting = store.pendingActionThreads()
-    const mates = store.edges().children(edge.parent).filter((other) => other.child !== edge.child && !other.closedAt).map((other) => shiverMate(this.frontDoorChild(other, true, acting)))
+    const term = query?.trim().toLowerCase() ?? ""
+    const mates = store.edges().children(edge.parent)
+      .filter(other => other.child !== edge.child && !other.closedAt && matchesMate(other, term))
+      .map(other => shiverMate(this.frontDoorChild(other, true, acting)))
     return {
       you: edge.name,
       apex: {
@@ -954,7 +969,7 @@ export class FinViews {
       state,
       ...(idle !== undefined && { idleFor: idle }),
       ...(pulls.length && { openPRs: pulls }),
-      topic: noteLine(edge.asked.brief.objective, 160),
+      topic: finTopic(edge),
       ...(edge.asked.workspace?.branch && { branch: edge.asked.workspace.branch }),
       ...(latest && { report: { status: latest.status, ...(latest.unfinished && { unfinished: true as const }), line: noteLine(latest.unfinished ? latest.summary : reportPhase(latest) ?? latest.status, 160), at: latest.at } }),
       ...(direct && { direct: { line: noteLine(direct.displayText ?? direct.text, 120), at: direct.createdAt! } }),

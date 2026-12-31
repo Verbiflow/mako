@@ -174,6 +174,18 @@ async function shiver(): Promise<void> {
     assert.equal(port.topic, "Port the handlers to the new router (hold).")
     assert.equal(port.state.kind, "working", "the port still works")
     assert.ok(!("direct" in port), "the person's words to a Fin stay its own")
+    const matching = async (query: string) => {
+      const result = await world.agents.list(world.caller(docs), { scope: "shiver", query })
+      assert.ok("shiver" in result)
+      return result.shiver.map(mate => mate.name)
+    }
+    assert.deepEqual(await matching("  HANDLERS "), ["api"])
+    assert.deepEqual(await matching("router"), ["api", "review"])
+    assert.deepEqual(await matching("fin:api"), ["api"])
+    assert.deepEqual(await matching("fin:ap"), [])
+    assert.deepEqual(await matching("docs"), [], "the caller stays out")
+    assert.deepEqual(await matching("old routes"), [], "the rest of a brief stays private")
+    assert.deepEqual(await matching(" "), ["api", "review"])
     const shiverText = agentToolText({ ...view })
     assert.ok(shiverText.length < 900, `the Shiver of two in ${shiverText.length} characters`)
     // An agent of a build before the Shiver still asks with scope crew, and reads the same view.
