@@ -219,7 +219,8 @@ export function readTranscriptFile(read: TranscriptFileRead, options: ReadOption
   const asked = request.promise.then((file) => {
     if (reading.get(key)?.answer !== asked || key !== keyOf(read))
       throw new DOMException("Preview replaced", "AbortError")
-    if (peer && file.media === "image" && !file.previewUrl && !file.withheld) throw new Error("This file has no media preview")
+    const error = peer && !file.thumbnailUrl && !file.contents && imagePreviewError(file)
+    if (error) throw new Error(error)
     // Small peer images can travel inside a URL. Charge those bytes to the same budget as documents.
     const text = (file.contents?.length ?? 0) + (file.artifactPreview?.kind === "html" ? file.artifactPreview.html.length : 0)
     const chars = text + (file.previewUrl?.length ?? 0) + (file.thumbnailUrl?.length ?? 0) + (file.posterUrl?.length ?? 0)
@@ -267,6 +268,11 @@ async function ask({ path, threadPath, liveId, purpose }: TranscriptFileRead): P
     ...(file.posterUrl && { posterUrl: resolve(file.posterUrl) }),
     ...(file.thumbnailUrl && { thumbnailUrl: resolve(file.thumbnailUrl) }),
   }
+}
+
+/** A tile can draw a thumbnail alone, but opening the picture needs its original URL. */
+export function imagePreviewError(file?: FileContents): string | undefined {
+  if (file?.media === "image" && !file.previewUrl && !file.withheld) return "This file has no media preview"
 }
 
 const isMedia = (file: FileContents): file is TranscriptMedia => Boolean(file.previewUrl && file.mimeType)

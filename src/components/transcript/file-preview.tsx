@@ -3,7 +3,7 @@ import { ChevronDownIcon, ExpandIcon, RotateCwIcon } from "lucide-react"
 import { FileIcon } from "@/components/ui/file-icon"
 import { usePhoneViewer } from "@/components/viewer/use-phone-viewer"
 import { ExpandedFilePreview } from "@/components/viewer/expanded-file-preview"
-import { heldTranscriptFile, imageReadPoint, readTranscriptFile, whenImageAvailable } from "@/state/transcript-media"
+import { heldTranscriptFile, imagePreviewError, imageReadPoint, readTranscriptFile, whenImageAvailable } from "@/state/transcript-media"
 import { CATCH_UP_STALLED, CATCHING_UP, readBeganAt, useRepairStalled, whenReadAgain } from "@/state/transcript-owner"
 import { passing } from "@/lib/quiet-retry"
 import { hostWords } from "@/lib/mend"
@@ -173,7 +173,9 @@ export function InlineFilePreview({
   useEffect(() => failedAgain === undefined ? undefined :
     whenReadAgain(context.liveId, failedAgain, () => setAttempt((count) => count + 1)), [context.liveId, failedAgain])
   const file = resolvedFile ?? result?.file
-  const collection = useAssetPreview(file, mode, result?.error)
+  const imageError = mode === "preview" ? imagePreviewError(file) : undefined
+  const original = imageError ? undefined : file
+  const collection = useAssetPreview(original, mode, result?.error ?? imageError)
   const enlarged = collection?.enlarged ?? localEnlarged
   const format =
     file?.media ?? filePreviewFormat(path, file?.mimeType ?? mimeType)
@@ -204,20 +206,22 @@ export function InlineFilePreview({
       recheck()
       return true
     }
+    // A gallery can request the original while its tile is outside the viewport.
+    if (!quiet && imageError) setRequested(true)
     setMediaFailed(quiet ? { attempt: attempt + 1, final: false } : undefined)
     setAttempt(attempt + 1)
     return true
-  }, [resolvedFile, onPreviewError, recheck, missing, mediaFailed?.attempt, attempt])
+  }, [resolvedFile, onPreviewError, recheck, missing, mediaFailed?.attempt, attempt, imageError])
   const recovery = useMemo<PreviewRecovery>(() => ({ retry, path: openPath }), [retry, openPath])
   const galleryItem = useMemo(() => visual && !collection ? {
     name,
     path: openPath,
-    file,
-    error: failure,
+    file: original,
+    error: failure ?? imageError,
     element: () => host.current,
     request: () => setRequested(true),
     retry,
-  } : null, [visual, collection, name, openPath, file, failure, retry])
+  } : null, [visual, collection, name, openPath, original, failure, imageError, retry])
   const openInGallery = useGalleryItem(galleryItem)
   const disclosure = compactPage ? (
     <button data-page-toggle={spelled} type="button" aria-expanded={!deferred} onClick={() => setShownPage(deferred ? pageKey : undefined)}
@@ -239,7 +243,7 @@ export function InlineFilePreview({
           name={name}
           format={format}
           file={file}
-          error={failure}
+          error={failure ?? (tile && file?.thumbnailUrl ? undefined : imageError)}
           waiting={waiting && result?.error === failure}
           tile={tile}
           size={size}
