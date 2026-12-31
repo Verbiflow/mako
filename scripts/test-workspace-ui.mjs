@@ -296,6 +296,30 @@ async function checkWindow() {
     await until(`document.querySelector("[data-open-local-draft]") && document.querySelector(".composer-input").value === "Keep the remote reply"`)
     assert.deepEqual(await evaluate(`import('/src/lib/draft-persistence.ts').then(({readAttachmentDrafts}) =>
       [window.localStarts, window.remoteSends, readAttachmentDrafts()["${remote}"]?.length ?? 0])`), [0, 0, 0])
+    // Move the same replacement here and back. Each reopen must retain both draft buckets.
+    const stableSession = await evaluate("window.winner.sessionId")
+    for (const away of [false, true]) {
+      await ready("&peerFiles&move=" + away, second, `(async () => {
+        await ${filesRace}
+        const { applyLiveSnapshot } = await import('/src/state/live-recovery.ts')
+        const { updateAcpConversation } = await import('/src/state/acp-state.ts')
+        const session = "${stableSession}"
+        window.winner.sessionId = session
+        if (!${away}) delete window.winner.elsewhere
+        window.mako.projectApex = async () => ({ conversation: "${remote}", localDraft: "${local}",
+          thread: window.winner.threadId, ...${away} && { ownerSession: session, admission: "returned" } })
+        applyLiveSnapshot(window.winner)
+        updateAcpConversation("${remote}", live => ({ ...live, accountListed: true }))
+      })()`)
+      await until(`document.querySelector("[data-open-local-draft]") && document.querySelector(".composer-input").value === "Keep the remote reply"`)
+      assert.deepEqual(await evaluate(`(async () => {
+        const { draftText } = await import('/src/state/drafts.ts')
+        const { readAttachmentDrafts } = await import('/src/lib/draft-persistence.ts')
+        const key = "project-draft:apex:${local}"
+        return [draftText(key), readAttachmentDrafts()[key]?.[0]?.stagedPath, readAttachmentDrafts()["${remote}"]?.length ?? 0,
+          window.localStarts, window.remoteSends]
+      })()`), ["Keep my newer words\n\nReview @ctx:proof", "/retained/proof.txt", 0, 0, 0])
+    }
     await ready("&peerFiles&offlineOwner", second, `(async () => {
       await ${filesRace}
       window.mako.projectApex = window.mako.projectApexRelease = async () => { throw new Error("Offline") }

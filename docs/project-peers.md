@@ -180,6 +180,11 @@ the exact release you saw. A later release or another device winning the reserva
 message unsent. Reopen the project to inspect the current owner. The former Thread keeps its own
 history. A reservation with an uncertain launch outcome never offers replacement.
 
+When a replacement moves, its original reserving device and release generation stay with the
+account binding. The host verifies those values against the conversation ID before accepting
+a replacement beside a previous local journal. The current device and placement still decide
+who can accept messages. Missing or conflicting evidence never overrides a local journal.
+
 A changed owner or placement invalidates the confirmation. After a lost reply, **Check current owner again** only reads
 the current state. Only a confirmed release or archive of the bound Thread frees the binding. Moving or unlisting alone never does. A missing listing, offline owner, older service without
 the exchange or uncertain reservation cannot authorize a replacement launch. Only a matching

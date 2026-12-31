@@ -90,13 +90,13 @@ export async function openProjectChat(page: ProjectPage, link?: string, replacem
       const draftKey = acpStore.get().conversations[conversation]?.draftKey
       const original = projectApexDraft(target.localDraft ?? first ?? conversation)
       const { rejected } = draftsStore.get()
-      if (!ownerSession && draftKey && rejected.some(item => item.key === original)) {
+      if (!ownerSession && !target.localDraft && draftKey && rejected.some(item => item.key === original)) {
         draftsStore.set({ rejected: rejected.map(item =>
           item.key === original && item.project?.account === (account ?? null) && item.project.local === page.cwd &&
             !item.attachments.some(file => file.feedback) ? { ...item, key: draftKey } : item) })
       }
       acpStore.set({ projectView: conversation })
-      chats.set({ current: { ...page, account, thread, conversation, ownerSession, admission: target.admission, localDraft: ownerSession ? original : undefined } })
+      chats.set({ current: { ...page, account, thread, conversation, ownerSession, admission: target.admission, localDraft: target.localDraft ? original : undefined } })
       return
     }
     const draft = projectApexDraft(conversation)

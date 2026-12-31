@@ -52,7 +52,10 @@ async function client(name: string, url: string) {
           assert.ok(state.kind === "confirmed" && state.session === ask.session && state.threadId === ask.threadId &&
             ask.placement > state.placement && state.conversationId === ask.conversationId)
         }
-        state = { ...base, kind: "confirmed", threadId: ask.threadId, session: ask.session, placement: ask.placement }
+        const origin = ask.kind === "confirm" && state.kind === "reserved" && state.generation > 1
+          ? { deviceId: state.deviceId, generation: state.generation - 1 }
+          : ask.kind === "transfer" && state.kind === "confirmed" ? state.replacement : undefined
+        state = { ...base, kind: "confirmed", replacement: origin, threadId: ask.threadId, session: ask.session, placement: ask.placement }
       } else return { applied: false, state }
       return ProjectApexReplySchema.parse({ applied: true, state })
     },
@@ -286,13 +289,74 @@ try {
     assert.equal(peer.world.store.journalPlacement(draft.conversation)?.thread, old.thread)
     assert.equal(owner.world.store.journalPlacement(id)?.thread, thread)
     assert.throws(() => winner.host.admit(id, proof))
+    if (cause === "archive") {
+      // Simulate moving just the replacement, keeping each host's own principal and older journal.
+      const source = winner.world.store
+      const target = loser.world.store
+      const sourceRow = source.journalPlacement.bind(source)
+      const targetRow = target.journalPlacement.bind(target)
+      const sourceExecution = source.execution.bind(source)
+      const targetExecution = target.execution.bind(target)
+      const execution = sourceExecution(placed.session)
+      assert.ok(execution?.state === "here" && reopened.admission)
+      const priorDraft = await winner.host.localDraft(winner.folder, account)
+      const otherDraft = await loser.host.localDraft(loser.folder, account)
+      assert.ok(sourceRow(priorDraft) && targetRow(otherDraft))
+      const belongs = target.journalBelongsTo.bind(target)
+      const apex = target.apex.bind(target)
+      const threads = target.threadConversations.bind(target)
+      target.journalBelongsTo = (key, principal) => key === replacement ? source.journalBelongsTo(key, principal) : belongs(key, principal)
+      target.apex = key => key === placed.thread ? source.apex(key) : apex(key)
+      target.threadConversations = (keys, alongside) => {
+        const selected = [...keys]
+        return selected.includes(placed.thread) ? source.threadConversations(selected, alongside) : threads(selected, alongside)
+      }
+      let stale = reopened.admission
+      for (const generation of [2, 3]) {
+        const away = generation === 2
+        const [next, other] = away ? [loser, winner] : [winner, loser]
+        source.journalPlacement = key => key === replacement && away ? undefined : sourceRow(key)
+        target.journalPlacement = key => key === replacement && away ? sourceRow(key) : targetRow(key)
+        source.execution = key => key === placed.session ? { ...execution, generation } : sourceExecution(key)
+        target.execution = key => key === placed.session ? { ...execution, generation } : targetExecution(key)
+        row = { ...row, generation, runsOn: { kind: "device", deviceId: next.device } }
+        const moved = await next.open().lookup(next.folder, account)
+        assert.equal(moved.thread, placed.thread)
+        const fresh = next.open()
+        assert.equal((await fresh.lookup(next.folder, account)).conversation, replacement)
+        const view = other.open()
+        const current = await view.lookup(other.folder, account)
+        assert.equal(current.ownerSession, placed.session)
+        assert.ok(current.admission && current.admission !== stale)
+        const beforeReply = calls.length
+        assert.throws(() => fresh.admit(replacement, stale))
+        fresh.admit(replacement, current.admission)
+        assert.equal((await view.lookup(other.folder, account, replacement)).admission, current.admission)
+        assert.equal(calls.length, beforeReply)
+        stale = current.admission
+        assert.equal(await winner.open().localDraft(winner.folder, account), priorDraft)
+        assert.equal(await loser.open().localDraft(loser.folder, account), otherDraft)
+        assert.deepEqual(source.journalPlacement(priorDraft), sourceRow(priorDraft))
+        assert.deepEqual(target.journalPlacement(otherDraft), targetRow(otherDraft))
+      }
+      const confirmed = states()
+      assert.ok(confirmed.kind === "confirmed" && confirmed.replacement)
+      state = { ...confirmed, replacement: undefined }
+      await assert.rejects(loser.open().lookup(loser.folder, account), /disagree/)
+      state = { ...confirmed, replacement: { ...confirmed.replacement, generation: confirmed.generation } }
+      await assert.rejects(loser.open().lookup(loser.folder, account))
+      state = { ...confirmed, replacement: { ...confirmed.replacement, deviceId: crypto.randomUUID() } }
+      await assert.rejects(loser.open().lookup(loser.folder, account))
+      state = confirmed
+      assert.equal(a.world.prompts.length + b.world.prompts.length, before + 1)
+    }
     if (cause === "release") {
       state = { kind: "released", generation: states().generation + 1 }
       winner.host.unlisted([placed.session])
       assert.throws(() => winner.host.admit(replacement, reopened.admission))
     }
   }
-  console.log("Explicit replacement races after release and archive passed.")
+  console.log("Replacement races, A to B to A reopens, retained journals and draft keys, stale and unrelated identities passed.")
   console.log("Two hosts, one race winner, remote reopen, transfer after placement advance, confirmed owner release with lost response before unlisting, mixed listing, offline, uncertain reservation and explicit legacy linking passed.")
 } finally {
   await a.world.close()

@@ -53,6 +53,18 @@ function replacement(scope: Scope, generation: number, device = scope.account.de
   return namedUuid(JSON.stringify(["replace-project-apex", scope.project, device, generation]))
 }
 
+/** Only the reservation immediately follows release. Moves change both the current device and generation. */
+function replacementOrigin(scope: Scope, state: Reserved | Confirmed) {
+  const origin = state.kind === "reserved"
+    ? state.generation > 1 ? { deviceId: state.deviceId, generation: state.generation - 1 } : undefined
+    : state.replacement
+  if (!origin) return
+  const latest = state.generation - (state.kind === "reserved" ? 1 : 2)
+  if (origin.generation <= 0 || origin.generation > latest ||
+      replacement(scope, origin.generation, origin.deviceId) !== state.conversationId) throw new Error(reconnect)
+  return origin
+}
+
 function admission(scope: Scope, state: Confirmed) {
   return namedUuid(JSON.stringify([scope.project, state.deviceId, state.generation, state.conversationId, state.threadId, state.session, state.placement]))
 }
@@ -166,6 +178,7 @@ export class ProjectOwners {
 
   private async publish(scope: Scope, previous: Reserved | Confirmed | { kind: "empty"; generation: 0; conversationId: string }) {
     check(scope)
+    const origin = previous.kind === "empty" ? undefined : replacementOrigin(scope, previous)
     const at = placement(scope, previous.conversationId)
     if (!at || scope.binding(previous.conversationId).thread !== at.threadId) throw new Error(reconnect)
     const revision = this.revision
@@ -175,6 +188,9 @@ export class ProjectOwners {
     })
     if (revision !== this.revision || this.releasing.has(scope.project) || state.kind !== "confirmed" || state.deviceId !== scope.account.device || state.conversationId !== previous.conversationId ||
         state.threadId !== at.threadId || state.session !== at.session || state.placement !== at.placement) throw new Error(reconnect)
+    const confirmed = replacementOrigin(scope, state)
+    if (state.generation !== previous.generation + 1 || confirmed?.deviceId !== origin?.deviceId ||
+        confirmed?.generation !== origin?.generation) throw new Error(reconnect)
     this.remember(scope, state)
     return state
   }
@@ -205,8 +221,7 @@ export class ProjectOwners {
     const first = state.conversationId
     const prior = scope.store.journalPlacement(scope.local)
     // Only a replacement from a released generation can supersede an earlier local journal.
-    const released = state.generation - (state.kind === "reserved" ? 1 : 2)
-    const replaced = released > 0 && first === replacement(scope, released, state.deviceId)
+    const replaced = replacementOrigin(scope, state)
     if (prior && scope.local !== first && !replaced) throw new Error("Two project Apexes disagree. Open the original Thread from project details.")
     let local = placement(scope, first)
     if (state.kind === "reserved") {
