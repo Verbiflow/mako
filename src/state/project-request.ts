@@ -1,88 +1,88 @@
+import { toast } from "sonner"
+import { getMako } from "@/lib/bridge"
+import { projectApexDraft } from "./project-draft"
 import { threadFolderKey } from "@/lib/thread-folders"
 import { selectAcpPresence, type AcpPresence } from "./acp-presence"
-import { acpStore, activeAcp, agentAccess } from "./acp-state"
-import { apexesStore } from "./apexes"
+import { acpStore, agentAccess } from "./acp-state"
 import { cloudAccountStore, useCloudAccount } from "./cloud-account"
 import { inboxView, type ProjectPage } from "./inbox-view"
-import { readProject } from "./project-coordination"
-import { draftsStore } from "./drafts"
-import { accountId, runPlaceStore } from "./run-place"
+import { accountId } from "./run-place"
 import { actions } from "./session"
 import { createHook, createStore } from "./store"
-import { tabsStore, useTabs } from "./tabs"
 import { rowThread, threadGroupsStore } from "./thread-groups"
-import { openThreadById } from "./thread-sessions"
+import { acp } from "./acp"
+import { stoppedTurn } from "./acp-live"
+import { archivedLive, threadArchiveStore } from "./thread-lifecycle"
 import { threadMarksStore } from "./thread-marks"
 
 export interface ProjectChat extends ProjectPage {
-  available: ReadonlySet<string>
   account?: string
   anchor?: string
-  tab?: string
+  draft?: string
   thread?: string
   conversation?: string
 }
 
 const chats = createStore<{ current?: ProjectChat }>({})
 const useChats = createHook(chats)
-// A project returns to the conversation it started, never an arbitrary recent or failed row.
-const openDrafts = new Map<string, string>()
-const destinations = new Map<string, { thread?: string; conversation: string }>()
-const scope = (chat: ProjectChat) => JSON.stringify([chat.account, chat.cwd])
 
 export function localProjectThreads(rows: readonly AcpPresence[]) {
   const { threadOf } = threadGroupsStore.get()
   const marks = threadMarksStore.get().byThread
+  const archives = threadArchiveStore.get().keys
+  const { conversations } = acpStore.get()
   return rows.flatMap(row => {
-    if (row.elsewhere || row.apex || row.status === "closed") return []
+    if (row.elsewhere || row.apex || row.status === "closed" || archivedLive(row, archives)) return []
     const thread = rowThread(row, threadOf)
-    return thread && marks[thread]?.status !== "done" ? [{ thread, conversation: row.key, available: row.status !== "failed" && row.status !== "needs-permission" }] : []
+    if (!thread || marks[thread]?.status === "done") return []
+    const live = conversations[row.key]
+    const available = live?.kind === "live" && live.threadId === thread && !live.parent && agentAccess(live) === "local" &&
+      live.session.connection === "connected" && (live.session.status === "ready" || live.session.status === "running") &&
+      row.status !== "needs-permission" && !live.permission && !live.canceling && !live.stop && !live.readRefusal &&
+      !stoppedTurn(live.session.lastStop) && !live.requests?.some(request => request.status === "held" && request.pause === "stop")
+    return [{ thread, conversation: row.key, available }]
   })
 }
 
+function ready(conversation: string, thread: string) {
+  return localProjectThreads(selectAcpPresence(acpStore.get()).filter(row => row.key === conversation))
+    .some(row => row.available && row.thread === thread)
+}
+
 export async function openProjectChat(page: ProjectPage) {
-  const local = localProjectThreads(selectAcpPresence(acpStore.get()).filter(row => threadFolderKey(row) === page.cwd))
-  const chat = { ...page, available: new Set(local.filter(row => row.available).map(row => row.thread)), account: accountId(cloudAccountStore.get()), anchor: local[0]?.thread }
-  const last = destinations.get(scope(chat))
-  const previous = last && local.find(row => row.thread === last.thread || row.conversation === last.conversation)
-  if (previous && openThreadById(previous.thread)) {
-    chats.set({ current: { ...chat, thread: previous.thread, conversation: previous.conversation } })
-    return
-  }
-  const key = openDrafts.get(scope(chat))
-  const draft = key && draftsStore.get().drafts.find(row => row.key === key)?.project
   const by = inboxView.pendingOpen()
-  const opened = draft ? await actions.resumeProjectDraft(by, draft) : await actions.newConversationIn(by, page.cwd, "rail")
-  if (opened && by.mine()) {
-    const project = runPlaceStore.get().project
-    if (project) openDrafts.set(scope(chat), project.key)
-    chats.set({ current: { ...chat, tab: tabsStore.get().activeId } })
+  const account = accountId(cloudAccountStore.get())
+  const current = () => by.mine() && account === accountId(cloudAccountStore.get())
+  try {
+    const { thread, conversation } = await getMako().projectApex(page.cwd, account ?? null)
+    if (!current()) return
+    if (thread) {
+      if (!ready(conversation, thread) || !acp.open(by, conversation)) throw new Error("Check the original Thread in project details before continuing.")
+      chats.set({ current: { ...page, account, thread, conversation } })
+      return
+    }
+    const draft = projectApexDraft(conversation)
+    const anchor = localProjectThreads(selectAcpPresence(acpStore.get()).filter(row => threadFolderKey(row) === page.cwd))[0]?.thread
+    const opened = await actions.resumeProjectDraft(by, { key: draft, account: account ?? null, folder: page.cwd, local: page.cwd, cloud: false })
+    if (opened && current()) chats.set({ current: { ...page, account, draft, anchor, conversation } })
+  } catch (error) {
+    if (!current()) return
+    toast.error("Project Apex unavailable", { description: error instanceof Error ? error.message : "Reconnect and open this project again.",
+      action: { label: "Project details", onClick: () => inboxView.project(page) } })
   }
 }
 
-export function useProjectChat(thread: string | undefined, conversation: string | undefined, blank: boolean) {
+export function useProjectChat(thread: string | undefined, conversation: string | undefined, draft: string | undefined) {
   const current = useChats(state => state.current)
   const account = useCloudAccount(accountId)
-  const tab = useTabs(state => state.activeId)
   if (!current || account !== current.account) return
-  if (blank ? current.tab === tab : (thread && thread === current.thread) || (conversation && conversation === current.conversation)) return current
+  if (draft ? current.draft === draft : conversation && conversation === current.conversation && (!current.thread || !thread || thread === current.thread)) return current
 }
 
-export function rememberProjectChat(chat: ProjectChat) {
-  const active = activeAcp(acpStore.get())
-  if (chats.get().current !== chat || !chat.tab || !active || chat.account !== accountId(cloudAccountStore.get())) return
-  const target = { conversation: active.key, thread: active.threadId }
-  openDrafts.delete(scope(chat))
-  destinations.set(scope(chat), target)
-  chats.set({ current: { ...chat, tab: undefined, ...target } })
-}
-
-export async function currentProjectOwner(owner: { thread: string; conversation: string }, projectId: string) {
-  const record = await readProject(owner.thread).catch(() => undefined)
-  const state = apexesStore.get()
-  const live = acpStore.get().conversations[owner.conversation]
-  return agentAccess(live) === "local" && live?.threadId === owner.thread && live.kind === "live" &&
-    live.session.status !== "failed" && !live.permission &&
-    record?.projectId === projectId && record.threads.some(row => row.threadId === owner.thread && !row.parentThreadId) &&
-    !state.elsewhere[owner.thread] && state.byThread[owner.thread]?.conversation === owner.conversation
+/** A reply stays in the Session the person saw, even if another window has changed the project. */
+export async function checkProjectReply(chat: ProjectChat) {
+  const target = await getMako().projectApex(chat.cwd, chat.account ?? null)
+  return chats.get().current === chat && chat.account === accountId(cloudAccountStore.get()) &&
+    target.thread && target.conversation === chat.conversation && (!chat.thread || target.thread === chat.thread) &&
+    ready(target.conversation, target.thread)
 }

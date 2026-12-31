@@ -37,7 +37,7 @@ import { accountId } from "./run-place"
 import { cloudAccountStore } from "./cloud-account"
 import { sendRecoveryStore, takeInterruptedSend } from "./send-recovery"
 import { savedAttachment } from "@/lib/draft-persistence"
-import { newDraftKey, type ProjectDraft } from "./project-draft"
+import { newDraftKey, projectApexId, type ProjectDraft } from "./project-draft"
 import { draftsStore, projectDraftKey, restoreEmptyDraft, retainRejectedDraft } from "@/state/drafts"
 import { restorePendingPlan, takePendingPlan, withNativePlan } from "@/state/plan-choice"
 import { beginDelivery, commandId, deliveryState, durableAttachments, messageRequestId, pendingMessages, refusedDelivery, saveMessage, settleMessage, startRecovery, type OutboxCommand } from "@/state/message-outbox"
@@ -102,7 +102,7 @@ interface BeginStartInput {
 export function beginStart(by: Origin, input: BeginStartInput): StartingAcpConversation {
   const now = Date.now()
   revealWorkedProject(input.cwd)
-  const key = crypto.randomUUID()
+  const key = (input.projectDraft && projectApexId(input.projectDraft.key)) ?? crypto.randomUUID()
   const conversation: StartingAcpConversation = {
     kind: "starting",
     projectDraft: input.projectDraft,
@@ -261,6 +261,7 @@ export async function launch(
         modeId: options.modeId ?? chosenAccessModes()[starting.harness],
         tuning,
       }),
+      ...(starting.projectDraft && projectApexId(starting.projectDraft.key) && { projectApexAccount: starting.projectDraft.account }),
       conversationId: starting.key,
       threadPath: starting.threadPath,
       session: starting.sessionId,

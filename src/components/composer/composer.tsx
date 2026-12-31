@@ -4,8 +4,9 @@ import { useRailAcp } from "@/state/acp-state"
 import { composerMention, referenceName, useReferenceLabelKey } from "@/state/reference-names"
 import { GIT_CONFLICT_CONTEXT } from "@/lib/git-conflict-context"
 import { enterWaitsQuietly, openingHeldNotice, sendWaitingWords, sendWaitsForFreshRead } from "@/lib/opening-send"
+import { projectApexId } from "@/state/project-draft"
 import { ProjectRequest } from "@/components/project/project-request"
-import { currentProjectOwner, rememberProjectChat, useProjectChat } from "@/state/project-request"
+import { checkProjectReply, useProjectChat } from "@/state/project-request"
 import { addressApex, apexAddresseeStore, apexesStore, pickedApex, unaddressApex, useApexAddressee, useApexes } from "@/state/apexes"
 import { ApexAddresseeNote, ApexRouteNote } from "@/components/apexes/apex-addressee"
 import { remoteDestination, sendTo, takesSteer, type QueueTarget } from "@/state/acp-queue"
@@ -316,12 +317,13 @@ function ComposerEditor({ here }: { here: ReturnType<typeof useOnScreen> }) {
   // The composer's own draft. A queued message being edited here has a draft of its own (`queued-edit.ts`), which the
   // field works on instead while this one waits, exactly as it was.
   const blankKey = useRunPlace(place => composerDraftKey(workspaceCwd, place))
+  const projectDraft = useRunPlace(place => place.project?.key === blankKey)
   const ownDraftKey = liveDraftKey ?? viewingPath ?? newSessionKey ?? blankKey
   const queuedEdit = useQueuedEdit(ownDraftKey)
   const editStand = useEditStanding(queuedEdit)
   const draftKey = queuedEdit ? queuedEditKey(queuedEdit) : ownDraftKey
   const liveKey = useAcp((state) => activeAcp(state)?.key)
-  const chat = useProjectChat(here.thread, liveKey, ownDraftKey === blankKey)
+  const chat = useProjectChat(here.thread, liveKey, ownDraftKey === blankKey ? blankKey : undefined)
   const draftReady = Boolean(liveDraftKey || viewingPath || newSessionKey || workspaceCwd)
   const status = useSession(
     useCallback(
@@ -862,7 +864,7 @@ function ComposerEditor({ here }: { here: ReturnType<typeof useOnScreen> }) {
       if (!deliver && asksBeforeSend()) return
 
       const goalLine = deliver ? null : readGoalLine(text)
-      if (projectStart && (place.device || !place.project?.local) && (goalLine || isReviewLine(text))) {
+      if (projectStart && (projectApexId(submittedDraftKey) || place.device || !place.project?.local) && (goalLine || isReviewLine(text))) {
         toast.error("Start this Thread with a message before setting a goal or requesting a review on its device.")
         return
       }
@@ -1021,11 +1023,12 @@ function ComposerEditor({ here }: { here: ReturnType<typeof useOnScreen> }) {
           return
         }
       }
-      if (addressed?.projectId) {
-        const available = await currentProjectOwner(addressed, addressed.projectId)
-        if (!by.mine() || apexAddresseeStore.get().to[submittedDraftKey] !== addressed || draftText(submittedDraftKey) !== storedDraft) return
+      if (chat?.draft && addressed !== apexAddresseeStore.get().to[submittedDraftKey]) return
+      if (chat && !projectStart && !deliver && !addressee && !queuedEditOf(submittedDraftKey)) {
+        const available = await checkProjectReply(chat)
+        if (!by.mine() || draftText(submittedDraftKey) !== storedDraft) return
         if (!available) {
-          toast.error("Choose the project owner again or remove the destination to start a new Thread.")
+          toast.error("Reopen the project to check its Apex. Your draft is saved.")
           return
         }
       }
@@ -1103,7 +1106,6 @@ function ComposerEditor({ here }: { here: ReturnType<typeof useOnScreen> }) {
         return
       }
       if (ok) {
-        if (chat?.tab && by.mine()) rememberProjectChat(chat)
         attachments.discard(restorableDraft.attachments)
         skills.rememberHanded(skillKey, resolvedSkills.handed)
         recordSentPlanBuilds(text, draftPlans, continuesViewing
@@ -1853,8 +1855,8 @@ function ComposerEditor({ here }: { here: ReturnType<typeof useOnScreen> }) {
           ) : null}
           <ChildComposerNote />
           {chat && !queuedEdit
-            ? <ProjectRequest key={`project-chat:${draftKey}`} chat={chat} draftKey={draftKey} draft={draft} update={update} />
-            : <ApexRouteNote draft={draft} draftKey={draftKey} folder={cwd} active={!liveDraftKey && !viewingPath} />}
+            ? <ProjectRequest key={`project-chat:${draftKey}`} chat={chat} draft={draft} update={update} />
+            : <ApexRouteNote draft={draft} draftKey={draftKey} folder={cwd} active={!projectDraft && !newSessionKey && !liveDraftKey && !viewingPath && !queuedEdit} />}
           <ApexAddresseeNote draft={draftKey} text={draft} folder={cwd} />
           <PartOfApexNote running={turnRunning} />
           <StillComposerSendsTo />

@@ -361,6 +361,7 @@ const reads = [
   "mako:folder-source",
   /** Folders' project identities, read from their Git files; changes nothing. */
   "mako:project-coordination",
+  "mako:project-apex",
   "mako:project-identities",
   /** A device's harnesses as held there, read there or relayed to it; changes nothing. */
   "mako:place-harnesses",

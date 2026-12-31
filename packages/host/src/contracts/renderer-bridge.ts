@@ -699,6 +699,7 @@ export function createMakoBridge(transport: BridgeTransport) {
     projectStaging: (request: StagingRequest) => invokeTrustedHost<StagingView | null>("mako:project-staging", request),
     projectCoordination: (request: ProjectRead) => invokeTrustedHost<ProjectCoordination>("mako:project-coordination", request),
     projectCoordinate: (request: ProjectEdit) => invokeTrustedHost<ProjectCoordination>("mako:project-coordinate", request),
+    projectApex: (folder: string, account: string | null) => invokeTrustedHost<{ conversation: string; thread?: string }>("mako:project-apex", folder, account),
     projectIdentities: (folders: string[]) => invokeTrustedHost<Record<string, string | null>>("mako:project-identities", folders),
     deviceHarnesses: (device: string) => invokeTrustedHost<PlaceHarnesses>("mako:device-harnesses", device),
     deviceHarnessInstall: (device: string, harness: string) => invokeTrustedHost<PlaceInstall>("mako:device-harness-install", device, harness),
