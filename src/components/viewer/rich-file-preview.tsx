@@ -13,6 +13,7 @@ import { DiagnosticPreview } from "./diagnostic-preview"
 import { TabularPreview } from "./tabular-preview"
 import { HtmlFrame } from "./html-frame"
 import { MediaVideo } from "./media-video"
+import { useMediaGallery } from "./media-gallery-store"
 import { naturalSize } from "./media-tile-layout"
 import { useDevicePixelRatio } from "./use-device-pixel-ratio"
 import { PreviewFailure } from "./preview-failure"
@@ -37,6 +38,7 @@ export default function RichFilePreview({
   expanded?: boolean
   onExpand?: () => void
 }) {
+  const gallery = useMediaGallery()
   const format =
     file.diagnostic ??
     officeFormat(displayName ?? file.path, file.mimeType) ??
@@ -100,6 +102,7 @@ export default function RichFilePreview({
         format={format}
         url={file.previewUrl}
         poster={file.posterUrl}
+        preview={gallery && file.thumbnailUrl && file.width && file.height ? () => gallery.inlinePicture(file) : undefined}
         size={file.width && file.height ? { width: file.width, height: file.height } : undefined}
         name={name}
         expanded={expanded}
@@ -153,6 +156,7 @@ function FileMediaPreview({
   format,
   url,
   poster,
+  preview,
   size,
   name,
   expanded,
@@ -161,6 +165,7 @@ function FileMediaPreview({
   format: "image" | "video" | "audio"
   url: string
   poster?: string
+  preview?: () => HTMLImageElement | undefined
   /** The picture's pixels, as its header states them; read from the picture once it loads otherwise. */
   size?: { width: number; height: number }
   name: string
@@ -199,12 +204,16 @@ function FileMediaPreview({
           src={url}
           alt={name}
           natural={pixels}
+          preview={preview}
           onZoom={setZoom}
           onLoad={record}
           onError={fail}
           className="flex min-h-0 w-full flex-1"
           imageClassName="asset-surface m-auto block min-h-0 min-w-0 object-contain"
-          imageStyle={fitted("100%")}
+          imageStyle={preview && natural ? {
+            width: `min(100%, ${natural.width}px, ${100 * natural.width / natural.height}cqh)`,
+            aspectRatio: `${natural.width} / ${natural.height}`,
+          } : fitted("100%")}
           imageData={{ "data-image-fit": zoom.actual && zoom.zoomed ? "actual" : zoom.zoomed ? "zoomed" : "fit" }}
         />
       </div>

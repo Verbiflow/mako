@@ -441,6 +441,63 @@ async function check() {
     }
     await press(page, '[aria-label="Show signups.html"]', { touch: true })
     await until('!document.querySelector("iframe")', "the selected chip closes the last page")
+    // Hold only the originals. A reader can zoom and pan the tile immediately, even through rotation.
+    const requests = []
+    const paused = (_event, method, params) => {
+      if (method === "Fetch.requestPaused") requests.push(params.requestId)
+    }
+    page.debugger.on("message", paused)
+    await send("Fetch.enable", { patterns: [{ urlPattern: "*original", resourceType: "Image" }] })
+    await load("/scripts/media-shelf-browser.html?scene=show&cold", 390, 844, true)
+    await until(`[...document.querySelectorAll('${TILE} img')].filter(i => i.naturalWidth).length === 2`, "both thumbnails loaded")
+    const preview = `document.querySelector('${SURFACE} canvas:not([hidden])')`
+    const original = `document.querySelector('${PICTURE}')`
+    await evaluate('addEventListener("click", () => performance.mark("tap"), {capture:true, once:true}), true')
+    await press(page, TILE, { touch: true })
+    await until(`${preview}?.offsetWidth && !${original}.complete`, "an immediate preview before original bytes")
+    const elapsed = () => evaluate('performance.now() - performance.getEntriesByName("tap")[0].startTime')
+    const usable = await elapsed()
+    // Compare the rendered pixels, not just the size of a possibly blank canvas. This fixture is same-origin.
+    const matchesTile = () => evaluate(`(() => {
+      const layer = ${preview}
+      const tile = [...document.querySelectorAll('${TILE} img')].find(img => img.alt === ${original}.alt)
+      if (!tile) return false
+      const reference = document.createElement("canvas")
+      reference.width = layer.width
+      reference.height = layer.height
+      reference.getContext("2d").drawImage(tile, 0, 0, layer.width, layer.height)
+      return reference.toDataURL() === layer.toDataURL()
+    })()`)
+    assert.ok(await matchesTile(), "the preview shows the selected thumbnail")
+    await send("Emulation.setDeviceMetricsOverride", { width: 844, height: 390, deviceScaleFactor: SCALE, mobile: true })
+    await until("innerWidth === 844", "landscape")
+    await wheel({ x: 422, y: 195 }, -6, { ctrl: true, times: 18 })
+    await resting("zoomed")
+    await key("ArrowRight", "ArrowRight", 39)
+    await until(`${preview}.getBoundingClientRect().x < (innerWidth - ${preview}.getBoundingClientRect().width) / 2 - 1`, "the preview pans")
+    await resting("zoomed")
+    await capture("phone-7-preview.png")
+    const bounds = node => evaluate(`(() => { const {x,y,width,height} = ${node}.getBoundingClientRect(); return [x,y,width,height] })()`)
+    const previewBounds = await bounds(preview)
+    assert.equal(requests.length, 1, "only the selected original was requested")
+    const released = await elapsed()
+    await send("Fetch.continueRequest", { requestId: requests[0] })
+    await until(`!${preview} && ${original}?.naturalWidth && getComputedStyle(${original}).opacity === "1"`, "decoded original replaces preview")
+    console.log("Cold zoom milliseconds including controlled hold", { usable, released, full: await elapsed() })
+    const fullBounds = await bounds(original)
+    assert.ok(fullBounds.every((value, i) => Math.abs(value - previewBounds[i]) < 1), `zoom and pan survived decode: ${previewBounds} → ${fullBounds}`)
+    assert.equal(requests.length, 1, "decoding did not fetch the original again")
+    await capture("phone-8-original.png")
+    await key("0", "Digit0", 48, META)
+    await resting("fit")
+    await press(page, '[aria-label="Next attachment"]', { touch: true })
+    await until(`${preview}?.offsetWidth && !${original}.complete`, "the next preview appears while its own original is held")
+    assert.ok(await matchesTile(), "moving to the next entry borrows only its own pixels")
+    await evaluate(`window.retiredImage = ${original}, true`)
+    await press(page, '[aria-label="Close preview"]', { touch: true })
+    await until('!window.retiredImage.isConnected && !window.retiredImage.hasAttribute("src")', "closing retires the pending original")
+    await send("Fetch.disable")
+    page.debugger.off("message", paused)
     console.log("image-zoom-ui: ok")
     guard.done()
     app.exit(0)

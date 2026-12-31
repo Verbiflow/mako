@@ -1,4 +1,5 @@
 import { createContext, useContext, useLayoutEffect, useId } from "react"
+import { lonePictureUrl } from "@/lib/transcript-media"
 import type { FileContents } from "@/lib/types"
 
 /** One picture or video a gallery can show, as its owner on the page knows it. */
@@ -70,6 +71,17 @@ export class MediaGallery {
       if (item && !item.file && !item.error) item.request()
     }
     this.changed()
+  }
+
+  /** Only borrow pixels already drawn by this entry under the same grant. */
+  inlinePicture(file: FileContents): HTMLImageElement | undefined {
+    const item = this.openId && this.items.get(this.openId)
+    if (!item || item.file !== file) return
+    const image = item.element()?.querySelector("img")
+    if (!image?.complete || !image.naturalWidth || image.currentSrc !== image.src) return
+    const source = image.getAttribute("src")
+    if (!source || source === file.previewUrl) return
+    if (source === file.thumbnailUrl || source === lonePictureUrl(file, globalThis.devicePixelRatio || 1)) return image
   }
 
   get current(): string | null {
