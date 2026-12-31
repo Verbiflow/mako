@@ -35,6 +35,8 @@ With **Model routing** on, the agent can also choose for the task. Calling `thre
 
 A successful selection applies on the **next ordinary message after this turn finishes**. It starts no work. The current response stays on its original model. A manual choice on the next message wins, and Stop cancels a pending selection. The journal retains a selection through restart and recognizes the original call key. Delivery checks the same binding, login, access, options and known plan limits before sending. A failed check holds the message. Uncertain delivery gets no automatic retry.
 
+When you open a Thread from another device, the device running it checks its own model order, catalog and permissions. An ordinary message leaves that choice to the owner, even if the viewer still shows an earlier model. A move to another device invalidates a pending selection. A parent retuning a remote Fin needs confirmation from the Fin’s device. If the reply is lost, use the same key to check the result. An offline or incompatible owner never triggers a local switch.
+
 Self-selection requires a configured subscription account and an exact launchable model. API runs, separate model connections and encoded variants are unsupported. The model can use different amounts of the same plan. The tool does not authorize a new billing route or a change of harness.
 
 ## Automatic moves at a plan limit

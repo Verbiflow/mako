@@ -11,8 +11,7 @@ import type { QueuedPromptEdit } from "@mako/host/contracts/live-queue"
 import { threadsStore } from "@/state/thread-store"
 import { hydrateLive, readLive } from "@/state/live-recovery"
 import { stagePrompt, removePendingPrompt } from "@/state/acp-pending"
-import { prefsStore } from "@/state/prefs"
-import { liveSettingsTarget, settingsForSend, settingsTargetKey } from "@/state/composer-settings"
+import { liveSettingsTarget, promptSettingsForSend } from "@/state/composer-settings"
 import { revealWorkedProject } from "@/state/rail-projects"
 import { getMako, hasBridge } from "@/lib/bridge"
 import type { LiveActionInput, PromptAttachment } from "@/lib/types"
@@ -221,10 +220,8 @@ async function attemptSend(
     const staged = acpStore.get().conversations[id]?.pendingPrompts?.find((prompt) => prompt.id === requestId)
     const target = liveSettingsTarget({ ...current, replyBindingId: bindingId ?? current.replyBindingId })
     // Only a deliberate picker change overrides the agent. Keep resends on their original receipt.
-    const selected = !bindingId && !current.replyBindingId && !current.elsewhere &&
-      current.requests?.at(-1)?.nextModel?.scope &&
-      !prefsStore.get().settingsOverrides[settingsTargetKey(target)]
-    const tuning = staged?.delivery ? staged.delivery.tuning : selected ? undefined : await settingsForSend(target)
+    const selected = !bindingId && !current.replyBindingId && Boolean(current.requests?.at(-1)?.nextModel?.scope)
+    const tuning = staged?.delivery ? staged.delivery.tuning : await promptSettingsForSend(target, selected)
     updateAcpConversation(id, (conversation) => ({ ...conversation,
       pendingPrompts: conversation.pendingPrompts?.map((prompt) => prompt.id === requestId ? { ...prompt, delivery: { tuning } } : prompt),
     }))

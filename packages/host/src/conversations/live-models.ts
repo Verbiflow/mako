@@ -40,8 +40,10 @@ export class LiveModels {
     const control = this.host.control(resident)
     const binding = control.bindings.find(item => item.id === control.activeBindingId)
     const settings = session.settings ?? binding?.tuning
+    const generation = this.host.moves.idleOwner(resident)
+    if (generation === undefined || this.host.moves.ownerCheck(resident) !== undefined) return { settings, scope: undefined }
     const scope = createHash("sha256").update(JSON.stringify([
-      this.access?.owner(), session.id, session.harness, binding?.id, binding?.account, binding?.approvedLogin,
+      this.access?.owner(), generation, session.id, session.harness, binding?.id, binding?.account, binding?.approvedLogin,
       session.executionContext?.account, session.currentMode, session.launchMode, settings, binding?.tuning,
     ])).digest("hex")
     return { settings, scope }
@@ -62,6 +64,7 @@ export class LiveModels {
       return { outcome: "selected", model: prior.nextModel.model, next: "Already recorded for that turn. No change was repeated." }
     }
     const { settings, scope } = this.state(resident)
+    if (!scope) return refuse("Cannot confirm this Thread runs here. Check its current device before choosing a model.")
     const current = () => this.host.require(id) === resident && !resident.stopping && this.state(resident).scope === scope &&
       resident.snapshot.requests.at(-1)?.id === source?.id
     const catalog = await access.catalog(id).catch(() => undefined)

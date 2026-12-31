@@ -122,10 +122,14 @@ try {
     const placement = world.store.journalPlacement(id)
     await send(id, "choose disabled")
     await send(id, "hey just change it to Deep Two")
-    assert.equal(world.live.snapshot(id)?.requests.at(-1)?.nextModel?.model, "deep-2")
+    const receipt = world.live.snapshot(id)?.requests.at(-1)?.nextModel
+    assert.ok(receipt && receipt.model === "deep-2")
     const count = catalogs
     await world.restart()
     configure()
+    const repeated = await world.live.models.select(id, receipt.key, receipt.asked)
+    assert.match(JSON.stringify(repeated), /No change was repeated/)
+    assert.equal(catalogs, count)
     const request = world.say(id, "continue")
     await world.settle(70)
     assert.equal(world.prompts.at(-1)?.settings?.model, "deep-2")

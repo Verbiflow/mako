@@ -1480,6 +1480,127 @@ async function placedFinReplacement(): Promise<void> {
   }
 }
 
+async function remoteModels(): Promise<void> {
+  const cloud = account()
+  const model = (id: string) => ({ id, label: id, options: [] })
+  let sourceReads = 0
+  let ownerReads = 0
+  let lists = 0
+  let checks = 0
+  let unconfirmed = false
+  let selectedId = ""
+  let login = "original"
+  const choices = [model("baseline"), model("destination"), model("alternate")]
+  const viewer = await device(cloud, "Viewer", () => "Ready", {
+    catalogs: { claude: [model("viewer-only")] }, readingChoices: async () => { sourceReads++ },
+  })
+  const owner = await device(cloud, "Owner", async ({ world, conversation, text }) => {
+    if (text.includes("choose here")) {
+      selectedId = conversation
+      const start = performance.now()
+      const answer = await world.live.models.select(conversation, "select", "destination")
+      assert.ok("outcome" in answer && answer.outcome === "selected", JSON.stringify(answer))
+      const elapsed = performance.now() - start
+      const replay = await world.live.models.select(conversation, "select", "destination")
+      assert.match(JSON.stringify(replay), /No change was repeated/)
+      console.log("Owner selection ms", elapsed.toFixed(2), "duplicate ms", (performance.now() - start - elapsed).toFixed(2))
+    }
+    return "Ready"
+  }, {
+    catalogs: { claude: choices }, readingChoices: async () => { ownerReads++ },
+    ownerCheck: () => unconfirmed ? Date.now() : undefined,
+  })
+  const { live } = owner.world
+  live.models.access = {
+    owner: () => OWNER, routing: () => true, login: async () => login,
+    catalog: async () => { lists++; return { models: choices, order: [{ harness: "claude", model: "destination" }] } },
+    validate: async () => { checks++; return true },
+  }
+  try {
+    const { conversation } = await owner.world.apex("claude", "full", { model: "baseline" })
+    const link = linkOf(cloud, viewer.id)
+    const target = { kind: "device" as const, device: owner.id, name: owner.name }
+    owner.methods.handle("mako:live-prompt", (id: string, key: string, text: string) => live.submit(id, key, text, []))
+    const prompt = (key: string, text: string, id = conversation) => link.call(target, "mako:live-prompt", [id, key, text])
+    unconfirmed = true
+    assert.match(JSON.stringify(await live.models.select(conversation, "check")), /Cannot confirm/)
+    unconfirmed = false
+    assert.equal(lists, 0)
+    const request = randomUUID()
+    cloud.lose.add("mako:live-prompt")
+    await assert.rejects(prompt(request, "choose here"), RuntimeDisconnectedError)
+    await owner.world.settle(70)
+    await prompt(request, "choose here")
+    assert.equal(owner.world.prompts.length, 1)
+    const ordinary = performance.now()
+    await prompt(randomUUID(), "continue")
+    console.log("Gateway ordinary prompt receipt ms", (performance.now() - ordinary).toFixed(2))
+    assert.equal(cloud.sent.filter(item => item.channel === "mako:live-prompt").length, 3)
+    await owner.world.settle(70)
+    assert.equal(owner.world.prompts.at(-1)?.settings?.model, "destination")
+    assert.equal(lists, 1)
+    assert.equal(checks, 2)
+    const apex = await viewer.world.apex("claude", "full")
+    const fin = started(await viewer.world.agents.start(apex.caller, {
+      brief: { objective: "choose here" }, harness: "claude", name: "remote", place: "device:Owner", cwd: viewer.world.root, clientKey: "start",
+    }))
+    await owner.world.settle(70)
+    const id = selectedId
+    assert.notEqual(id, conversation)
+    assert.equal(live.snapshot(id)?.requests.at(-1)?.nextModel?.model, "destination")
+    await prompt(randomUUID(), "continue", id)
+    await owner.world.settle(70)
+    assert.equal(owner.world.prompts.at(-1)?.settings?.model, "destination")
+    assert.equal(lists, 2)
+    const move = (model: string, clientKey: string) => viewer.world.agents.move(apex.caller, { child: fin.child!, harness: "claude", model, clientKey })
+    const before = sourceReads
+    const count = ownerReads
+    const calls = () => cloud.sent.filter(item => item.channel === "mako:agents-move").length
+    assert.equal(refused(await move("viewer-only", "mismatch")).refused, "unknown-model")
+    const start = performance.now()
+    cloud.lose.add("mako:agents-move")
+    const interrupted = await move("alternate", "change")
+    assert.ok("refused" in interrupted, JSON.stringify(interrupted))
+    assert.equal(live.session(id)?.settings?.model, "alternate")
+    const retry = await move("alternate", "change")
+    assert.ok("moved" in retry && retry.moved[0]?.runsOn === "alternate", JSON.stringify(retry))
+    assert.equal(ownerReads - count, 2)
+    assert.equal(calls(), 3)
+    console.log("Placed move with lost reply and retry ms", (performance.now() - start).toFixed(2), "gateway calls", calls() - 1)
+    choices.length = 0
+    assert.equal(refused(await move("unknown", "empty")).refused, "unknown-model")
+    choices.push(model("baseline"), model("destination"))
+    const extra = await owner.world.apex("claude", "full", { model: "baseline" })
+    await prompt(randomUUID(), "choose here", extra.conversation)
+    await owner.world.settle(70)
+    login = "changed"
+    const dispatched = owner.world.prompts.length
+    await prompt(randomUUID(), "continue", extra.conversation)
+    await owner.world.settle(70)
+    assert.equal(owner.world.prompts.length, dispatched)
+    assert.equal(live.snapshot(extra.conversation)?.requests.at(-1)?.status, "held")
+    owner.offline()
+    assert.equal(refused(await move("destination", "offline")).refused, "place-unavailable")
+    const old = await serveRuntime(await cloud.gateway.connectRuntime(), {
+      runtimeId: `d-${owner.id}`,
+      build: "old",
+      handle: async operation => ({ v: PROTOCOL_VERSION, id: operation.id, ok: false, problem: problem("not-found", "This host has no such call", operation.correlationId, "not-applied", { status: 404, detail: operation.op }) }),
+    })
+    try {
+      assert.equal(refused(await move("destination", "old")).refused, "unsupported")
+    } finally {
+      old.close()
+    }
+    assert.equal(sourceReads, before)
+    assert.equal(live.session(id)?.settings?.model, "alternate")
+    assert.equal(lists, 3)
+    assert.equal(checks, 5)
+  } finally {
+    await viewer.close()
+    await owner.close()
+  }
+}
+
 async function placedFinAccounts(): Promise<void> {
   const cloud = account()
   let saved = "login:" + "a".repeat(64)
@@ -2721,6 +2842,7 @@ const CASES = {
   "old-notice": anOldNoticeLowersNothing,
   "two-sessions": aPlacedFinsNewestSessionOnItsDevice,
   "api-run": apiRunTreeKeepsToItsPlaces,
+  "remote-models": remoteModels,
   "placed-account": placedFinAccounts,
   "placed-replacement": placedFinReplacement,
   "lead-model": placedFinRunsOnItsLeadsModel,
