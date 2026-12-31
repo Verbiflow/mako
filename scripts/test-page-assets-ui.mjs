@@ -6,7 +6,7 @@ import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { crc32, deflateSync } from "node:zlib"
 import { testScratch } from "./lib/test-scratch.mjs"
-import { atSize, capturedPage, navigate } from "./lib/test-window.mjs"
+import { atSize, capturedPage, navigate, press } from "./lib/test-window.mjs"
 
 /**
  * A page an agent made, linked in its answer with a query, draws inline with everything it loads from beside it: as a
@@ -162,6 +162,7 @@ async function check() {
   await writeFile(join(walk, "models", "chair.glb"), Buffer.concat([Buffer.from("glTF"), Buffer.from([2, 0, 0, 0, 20, 0, 0, 0]), Buffer.alloc(8)]))
   await writeFile(join(walk, "textures", "wood.png"), png(48, 30, [176, 122, 78]))
   await writeFile(join(walk, "add.wasm"), ADD_WASM)
+  const picture = join(walk, "picture.png")
   const page = join(walk, "viewer.html")
   const query = "?model=chair.json&backend=webgpu"
 
@@ -196,8 +197,13 @@ async function check() {
     const answer = async () => {
       if (url.pathname === "/read") {
         const file = await read.read(project, url.searchParams.get("path"), undefined, url.searchParams.get("purpose") || undefined)
-        if (file.previewUrl) {
-          grant ??= relay ? ownedFilePreviewUrl({ kind: "thread", threadId: "fixture" }, file.previewUrl) : file.previewUrl
+        if (relay) {
+          for (const key of ["previewUrl", "thumbnailUrl", "posterUrl"]) {
+            if (file[key]) file[key] = ownedFilePreviewUrl({ kind: "thread", threadId: "fixture" }, file[key])
+          }
+        }
+        if (url.searchParams.get("path") === page && file.previewUrl) {
+          grant ??= file.previewUrl
           file.previewUrl = grant
         }
         return new Response(JSON.stringify(file), { headers: { "content-type": "application/json", "access-control-allow-origin": "*" } })
@@ -290,10 +296,11 @@ async function check() {
     const back = '[data-tab-id="agent"]'
     // Read the visible SVG's background, away from its label. The hidden
     // transcript still contains the first revision while a fresh tab is open.
-    const painted = async (selector, revision) => {
-      await until(selector, `${what}: visible chart REV-${revision}`, async () => {
+    const painted = async (selector, revision, center = false) => {
+      await until(selector, `${what}: visible ${selector} REV-${revision}`, async () => {
         const rect = await evaluate(`(() => {
           const box = document.querySelector(${JSON.stringify(selector)})?.getBoundingClientRect()
+          if (${center} && box?.width) return { x: Math.round(box.x + box.width / 2), y: Math.round(box.y + box.height / 2), width: 3, height: 3 }
           return box?.width ? { x: Math.round(box.x) + 22, y: Math.round(box.y) + 76, width: 3, height: 3 } : null
         })()`)
         if (!rect) return false
@@ -360,6 +367,29 @@ async function check() {
     assert.notEqual(revised, src, what)
     await until("document.getElementById('count')?.textContent === 'REV-B 0' && window.__pageAssets?.done", `${what}: the tab loaded the new revision`, async code =>
       contents.mainFrame.framesInSubtree.find(frame => frame.url === revised)?.executeJavaScript(code) ?? false)
+
+    // A selected file tab under the gallery still shows the old image.
+    // Verify the actual pixels on both sides of the transition.
+    await writeFile(picture, png(560, 320, [255, 0, 255]))
+    const params = new URLSearchParams({ style: theme === "light" ? "console" : "reader", theme, route, server: origin, page: picture })
+    await navigate(window, new URL(`scripts/page-assets-browser.html?${params}`, process.env.MAKO_PAGE_ASSETS_URL).href)
+    const thumbnail = '[data-inline-media="image"] button[aria-label="Open picture.png"]'
+    const dialog = "[data-expanded-file-preview]"
+    for (let pass = 0; pass < 2; pass++) {
+      await painted(`${thumbnail} img`, "A", true)
+      await press(contents, thumbnail)
+      await painted(`${dialog} [data-zoom-surface] img`, "A", true)
+      if (!pass) {
+        await writeFile(join(shots, `${route}-${theme}-gallery.png`), (await capturedPage(contents)).toPNG())
+        await writeFile(picture, png(560, 320, [0, 255, 0]))
+      }
+      await press(contents, `${dialog} [aria-label="Actions for picture.png"]`)
+      await press(contents, '[role="menuitem"]', { text: "Open" })
+      await until(`!document.querySelector("${dialog}")`, `${what}: Open dismisses the gallery`)
+      await painted("[data-zoom-surface] img", "B", true)
+      if (!pass) await writeFile(join(shots, `${route}-${theme}-picture-tab.png`), (await capturedPage(contents)).toPNG())
+      await press(contents, back)
+    }
   }
   server.close()
   console.log(`Page assets: a page linked with a query loads its JSON, model, modules (one through a link into its project), picture and WebAssembly inline, through a window and through the gateway, with WebGPU there, nothing outside its project, no light strip at its edge, and the same page in a tab (shots in ${shots})`)

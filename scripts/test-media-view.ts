@@ -7,6 +7,7 @@ import { markdownFileTarget, plainMediaPaths } from "../src/lib/file-citations"
 import { inlineFileLinks, inlineFileSpellings, pageLink, withPageQuery } from "../src/lib/inline-file-links"
 import { rehypeAssetGroups } from "../src/lib/markdown-asset-groups"
 import { VideoPlayback, type PlaybackDocument, type PlayableVideo } from "../src/lib/video-playback"
+import { MediaGallery } from "../src/components/viewer/media-gallery-store"
 import { MEDIA_GRID_TILES, mediaBox, mediaGridColumns, mediaRows, naturalSize, tileAspect, visualAsset } from "../src/components/viewer/media-tile-layout"
 
 /**
@@ -14,6 +15,25 @@ import { MEDIA_GRID_TILES, mediaBox, mediaGridColumns, mediaRows, naturalSize, t
  * prose become previews, how a collection lays out, and when a video
  * pauses. Rendering is covered by the screenshots of the fixture page.
  */
+
+// Withdrawing one preview must dismiss its lightbox even if other items remain.
+{
+  const gallery = new MediaGallery()
+  const seen: (string | null)[] = []
+  let requests = 0
+  const item = { name: "picture.png", element: () => null, request: () => { requests++ }, retry: () => false }
+  gallery.subscribe(() => seen.push(gallery.current))
+  gallery.set("one", item)
+  gallery.set("two", item)
+  gallery.open("one")
+  gallery.set("one", { ...item, error: "Unavailable" })
+  gallery.delete("one")
+  gallery.open("one")
+  assert.deepEqual(seen, ["one", "one", null])
+  assert.equal(gallery.snapshot(), -1)
+  gallery.open("two")
+  assert.equal(requests, 2)
+}
 
 function elements(tree: Root, tag: string): Element[] {
   const found: Element[] = []

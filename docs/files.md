@@ -186,6 +186,9 @@ read, a retired inline frame, another pane or a browser without that operation u
 preview. Re-read from disk reloads the page even when only an asset beside it changed. Returning the
 frame leaves its sandbox and original grant intact. No page state is copied between devices.
 
+Opening a picture or video in a tab dismisses its full-screen preview. Withdrawing the
+selected item also dismisses the preview even when the answer has other pictures.
+
 A visible answer waits for its owner's media check before asking for the linked image. An
 answer without a completion time cannot grant its copy yet. Its check stays pending until
 the answer lands. If a preview misses, the window drops the result and asks again when
