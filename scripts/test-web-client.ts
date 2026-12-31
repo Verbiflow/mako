@@ -8,7 +8,7 @@ import { answerVariables, setVariablesWriter } from "../src/state/project-variab
 import { webVariablesWriter } from "../src/web-client/variables-writer"
 import { threadChildren } from "../src/state/apex-fins"
 import { rollup } from "@mako/host/contracts/children"
-import { foldThreads, openingSession, projectOf, sessionTarget, subtitle } from "../src/web-client/threads"
+import { foldThreads, openingSession, projectOf, sessionOf as listedSession, sessionTarget, subtitle } from "../src/web-client/threads"
 import { listedApexOf } from "@mako/host/contracts/listed-conversations"
 import { railGroups } from "../src/web-client/rail-groups"
 import { askedMarksStore, settleAskedMarks, shownMarks } from "../src/web-client/thread-marks"
@@ -236,7 +236,7 @@ test("archived cloud Threads fold apart, as the account keeps them", () => {
 })
 
 test("a route survives its address: Back, a reload and a notification land where they should", () => {
-  const routes: WebRoute[] = [{ kind: "list" }, { kind: "thread", thread: uuid(1) }, { kind: "thread", thread: uuid(1), session: uuid(2) }, { kind: "new" }, { kind: "settings" }, { kind: "settings", section: "usage" }]
+  const routes: WebRoute[] = [{ kind: "list" }, { kind: "thread", thread: uuid(1) }, { kind: "thread", thread: uuid(1), session: uuid(2) }, { kind: "thread", thread: uuid(1), session: uuid(2), fins: [uuid(3), uuid(4)] }, { kind: "new" }, { kind: "settings" }, { kind: "settings", section: "usage" }]
   // At the root of the app's own host, and under a path of another's.
   for (const base of ["/", "/app/"])
     for (const route of routes) {
@@ -495,6 +495,62 @@ test("New lists one project folder of several repositories as one project on eve
   assert.equal(draftProject(projects.filter((each) => each.device === STUDIO), choice), choice, "a set-up choice stands though the device has no such project yet")
   assert.equal(setUpOf("/Users/someone/notes"), undefined)
   assert.equal(setUpOf("set-up:not json"), undefined)
+})
+
+test("a phone opens a nested Fin through its listed owner and drops stale or ambiguous answers", async t => {
+  const before = accountListStore.get()
+  const gateway = new Gateway({ origin: "https://example.test", connect: async () => { throw Error("No network") } })
+  const root = row(1, { runsOn: { kind: "device", deviceId: STUDIO } })
+  const first = row(2, { thread: uuid(101) })
+  const leaf = row(3, { thread: uuid(102) })
+  const web = new WebConversations({ gateway, deviceId: uuid(7), account: uuid(2),
+    row: id => accountListStore.get().rows.find(entry => entry.conversation === id) })
+  try {
+    accountListStore.set({ accountId: uuid(2), phase: "live", rows: [root], quiet: new Map() })
+    const session = listedSession(root, accountListStore.get())
+    const path = [first.thread, leaf.thread]
+    const signal = new AbortController().signal
+    const location = (parent: ListedSession, child: ListedSession) => ({
+      parent: { thread: parent.thread, session: parent.session },
+      agent: { bindingId: "mako:children", provider: child.harness, title: "Inspect", child: {
+        thread: child.thread, session: child.session, conversation: child.conversation,
+      } },
+    })
+    const calls = t.mock.method(web, "call", async (_id: string, _channel: string, args: string[]) =>
+      args[0] === root.conversation ? location(root, first) : location(first, leaf))
+    const opened = await web.resolveFin(session, path, signal)
+    assert.deepEqual(calls.mock.calls.map(call => call.arguments), [
+      [root.conversation, "mako:live-fin", [root.conversation, first.thread]],
+      [root.conversation, "mako:live-fin", [first.conversation, leaf.thread]],
+    ])
+    assert.equal(opened.row.conversation, leaf.conversation)
+    assert.equal(opened.owner.stream, session.owner.stream.replace(root.conversation, leaf.conversation))
+    assert.equal(opened.summary.accountListed, undefined)
+    assert.deepEqual(opened.summary.parent, { thread: first.thread, session: first.session })
+    const resolve = () => web.resolveFin(session, path, signal)
+    await assert.rejects(web.resolveFin(session, [first.thread, root.thread], signal))
+    const leaving = new AbortController()
+    const left = web.resolveFin(session, path, leaving.signal)
+    leaving.abort()
+    await assert.rejects(left)
+    assert.equal(calls.mock.callCount(), 3)
+    for (const rows of [[root, first], [root, root], [{ ...root, generation: 2 }], [row(1, {})], []]) {
+      const pending = resolve()
+      accountListStore.set({ rows })
+      await assert.rejects(pending)
+      accountListStore.set({ rows: [root] })
+    }
+    const pending = resolve()
+    accountListStore.set({ accountId: uuid(3) })
+    await assert.rejects(pending)
+    accountListStore.set({ accountId: uuid(2) })
+    calls.mock.mockImplementation(async () => location(leaf, first))
+    await assert.rejects(resolve())
+  } finally {
+    web.stopKeeping()
+    accountListStore.set(before)
+    gateway.close()
+  }
 })
 
 test("a browser drops a page that moved during its read or grant", async t => {

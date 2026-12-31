@@ -1,5 +1,7 @@
+import { z } from "zod"
+import { CHILDREN_BINDING, type NativeAgent } from "@mako/host/contracts/native-agents"
+import type { ListedSession } from "@mako/protocol/thread-listing"
 import { createContext } from "react"
-import type { NativeAgent } from "@mako/host/contracts/native-agents"
 import { accountListStore } from "./account-list"
 import { sessionOf, type WebSession } from "./threads"
 
@@ -10,7 +12,7 @@ export const FinOfApexContext = createContext<string | undefined>(undefined)
 export const OpenChildContext = createContext<((agent: NativeAgent) => void) | undefined>(undefined)
 
 /**
- * A Fin as the phone opens it: its own live conversation, on its Apex's device, listed as its Apex's Session is.
+ * A Fin as the desk opens it: its own live conversation, on its Apex's device, listed as its Apex's Session is.
  * Undefined while its device holds no conversation for it (queued, or never started).
  */
 export function childSession(apex: WebSession, agent: NativeAgent): WebSession | undefined {
@@ -36,6 +38,38 @@ export function childSession(apex: WebSession, agent: NativeAgent): WebSession |
  */
 export function placedSessionOf(agent: NativeAgent): WebSession | undefined {
   const list = accountListStore.get()
-  const row = list.rows.find((each) => each.thread === agent.child?.thread && each.conversation === agent.child?.conversation)
+  const matches = list.rows.filter(each => each.thread === agent.child?.thread &&
+    (!agent.child?.conversation || each.conversation === agent.child.conversation))
+  const row = matches.length === 1 ? matches[0] : undefined
   return row && sessionOf(row, list)
+}
+
+/** Only the host knows the journal of a Fin shown in the compact roster. Never infer it from a Thread ID. */
+export const FinAddress = z.object({
+  parent: z.object({ thread: z.string().uuid(), session: z.string().uuid() }),
+  agent: z.object({
+    bindingId: z.literal(CHILDREN_BINDING),
+    provider: z.string().min(1),
+    title: z.string(),
+    child: z.object({
+      thread: z.string().uuid(),
+      session: z.string().uuid(),
+      conversation: z.string().min(1),
+      place: z.never().optional(),
+    }),
+  }),
+})
+
+export function localFinSession(parent: WebSession, address: z.infer<typeof FinAddress>): WebSession {
+  const { child, provider, title } = address.agent
+  const row: ListedSession = {
+    conversation: child.conversation, thread: child.thread, session: child.session, harness: provider, title,
+    folder: parent.row.folder, runsOn: parent.row.runsOn, generation: parent.row.generation,
+    state: "idle", createdAt: parent.row.createdAt, activityAt: parent.row.activityAt, listedAt: parent.row.listedAt,
+  }
+  const session = sessionOf(row, accountListStore.get())
+  // live-history checks the exact journal, Session and parent of a remote Fin on the returning page.
+  delete session.summary.accountListed
+  session.summary.parent = address.parent
+  return session
 }

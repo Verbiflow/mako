@@ -7,10 +7,10 @@ import { heardPop } from "./back"
  * of its own under a finger and the Usage section at a desk), the Inbox, or a new Thread over one.
  */
 export type WebRoute = ScreenRoute | { kind: "new"; over?: ScreenRoute }
-export type ScreenRoute = { kind: "list" } | { kind: "thread"; thread: string; session?: string } | { kind: "settings"; section?: "usage" } | { kind: "inbox" } | { kind: "project"; anchor: string } | { kind: "setup"; project: string }
+export type ScreenRoute = { kind: "list" } | { kind: "thread"; thread: string; session?: string; fins?: string[] } | { kind: "settings"; section?: "usage" } | { kind: "inbox" } | { kind: "project"; anchor: string } | { kind: "setup"; project: string }
 
 /** What a new Thread's sheet was opened over, kept in the history entry: a reload opens it over the list. */
-const OverSchema = z.object({ over: z.discriminatedUnion("kind", [z.object({ kind: z.literal("list") }), z.object({ kind: z.literal("thread"), thread: z.string(), session: z.string().optional() }), z.object({ kind: z.literal("settings"), section: z.literal("usage").optional() }), z.object({ kind: z.literal("inbox") }), z.object({ kind: z.literal("project"), anchor: z.string() }), z.object({ kind: z.literal("setup"), project: z.string() })]) })
+const OverSchema = z.object({ over: z.discriminatedUnion("kind", [z.object({ kind: z.literal("list") }), z.object({ kind: z.literal("thread"), thread: z.string(), session: z.string().optional(), fins: z.array(z.string()).optional() }), z.object({ kind: z.literal("settings"), section: z.literal("usage").optional() }), z.object({ kind: z.literal("inbox") }), z.object({ kind: z.literal("project"), anchor: z.string() }), z.object({ kind: z.literal("setup"), project: z.string() })]) })
 /** How many of the app's own steps lie behind a history entry: Back goes back only while there's one. */
 const DepthSchema = z.object({ depth: z.number().int().nonnegative() })
 
@@ -32,8 +32,10 @@ export function parseRoute(pathname: string, search: string, base: string): WebR
   const rest = pathname.startsWith(base) ? pathname.slice(base.length) : ""
   const [first, second] = rest.split("/").filter(Boolean).map(decodeURIComponent)
   if (first === "t" && second) {
-    const session = new URLSearchParams(search).get("s")
-    return session ? { kind: "thread", thread: second, session } : { kind: "thread", thread: second }
+    const params = new URLSearchParams(search)
+    const session = params.get("s")
+    const fins = params.getAll("fin")
+    return { kind: "thread", thread: second, ...(session && { session }), ...(fins.length && { fins }) }
   }
   if (first === "new") {
     const over = OverSchema.safeParse("history" in globalThis ? history.state : undefined).data?.over
@@ -50,8 +52,12 @@ export function routeHref(route: WebRoute, base: string): string {
   switch (route.kind) {
     case "list":
       return base
-    case "thread":
-      return `${base}t/${encodeURIComponent(route.thread)}${route.session ? `?s=${encodeURIComponent(route.session)}` : ""}`
+    case "thread": {
+      const query = new URLSearchParams()
+      if (route.session) query.set("s", route.session)
+      for (const fin of route.fins ?? []) query.append("fin", fin)
+      return `${base}t/${encodeURIComponent(route.thread)}${query.size ? "?" + query.toString() : ""}`
+    }
     case "new":
       return `${base}new`
     case "settings":

@@ -357,6 +357,19 @@ and redrawing all its rows every second while a Thread works. After building
 `@mako/web-client`, run `node packages/web-client/test-phone-list.mjs` with
 `PLAYWRIGHT_CORE` pointing to Playwright Core with WebKit installed.
 
+On a phone, tapping a running Fin keeps its Thread ID in the address
+alongside the listed Session and any intervening Fins. The owner resolves
+each step through its roster before the browser reads the final conversation
+or previews its saved page. A local Fin has no separate account row. Its
+device stream follows its own journal. A separately placed Fin opens through
+its own listing. A queued Fin or an ask in the list still takes the person
+to the parent that can act on it. Back cancels the remaining lookups.
+
+The conversation bridge uses the same code loader as the Thread screen.
+An interrupted download offers Retry and Reload and tries again online.
+The packaged WebKit check above interrupts that download, opens an ordinary
+Thread, then opens a Fin and returns to it through browser history.
+
 A Thread opened again after the app was ended draws what this browser kept of
 it while its opening read is out (`kept-pages.ts`). The newest page of each of
 the last eight Threads opened is kept in IndexedDB (`mako-pages`), per

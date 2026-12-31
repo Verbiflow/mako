@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs"
 import { createRequire } from "node:module"
 import { resolve } from "node:path"
 import { fileURLToPath } from "node:url"
+import { decodeClientFrame, encodeGatewayClientFrame, Payload } from "@mako/protocol"
 import { gzipSync } from "node:zlib"
 
 // Exercise the built web client with a full account, in the same WebKit stand-in as mobile-behavior.
@@ -21,14 +22,49 @@ const sessions = Array.from({ length: 151 }, (_, i) => {
 })
 const browser = await webkit.launch()
 try {
-  const page = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true })
+  const context = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true })
   const errors = []
   let scripts = 0
   let beforeList
-  page.on("pageerror", (error) => errors.push(error.message))
-  await page.routeWebSocket("**/*", () => {})
-  await page.route("**/*", (route) => {
+  context.on("page", page => page.on("pageerror", error => errors.push(error.message)))
+  const [root, ordinary] = sessions
+  const fin = { thread: id(5001), session: id(5002), conversation: id(5003) }
+  const watched = new Set()
+  const reads = []
+  let interrupt = false
+  await context.routeWebSocket("**/*", socket => socket.onMessage(message => {
+    const frame = decodeClientFrame(message)
+    if (frame.type === "subscribe") watched.add(frame.stream)
+    if (frame.type !== "call") return
+    const operation = frame.operation
+    if (operation.op !== "host.live-read" && operation.op !== "host.live-fin") return
+    const [conversation, thread] = operation.input.decode().args.map(arg => arg.value)
+    let answer = null
+    if (operation.op === "host.live-fin" && conversation === root.conversation && thread === fin.thread)
+      answer = { parent: { thread: root.thread, session: root.session }, agent: {
+        bindingId: "mako:children", provider: root.harness, title: "Inspect", child: fin,
+      } }
+    if (operation.op === "host.live-read") {
+      reads.push(conversation)
+      const row = [fin, ordinary].find(entry => entry.conversation === conversation)
+      assert.ok(row, "only the selected journal is read")
+      const data = JSON.stringify({
+        threadId: row.thread, sessionId: row.session, revision: 1, epoch: "example", createdAt: now,
+        session: { id: conversation, harness: root.harness, cwd: root.folder, connection: "connected", status: "ready",
+          modes: [], currentMode: null, configOptions: [], settings: { options: {} } },
+        base: null, permissions: [], requests: [{ id: id(999), text: "Review", attachments: [], status: "completed" }],
+        blocks: [{ type: "user", text: "Review", requestId: id(999) }, { type: "text", text: row === fin ? "Fin result" : "Thread result" }],
+        control: { activeBindingId: conversation, bindings: [], merges: [], transfers: [], actions: [] },
+      })
+      answer = { data, total: data.length, offset: 0, next: null, record: "page" }
+    }
+    socket.send(encodeGatewayClientFrame({ type: "reply", reply: {
+      v: 1, id: operation.id, ok: true, value: Payload.encoded(JSON.stringify(answer)),
+    } }))
+  }))
+  await context.route("**/*", (route) => {
     const path = new URL(route.request().url()).pathname
+    if (interrupt && path.startsWith("/conversations-")) return route.abort()
     if (path === "/") return route.fulfill({ contentType: "text/html", body: `
       <meta name="viewport" content="width=device-width,initial-scale=1">
       <link rel="stylesheet" href="/index.css"><div id="root"></div>
@@ -44,6 +80,7 @@ try {
       beforeList ??= scripts
       return route.fulfill({ json: { sessions, seq: 1 } })
     }
+    if (path === "/v1/attention") return route.fulfill({ json: {} })
     if (path === "/v1/devices") return route.fulfill({ json: { devices: [device] } })
     if (path === "/v1/preferences") return route.fulfill({ json: { preferences: {}, revision: 0 } })
     if (!/^\/[\w.-]+\.(js|css)$|^\/fonts\/[\w.-]+\.woff2$/.test(path)) return route.abort()
@@ -51,6 +88,7 @@ try {
     if (beforeList === undefined && path.endsWith(".js")) scripts += gzipSync(readFileSync(file)).length
     return route.fulfill({ path: file })
   })
+  const page = await context.newPage()
   await page.goto("https://app.example.com/")
   const rows = page.locator(".web-row")
   await rows.first().waitFor()
@@ -74,6 +112,31 @@ try {
     }
     assert.deepEqual(await rows.evaluateAll((nodes) => nodes.map((node) => node.dataset.thread)), sessions.map((session) => session.thread))
   }
+  root.fins = [{ thread: fin.thread, name: "Inspect", title: "Inspect", state: { kind: "working" }, startedAt: root.createdAt, harness: root.harness }]
+  interrupt = true
+  await page.close()
+  const phone = await context.newPage()
+  await phone.goto("https://app.example.com/")
+  // An interrupted bridge import must offer a way back before any history can be requested.
+  await phone.locator('[data-list-view-choice="apexes"]').tap()
+  await phone.locator(`[data-thread="${ordinary.thread}"]`).first().tap()
+  await phone.locator("[data-code-unavailable]").waitFor()
+  assert.deepEqual(reads, [])
+  interrupt = false
+  await phone.getByRole("button", { name: "Retry", exact: true }).tap()
+  const transcript = phone.locator("[data-transcript-viewport]")
+  await transcript.getByText("Thread result").first().waitFor()
+  await phone.goBack()
+  await phone.locator("[data-thread-screen]").waitFor({ state: "detached" })
+  await phone.locator("[data-apex-mark]").first().tap()
+  await phone.locator(`[data-fin-row="${fin.thread}"]`).tap()
+  await transcript.getByText("Fin result").first().waitFor()
+  assert.ok(watched.has(`session:d-${device.id}:${fin.conversation}`))
+  assert.equal(reads.at(-1), fin.conversation)
+  await phone.goBack()
+  await phone.locator("[data-thread-screen]").waitFor({ state: "detached" })
+  await phone.goForward()
+  await transcript.getByText("Fin result").first().waitFor()
   assert.deepEqual(errors, [])
   console.log(`Phone loaded ${beforeList} bytes of gzipped JS, opened with ${first} rows, searched beyond them and reached all ${sessions.length} in order in each view.`)
 } finally {

@@ -31,7 +31,7 @@ import { useIsWebApex } from "./apexes"
 import { startedFromHere } from "./started"
 import { PreviewSheet, ServerCard } from "./preview"
 import { appKey, appShownAs, askPreview, loopbackTarget, useApps, useThreadApp } from "./previews"
-import { useForm } from "./route"
+import { goTo, useForm } from "./route"
 import { openingSession, sessionTarget, ownerOf, sessionListRows, subtitle, type WebSession, type WebThread } from "./threads"
 import { Sheet, SheetScroll } from "./sheet"
 import { startingWhere } from "./started"
@@ -43,12 +43,13 @@ import { useBranchOpening } from "./replies"
 import { checkReach, useSessionDiagnosis, useSessionQuietLine } from "./thread-trouble"
 import { DiagnosisCard } from "./trouble"
 import { copyDiagnostics, useNow, useTryAgain } from "./trouble-state"
+import { acpStore, remoteFinParent } from "@/state/acp-state"
 import { activeLiveAcp, useAcp } from "@/state/acp"
 import { openFiles } from "./files-open"
 import { openReview } from "./review-open"
 import { useCopyMissing } from "./copies"
 import { QuietDeviceLine } from "./quiet-line"
-import { FinOfApexContext, OpenChildContext, childSession, placedSessionOf } from "./fin-of-apex"
+import { FinOfApexContext, OpenChildContext, placedSessionOf } from "./fin-of-apex"
 import { PhoneFinCount } from "./apex-fins"
 import { transcriptChunk } from "./chunks"
 import { useOpenConversation } from "./open-conversation"
@@ -61,7 +62,67 @@ import { TranscriptLoading } from "./transcript-loading"
 import { CodeLine, CodeSlowLine } from "./code-unavailable"
 import type { NativeAgent } from "@mako/host/contracts/native-agents"
 
-export function ThreadScreen({ threadId, sessionId, onBack, onSession, onOpenThread, wide }: { threadId: string; sessionId?: string; onBack: () => void; onSession: (session: string) => void; onOpenThread: (thread: string) => void; wide: boolean }) {
+/** Keep the requested Fin in history. A new path or owner unmounts the lookup and cancels any remaining hops. */
+function FinScreen({ thread, session, path, onBack, onOpen }: {
+  thread: WebThread
+  session: WebSession
+  path: string[]
+  onBack: () => void
+  onOpen: (agent: NativeAgent) => void
+}) {
+  const client = useWebClient()
+  const heading = useRef<HTMLHeadingElement>(null)
+  const [root] = useState(session)
+  const [route] = useState(path)
+  const connected = useAccountList(state => state.phase === "live")
+  const [opened, setOpened] = useState<WebSession | null>()
+  const [attempt, retry] = useState(0)
+  const resolved = !!opened
+  useEffect(() => {
+    const controller = new AbortController()
+    const { signal } = controller
+    if (root.quietSince || thread.archived || resolved || !connected) return
+    void client.conversations().then(web => web.resolveFin(root, route, signal)).then(
+      fin => { if (!signal.aborted) setOpened(fin) },
+      () => { if (!signal.aborted) setOpened(null) },
+    )
+    return () => controller.abort()
+  }, [client, root, route, attempt, thread.archived, connected, resolved])
+  useEffect(() => heading.current?.focus({ preventScroll: true }), [])
+  const title = opened?.row.title ?? session.row.fins?.find(fin => fin.thread === path.at(-1))?.name ?? "Fin"
+  return (
+    <div className="flex min-h-0 flex-1 flex-col bg-surface" data-thread-screen={thread.id} data-child-of={thread.id}>
+      <OpenChildContext value={onOpen}>
+        <ThreadBar
+          onBack={onBack}
+          backLabel={thread.title}
+          title={title}
+          subtitle={subtitle(thread, session)}
+          headingRef={heading}
+          actions={opened && <PhoneFinCount thread={opened.row.thread} conversation={opened.row.conversation} />}
+        />
+      </OpenChildContext>
+      {thread.archived || root.quietSince || opened === null || (!connected && !opened) ? (
+        <div className="m-auto px-6 text-center text-ui" role="status">
+          <p>{root.quietSince ? `Waiting for ${root.where} to reconnect.` : !connected ? "Waiting to reconnect." : "Couldn’t open this Fin."}</p>
+          <button className="pressable min-h-11 px-4" onClick={() => {
+            setOpened(undefined)
+            void client.list.refresh().catch(() => undefined)
+            retry(n => n + 1)
+          }}>Try again</button>
+        </div>
+      ) : opened ? (
+        <RoutedOpenContext value={onOpen}>
+          <FinOfApexContext value={thread.title}>
+            <ThreadBody thread={thread} session={opened} />
+          </FinOfApexContext>
+        </RoutedOpenContext>
+      ) : <TranscriptLoading />}
+    </div>
+  )
+}
+
+export function ThreadScreen({ threadId, fins, sessionId, onBack, onSession, onOpenThread, wide }: { threadId: string; fins?: string[]; sessionId?: string; onBack: () => void; onSession: (session: string) => void; onOpenThread: (thread: string) => void; wide: boolean }) {
   const thread = useThread(threadId)
   const phase = useAccountList((state) => state.phase)
   const heading = useRef<HTMLHeadingElement>(null)
@@ -73,9 +134,6 @@ export function ThreadScreen({ threadId, sessionId, onBack, onSession, onOpenThr
   // waiting or working doesn't hand the screen to another tab under the person's thumb.
   const [openedOn, setOpenedOn] = useState<string | undefined>(undefined)
   const apex = useIsWebApex(threadId)
-  // One of its Fins opened from a chip under its bar, back to it by the bar's back button.
-  const [child, setChild] = useState<{ apex: string; agent: NativeAgent; own?: WebSession } | null>(null)
-  if (child && child.apex !== threadId) setChild(null)
   useEffect(() => heading.current?.focus({ preventScroll: true }), [threadId])
   const client = useWebClient()
   // A fork made from a reply here opens as its own Thread once its owner lists it.
@@ -84,7 +142,7 @@ export function ThreadScreen({ threadId, sessionId, onBack, onSession, onOpenThr
   // A Thread on screen is seen: its notices go from this device and every other (`WebPush.seen`), now and each time the
   // page comes back to the front on it (a notification tapped while it was open lands here without a new route). By its
   // Mako Thread ID, which the notices are kept by, whichever ID the route named it by.
-  const seenThread = thread?.id
+  const seenThread = fins?.length ? undefined : thread?.id
   useEffect(() => {
     if (!seenThread) return
     const seen = () => {
@@ -94,7 +152,7 @@ export function ThreadScreen({ threadId, sessionId, onBack, onSession, onOpenThr
     document.addEventListener("visibilitychange", seen)
     return () => document.removeEventListener("visibilitychange", seen)
   }, [client, seenThread])
-  if (!thread) {
+  if (!thread || (fins?.length && sessionId && !thread.sessions.some(each => each.row.session === sessionId))) {
     // A Thread started from here is listed once its owner reports it, a moment after its harness starts.
     const starting = startingWhere(threadId)
     return (
@@ -111,29 +169,24 @@ export function ThreadScreen({ threadId, sessionId, onBack, onSession, onOpenThr
   const session = thread.sessions.find((each) => each.row.session === (sessionId ?? openedOn)) ?? openingSession(thread)
   if (sessionId === undefined && openedOn !== session.row.session && !thread.sessions.some((each) => each.row.session === openedOn)) setOpenedOn(session.row.session)
   const addingTo = thread.archived ? undefined : sessionTarget(session, apex)
-  const opened = child ? child.own ?? childSession(session, child.agent) : undefined
   const openChild = (agent: NativeAgent) => {
-    if (!agent.child?.conversation) return
-    // A Fin placed on another device: its own row, written by that device, is what opens, and that device answers.
+    if (!agent.child) return
     const own = placedSessionOf(agent)
-    setChild({ apex: thread.id, agent, ...(own && { own }) })
+    if (own) return goTo({ kind: "thread", thread: own.row.thread, session: own.row.session }, client.options.base)
+    // The Agents sheet can show a Fin's own children under it. Each hop still has to be proved by the owner.
+    const state = acpStore.get()
+    const parent = remoteFinParent(state, agent.child.thread)
+    const named = parent ? state.conversations[parent] : undefined
+    const root = thread.sessions.find(each => each.row.conversation === parent) ?? session
+    const path = [...(fins ?? [])]
+    if (named?.threadId && named.threadId !== thread.id && named.threadId !== path.at(-1) &&
+        named.parent?.thread === (path.at(-1) ?? thread.id)) path.push(named.threadId)
+    goTo({ kind: "thread", thread: thread.id, session: root.row.session, fins: [...path, agent.child.thread] }, client.options.base)
   }
-  if (child && opened)
-    return (
-      <div className="flex min-h-0 flex-1 flex-col bg-surface" data-thread-screen={thread.id} data-child-of={thread.id}>
-        <ThreadBar
-          onBack={() => setChild(null)}
-          backLabel={thread.title}
-          title={child.agent.title}
-          subtitle={subtitle(thread, session)}
-          place={session.row.runsOn.kind === "cloud" ? "cloud" : session.machine ? "machine" : "device"}
-          headingRef={heading}
-        />
-        <FinOfApexContext value={thread.title}>
-          <ThreadBody thread={thread} session={opened} />
-        </FinOfApexContext>
-      </div>
-    )
+  if (fins?.length) {
+    const key = JSON.stringify([client.account.id, thread.id, session.owner.stream, session.row.generation, session.row.session, session.row.conversation, session.quietSince, fins])
+    return <FinScreen key={key} thread={thread} session={session} path={fins} onBack={onBack} onOpen={openChild} />
+  }
   return (
     <div className="flex min-h-0 flex-1 flex-col bg-surface" data-thread-screen={thread.id}>
       <OpenChildContext value={openChild}>
@@ -206,7 +259,7 @@ export function ThreadBody({ thread, session, desk = false, openedBy = "person",
   const live = !thread.archived && !session.quietSince && !moving && !held
   const noCopy = useCopyMissing((state) => (session.quietSince ? state.missing.get(session.row.conversation) : undefined))
   // Opened here, as the screen mounts, while the transcript's code below may still be on its way: the read doesn't wait for it.
-  useOpenConversation(session, !thread.archived && !noCopy)
+  const retryOpen = useOpenConversation(session, !thread.archived && !noCopy)
   useThreadApp(client, session.row.conversation, owner, session.row.folder, live)
   // The person watching it here: its Apex's Fins' results reach it at once meanwhile (`ThreadViewers`).
   useThreadWatched(client, session.row.conversation, owner, live)
@@ -229,6 +282,12 @@ export function ThreadBody({ thread, session, desk = false, openedBy = "person",
     event.stopPropagation()
     askPreview(session.row.conversation, target)
   }
+  if (retryOpen) return (
+    <div role="status" className="m-auto text-center text-ui">
+      <p>Couldn’t open this conversation.</p>
+      <button className="pressable min-h-11 px-4" onClick={retryOpen}>Try again</button>
+    </div>
+  )
   return (
     <>
       {thread.archived ? (

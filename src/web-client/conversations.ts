@@ -33,6 +33,8 @@ import { webSync } from "./sync-readings"
 import { answered, macPlace, reachLog, threadPlace } from "./reach"
 import { stepHeard } from "./moves"
 import { accountListStore } from "./account-list"
+import { FinAddress, localFinSession } from "./fin-of-apex"
+import { FIN_PATH_LIMIT } from "@mako/host/contracts/live-history"
 import type { WebSession } from "./threads"
 import { webHarnessDescriptors } from "./descriptors"
 import { copyRefusals, queueOnly, type CopyAnswer } from "@mako/host/contracts/copy-history"
@@ -53,6 +55,7 @@ const RECENT_TRANSCRIPTS = { bytes: 32 * 1024 * 1024, recent: 4 }
 /** A Mac found off by a call it couldn't take is read from its copy this long before it's asked again, as a Mac's window does. */
 const ASLEEP_MS = 15_000
 /** An Apex call names its Thread first. */
+const FinThreadSchema = z.uuid()
 const ApexCallSchema = z.tuple([z.string().min(1)]).rest(z.unknown())
 /** A plan as a Mac answers a read, a check or an answer of it (`ApexPlanReading`); a refusal isn't one. */
 const PlanReadingSchema = z.object({ text: z.string() }).loose()
@@ -118,6 +121,9 @@ export class WebConversations {
   #stopped = false
   /** Hold the newest page of a burst until the screen has drawn it. */
   readonly #keeping = new Map<string, ReturnType<typeof setTimeout>>()
+  // A closed Fin can still have a warm transcript. Do not reuse it for a journal on a different device.
+  readonly #finStreams = new Map<string, string>()
+  readonly #fins = new Map<string, { root: ListedSession; row: ListedSession }>()
   readonly #row: (conversation: string) => ListedSession | undefined
   readonly #listeners = new Set<(event: HostEvent) => void>()
   /** Sessions a terminal or another app runs, opened on their owner as the list named them, by conversation. */
@@ -142,7 +148,11 @@ export class WebConversations {
     this.#gateway = options.gateway
     this.#deviceId = options.deviceId
     this.#account = options.account
-    this.#row = options.row
+    this.#row = id => {
+      const fin = this.#fins.get(id)
+      if (!fin) return options.row(id)
+      if (!options.row(id) && this.#currentRoot(fin.root, options.row(fin.root.conversation))) return fin.row
+    }
     // Every newest page read is kept for the next visit, a moment later so a burst of reads (a resync, a reconnect)
     // is kept once and the work stays off the frame that draws it.
     this.#stopKeeping = keepLivePages((page) => {
@@ -248,7 +258,7 @@ export class WebConversations {
       const row = this.#row(conversation)
       const answer = await this.#answerOf(conversation, channel, args)
       const current = this.#row(conversation)
-      if (row && (!current || current.thread !== row.thread || current.session !== row.session || listedOwner(current).stream !== listedOwner(row).stream))
+      if (row && (!current || current.thread !== row.thread || current.session !== row.session || current.generation !== row.generation || listedOwner(current).stream !== listedOwner(row).stream))
         throw new Error("This Thread changed. Open it from the current list and try again.")
       return answer
     }
@@ -523,6 +533,37 @@ export class WebConversations {
     await whileBusy(this.call(conversation, "mako:thread-archive", [{ id: crypto.randomUUID(), target: { kind: "live", id: conversation }, archived: true }]))
   }
 
+  #currentRoot(root: ListedSession, current: ListedSession | undefined): boolean {
+    const list = accountListStore.get()
+    return !this.#stopped && list.accountId === this.#account && list.phase !== "signed-out" &&
+      current?.conversation === root.conversation && current.thread === root.thread && current.session === root.session && current.generation === root.generation &&
+      sameRunsOn(current.runsOn, root.runsOn) && list.rows.filter(row => row.conversation === root.conversation).length === 1
+  }
+
+  /** A device lists its local Fins inside its own row. Ask that owner about each edge before opening the leaf. */
+  async resolveFin(root: WebSession, path: readonly string[], signal: AbortSignal): Promise<WebSession> {
+    const changed = () => new Error("This Fin is no longer available here.")
+    if (!path.length || path.length > FIN_PATH_LIMIT || path.some(id => !FinThreadSchema.safeParse(id).success) || new Set([root.row.thread, ...path]).size !== path.length + 1) throw changed()
+    const current = () => {
+      signal.throwIfAborted()
+      if (!this.#currentRoot(root.row, this.#row(root.row.conversation))) throw changed()
+    }
+    const journals = new Set([root.row.conversation])
+    let parent = root
+    for (const thread of path) {
+      current()
+      const value = await this.call(root.row.conversation, "mako:live-fin", [parent.row.conversation, thread])
+      current()
+      const address = FinAddress.safeParse(value).data
+      if (!address || address.parent.thread !== parent.row.thread || address.parent.session !== parent.row.session ||
+          address.agent.child.thread !== thread || journals.has(address.agent.child.conversation) || this.#row(address.agent.child.conversation) ||
+          accountListStore.get().rows.some(row => row.thread === thread)) throw changed()
+      journals.add(address.agent.child.conversation)
+      parent = localFinSession(parent, address)
+    }
+    return { ...parent, finRoot: root.row }
+  }
+
   /** A repeated conversation ID on two devices cannot identify a safe preview. */
   #pageOwner(conversation: string): string | undefined {
     const list = accountListStore.get()
@@ -536,6 +577,8 @@ export class WebConversations {
 
   stopKeeping(): void {
     this.#stopped = true
+    this.#fins.clear()
+    this.#finStreams.clear()
     this.#stopKeeping()
     for (const timer of this.#keeping.values()) clearTimeout(timer)
     this.#keeping.clear()
@@ -548,6 +591,17 @@ export class WebConversations {
    */
   open(session: WebSession): () => void {
     const conversation = session.row.conversation
+    const fin = session.finRoot && { root: session.finRoot, row: session.row }
+    if (fin) {
+      const previous = acpStore.get().conversations[conversation]
+      if (previous && (this.#finStreams.get(conversation) !== session.owner.stream || previous.threadId !== fin.row.thread || previous.sessionId !== fin.row.session ||
+          previous.kind !== "live" || previous.accountListed || previous.parent?.thread !== session.summary.parent?.thread))
+        throw new Error("This Fin changed while opening.")
+      if (!this.#currentRoot(fin.root, this.#row(fin.root.conversation)) || this.#row(conversation))
+        throw new Error("This Fin changed while opening.")
+      this.#finStreams.set(conversation, session.owner.stream)
+      this.#fins.set(conversation, fin)
+    }
     threadsStore.set({ descriptors: webHarnessDescriptors() })
     if (this.#lists(session)) listLive([session.summary])
     const stop = this.#hold(session.owner, conversation)
@@ -561,10 +615,12 @@ export class WebConversations {
     let closed = false
     if (!held?.hydrated && !held?.blocks.length && this.#pageOwner(conversation) === owner)
       void keptPage(this.#account, conversation, owner).then((page) => {
+        if (fin && page && (page.sessionId !== fin.row.session || (page.parent && page.parent.thread !== session.summary.parent?.thread))) return
         if (page && !closed && this.#pageOwner(conversation) === owner) previewKeptPage(conversation, page)
       }, () => undefined)
     return () => {
       closed = true
+      if (fin && this.#fins.get(conversation) === fin) this.#fins.delete(conversation)
       stop()
       if (acpStore.get().activeKey === conversation) acp.deactivate(personNow())
     }
