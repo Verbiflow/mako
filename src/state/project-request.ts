@@ -19,6 +19,7 @@ import { threadMarksStore } from "./thread-marks"
 
 export interface ProjectChat extends ProjectPage {
   account?: string
+  ownerSession?: string
   anchor?: string
   draft?: string
   thread?: string
@@ -46,29 +47,43 @@ export function localProjectThreads(rows: readonly AcpPresence[]) {
   })
 }
 
-function ready(conversation: string, thread: string) {
+function ready(conversation: string, thread: string, ownerSession?: string, opening = false) {
+  if (ownerSession) {
+    const live = acpStore.get().conversations[conversation]
+    return live?.kind === "live" && !!live.elsewhere && live.accountListed && live.sessionId === ownerSession && live.threadId === thread &&
+      !live.parent && !live.copy && live.quietSince === undefined && !live.readRefusal && !live.permission && !live.canceling && !live.stop &&
+      !stoppedTurn(live.session.lastStop) && !live.requests?.some(request => request.status === "held") &&
+      (live.session.status === "ready" || live.session.status === "running") &&
+      (opening && !live.hydrated ? live.session.connection === "hibernated" : agentAccess(live) === "remote" && live.session.connection === "connected")
+  }
   return localProjectThreads(selectAcpPresence(acpStore.get()).filter(row => row.key === conversation))
     .some(row => row.available && row.thread === thread)
 }
 
-export async function openProjectChat(page: ProjectPage) {
+export async function openProjectChat(page: ProjectPage, link?: string) {
   const by = inboxView.pendingOpen()
   const account = accountId(cloudAccountStore.get())
   const current = () => by.mine() && account === accountId(cloudAccountStore.get())
   try {
-    const { thread, conversation, first } = await getMako().projectApex(page.cwd, account ?? null)
+    const target = await getMako().projectApex(page.cwd, account ?? null, undefined, link)
+    const { thread, conversation, first, ownerSession } = target
     if (!current()) return
     if (thread) {
-      if (!ready(conversation, thread) || !acp.open(by, conversation)) throw new Error("Check the original Thread in project details before continuing.")
+      if (target.link) {
+        toast("Use this Apex on your other devices?", { description: page.name, duration: ACTION_TOAST_MS,
+          action: { label: "Link Apex", onClick: () => { if (current()) void openProjectChat(page, target.link) } } })
+        return
+      }
+      if (!ready(conversation, thread, ownerSession, true) || !acp.open(by, conversation)) throw new Error("Check the original Thread in project details before continuing.")
       const draftKey = acpStore.get().conversations[conversation]?.draftKey
-      const original = projectApexDraft(first ?? conversation)
+      const original = projectApexDraft(target.localDraft ?? first ?? conversation)
       const { rejected } = draftsStore.get()
       if (draftKey && rejected.some(item => item.key === original)) {
         draftsStore.set({ rejected: rejected.map(item =>
           item.key === original && item.project?.account === (account ?? null) && item.project.local === page.cwd &&
-            !item.attachments.some(file => file.feedback) ? { ...item, key: draftKey } : item) })
+            (!ownerSession || !item.attachments.length) && !item.attachments.some(file => file.feedback) ? { ...item, key: draftKey } : item) })
       }
-      chats.set({ current: { ...page, account, thread, conversation } })
+      chats.set({ current: { ...page, account, thread, conversation, ownerSession } })
       return
     }
     const draft = projectApexDraft(conversation)
@@ -92,8 +107,8 @@ export function useProjectChat(thread: string | undefined, conversation: string 
 
 /** A reply stays in the Session the person saw, even if another window has changed the project. */
 export async function checkProjectReply(chat: ProjectChat) {
-  const target = await getMako().projectApex(chat.cwd, chat.account ?? null)
+  const target = await getMako().projectApex(chat.cwd, chat.account ?? null, chat.conversation)
   return chats.get().current === chat && chat.account === accountId(cloudAccountStore.get()) &&
     target.thread && target.conversation === chat.conversation && (!chat.thread || target.thread === chat.thread) &&
-    ready(target.conversation, target.thread)
+    target.ownerSession === chat.ownerSession && ready(target.conversation, target.thread, target.ownerSession)
 }

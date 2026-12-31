@@ -3542,6 +3542,15 @@ export class CloudConversations {
       })
   }
 
+  /** Use the same unambiguous address as the desktop. A quiet owner or a stale listing cannot take a project reply. */
+  projectRecipient(conversation: string): ListedSession | undefined {
+    if (!this.#listedFor()) return
+    const row = this.listedRow(conversation)
+    if (row?.runsOn.kind !== "device" || this.#list.quietSince(row.runsOn.deviceId) || row.move || row.continued ||
+        row.capture || row.state === "moving" || !row.apex) return
+    return row
+  }
+
   /** The account's row for a conversation, as its list says it now: another device's, which a continue is pressed for. */
   listedRow(conversationId: string): ListedSession | undefined {
     const row = this.#listedConversations.get(conversationId)

@@ -243,6 +243,42 @@ async function checkWindow() {
     await until(`import('/src/state/acp-state.ts').then(({acpStore}) => acpStore.get().conversations["${direct}"]?.requests?.some(row => row.text.includes("Fix the TestFlight crash")))`)
     assert.equal(await evaluate("window.projectLookups"), 0)
     assert.deepEqual(await evaluate("window.projectStarts.map(row => row[1])"), [true, true, false])
+    // Opening a local project can select a listed remote Session. The normal composer sends to its
+    // current conversation and cannot create a local replacement if that owner disappears.
+    await evaluate(`(async () => {
+      const { getMako } = await import('/src/lib/bridge.ts')
+      const { updateAcpConversation } = await import('/src/state/acp-state.ts')
+      const bridge = getMako()
+      const id = "${target}"
+      const snapshot = bridge.liveSnapshot
+      const ownerSession = crypto.randomUUID()
+      const remote = { elsewhere: "Studio", accountListed: true, sessionId: ownerSession }
+      const held = updateAcpConversation(id, live => ({ ...live, ...remote }))
+      bridge.liveSnapshot = async (...args) => {
+        const value = await snapshot(...args)
+        return args[0] === id && value ? { ...value, ...remote } : value
+      }
+      window.projectReplies = []
+      window.links = []
+      bridge.livePrompt = async (conversation, request, words) => window.projectReplies.push([conversation, words])
+      bridge.projectApex = async (_folder, _account, expected, link) => {
+        if (link) window.links.push(link)
+        if (window.lostOwner && expected) throw new Error("Reconnect the project’s device.")
+        return { thread: held.threadId, conversation: id, ownerSession }
+      }
+    })()`)
+    await click(project)
+    await until('document.querySelector("[data-project-chat]") && document.body.innerText.includes("Fix the TestFlight crash")')
+    await capture("remote.png")
+    await send("Check this on the same device")
+    await until("window.projectReplies.length === 1")
+    assert.deepEqual(await evaluate("window.projectReplies"), [[target, "Check this on the same device"]])
+    await evaluate("window.lostOwner = true")
+    await send("Keep this draft here")
+    await until('document.body.innerText.includes("Reconnect the project’s device.")')
+    assert.ok(await evaluate('document.querySelector(".composer-input").value.includes("Keep this draft here")'))
+    assert.deepEqual(await evaluate("[window.projectReplies.length, window.projectStarts.length, window.links.length]"), [1, 3, 0])
+    await capture("lost-owner.png")
     await ready("&memoryError&mailError")
     await until('document.querySelector("[data-project-chat]")?.innerText.includes("Retry")')
     await capture("unavailable.png")

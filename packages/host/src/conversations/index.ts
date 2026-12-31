@@ -430,11 +430,12 @@ export interface ConversationsDeps {
   finCapacity?: Pick<FinCapacity, "atOnce" | "observe" | "subscribe" | "read"> & Partial<Pick<FinCapacity, "warm" | "look" | "subscribeMemoryPressure" | "lowered">>
   /** Operations this device runs for another place's Threads (`LentHere`): each takes a Fin's place here. */
   lent?: () => number
+  projectRecipient?(conversation: string): import("@mako/protocol/thread-listing").ListedSession | undefined
   /**
    * The Mako account this host is signed in to, through which it reaches the person's other devices: with it a Fin can
    * be placed on one, and one placed here reports to its Apex's device. Without it Fins start here only.
    */
-  account?(): Pick<CloudAccount, "desktopGitRead" | "deviceId" | "devices" | "session" | "heldCloudFinLimits" | "holdsTreeNotices" | "postTreeNotice" | "treeEdge" | "apiRunBound" | "apiRunHanded" | "carriesTree" | "holdsApexMail" | "postApexMail" | "accountId" | "cloudHarnesses" | "reserveCloudFin" | "startCloudFin" | "cancelCloudFin"> | undefined
+  account?(): Pick<CloudAccount, "projectAccount" | "onThreadListings" | "desktopGitRead" | "deviceId" | "devices" | "session" | "heldCloudFinLimits" | "holdsTreeNotices" | "postTreeNotice" | "treeEdge" | "apiRunBound" | "apiRunHanded" | "carriesTree" | "holdsApexMail" | "postApexMail" | "accountId" | "cloudHarnesses" | "reserveCloudFin" | "startCloudFin" | "cancelCloudFin"> | undefined
   /** The person's Apexes the account lists, every device's and the cloud's, as an Apex reaches them by mail (`AccountApex`). */
   accountApexes?(): readonly AccountApex[]
   /** That list read again where it's read over the network (a cloud machine's, `MachinePeers`), before a send or a list needs it. */
@@ -765,12 +766,20 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
     publicationOwner: deps.publicationOwner,
     project: projectFolder,
     archived: deps.archived,
+    identity: folder => projectIdentities.identity(folder),
+    authority: () => deps.account?.()?.projectAccount?.(),
+    recipient: deps.projectRecipient,
   })
   const projectIdentities = new ProjectIdentities({
     project: projectFolder,
     // A worktree of a project folder holds one checkout of each of its repositories, each with the folder as its project.
     projectFolders: () => (threads.store?.worktrees() ?? []).flatMap((worktree) => pathInside(worktree.project, worktree.repoRoot) && checkoutKey(worktree.project) !== checkoutKey(worktree.repoRoot) ? [worktree.project] : []),
     ...deps.recordedProjectFolders && { recorded: deps.recordedProjectFolders },
+  })
+  const unwatchProjects = deps.account?.()?.onThreadListings?.(notice => {
+    if (notice === "account-changed") projectApexes.reset()
+    if (typeof notice === "object" && "event" in notice && notice.event.type === "sessions-listed")
+      projectApexes.listed(notice.event.sessions)
   })
   const checkouts = new PlacedCheckouts({
     knownCheckout: deps.knownCheckout,
@@ -1215,6 +1224,8 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
       })
     },
     async stop() {
+      unwatchProjects?.()
+      projectApexes.reset()
       shared?.dispose()
       agents?.dispose()
       away?.close?.()
@@ -1336,7 +1347,8 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
     if (result.transport === "unavailable") throw new RuntimeDisconnectedError(false)
     return result.transport === "attached" ? result.snapshot : null
   })
-  methods.handle("mako:project-apex", (folder: string, account: string | null) => conversations.projectApexes.lookup(folder, account))
+  methods.handle("mako:project-apex", (folder: string, account: string | null, expected?: string, link?: string) =>
+    conversations.projectApexes.lookup(folder, account, expected, link))
   const startLive = async (harness: string, asked: string, options: LiveStartOptions, checkProject?: () => Promise<void>) => {
     // Only the account router can confirm a listed project. A disconnected router cannot turn it into a local start.
     if (options.listedProject) throw new Error("Reconnect to the project’s device before starting a Thread.")

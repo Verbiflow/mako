@@ -5361,7 +5361,7 @@ const inputs = {
       z.string(),
     ]),
   "mako:project-apex": () =>
-    z.tuple([z.string(), z.union([z.null(), z.string()])]),
+    z.tuple([z.string(), z.union([z.null(), z.string()]), z.string().optional(), z.string().optional()]),
   "mako:project-app-setup": () => z.tuple([z.string()]),
   "mako:project-board": () =>
     z.tuple([

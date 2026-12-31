@@ -144,13 +144,27 @@ a normal Thread with an Apex profile. The plus beside the project still starts a
 Neither path calls the draft router. Claims, other Apexes and historical matches never choose the
 recipient. An explicit address or a direct Thread reply keeps its own destination.
 
-On this host the first conversation ID comes from the local principal, current account and canonical
-project folder. Its journal identifies the Thread, whose current Session opens on return. Two first
-sends cannot both start it. A competing message stays unsent. Reopen the project and choose **Restore** to append it to the
+A local draft belongs to the current principal, account and canonical folder. For a signed-in
+project with an account project key, the draft also includes that key. The first send reserves it
+before launch. An account listing with the new Session lets the owner confirm the reservation.
+Two first sends cannot both start it. A competing message stays unsent. Reopen the project and choose **Restore** to append it to the
 current draft without replacing newer words. The normal outbox checks a lost reply by
 request ID. If the original Thread is unavailable, check project details before continuing. The
-project does not restore old Sessions, promote existing Threads or change parents. Another device
-cannot yet reserve or locate this binding through the account.
+project does not restore old Sessions, promote existing Threads or change parents.
+
+A folder without an account key stays local. For a shared project the same repository identity
+opens the same Thread across devices, even with different local paths. **Link Apex** explicitly
+links a preexisting local project Apex without changing its Thread or Session. If two existing
+bindings disagree, open them directly from project details. Neither replaces the other.
+
+Opening a shared project reads the account once. Replies check the held binding and the existing
+Session route on this device. They use ordinary prompt delivery. A changed placement requires
+reopening on the new owner after the move. A missing listing, offline owner, older service without
+the exchange or uncertain reservation cannot authorize a replacement launch. Only a matching
+local journal can finish an outstanding reservation. A reservation without a journal stays held.
+
+Run `node_modules/.bin/tsx --tsconfig tsconfig.scripts.json scripts/test-project-owners.ts` for two
+scripted hosts, the account exchange fixture and host timing samples.
 
 The latest decision opens above the input. You can add it and up to three cited findings to an editable
 brief for a new conversation. These references grant no file access. Delegation guidance in a brief

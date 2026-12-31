@@ -1,0 +1,183 @@
+import assert from "node:assert/strict"
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { ProjectApexRequestSchema, ProjectApexReplySchema, type ProjectApexState } from "@mako/protocol/project-apex"
+import { ListedSessionSchema, type ListedSession } from "@mako/protocol/thread-listing"
+import { accessModeId } from "@mako/host/contracts/access"
+import { ProjectApexes } from "@mako/host/conversations/project-apex"
+import { ProjectIdentities } from "@mako/host/conversations/project-identities"
+import type { ProjectAuthority } from "@mako/host/conversations/project-owners"
+import { AgentsWorld } from "./lib/agents-world.ts"
+
+const root = await mkdtemp(join(process.env.MAKO_THREAD_SCRATCH_DIR ?? tmpdir(), "project-owners-"))
+const account = crypto.randomUUID()
+const project = "github.com/example/billing"
+let state: ProjectApexState = { kind: "empty", generation: 0 }
+let row: ListedSession | undefined
+let offline = false
+let loseReserve = false
+const calls: string[] = []
+const states = (): ProjectApexState => state
+
+async function client(name: string, url: string) {
+  const folder = join(root, name)
+  await mkdir(join(folder, ".git"), { recursive: true })
+  await writeFile(join(folder, ".git/config"), '[remote "origin"]\n  url = ' + url + "\n")
+  const world = new AgentsWorld({ root: folder, publicationOwner: account, script: () => "Done." })
+  const device = crypto.randomUUID()
+  const authority: ProjectAuthority = {
+    current: () => true, device,
+    apex: async input => {
+      calls.push(input.kind)
+      if (offline) throw new Error("Unavailable")
+      const ask = ProjectApexRequestSchema.parse(input)
+      assert.equal(ask.project, project)
+      if (ask.kind === "read") return ProjectApexReplySchema.parse({ state })
+      if (state.generation !== ask.generation) return { applied: false, state }
+      const base = { deviceId: device, conversationId: ask.conversationId, generation: state.generation + 1 }
+      if (ask.kind === "reserve" && state.kind === "empty") {
+        state = { ...base, kind: "reserved" }
+        if (loseReserve) throw new Error("Lost receipt")
+      } else if ("session" in ask && row?.session === ask.session && row.thread === ask.threadId && row.generation === ask.placement &&
+          row.runsOn.kind === "device" && row.runsOn.deviceId === device) {
+        state = { ...base, kind: "confirmed", threadId: ask.threadId, session: ask.session, placement: ask.placement }
+      } else return { applied: false, state }
+      return ProjectApexReplySchema.parse({ applied: true, state })
+    },
+  }
+  const identities = () => new ProjectIdentities({ project: path => path, projectFolders: () => [] })
+  const store = { here: world.store }
+  const open = (book = identities()) => new ProjectApexes({
+    store: () => store.here, account: () => account, project: path => path, identity: path => book.identity(path),
+    publicationOwner: () => account, authority: () => authority, recipient: () => row,
+  })
+  const host = open()
+  const launch = (conversationId: string, selected = host) => selected.start(folder, {
+    conversationId, projectApexAccount: account, modeId: accessModeId("full"),
+    initialRequest: { id: crypto.randomUUID(), text: "Check totals from " + name, attachments: [] },
+  }, async (input, check) => {
+    await check()
+    await world.live.start("codex", folder, input)
+  })
+  return { world, host, launch, folder, device, open, store }
+}
+
+async function measure(label: string, read: () => Promise<unknown>) {
+  const before = calls.length
+  const samples: number[] = []
+  const cpu = process.cpuUsage()
+  const rss = process.memoryUsage.rss()
+  for (let i = 0; i < 51; i++) {
+    const start = performance.now()
+    await read()
+    samples.push(performance.now() - start)
+  }
+  const used = process.cpuUsage(cpu)
+  samples.sort((a, b) => a - b)
+  console.log({ label, n: samples.length, p50ms: samples[25], p95ms: samples[48], cpuMs: (used.user + used.system) / 1000,
+    rssDeltaBytes: process.memoryUsage.rss() - rss, accountCalls: calls.length - before })
+}
+
+const a = await client("first", "git@github.com:Example/Billing.git")
+const b = await client("second", "https://github.com/example/billing")
+try {
+  const da = await a.host.lookup(a.folder, account)
+  const db = await b.host.lookup(b.folder, account)
+  assert.deepEqual(calls, ["read", "read"])
+  const race = await Promise.allSettled([a.launch(da.conversation), b.launch(db.conversation)])
+  assert.equal(race.filter(r => r.status === "fulfilled").length, 1, JSON.stringify(race))
+  const [owner, peer, id] = race[0].status === "fulfilled" ? [a, b, da.conversation] as const : [b, a, db.conversation] as const
+  await owner.world.settle()
+  assert.equal(owner.world.prompts.length, 1)
+  assert.equal(peer.world.prompts.length, 0)
+  assert.equal(calls.filter(kind => kind === "reserve").length, 2)
+  await assert.rejects(peer.host.lookup(peer.folder, account))
+  const { thread, session } = owner.world.store.journalPlacement(id)!
+  const at = new Date().toISOString()
+  row = ListedSessionSchema.parse({
+    session, thread, conversation: id, harness: "codex", state: "idle", generation: 1, createdAt: at, listedAt: at, activityAt: at,
+    project: { folder: owner.folder, identity: project }, apex: { name: "Billing", at: Date.now() },
+    runsOn: { kind: "device", deviceId: owner.device },
+  })
+  owner.host.listed([row])
+  const route = await peer.host.lookup(peer.folder, account)
+  assert.equal(route.localDraft, peer === a ? da.conversation : db.conversation)
+  assert.equal(route.ownerSession, session)
+  assert.equal(route.thread, thread)
+  assert.equal(route.conversation, id)
+  assert.equal(states().kind, "confirmed")
+  assert.equal(calls.filter(kind => kind === "confirm").length, 1)
+  const listed = row
+  row = undefined
+  await assert.rejects(peer.host.lookup(peer.folder, account, id))
+  row = { ...listed, apex: undefined }
+  await assert.rejects(peer.host.lookup(peer.folder, account))
+  row = { ...listed, state: "failed" }
+  await assert.rejects(peer.host.lookup(peer.folder, account))
+  row = { ...listed, generation: listed.generation + 1 }
+  await assert.rejects(peer.host.lookup(peer.folder, account))
+  row = listed
+  offline = true
+  await assert.rejects(peer.host.lookup(peer.folder, account))
+  offline = false
+  assert.deepEqual(await peer.open().lookup(peer.folder, account), route)
+  await measure("cold identity + open", () => peer.open().lookup(peer.folder, account))
+  await measure("warm open", () => peer.host.lookup(peer.folder, account))
+  const before = calls.length
+  await measure("remote reply guard", () => peer.host.lookup(peer.folder, account, id))
+  await measure("local reply guard", () => owner.host.lookup(owner.folder, account, id))
+  assert.equal(calls.length, before)
+  // Model the journal after a completed move. Only a newer listing of the same Session can transfer the binding.
+  const moved = owner.store.here
+  const previous = moved.execution.bind(moved)
+  const here = previous(session)
+  assert.ok(here?.state === "here")
+  moved.execution = key => key === session ? { ...here, generation: 2 } : previous(key)
+  owner.store.here = peer.store.here
+  peer.store.here = moved
+  row = { ...listed, generation: 2, runsOn: { kind: "device", deviceId: peer.device } }
+  await assert.rejects(owner.host.lookup(owner.folder, account, id))
+  assert.equal((await peer.host.lookup(peer.folder, account)).thread, thread)
+  assert.equal((await owner.host.lookup(owner.folder, account)).ownerSession, session)
+  assert.equal(calls.filter(c => c === "transfer").length, 1)
+  owner.store.here = moved
+  peer.store.here = peer.world.store
+  const localFolder = await mkdtemp(join(root, "local-"))
+  const localCalls = calls.length
+  assert.equal((await owner.host.lookup(localFolder, account)).thread, undefined)
+  assert.equal(calls.length, localCalls)
+  state = { kind: "empty", generation: 0 }
+  loseReserve = true
+  const unknown = await peer.open().lookup(peer.folder, account)
+  await assert.rejects(peer.launch(unknown.conversation))
+  await assert.rejects(peer.open().lookup(peer.folder, account))
+  state = { kind: "released", generation: 5 }
+  await assert.rejects(peer.open().lookup(peer.folder, account))
+  assert.equal(owner.world.prompts.length, 1)
+  assert.equal(peer.world.prompts.length, 0)
+  // Recreate the original local path-based identity. Reading it must not link it automatically.
+  state = { kind: "empty", generation: 0 }
+  const legacy = new ProjectApexes({ store: () => peer.world.store, account: () => account, project: path => path })
+  const draft = await legacy.lookup(peer.folder, account)
+  await peer.launch(draft.conversation, legacy)
+  await peer.world.settle()
+  const old = peer.world.store.journalPlacement(draft.conversation)!
+  row = { ...listed, ...old, conversation: draft.conversation, runsOn: { kind: "device", deviceId: peer.device } }
+  const candidate = await peer.host.lookup(peer.folder, account)
+  assert.ok(candidate.link)
+  assert.equal(candidate.thread, old.thread)
+  assert.equal(states().kind, "empty")
+  await assert.rejects(peer.host.lookup(peer.folder, account, undefined, "different"))
+  const linked = await peer.host.lookup(peer.folder, account, undefined, candidate.link)
+  assert.equal(linked.thread, old.thread)
+  assert.equal(states().kind, "confirmed")
+  assert.equal(calls.filter(c => c === "adopt").length, 1)
+  await assert.rejects(owner.host.lookup(owner.folder, account), /disagree/)
+  assert.equal(peer.world.prompts.length, 1)
+  console.log("Two hosts, one race winner, remote reopen, move, mixed listing, offline, uncertain reservation and explicit legacy linking passed.")
+} finally {
+  await a.world.close()
+  await b.world.close()
+  await rm(root, { recursive: true, force: true })
+}

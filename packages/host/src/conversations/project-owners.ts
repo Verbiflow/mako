@@ -1,0 +1,145 @@
+import type { ProjectBinding } from "../contracts/project-identity.js"
+import { randomUUID } from "node:crypto"
+import type { ProjectApexReply, ProjectApexRequest, ProjectApexState } from "@mako/protocol/project-apex"
+import type { ListedSession } from "@mako/protocol/thread-listing"
+import type { ThreadStore } from "../threads/index.js"
+
+export interface ProjectAuthority {
+  device: string
+  current(): boolean
+  apex(request: ProjectApexRequest): Promise<ProjectApexReply>
+}
+
+interface Scope {
+  project: string
+  account: ProjectAuthority
+  store: ThreadStore
+  local: string
+  owner: string
+  current(): boolean
+  binding(first: string): ProjectBinding
+}
+
+type Reserved = Extract<ProjectApexState, { kind: "reserved" }>
+type Confirmed = Extract<ProjectApexState, { kind: "confirmed" }>
+const reconnect = "Reconnect the project’s device and reopen the project. Check the original Thread before sending again."
+
+function check(scope: Scope) {
+  if (!scope.current() || !scope.account.current()) throw new Error(reconnect)
+}
+
+async function exchange(scope: Scope, request: ProjectApexRequest) {
+  check(scope)
+  const answer = await scope.account.apex(request).catch(() => { throw new Error(reconnect) })
+  check(scope)
+  if (request.kind !== "read" && answer.applied !== true) throw new Error(reconnect)
+  return answer.state
+}
+
+/** A move can change the owner of a Session, never its identity. The local journal must agree with the listing. */
+function placement(scope: Scope, conversation: string) {
+  const placed = scope.store.journalPlacement(conversation)
+  if (!placed || !scope.store.journalBelongsTo(conversation, scope.owner)) return
+  const execution = scope.store.execution(placed.session)
+  return !execution || execution.state === "here"
+    ? { threadId: placed.thread, session: placed.session, placement: execution?.generation ?? 1 }
+    : undefined
+}
+
+export class ProjectOwners {
+  private readonly pending = new Map<string, { scope: Scope; state: Reserved }>()
+  private readonly opened = new Map<string, { scope: Scope; state: Confirmed | Reserved }>()
+
+  reset() {
+    this.pending.clear()
+    this.opened.clear()
+  }
+
+  private remember(scope: Scope, state: Confirmed | Reserved) {
+    this.opened.delete(scope.local)
+    this.opened.set(scope.local, { scope, state })
+    if (this.opened.size > 128) this.opened.delete(this.opened.keys().next().value!)
+  }
+
+  async reserve(scope: Scope) {
+    // Only generation zero can start work here. A released or stranded binding needs explicit recovery.
+    const state = await exchange(scope, { kind: "reserve", project: scope.project, op: randomUUID(), generation: 0, conversationId: scope.local })
+    if (state.kind !== "reserved" || state.deviceId !== scope.account.device || state.conversationId !== scope.local) throw new Error(reconnect)
+    this.remember(scope, state)
+    if (this.pending.size >= 128) this.pending.delete(this.pending.keys().next().value!)
+    this.pending.set(scope.local, { scope, state })
+  }
+
+  /** Publication may follow launch. Only a matching listing can finish that reservation. A lost answer waits for reopen. */
+  listed(rows: readonly ListedSession[]) {
+    if (!this.pending.size) return
+    for (const row of rows) {
+      const held = this.pending.get(row.conversation)
+      if (!held || row.state === "failed" || row.move || row.continued || row.capture || row.state === "moving" || !row.apex || row.project?.identity !== held.scope.project || row.runsOn.kind !== "device" ||
+          row.runsOn.deviceId !== held.scope.account.device) continue
+      this.pending.delete(row.conversation)
+      void this.publish(held.scope, held.state).catch(() => { /* Reconcile from the authority on the next explicit open. */ })
+    }
+  }
+
+  private async publish(scope: Scope, previous: Reserved | Confirmed | { kind: "empty"; generation: 0; conversationId: string }) {
+    check(scope)
+    const at = placement(scope, previous.conversationId)
+    if (!at || scope.binding(previous.conversationId).thread !== at.threadId) throw new Error(reconnect)
+    const state = await exchange(scope, {
+      kind: previous.kind === "empty" ? "adopt" : previous.kind === "reserved" ? "confirm" : "transfer", project: scope.project, op: randomUUID(),
+      generation: previous.generation, conversationId: previous.conversationId, ...at,
+    })
+    if (state.kind !== "confirmed" || state.deviceId !== scope.account.device || state.conversationId !== previous.conversationId ||
+        state.threadId !== at.threadId || state.session !== at.session || state.placement !== at.placement) throw new Error(reconnect)
+    this.remember(scope, state)
+    return state
+  }
+
+  async resolve(scope: Scope, remote: (conversation: string) => ListedSession | undefined, expected?: string, link?: string): Promise<ProjectBinding> {
+    check(scope)
+    const held = this.opened.get(scope.local)
+    if (expected && (!held || held.scope.project !== scope.project || !held.scope.current() || !held.scope.account.current())) throw new Error(reconnect)
+    let state = expected && held ? held.state : await exchange(scope, { project: scope.project, kind: "read" })
+    if (link && (expected || state.kind !== "empty")) throw new Error(reconnect)
+    if (state.kind === "empty") {
+      const local = scope.binding(scope.local)
+      if (!local.thread && !link) return local
+      if (!local.thread || !placement(scope, scope.local)) throw new Error(reconnect)
+      const choice = JSON.stringify([scope.project, scope.local, local.thread])
+      if (!link) return { ...local, link: choice }
+      if (link !== choice) throw new Error(reconnect)
+      state = await this.publish(scope, { ...state, conversationId: scope.local })
+    }
+    if (state.kind === "released") throw new Error(reconnect)
+    const first = state.conversationId
+    const prior = scope.store.journalPlacement(scope.local)
+    if (prior && scope.local !== first) throw new Error("Two project Apexes disagree. Open the original Thread from project details.")
+    let local = placement(scope, first)
+    if (state.kind === "reserved") {
+      if (state.deviceId !== scope.account.device || !local || first !== scope.local) throw new Error(reconnect)
+      if (expected && expected === first) return scope.binding(first)
+      if (expected) throw new Error(reconnect)
+      this.pending.delete(first)
+      state = await this.publish(scope, state)
+      local = placement(scope, first)
+    } else if (!expected && local && local.threadId === state.threadId && local.session === state.session && local.placement > state.placement) {
+      state = await this.publish(scope, state)
+      local = placement(scope, first)
+    }
+    let result: ProjectBinding
+    if (state.deviceId === scope.account.device) {
+      if (!local || local.threadId !== state.threadId || local.session !== state.session || local.placement !== state.placement) throw new Error(reconnect)
+      result = scope.binding(first)
+    } else {
+      const row = remote(first)
+      if (local || !row || row.runsOn.kind !== "device" || row.runsOn.deviceId !== state.deviceId || row.thread !== state.threadId ||
+          row.session !== state.session || row.generation !== state.placement || row.conversation !== first || row.project?.identity !== scope.project ||
+          !row.apex || row.state === "failed" || row.state === "waiting" || row.move || row.continued || row.capture || row.state === "moving") throw new Error(reconnect)
+      result = { thread: row.thread, conversation: row.conversation, first, ownerSession: row.session, localDraft: scope.local }
+    }
+    if (expected && expected !== result.conversation) throw new Error(reconnect)
+    this.remember(scope, state)
+    return result
+  }
+}
