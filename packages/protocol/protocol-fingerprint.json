@@ -4,7 +4,7 @@
       "PROTOCOL_VERSION": 1,
       "LINK_VERSION": 48
     },
-    "sha256": "ec45f69ca9c53f94642314c52d96e5bcb4cff4aaceaae2dde7e305f1de85fe40",
+    "sha256": "f55ea28981466f96e522378d4cd00dcbf14dcfed0f4213648b810b68dc75010d",
     "keys": {
       "access-choices:ACCESS_CHOICES_MAX": "e29c9c180c6279b0",
       "access-choices:ACCESS_CHOICES_PATH": "6760ec130fb00f9a",
@@ -727,6 +727,9 @@
       "preferences:PreferenceWritesSchema": "1039da14d8783bf4",
       "preferences:PreferencesAnswerSchema": "364c459c8ee14519",
       "preferences:PreferencesSchema": "799df315dfe261a0",
+      "project-apex:ProjectApexReplySchema": "226075587bb2ca9f",
+      "project-apex:ProjectApexRequestSchema": "17d9a99179ce248d",
+      "project-apex:ProjectApexStateSchema": "dacf4ab1b6d0ae41",
       "project-coordination:IntegrationActivitySchema": "26fb5cc2872588cc",
       "project-coordination:IntegrationChangeSchema": "5822ade6cca14325",
       "project-coordination:IntegrationCommitSchema": "bf95fd7787df4e80",
