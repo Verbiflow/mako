@@ -366,6 +366,21 @@ async function checkWindows() {
   atSize(second, 1440, 920)
   await until(second, "innerWidth === 1440", "resize the window")
   assert.equal((await bounds()).width, 1440, "the painting follows the window")
+  // Focus has its own subtle lift. The themed surface beneath it keeps its tint and material.
+  for (const sidebar of ["solid", "glass"]) {
+    await evaluate(second, `window.mako.setPreference("appearance", { theme: "True Black", style: "cinematic", sidebar: "${sidebar}", motion: false })`)
+    await until(second, `!!document.querySelector('[data-scene="True Black"][data-material="${sidebar}"]')`, sidebar)
+    const surface = (action) => evaluate(second, `(() => {
+      const input = document.querySelector(".composer-input")
+      input.${action}()
+      const box = input.closest(".composer-box")
+      const css = getComputedStyle(box)
+      return { focused: box.matches(":focus-within"), fill: css.backgroundColor, filter: css.backdropFilter, image: css.backgroundImage }
+    })()`)
+    const idle = await surface("blur")
+    assert.equal(idle.focused, false)
+    assert.deepEqual(await surface("focus"), { ...idle, focused: true }, `${sidebar} keeps its fill while typing`)
+  }
   await second.webContents.debugger.sendCommand("Emulation.setEmulatedMedia", { features: [{ name: "prefers-contrast", value: "more" }] })
   await until(second, "!!document.querySelector('[data-scene][data-material=solid]')", "increased contrast makes the chrome opaque")
   assert.equal(await evaluate(second, frost), "none")

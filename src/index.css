@@ -3981,10 +3981,13 @@ button.ref-token:hover { --ref-bg: var(--ref-fill-hover); }
     box-shadow: none;
   }
   & .mako-code-head { background: transparent; }
+  /* The composer already signals focus with its lift. Keep the scene visible through the same material. */
   & :is(.composer-box, .commit-editor):focus-within {
+    caret-color: var(--sea);
+  }
+  & .commit-editor:focus-within {
     background: color-mix(in srgb, var(--raised) 91%, var(--sea));
     box-shadow: 0 6px 24px rgb(0 0 0 / .12);
-    caret-color: var(--sea);
   }
   & [role="tab"][aria-selected="true"] {
     background: color-mix(in srgb, var(--sea) 9%, transparent);
@@ -4001,7 +4004,7 @@ button.ref-token:hover { --ref-bg: var(--ref-fill-hover); }
   --scene-glint: linear-gradient(118deg, rgb(255 255 255 / .06), transparent 38%, transparent 72%, rgb(255 255 255 / .025));
   & [data-setup-checklist] { background: color-mix(in srgb, var(--surface) 42%, transparent); }
   & header[data-chrome] { background-image: var(--scene-glint); }
-  & :is(.composer-box, .commit-editor):focus-within {
+  & .commit-editor:focus-within {
     background-color: color-mix(in srgb, var(--scene-panel) 86%, var(--sea));
   }
   & :is(.composer-box, .commit-editor) {
