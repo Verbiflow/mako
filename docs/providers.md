@@ -508,7 +508,43 @@ a harness slow to come up holds its place, never the queue; a freed place
 is taken within a few milliseconds (`test:background-agents`). One a
 Thread's shell ran is followed through its own Session in the catalog and
 its process (`agent-runs.ts`, at most `TAIL_READS_PER_SECOND` tail reads
-across the host), its end written once. Linking it again with another pid
+across the host), its end written once. The catalog watches the files that
+hold the run's entries (`watchWrites` and `entryPaths`). For example, it
+watches a Codex rollout directly, even while the writer holds it open, and
+ignores writes to the database of session names. The run reads its tail
+on notification. Its row, capture and push keep the ordinary catalog pace
+(`WRITE_PACE_MS`). A run stops watching when its end is recorded locally,
+when it learns of an end recorded on another host, or when its edge goes
+away (`scripts/test-followed-run-writes.ts`).
+
+OpenCode, Devin CLI, Cursor desktop and the Cursor SDK index store many
+sessions together. A write used to wake every run watching that store.
+Now the catalog asks the provider for stamps by session key (`statShared`)
+and wakes the runs whose stamps changed. A missing stamp, a replaced store
+or an unreadable one wakes the affected runs too. A stamp as recent as the
+start of the query is unsafe to reuse because another write can share its
+millisecond. OpenCode's event sequence also distinguishes rewrites with
+the same timestamp. Where available, that sequence, the session row and
+the newest message number let the reader skip scanning unchanged sessions'
+messages. For Cursor SDK 1.7.0 the stamp covers the agent, its run count,
+and its latest and active runs with their newest event numbers. Recheck
+the run writers when updating the SDK.
+
+The query starts after the watch callback returns so macOS can rearm the
+watch first. Writes during a query schedule another pass. Each pass waits
+at least `WRITE_TELL_MS` after the last one finished, or `SLOW_LOOK_PACE_MS`
+after a slow query. A quiet, settled store needs no queries.
+
+SQLite can write a commit to the WAL before it becomes visible to readers.
+Updating the mapped index in `-shm` may produce no file event. Before each
+query the catalog checks for a pending commit (`pendingCommit`). If it
+finds one, it rechecks the headers with exponential backoff up to two
+seconds. A change triggers another query. A commit that stays pending
+costs about 300 checks in ten minutes. The last watch ending cancels the
+checks. See `packages/sessions/test/pending-commit.mjs` and
+`packages/sessions/test/shared-store-moves.mjs`.
+
+Linking it again with another pid
 follows it there, and the link's name is its Thread's title. When its
 process goes, a process of its Apex's shell holding its Session is the same
 run (a chat resumed to hand it a message), and otherwise its end waits until

@@ -1333,9 +1333,9 @@
   },
   "syncd": {
     "versions": {
-      "PROTOCOL_VERSION": 38
+      "PROTOCOL_VERSION": 39
     },
-    "sha256": "d3d1f5ae949f454dbecf3d553416caa880b53fc38bbc69a5309b29c80cd3e397",
+    "sha256": "c2850b8cbb62997dadfe1391d9331206ebb6e67129fd9a30c0feb64e9cb2f8e9",
     "keys": {
       "daemon-wire:frames.answers.CatalogSyncStatusSchema": "0853f0d7d2475690",
       "daemon-wire:frames.answers.ChildTranscriptsSchema": "f6bc93031e00a15c",
@@ -1370,7 +1370,9 @@
       "daemon-wire:frames.ops[20]": "a8d1a9306f58e930",
       "daemon-wire:frames.ops[21]": "9dcfc3bc99e807ee",
       "daemon-wire:frames.ops[22]": "edec78837a5b2af1",
-      "daemon-wire:frames.ops[23]": "fb7243418c961212",
+      "daemon-wire:frames.ops[23]": "a5e2cf1e40137b83",
+      "daemon-wire:frames.ops[24]": "fb7243418c961212",
+      "daemon-wire:frames.ops[25]": "dbe37c2765fceb72",
       "daemon-wire:frames.ops[2]": "c61e262b7ebf1a44",
       "daemon-wire:frames.ops[3]": "5f3d1f822d12ff64",
       "daemon-wire:frames.ops[4]": "db6756584c1fcde3",
@@ -1390,11 +1392,6 @@
       "daemon-wire:frames.requests.sync-scope": "9c783b29df6532b1",
       "daemon-wire:frames.requests.verify-held": "41ff8f43291ea1d9"
     },
-    "compatibleChanges": [
-      {
-        "sha256": "d3d1f5ae949f454dbecf3d553416caa880b53fc38bbc69a5309b29c80cd3e397",
-        "reason": "Tool media adds only an optional pageDigest on a non-strict file object. Older readers ignore it and keep the entry digest. scripts/test-turn-media.ts reads both shapes."
-      }
-    ]
+    "compatibleChanges": []
   }
 }

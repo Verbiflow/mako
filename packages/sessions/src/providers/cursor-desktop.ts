@@ -321,6 +321,37 @@ export class CursorDesktopStore {
     }
   }
 
+  /**
+   * `stat` for several composers at once, in one query by the header table's key, so a write to one composer is told
+   * only to the run watching it.
+   */
+  async statShared(paths: string[]): Promise<Map<string, NativeFile> | null> {
+    const ids = new Map<string, string>()
+    for (const path of paths) {
+      const id = this.id(path)
+      if (id) ids.set(id, path)
+    }
+    const info = await stat(this.databasePath).catch(() => null)
+    const db = info && this.stores.openIfReadable(this.databasePath, { timeout: READ_BUSY_TIMEOUT_MS })
+    if (!info || !db) return null
+    try {
+      const found = new Map<string, NativeFile>()
+      const rows = db
+        .prepare(`SELECT composerId, lastUpdatedAt, checkpointAt, ${archiveColumn(db)} AS isArchived, ${HEADER_SHOWN} FROM composerHeaders WHERE composerId IN (SELECT value FROM json_each(?)) AND COALESCE(isSubagent,0) = 0`)
+        .all(JSON.stringify([...ids.keys()]))
+      for (const row of rows) {
+        const parsed = HeaderStamp.extend({ composerId: z.string() }).safeParse(row)
+        const path = parsed.success ? ids.get(parsed.data.composerId) : undefined
+        if (parsed.success && path) found.set(path, { path, bytes: 0, mtimeMs: parsed.data.lastUpdatedAt ?? 0, revision: headerRevision(parsed.data), storeBytes: info.size })
+      }
+      return found
+    } catch {
+      return null
+    } finally {
+      db.close()
+    }
+  }
+
   /** One composer's stamp, as `discover` lists it, so a view of it is kept until its header moves. */
   async stat(path: string): Promise<NativeFile | null> {
     const id = this.id(path)

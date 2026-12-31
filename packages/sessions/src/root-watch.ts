@@ -7,6 +7,18 @@ export interface RootWatch {
   close(): void
 }
 
+/**
+ * What a watch heard at a path, as `fs.watch` names it: `rename` for a file or folder that appeared or went, `change`
+ * for one written in place. Windows and Linux report every write to a file as a `change`; macOS reports a write to a
+ * file its writer holds open only when the writer closes it.
+ */
+export type HeardChange = "rename" | "change"
+
+/** Hears every file written under a root (`FolderWatches.watchRoot`), or what a test feeds in its place. */
+export interface RootWatches {
+  watchRoot(root: string, onChange: (path: string, heard: HeardChange) => void, onError: () => void): RootWatch
+}
+
 /** A quarter of the user's inotify watches: editors and other apps need the rest. */
 function inotifyBudget(): number {
   let limit = 8192
@@ -22,7 +34,7 @@ function inotifyBudget(): number {
  * The watches one catalog holds over its roots. On Linux they share one
  * budget of folders, read from the kernel at the first watch unless given.
  */
-export class FolderWatches {
+export class FolderWatches implements RootWatches {
   private budget: number | undefined
   private watched = 0
 
@@ -46,10 +58,10 @@ export class FolderWatches {
    * watches, 8 MB and 2 ms here. A folder's inotify watch already reports
    * writes to the files in it, so on Linux only folders are watched.
    */
-  watchRoot(root: string, onChange: (path: string) => void, onError: () => void): RootWatch {
+  watchRoot(root: string, onChange: (path: string, heard: HeardChange) => void, onError: () => void): RootWatch {
     if (onLinux()) return this.watchFolders(root, onChange, onError)
-    const watcher = watch(root, { recursive: true }, (_event, name) => {
-      if (name) onChange(join(root, name.toString()))
+    const watcher = watch(root, { recursive: true }, (event, name) => {
+      if (name) onChange(join(root, name.toString()), event)
     })
     watcher.on("error", onError)
     return watcher
@@ -60,7 +72,7 @@ export class FolderWatches {
    * they hold. A folder that appears later is walked, and the files already
    * in it are reported: they were written before its watch existed.
    */
-  watchFolders(root: string, onChange: (path: string) => void, onError: () => void): RootWatch {
+  watchFolders(root: string, onChange: (path: string, heard: HeardChange) => void, onError: () => void): RootWatch {
     const watchers = new Map<string, FSWatcher>()
     let closed = false
 
@@ -88,7 +100,7 @@ export class FolderWatches {
         watcher = watch(folder, (event, name) => {
           if (closed || watchers.get(folder) !== watcher || !name) return
           const path = join(folder, name.toString())
-          onChange(path)
+          onChange(path, event)
           if (event === "rename") void settle(path)
         })
       } catch (error) {
@@ -109,7 +121,8 @@ export class FolderWatches {
         for (const entry of entries) {
           const path = join(folder, entry.name)
           if (entry.isDirectory()) add(path, announce)
-          else if (announce) onChange(path)
+          // Written before its folder's watch existed: a file that appeared, as its folder did.
+          else if (announce) onChange(path, "rename")
         }
       }, () => {})
     }
