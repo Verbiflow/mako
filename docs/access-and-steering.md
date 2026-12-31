@@ -1794,9 +1794,11 @@ most a page a turn and counted apart from the bytes a token (whether the last
 turn's came before the steady turns were over moved them by ten, 149 to 160,
 with the runner's timing); and the design itself (the
 protocol's silence and probe within the stall budget, a frame of at least two
-tokens). Times, and a change held past the status budget that a device
-never showed, are read past the owner's own showing, which leaves the
-harness's time out, and at the median; a stall must be noticed while it
+tokens). For a new Thread, `status.new` measures from A’s `live-start` call
+to the first row on each device. The row can arrive before A’s first batch.
+The bench uses the supplied CLI so a fresh home skips downloading a build
+during that call. Turn starts measure from the owner’s own showing to leave
+the harness’s time out. Times use the median. A stall must be noticed while it
 lasts (8 s, against the design's 4.5). A time over its limit is measured
 again in a second run, and fails only if it's over in both (`--once` skips
 that). On 2026-11-05 a turn's start on the second Mac read 327 ms at p95 on

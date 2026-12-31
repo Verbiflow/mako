@@ -1,5 +1,9 @@
 import assert from "node:assert/strict"
-import { failures, type Check } from "./lib/sync-bench-judge"
+import { failures, listingChange, type Check } from "./lib/sync-bench-judge"
+
+const stats = (samples: number[]) => ({ samples })
+assert.deepEqual(listingChange(stats, 100, 138.5), { samples: [38.5], missed: 0 }, "a row seen before the first batch still took time from the start call")
+assert.deepEqual(listingChange(stats, 100, undefined), { samples: [], missed: 1 }, "a missing row contributes no timing sample")
 
 const time = (name: string, ok = true): Check => ({ name, kind: "time", value: ok ? 5 : 50, limit: 10, ok })
 const count = (name: string, ok = true): Check => ({ name, kind: "count", value: ok ? 0 : 1, limit: 0, ok })
