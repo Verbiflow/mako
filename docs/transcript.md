@@ -173,7 +173,11 @@ the grant expires, whichever comes first. The desktop drops a refused
 address before the next request. A page signs the identity of its entry
 alone, so a relative asset is reused only within the same owner grant.
 A transcript can hold a full 256 KiB inline document within the window's
-four million character budget. A settled copy and a live path have separate
+four million character budget. A remote page with a confirmed saved manifest
+can use up to a quarter of that budget for its source. Scrolling back to it
+reuses the signed URL, so the browser can reuse the page and its assets.
+The host still authorizes the read. Refresh, expiry, a new revision or a
+different owner still require a fresh read. A settled copy and a live path have separate
 reads. A late reply from a replaced read cannot satisfy the old caller.
 Activity time alone leaves the open file and its matches intact. Earlier pages
 share a limit of four simultaneous file and media checks with the visible

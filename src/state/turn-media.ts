@@ -1,7 +1,7 @@
 import { useEffect, useSyncExternalStore } from "react"
 import type { MediaCheck, MediaConfirmation } from "@mako/host/contracts/turn-media"
 import type { MediaCandidate } from "@mako/sessions/turn-media"
-import { imageReadPoint, whenImageAvailable } from "./transcript-media"
+import { imageReadPoint, noteSavedPage, whenImageAvailable } from "./transcript-media"
 import { resolveBatches, type TranscriptFileSource } from "./transcript-owner"
 import { getMako, hasBridge } from "@/lib/bridge"
 
@@ -81,6 +81,7 @@ async function send(source: TranscriptFileSource, batch: [string, MediaCheck][],
     inFlight.delete(key)
     kept.delete(key)
     const answer = answers[index] ?? { kind: "dropped", reason: "Mako couldn't check it" }
+    if (answer.kind === "kept") noteSavedPage(source, answer.media)
     const retry = !answers[index] || answer.kind === "pending" || (check.evidence === "embedded" && answer.kind === "dropped")
     kept.set(key, { answer, at, retry: retry ? point : undefined })
     for (const listener of listeners.get(key) ?? []) listener()

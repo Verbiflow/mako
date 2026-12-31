@@ -541,6 +541,47 @@ try {
       assert.equal(calls, 2, "a settled copy cannot reuse a mutable read")
     }
 
+    // Scrolling past a large saved page and back should reuse its source and signed URL.
+    {
+      const { transcriptOwner } = await import("../src/state/transcript-owner")
+      const source = { liveId: conversation, owner: transcriptOwner(conversation) }
+      const path = join(store, "pages", digest, "report.html")
+      const page = { path, liveId: conversation, purpose: "preview" as const }
+      const saved = { path: "report.html", file: path, kind: "html" as const, mimeType: "text/html", digest, bytes: 512 * 1024 }
+      let calls = 0
+      mock.method(bridge, "readLiveFile", async (_id: string, file: string) => {
+        const contents = "REV-" + String(++calls).padEnd(saved.bytes - 4)
+        return { path: file, contents, size: saved.bytes, binary: false, mimeType: saved.mimeType, truncated: false, previewUrl: signed(String(calls)).previewUrl }
+      })
+      const read = () => media.readTranscriptFile(page)
+      media.noteSavedPage(source, saved)
+      await read()
+      assert.equal(media.heldTranscriptFile(page), undefined, "a path alone or the entry hash cannot identify a saved page")
+      media.noteSavedPage(source, { ...saved, pageDigest: digest })
+      const first = await read()
+      for (let i = 0; i < 8; i++) assert.equal(await read(), first)
+      assert.equal(calls, 2)
+      const refreshed = await media.readTranscriptFile(page, { fresh: true })
+      assert.notEqual(first.previewUrl, refreshed.previewUrl)
+      assert.equal(await read(), refreshed)
+      assert.equal(media.heldTranscriptFile(page, Date.now() + 31 * 60_000), undefined)
+      await read()
+      const prior = acpStore.get().conversations[conversation]!
+      acpStore.set({ conversations: { [conversation]: { ...prior, revision: (prior.revision ?? 0) + 1 } } })
+      assert.equal(media.heldTranscriptFile(page), undefined, "a new revision still asks again")
+      saved.bytes = media.KEPT_CHARS / 4 + 1
+      await read()
+      assert.equal(media.heldTranscriptFile(page), undefined, "one page cannot take more than a quarter of the budget")
+      saved.bytes = 512 * 1024
+      await read()
+      hostConnectionStore.set({ kind: "disconnected", message: "offline", since: Date.now(), stage: "quiet" })
+      hostConnectionStore.set({ kind: "connected" })
+      assert.equal(media.heldTranscriptFile(page), undefined)
+      media.noteSavedPage(source, { ...saved, pageDigest: digest })
+      await read()
+      assert.equal(media.heldTranscriptFile(page), undefined, "a late confirmation from the former owner cannot qualify a new read")
+    }
+
     // Text is held up to a total: a long session's previews of large files don't hold the window's memory.
     {
       const size = 200_000
