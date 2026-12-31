@@ -1,8 +1,10 @@
 // Explicit fixture page: a turn's media, as the transcript draws it from saved records.
 import { createRoot } from "react-dom/client"
 import type { Entry } from "@mako/sessions/entries"
+import { FilePreviewCollection, TranscriptAttachments } from "@/components/transcript/attachment-collection"
 import { ConversationTimeline } from "@/components/transcript/conversation-timeline"
 import { acpStore } from "@/state/acp-state"
+import { TranscriptSourceContext } from "@/components/transcript/source-context"
 import { TranscriptPaneContext } from "@/state/conversation-scope"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import { entriesToMessages } from "@/lib/entry-messages"
@@ -201,12 +203,34 @@ const scenes = new Map<string, Entry[]>(Object.entries({
 const entries = (scenes.get(params.get("scene") ?? "uncited") ?? scenes.get("uncited")!).map((entry, index) => ({ ...entry, id: entry.id ?? `e${index}` }))
 const exchanges = toExchanges(foldTools(entriesToMessages(entries, { kind: "saved", provider: "claude", path: "/fixture/media-shelf.jsonl" }).messages))
 
+/** These are independent component inputs. A real show normally gives either a title or captions. */
+function PhoneCollections() {
+  return (
+    <div className="overflow-auto">
+      <TranscriptAttachments
+        attachments={["signin.png", "dashboard.png"].map(name => ({
+          type: "attachment", name, mimeType: "image/png", source: { kind: "file", path: project + "/" + name },
+        }))}
+        captions={["Sign-in keeps its own layout.", "The new invoice button is on the right."]}
+        caption="Screens after the navigation change."
+      />
+      <FilePreviewCollection paths={["report.html", "signups.html"].map(name => project + "/" + name)} />
+      <FilePreviewCollection paths={[project + "/sign-in-flow.mp4", project + "/settings.png"]} />
+      <FilePreviewCollection paths={[project + "/sign-in-flow.mp4"]} />
+    </div>
+  )
+}
+
 createRoot(document.getElementById("root")!).render(
   <TooltipProvider>
     <TranscriptPaneContext value="media-shelf">
       <div className="h-screen bg-background text-foreground">
         <div className="mx-auto flex h-full max-w-[760px] flex-col px-6">
-          <ConversationTimeline source={bundle ? { liveId: "bundle" } : { threadPath: "/fixture/media-shelf.jsonl" }} identity="media-shelf" exchanges={exchanges} empty={null} entrance={false} />
+          {params.get("scene") === "phone-collections" ? (
+            <TranscriptSourceContext value={{ threadPath: "/fixture/media-shelf.jsonl" }}>
+              <PhoneCollections />
+            </TranscriptSourceContext>
+          ) : <ConversationTimeline source={bundle ? { liveId: "bundle" } : { threadPath: "/fixture/media-shelf.jsonl" }} identity="media-shelf" exchanges={exchanges} empty={null} entrance={false} />}
         </div>
       </div>
     </TranscriptPaneContext>
