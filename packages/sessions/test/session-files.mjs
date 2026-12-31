@@ -2,12 +2,14 @@
 import "../../../scripts/lib/harness-launch-guard.mjs"
 import assert from "node:assert/strict"
 import fs from "node:fs"
+import { EventEmitter, once as nextEvent } from "node:events"
 import files, { mkdir, mkdtemp, open, readdir, rm, utimes, writeFile } from "node:fs/promises"
 import { syncBuiltinESMExports } from "node:module"
 import { DatabaseSync } from "node:sqlite"
 import { tmpdir } from "node:os"
 import { basename, join, sep, win32 } from "node:path"
 import { mock } from "node:test"
+import { SessionCatalog } from "../dist/catalog.js"
 import { NativeStores } from "../dist/read-only-sqlite.js"
 import { sessionPathBelow } from "../dist/linked-paths.js"
 import { RootPlaces } from "../dist/record-roots.js"
@@ -21,6 +23,9 @@ import { RecordStore } from "../dist/record-store.js"
 import { RecordSync } from "../dist/record-sync.js"
 import { ViewCache } from "../dist/view-cache.js"
 import { MemoryRemote } from "./memory-remote.mjs"
+
+// Exercise the native SQLite mapping and file reads on each filesystem this suite runs on.
+await import("./pending-commit.mjs")
 
 const root = await mkdtemp(join(tmpdir(), "mako-session-files-"))
 const home = join(root, "home")
@@ -36,6 +41,7 @@ const reader = new ViewCache(folder, build)
 try {
   await mkdir(home)
   await checkSessionPaths(home)
+  for (const size of [16384, 16]) await checkWatchedFile(join(root, "watched.jsonl"), size)
   await writeFile(path, JSON.stringify(first) + "\n")
   const store = new RecordStore(join(root, "store"), new NativeStores(false))
   try {
@@ -129,12 +135,18 @@ try {
     const busy = Object.assign(new Error("still in use"), { code: "EBUSY" })
     const failed = new Error("publication failed")
     const remove = mock.method(fs, "rmSync", () => { throw busy })
-    const sweep = mock.method(files, "rm", async () => { throw busy })
+    // Let the private copy used to check the current format finish. Refusing its cleanup would send
+    // the writer to memory before it ever tried to publish the replacement.
+    const removeFile = files.rm
+    const sweep = mock.method(files, "rm", async (file, options) => {
+      if (!file.endsWith(".tmp")) return removeFile(file, options)
+      throw busy
+    })
     const publish = mock.method(files, "rename", async () => { throw failed })
     syncBuiltinESMExports()
     await assert.rejects(writer.write(path, stamp(6), { ref, entries: [] }, 50), (error) => error === failed)
     assert.ok(publish.mock.callCount() > 0)
-    assert.ok(sweep.mock.callCount() > 0)
+    assert.ok(sweep.mock.calls.some(({ arguments: [file] }) => file.endsWith(".tmp")))
     assert.deepEqual((await reader.view(path, stamp(5))).entries(), [first, second])
     const close = DatabaseSync.prototype.close
     const refused = mock.method(DatabaseSync.prototype, "close", function () {
@@ -240,6 +252,60 @@ try {
   writer.close()
   reader.close()
   await rm(root, { recursive: true, force: true })
+}
+
+// No root watcher or discovery sweep can rescue a missed file event here. The writer stays open
+// across notifications, including after an atomic replacement puts a different file under the same name.
+async function checkWatchedFile(file, size) {
+  const original = "first".padEnd(size, "x") + "\n"
+  const replacement = "other".padEnd(size, "y") + "\n"
+  await writeFile(file, original)
+  const catalog = new SessionCatalog([])
+  const events = new EventEmitter()
+  const stop = catalog.watchWrites(file, () => events.emit("written", fs.readFileSync(file, "utf8")))
+  const expectWrite = async (step, expected, write) => {
+    const controller = new AbortController()
+    const deadline = setTimeout(() => controller.abort(), 5000)
+    try {
+      const heard = nextEvent(events, "written", { signal: controller.signal })
+      const [[contents]] = await Promise.all([heard, write()])
+      assert.ok(contents === expected, step + " saw unexpected contents")
+    } catch (error) {
+      const info = fs.statSync(file)
+      const fd = fs.openSync(file, "r")
+      try {
+        console.error({ step, size, expected: expected.length, pathBytes: info.size, handleBytes: fs.fstatSync(fd).size })
+      } finally {
+        fs.closeSync(fd)
+      }
+      throw error
+    } finally {
+      clearTimeout(deadline)
+    }
+  }
+  const appendWhileOpen = async (stage, prefix) => {
+    const handle = await open(file, "a")
+    try {
+      await expectWrite(stage + " first append", prefix + "one\n", () => handle.write("one\n"))
+      await expectWrite(stage + " second append", prefix + "one\ntwo\n", () => handle.write("two\n"))
+    } finally {
+      await handle.close()
+    }
+  }
+  try {
+    const other = catalog.watchWrites(file, () => {})
+    assert.equal(catalog.metrics.observations, process.platform === "win32" ? 1 : 0, "one Windows check per file")
+    other()
+    await appendWhileOpen("original", original)
+    await writeFile(file + ".next", replacement)
+    await expectWrite("replace", replacement, () => files.rename(file + ".next", file))
+    await appendWhileOpen("replacement", replacement)
+    console.log("PASS: a Session watch reported two writes before close, replacement and two more before close on", process.platform, { size })
+  } finally {
+    stop()
+    assert.equal(catalog.metrics.observations, 0, "the last run releases the file check")
+    await catalog.stop()
+  }
 }
 
 async function checkSessionPaths(home) {

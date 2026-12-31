@@ -8,7 +8,7 @@ const { ThreadStore } = await tsImport("@mako/host/threads/store", import.meta.u
 import assert from "node:assert/strict"
 import { EventEmitter } from "node:events"
 import { randomUUID } from "node:crypto"
-import { mkdtemp, readFile, rm } from "node:fs/promises"
+import { appendFile, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
@@ -808,6 +808,47 @@ try {
       cloud.close()
       windows.close()
       state.list = null
+    }
+  }
+
+  // An agent run's watch of its Session crosses the reader's wire whole: the reader's catalog hears the file written and
+  // says `written`, and the host's catalog tells the run (`ThreadCatalog.watchWrites`), which then reads its own tail.
+  {
+    const { SessionCatalog } = await import("@mako/sessions")
+    const { connectDaemon, serveCatalog } = await import("@mako/sessions/daemon")
+    const socket = join(root, "reader.sock")
+    const session = join(root, "run-session.jsonl")
+    await writeFile(session, "{}\n")
+    const reader = new SessionCatalog([], { readOnly: true })
+    const server = await serveCatalog(reader, socket)
+    const connect = state.connect
+    state.connect = () => connectDaemon(socket)
+    state.lineage = deferred()
+    state.lineage.resolve()
+    const threads = threadCatalog(deps)
+    const until = async (check, what) => {
+      const deadline = Date.now() + 2_000
+      while (!check()) {
+        if (Date.now() > deadline) assert.fail(`timed out waiting for ${what}`)
+        await new Promise((resolve) => setTimeout(resolve, 10))
+      }
+    }
+    try {
+      threads.start()
+      await listening()
+      await until(() => threads.ready(), "the reader to be adopted")
+      const told = []
+      const stop = threads.watchWrites(session, () => told.push(Date.now()))
+      await until(() => reader["writeWatches"].has(session), "the reader to watch the run's Session")
+      await appendFile(session, "{}\n")
+      await until(() => told.length > 0, "the run to be told its Session was written, over the wire")
+      stop()
+      await until(() => !reader["writeWatches"].has(session), "the reader's watch to end with the run's")
+    } finally {
+      threads.stop()
+      state.connect = connect
+      server.close()
+      await reader.stop()
     }
   }
 

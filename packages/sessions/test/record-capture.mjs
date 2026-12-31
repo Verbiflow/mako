@@ -46,8 +46,9 @@ try {
   state.close()
   const recordsPath = join(home, "mako-records")
 
-  // Discovery takes nothing: what was there before Mako started is the backfill's.
-  const catalog = new SessionCatalog([new CodexProvider(nativeStores, home)], { recordsPath, recordsHome: home })
+  // Discovery takes nothing: what was there before Mako started is the backfill's. A stream's writes after its first are
+  // looked at once a pace (`WRITE_PACE_MS`), shortened here so its last frames are captured within the wait below.
+  const catalog = new SessionCatalog([new CodexProvider(nativeStores, home)], { recordsPath, recordsHome: home, writePaceMs: 1_000 })
   await catalog.scan()
   await delay(400)
   const look = new RecordStore(recordsPath, nativeStores)
