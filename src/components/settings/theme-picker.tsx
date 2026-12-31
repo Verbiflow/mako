@@ -119,7 +119,7 @@ export function ThemePicker({ appearance, saved, onChoose, onSave, onUndo, sideb
             <button key={value} type="button" aria-pressed={styleSelected === value}
               onClick={() => change(chosenPart(appearance, { style: value, background: undefined }))}
               className="pressable flex min-w-0 flex-col items-center gap-1 text-label text-muted-foreground aria-pressed:font-medium aria-pressed:text-foreground">
-              <span className="relative flex h-14 w-full overflow-hidden bg-shell">{artwork(custom ? MAKO_THEME : current, value, true)}</span>
+              <span className="pointer-events-none relative flex h-14 w-full overflow-hidden bg-shell">{artwork(custom ? MAKO_THEME : current, value, true)}</span>
               <span>{styleSelected === value && <CheckIcon className="mr-1 inline size-3" />}{styleNames[value]}</span>
             </button>
           ))}
@@ -254,7 +254,7 @@ function Tile({ name, title, selected, first = false, onPreview, onChoose, onFor
     >
       <span
         className={cn(
-          "flex h-14 w-full overflow-hidden outline-offset-2 group-focus-visible:outline-2 group-focus-visible:outline-sea",
+          "pointer-events-none flex h-14 w-full overflow-hidden outline-offset-2 group-focus-visible:outline-2 group-focus-visible:outline-sea",
           "relative", selected ? "outline-1 outline-sea" : "group-hover:brightness-110"
         )}
       >

@@ -5,7 +5,7 @@ import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { manualDevUpdates } from "../electron/dev-updates.mjs"
 import { electronExit, guardElectronCheck } from "./lib/electron-check.mjs"
-import { atSize, capturedPage, navigate, press, withMotion } from "./lib/test-window.mjs"
+import { atSize, capturedPage, navigate, press, pressPoint, withMotion } from "./lib/test-window.mjs"
 import { testScratch } from "./lib/test-scratch.mjs"
 
 /**
@@ -170,6 +170,26 @@ async function checkWindows() {
   await until(second, "!(document.getElementById('mako-theme')?.textContent ?? '').includes('--shell')", "Mako's own again in the second window")
   assert.equal(await evaluate(second, "document.getElementById('mako-theme')?.textContent"), "[data-chrome]{background-color:transparent}", "glass, the one rule left")
   console.log("PASS: Mako's own palette takes the palette's tokens away in both windows")
+
+  await collection("Places")
+  // A small movement inside the print used to start an image drag and swallow the click.
+  await press(first.webContents, '[data-theme-option="Fort Wayne"]')
+  const styles = '[aria-label="Art style"] button'
+  await press(first.webContents, styles, { text: "Hand-painted" })
+  const point = await pressPoint(first.webContents, styles, { text: "Cinematic" })
+  const mouse = (type, buttons, offset) => first.webContents.debugger.sendCommand("Input.dispatchMouseEvent", {
+    type, button: "left", buttons, clickCount: 1, x: point.x + offset, y: point.y,
+  })
+  await first.webContents.debugger.sendCommand("Input.setInterceptDrags", { enabled: true })
+  await mouse("mouseMoved", 0, 0)
+  await mouse("mousePressed", 1, 0)
+  await mouse("mouseMoved", 1, 8)
+  await mouse("mouseReleased", 0, 8)
+  await first.webContents.debugger.sendCommand("Input.setInterceptDrags", { enabled: false })
+  assert.equal(await evaluate(first, "window.mako.preferences().then(p => p.appearance.style)"), "cinematic")
+  for (const win of [first, second]) {
+    await until(win, `document.querySelector('[data-scene="Fort Wayne"] img[src*="/fort-wayne/cinematic-"]')?.naturalWidth > 0`, "both desks load the chosen print")
+  }
 
   // Leave the two-window fixture before the independent glass and populated Thread checks.
   await navigate(second, "about:blank")
