@@ -6,6 +6,8 @@ import { newKeyPair, signGrant, signKeyEntry, signRevoke, softwareSigner, type D
 import { encodeChunkPack } from "@mako/protocol/records"
 import type { ListedSession } from "@mako/protocol/thread-listing"
 import { OwnerUnavailableError } from "@mako/host/contracts/host-connection"
+import { passedOn, PASSED_ON_NOTE, YOUR_LEAD } from "@mako/host/contracts/children"
+import { heldReferences } from "@mako/host/conversations/thread-tree"
 import { peerReferenceId } from "@mako/host/contracts/cloud-history"
 import { threadToken } from "@mako/sessions/thread-references"
 import { listedSummary } from "@mako/host/contracts/listed-conversations"
@@ -20,7 +22,7 @@ import { threadHistoryTools, type ThreadHistoryDeps, type ThreadHistoryInput } f
 const ViewRequest = z.object({ kind: z.enum(["snapshot", "earlier"]) })
 const ChunkRequest = z.object({ hashes: z.array(z.string()).max(2) })
 const Listing = z.object({ sessions: z.array(z.object({ session: z.uuid(), thread: z.uuid() })), next: z.uuid().optional(), partial: z.boolean() })
-const Batch = z.object({ results: z.array(z.object({ session: z.uuid(), entries: z.array(z.string()).optional(), next: z.uuid().optional(), unavailable: z.boolean().optional() })), partial: z.boolean() })
+const Batch = z.object({ results: z.array(z.object({ session: z.uuid(), source: z.string().optional(), entries: z.array(z.string()).optional(), next: z.uuid().optional(), unavailable: z.boolean().optional() })), partial: z.boolean() })
 
 export async function checkProjectHistory(own: LiveSnapshot, store: ReturnType<ThreadHistoryDeps["store"]>, catalog: ThreadHistoryDeps["catalog"]) {
   const account = randomUUID()
@@ -108,7 +110,7 @@ export async function checkProjectHistory(own: LiveSnapshot, store: ReturnType<T
           const data = JSON.stringify({
             ...(newest && { session: { id: found.conversation }, threadId: found.thread, sessionId: found.session }),
             history: { token, before: newest ? { blocks: 1, base: 0 } : null },
-            blocks: emptyPage ? [] : [{ type: "text", text: newest ? "MCP newest" : "MCP earlier" }],
+            blocks: emptyPage ? [] : [{ type: "text", text: newest ? "MCP newest " + found.session : "MCP earlier" }],
           })
           return { record: randomUUID(), offset: 0, next: null, data }
         } },
@@ -190,6 +192,39 @@ export async function checkProjectHistory(own: LiveSnapshot, store: ReturnType<T
     trust.grants.push(grant)
     await checkUnresolved()
     assert.deepEqual(calls, [], "an attachment needs both a matching project and scoped file access")
+    const original = journal.requests
+    const forwarded = { ...original[0]!, actor: { kind: "agent" as const, session: SessionIdSchema.parse(randomUUID()) },
+      text: passedOn(YOUR_LEAD) + "\n" + text + "\n\n" + PASSED_ON_NOTE + "\nCheck this." }
+    journal.requests = [forwarded]
+    await assert.rejects(read(), /missing or ambiguous/, "an agent's words alone cannot grant a read")
+    const grants = heldReferences(original).map(item => item.ref).filter(ref => ref === sibling.slice(1))
+    journal.requests = [{ ...forwarded, grants }]
+    await assert.rejects(read(forkRef), /missing or ambiguous/)
+    assert.ok((await read()).includes("MCP newest " + peer.session))
+    journal.requests = original
+
+    const previous = project
+    project = "github.com/example/api/.."
+    fork.project = { folder: "C:/work/project", identity: project }
+    delete fork.repository
+    assert.ok((await read(forkRef)).includes("MCP newest " + fork.session))
+    const linked = Batch.parse(JSON.parse(await batch(fork.session)))
+    assert.equal(linked.results[0]?.source, "device")
+    assert.ok(linked.results[0]?.entries?.[0]?.includes("newest " + fork.session), JSON.stringify(linked))
+    duringRead = () => {
+      project = "github.com/example/other/.."
+      fork.project = { folder: "C:/work/project", identity: project }
+    }
+    await assert.rejects(read(forkRef), unresolved, "a project change during a read withholds the page")
+    duringRead = () => {}
+    assert.deepEqual(calls, Array(4).fill("device snapshot"))
+    calls.length = 0
+    project = previous
+    fork.repository = machine.repository
+    await assert.rejects(read(forkRef), unresolved, "a matching repository cannot override a different project")
+    await assert.rejects(batch(fork.session), /unavailable/)
+    assert.deepEqual(calls, [])
+    fork.project = { folder: "/other/project" }
     assert.match(await read(forkRef), /MCP newest/, "the same repository can have a different checkout root")
     duringRead = owner => {
       if (owner === fork) throw new Error("This conversation is no longer shared by this device.")
@@ -235,7 +270,7 @@ export async function checkProjectHistory(own: LiveSnapshot, store: ReturnType<T
   // The other host's pointer is data. Only current placement, project and grant allow the read.
   const hash = (...parts: unknown[]) => createHash("sha256").update(JSON.stringify(parts)).digest("hex")
   const pointer = { kind: "evidence" as const, project: hash(project), thread: peer.thread,
-    artifact: peer.session, revision: hash("text", undefined, "MCP newest", false) }
+    artifact: peer.session, revision: hash("text", undefined, "MCP newest " + peer.session, false) }
   const readSource = () => ask({ action: "read", sources: [pointer, { ...pointer, end: 3 }] })
   assert.match(await readSource(), /MCP newest/)
   assert.deepEqual(calls, ["device snapshot"], "two ranges share a page")

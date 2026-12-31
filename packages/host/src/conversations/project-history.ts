@@ -114,7 +114,13 @@ export async function candidates(deps: ThreadHistoryDeps, caller: string, select
       } else if (!reference && !here && !permission.devices.has(runsOn.deviceId)) continue
       // A path on a different host cannot be resolved through this host's worktrees.
       const folder = row.project?.folder ?? row.folder
-      if (row.repository && !here) {
+      // A device reports the project it filed this Session under. Its checkout may be a
+      // single member of that project, or have no repository metadata at all.
+      const reported = runsOn.kind === "device" && !here ? row.project?.identity : undefined
+      if (reported !== undefined) {
+        key ??= await places!.projectKey(home)
+        if (reported !== key || !ProjectKeySchema.safeParse(reported).success) continue
+      } else if (row.repository && !here) {
         key ??= await places!.projectKey(home)
         if (projectKey(row.repository.url, "") !== key) continue
       } else if (!folder || folder.split(/[\\/]/).includes("..") || !pathInside(home, folder)) continue
@@ -162,7 +168,7 @@ export async function candidates(deps: ThreadHistoryDeps, caller: string, select
 }
 
 export function sourceOf(row: HistorySession) {
-  return JSON.stringify([row.thread, row.session, row.conversation, row.harness, row.nativeId, row.local, row.copy, row.listed?.runsOn, row.listed?.generation])
+  return JSON.stringify([row.thread, row.session, row.conversation, row.harness, row.nativeId, row.local, row.copy, row.listed?.runsOn, row.listed?.generation, row.listed?.project?.identity])
 }
 
 /** A person's chip selects one live placement. The caller still needs the same project and signed
