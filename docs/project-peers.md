@@ -136,3 +136,27 @@ After the host build, run `PROJECT_PROOF_PORT=30000 node scripts/prove-project-h
 with OpenCode available and six consecutive loopback ports reserved, replacing 30000 with the first.
 The sealed process uses a local scripted model and a disposable Git destination. It checks the desk
 read during dispatch, agent discovery, delivery, project search and revocation.
+
+## Project chat on the desktop
+
+Click a local project name to write in the normal composer. The plus beside it still starts a separate
+Thread. In this window the project returns to the live local conversation it opened for this account,
+or resumes its unsent draft. It never picks an unrelated Thread by recency or title. The usual transcript,
+attachments and send controls still apply. Opening the project sends nothing.
+
+An initial request can name a claimed path. Mako follows the claim to the root of its tree. Otherwise
+the existing router can suggest a clear match. Only a current local Apex in this project with an
+available conversation can receive an automatic address. Remove the address to start a new Thread.
+The composer checks project membership and the Apex conversation again before sending.
+
+The latest decision opens above the input. You can add it and up to three cited findings to an editable
+brief for a new conversation. These references grant no file access. Delegation guidance in a brief
+is an instruction to the harness. Host budgets, access and stop controls still apply. Project records
+and each coordinator's shared notes stay separate.
+
+**Project details** opens history, decisions, permissions and staging. The host resolves membership
+from local Sessions. A historical row alone cannot represent a project for memory or permissions.
+A failed memory read leaves the composer available. Permissions load only on opening Thread messaging.
+
+Run `node_modules/.bin/tsx --tsconfig tsconfig.scripts.json scripts/test-project-request.ts` for
+the scripted host check and `MAKO_PROJECT_REQUEST_TEST=1 npm run test:workspace-ui` for the mock desk.

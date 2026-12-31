@@ -1489,8 +1489,9 @@ export function installMockBridge() {
 
   const mail = new Map<string, boolean>()
   window.mako = {
-    ...(scene === "rail" && { localWindow: true }),
+    ...((scene === "rail" || scene === "apex") && { localWindow: true }),
     projectMail: async request => {
+      if (new URLSearchParams(globalThis.location?.search).has("mailError")) throw new Error("Reconnect this project.")
       const project = railProject(request.threadId)?.projectId ?? request.threadId
       if (request.action !== "read") mail.set(project, request.action === "enable")
       const enabled = mail.get(project) ?? true
@@ -1612,8 +1613,13 @@ export function installMockBridge() {
       staging.set(request.threadId, view)
       return structuredClone(view)
     },
-    projectCoordination: async ({ threadId }) => (scene === "rail" && railProject(threadId)) || {
-      projectId: "fixture", version: 0, threads: [], claims: [], decisions: [], evidence: [],
+    projectCoordination: async ({ threadId }) => {
+      if (new URLSearchParams(globalThis.location?.search).has("memoryError")) throw new Error("Reconnect this project.")
+      if (scene === "apex" && threadId === APEX_THREAD) return {
+        projectId: "fixture", version: 1, threads: [{ threadId: APEX_THREAD, title: APEX_TITLE }], claims: [],
+        decisions: [{ id: "refresh", version: 1, updatedAt: 1, ownerThreadId: APEX_THREAD, summary: "Refresh the account list when the app returns.", evidenceIds: [] }], evidence: [],
+      }
+      return (scene === "rail" && railProject(threadId)) || { projectId: "fixture", version: 0, threads: [], claims: [], decisions: [], evidence: [] }
     },
     projectCoordinate: async () => { throw new Error("Open a Thread on a host with project coordination.") },
     projectIdentities: async (folders: string[]) => Object.fromEntries(folders.map((folder) => {
