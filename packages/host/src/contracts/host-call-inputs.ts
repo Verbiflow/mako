@@ -1641,9 +1641,9 @@ const inputs = {
       sharedInput1(),
       z.object({
         action: z.union([
-          z.literal("coordinate"),
           z.literal("plan"),
           z.literal("rules"),
+          z.literal("coordinate"),
           z.literal("list"),
           z.literal("update"),
           z.literal("create"),
@@ -3657,8 +3657,8 @@ const inputs = {
         .optional(),
       z
         .union([
-          z.literal("queue"),
           z.literal("project"),
+          z.literal("queue"),
           z.object({
             actor: z
               .object({
@@ -5363,10 +5363,20 @@ const inputs = {
       z.string(),
     ]),
   "mako:project-apex": () =>
-    z.tuple([z.string(), z.union([z.null(), z.string()]), z.string().optional(), z.string().optional()]),
-  "mako:project-apex-draft": () => z.tuple([z.string(), z.union([z.null(), z.string()])]),
+    z.tuple([
+      z.string(),
+      z.union([z.null(), z.string()]),
+      z.string().optional(),
+      z.string().optional(),
+    ]),
+  "mako:project-apex-draft": () =>
+    z.tuple([z.string(), z.union([z.null(), z.string()])]),
   "mako:project-apex-release": () =>
-    z.tuple([z.string(), z.union([z.null(), z.string()]), z.string().optional()]),
+    z.tuple([
+      z.string(),
+      z.union([z.null(), z.string()]),
+      z.string().optional(),
+    ]),
   "mako:project-app-setup": () => z.tuple([z.string()]),
   "mako:project-board": () =>
     z.tuple([
