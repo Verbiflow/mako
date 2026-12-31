@@ -233,7 +233,7 @@ Settings › Models opens on Your models (`contracts/model-order.ts`,
 `src/state/model-order.ts`): one ordered list, filled by default with each
 signed-in harness's default model (Settings › Models' choice, else Mako's
 recommendation), and any model the person pins from the composer's picker or
-Add a model, a second of the same harness included. Its order is the harness
+Pin a model on the desk, a second of the same harness included. Its order is the harness
 order: a harness counts at its first row for the harness Mako picks and the
 next one work moves to when a model runs out, and the first five rows the
 person can use are ⌃⌘1–5 and the first rows in Harnesses and model settings. A harness that isn't
@@ -245,6 +245,12 @@ help, and once said OpenCode on Windows wasn't set up while its sign-in worked. 
 build reads, and `models.order`, the whole list, only while a row is pinned;
 every writer writes both (`savedModelOrder`), and where an older build changed
 the harness order alone, the list is read regrouped by it (`modelOrder`).
+The desk labels each row Automatic default, Your default or Pinned. A pin is
+another choice for the composer and leaves the agent’s default alone. The
+agent’s name opens its accounts. Routing jumps to the limit choice and
+device approvals. Order, pins and defaults follow the signed-in Mako
+account. The models available on a device depend on its logins and connections.
+
 A window’s old loadout has no recorded account, so it stays in the old window
 storage and is never added to the signed-in person’s list. Agents read and
 change it, and when a model runs out, with the `settings` tool (`models`,
@@ -302,6 +308,14 @@ what it is in `<user root>/model-connections.json`, with no secret in it, and
 its key the saved key `connection/<id>` its `credential` names. Check access
 lists `/models` before anything is saved; a gateway's key goes only to its
 own host, a local server is only ever on loopback.
+
+An agent that accepts model routes has Add provider beside its accounts.
+The search lists providers it can use. Check access previews the catalog
+before saving, and View models searches the saved list on this device.
+Changing connections refreshes workspace catalogs without choosing a model
+or switching accounts. OpenCode’s separate Zen key profile sees Zen models
+only. For a terminal subscription, Refresh models reads the account and
+catalog again after the provider’s own sign-in.
 
 What a launch receives of them is the model-route part of the layering
 contract (`contracts/model-routes.ts`), the same for every harness: a

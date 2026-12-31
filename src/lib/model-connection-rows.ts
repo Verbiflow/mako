@@ -16,7 +16,7 @@ import {
 
 const CONNECTION_GROUPS: ReadonlyArray<{ kind: ModelConnectionKind; title: string; note: string }> = [
   { kind: "subscription", title: "Subscriptions", note: "Sign in with the plan you already pay for." },
-  { kind: "gateway", title: "Gateways", note: "Paste a key; its models appear under every harness that takes them." },
+  { kind: "gateway", title: "Gateways", note: "Use an API key to choose which models to add." },
   { kind: "local", title: "Local", note: localWords("Models running on this Mac, which your agents reach on localhost.") },
   { kind: "custom", title: "Custom endpoint", note: "A base URL and a key." },
 ]
@@ -61,10 +61,10 @@ function endpointHost(url: string): string {
 }
 
 /** A kept connection's line: what it serves each harness that takes it, or Off, then where it is. */
-export function connectionLine(connection: Pick<ModelConnectionView, "serves" | "baseUrl">, label: (harness: string) => string): string {
-  const serving = connection.serves.length
+export function connectionLine(connection: Pick<ModelConnectionView, "enabled" | "serves" | "baseUrl">, label: (harness: string) => string): string {
+  const serving = !connection.enabled ? "Off" : connection.serves.length
     ? connection.serves.map((serve) => `Serves ${label(serve.harness)}: ${serve.models} ${serve.models === 1 ? "model" : "models"}`).join(" · ")
-    : "Off"
+    : "No agents using this connection"
   return `${serving} · ${endpointHost(connection.baseUrl)}`
 }
 

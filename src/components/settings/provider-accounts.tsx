@@ -16,6 +16,9 @@ import { useProviders } from "@/state/providers"
 import { accountIdentity } from "@/lib/account-identity"
 import { cn } from "@/lib/utils"
 import { AccountRows, NoAccounts } from "./account-rows"
+import { AddConnection } from "./add-connection"
+import { ConnectedModels } from "./connected-models"
+import { useModelConnections } from "@/state/model-connections"
 import { checkedModelsWords } from "@/lib/account-rows"
 
 /**
@@ -44,6 +47,9 @@ export function ProviderAccounts({
   // ask with its methods), so that, not a terminal, is where it signs in.
   const inConversation = useProviders((state) => state.profiles[providerId]?.transport === "acp")
   const [form, setForm] = useState<string | undefined>(undefined)
+  const snapshot = useModelConnections((state) => state.snapshot)
+  const target = snapshot?.harnesses.find((entry) => entry.harness === providerId && entry.routes.kind === "accepts")
+  const [adding, setAdding] = useState(false)
   if (!provider) return null
 
   const selectable = provider.mode === "selectable"
@@ -61,7 +67,33 @@ export function ProviderAccounts({
   return (
     <div className="flex flex-col">
       {group ? <AccountRows provider={provider} accounts={group.accounts} renewable={addable} /> : null}
-      {!addable && hint ? (
+      {target ? (
+        <div className="flex flex-col gap-2 px-4 py-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="text-ui font-medium">Model providers on this device</p>
+            <Action size="xs" tone="tonal" onClick={() => setAdding(true)}><PlusIcon />Add provider</Action>
+          </div>
+          <p className="text-label text-muted-foreground">
+            {group?.accounts.some((account) => account.active && account.route === "managed" && account.authType === "api")
+              ? "Your selected API key has its own catalog. Choose the terminal account to use these providers."
+              : "Connect a gateway or local server without changing your account or default model."}
+          </p>
+          {snapshot?.connections.map((connection) => {
+            const served = connection.serves.find((entry) => entry.harness === providerId)
+            if (!served) return null
+            const issue = snapshot.issues.find((entry) => entry.id === connection.id)
+            return (
+              <div key={connection.id} className="flex flex-wrap items-center gap-2 text-ui">
+                <span className="min-w-0 flex-1 truncate">{connection.name}</span>
+                <span className="text-label text-muted-foreground">{issue ? "Check connection" : `${served.models} ${served.models === 1 ? "model" : "models"}`}</span>
+                <ConnectedModels connection={connection} />
+              </div>
+            )
+          })}
+          {adding ? <AddConnection target={target} onClose={() => setAdding(false)} /> : null}
+        </div>
+      ) : null}
+      {!addable && hint && !target ? (
         <NoAccounts>
           {inConversation && !provider.readOnlyReason ? (
             `${provider.label} asks you to sign in in the conversation, the first time you send.`

@@ -1,3 +1,4 @@
+import { providers } from "@/state/providers"
 import { createHook, createStore } from "@/state/store"
 import { getMako, hasBridge } from "@/lib/bridge"
 import { errorMessage, type FailureBoundary } from "@mako/host/contracts/error-message"
@@ -8,6 +9,7 @@ import type {
   ModelConnectionInput,
   ModelConnectionsSnapshot,
   ModelConnectionTest,
+  ModelConnectionView,
 } from "@mako/host/contracts/model-connections"
 
 /**
@@ -33,13 +35,23 @@ function message(failure: FailureBoundary, fallback: string): string {
   return errorMessage(failure) || fallback
 }
 
+let latestRead = 0
+
+// The host refreshes discovery after a change. Retire workspace snapshots too, including the
+// composer's pinned contexts. A failed read never turns a completed write into a failed save.
+function refreshCatalogs(connection: ModelConnectionView | undefined) {
+  for (const { harness } of connection?.serves ?? []) void providers.refreshAccount(harness).catch(() => {})
+}
+
 export const modelConnections = {
   async load() {
     if (!hasBridge()) return
+    const read = ++latestRead
     try {
-      modelConnectionsStore.set({ snapshot: await getMako().modelConnections(), error: undefined })
+      const snapshot = await getMako().modelConnections()
+      if (read === latestRead) modelConnectionsStore.set({ snapshot, error: undefined })
     } catch (error) {
-      modelConnectionsStore.set({ error: message({ error }, "Connections could not be loaded.") })
+      if (read === latestRead) modelConnectionsStore.set({ error: message({ error }, "Connections could not be loaded.") })
     }
   },
 
@@ -64,6 +76,7 @@ export const modelConnections = {
   async add(input: ModelConnectionInput) {
     try {
       const added = await getMako().addModelConnection(input)
+      refreshCatalogs(added)
       await modelConnections.load()
       return added
     } catch (error) {
@@ -102,11 +115,15 @@ export const modelConnections = {
 
   async run(id: string, work: () => Promise<void>) {
     if (modelConnectionsStore.get().busy) return
+    const find = () => modelConnectionsStore.get().snapshot?.connections.find((entry) => entry.id === id)
+    const before = find()
     modelConnectionsStore.set({ busy: id })
     try {
       await work()
       modelConnections.dismissTest(id)
       await modelConnections.load()
+      // Removal and turning off clear serves. Turning on fills it.
+      refreshCatalogs(before?.enabled ? before : find())
     } catch (error) {
       modelConnectionsStore.set((state) => ({ tests: { ...state.tests, [id]: { error: message({ error }, "That didn't work. Try again.") } } }))
     } finally {
