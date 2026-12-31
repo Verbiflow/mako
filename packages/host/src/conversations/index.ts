@@ -1,3 +1,4 @@
+import type { LoginRecovery } from "../contracts/limit-policy.js"
 import type { CheckWatch } from "../contracts/turn-waits.js"
 import { copyRefusals } from "../contracts/copy-history.js"
 import { WorkspaceLog } from "../base/workspace-log.js"
@@ -1963,7 +1964,7 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
   /** The person's click on a Thread held by a limit, to one of those places (`Agents.continueAt`). */
   methods.handle("mako:agents-continue-at", async (conversation: string, id: string, place?: string) => await conversations.agents?.limitMoves.continueAt(conversation, id, place) ?? false)
   /** The person moving a Thread to another of its harness's accounts, limit or not (`Agents.switchAccount`). */
-  methods.handle("mako:agents-switch-account", async (conversation: string, id: string, account: string) => await conversations.agents?.limitMoves.switchAccount(conversation, id, account) ?? false)
+  methods.handle("mako:agents-switch-account", async (conversation: string, id: string, account: string, recovery?: LoginRecovery) => await conversations.agents?.limitMoves.switchAccount(conversation, id, account, recovery) ?? false)
   /** Before a message goes: whether its account is out, until when, and one with room (`Agents.accountRoom`). */
   methods.handle("mako:agents-account-room", async (harness: string, account?: string) => await conversations.agents?.limitMoves.accountRoom(harness, account) ?? null)
   methods.handle("mako:agents-respond", (conversation: string, input: AgentsRespondInput) =>

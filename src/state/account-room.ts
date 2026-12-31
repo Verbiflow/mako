@@ -1,3 +1,4 @@
+import type { LoginRecovery } from "@mako/host/contracts/limit-policy"
 import { useEffect, useMemo, useState } from "react"
 import { toast } from "sonner"
 import type { AccountRoom } from "@mako/host/contracts/agents"
@@ -90,10 +91,10 @@ export function pendingAccountSwitch(conversation: string): Promise<boolean> | u
 }
 
 /** The person's click: this Thread moves to `account` of its harness and stays there. False, with a toast, when it didn't. */
-export async function switchThreadAccount(conversation: string, account: string): Promise<boolean> {
+export async function switchThreadAccount(conversation: string, account: string, recovery?: LoginRecovery): Promise<boolean> {
   const current = acpStore.get().conversations[conversation]
   if (current?.kind !== "live" || current.copy || switching.has(conversation)) return false
-  const move = moveAccount(current, account)
+  const move = moveAccount(current, account, recovery)
   switching.set(conversation, move)
   try {
     return await move
@@ -102,12 +103,12 @@ export async function switchThreadAccount(conversation: string, account: string)
   }
 }
 
-async function moveAccount(current: LiveAcpConversation, account: string): Promise<boolean> {
+async function moveAccount(current: LiveAcpConversation, account: string, recovery?: LoginRecovery): Promise<boolean> {
   const conversation = current.key
   try {
-    const went = await getMako().agentsSwitchAccount(conversation, crypto.randomUUID(), account)
+    const went = await getMako().agentsSwitchAccount(conversation, crypto.randomUUID(), account, recovery)
     if (!went) {
-      toast("This Thread can’t switch accounts now. Try again between turns.")
+      toast(recovery ? "This login couldn’t resume the same model. Choose another login in the model picker." : "This Thread can’t switch accounts now. Try again between turns.")
       return false
     }
     if (!current.elsewhere) {

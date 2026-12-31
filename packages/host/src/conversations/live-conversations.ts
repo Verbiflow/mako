@@ -62,7 +62,7 @@ import { latestPendingQuestion, retireQuestionsForInput, type PendingAsk } from 
 import { isActiveNativeAgent, isBusyAgentWork, isBusyProviderWork, sameProviderWork, withChildren } from "../contracts/native-agents.js"
 import type { ProviderHold, ProviderResidencySnapshot } from "../contracts/provider-residency.js"
 import type { ContextBreakdown, LivePermissionResponse, LiveSessionState, PromptAttachment } from "../contracts/providers-acp.js"
-import { signInPause } from "../contracts/sign-in-hold.js"
+import { releaseSignIn, signInPause } from "../contracts/sign-in-hold.js"
 import { ActorSchema, type Actor } from "../contracts/thread-identity.js"
 import { admittedInPlace, type ConversationSettings } from "../contracts/turn-continuation.js"
 import type { StartPurpose } from "../contracts/thread-purposes.js"
@@ -2219,6 +2219,7 @@ export class LiveConversations {
     const wanted = () => !(move.unlessStopped && resident.snapshot.requests.some((request) => request.status === "held" && request.pause === "stop")) && (stillDecided?.() ?? true)
     if (!wanted()) return undefined
     const { to } = move
+    if (!stays && move.recoverSignIn && signInPause(resident.snapshot.requests)?.cut) return undefined
     if (!stays) return this.transfers.accept(id, { id: move.id, provider: to.harness, text: "", attachments: [], ...(to.tuning && { tuning: to.tuning }), ...(to.modeId && { modeId: to.modeId }), ...(to.account && { account: to.account }) }, this.threads.actor(actor), undefined, { wanted, approvedLogin: to.approvedLogin, ...(move.first !== undefined && { first: move.first }) })
     const previous = resident.snapshot
     const control = conversationControl(resident)
@@ -2229,10 +2230,19 @@ export class LiveConversations {
     // new one, its message goes on once in a new session with the conversation (`continueWithHistory`).
     const pinned = (binding: ProviderBinding): ProviderBinding => binding.id !== control.activeBindingId ? binding
       : { ...binding, ...(to.account && { account: to.account, approvedLogin: to.approvedLogin }), ...(to.account && binding.nativeId && to.account !== (binding.account ?? binding.accountFrom) && { accountFrom: binding.account ?? "default" }), ...(retune && { tuning: retune }) }
+    // Dispatch can retire the old process for proven-unsent input only once the sign-in failure is cleared.
+    const held = to.account && signInPause(previous.requests)
+    const recovering = held && held.hold.account !== to.account
+    const pause = move.recoverSignIn && recovering && held
+    const requests = pause ? releaseSignIn(previous.requests, this.accounts.signInContinuation(resident, pause, actor)) : previous.requests
     resident.snapshot = {
       ...previous,
-      requests: arriving(previous.requests, { harness: to.harness, account: to.account, tuning: to.tuning }, false, move.first),
-      ...(retune && { session: { ...previous.session, settings: retune } }),
+      requests: arriving(requests, { harness: to.harness, account: to.account, tuning: to.tuning }, false, move.first),
+      session: {
+        ...previous.session,
+        ...(recovering && previous.session.status === "failed" && { status: "ready" as const, error: undefined, failureEvidence: undefined }),
+        ...(retune && { settings: retune }),
+      },
       control: { ...control, bindings: to.account || retune ? control.bindings.map(pinned) : control.bindings },
     }
     try {
