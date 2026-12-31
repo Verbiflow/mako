@@ -1,3 +1,4 @@
+import { FileGrantSchema, FileOrigins } from "@mako/host/contracts/file-origins"
 import { personNow } from "@/state/screen-origin"
 import { RemoteAppHintSchema, type RemoteAppHint } from "@mako/host/contracts/remote-app"
 import { macCall, type Owner } from "./start"
@@ -14,7 +15,7 @@ import { isCompactBatch, type HeardLiveBatch } from "@mako/host/contracts/live-c
 import type { ThreadMoveStep, ThreadReturnStep } from "@mako/host/contracts/cloud-threads"
 import { listedOwner, type ListedOwner } from "@mako/host/contracts/listed-conversations"
 import { OwnerUnavailableError } from "@mako/host/contracts/host-connection"
-import type { ListedSession } from "@mako/protocol/thread-listing"
+import { sameRunsOn, type ListedSession } from "@mako/protocol/thread-listing"
 import { z } from "zod"
 import { JsonSchema } from "@mako/protocol/ids"
 import { answerLiveApproval } from "@/state/live-approvals"
@@ -44,10 +45,6 @@ import { SHARE_CALLS, answerShareCall } from "./shares"
 /** A file read's signed URLs: what a browser can't load as they are. */
 const SignedFileSchema = z.object({ previewUrl: z.string().optional(), posterUrl: z.string().optional(), thumbnailUrl: z.string().optional() }).loose()
 const SIGNED_FILES = "mako-file://asset/"
-/** What `POST /v1/previews` answers. */
-const FilesGrantSchema = z.object({ url: z.string().url() })
-/** An address for an owner's files is asked again after this: it ends an hour after its last use. */
-const FILES_KEPT_MS = 30 * 60_000
 /**
  * The transcripts this browser keeps in memory besides the one on screen: the few read most recently, so going back to
  * one paints it at once and only catches up, within a bound a phone's page can hold. Hidden, it keeps only what's open.
@@ -126,7 +123,7 @@ export class WebConversations {
   /** Sessions a terminal or another app runs, opened on their owner as the list named them, by conversation. */
   readonly #captures = new Map<string, Promise<Json | undefined>>()
   /** Where each owner's signed files are served to this browser, by owner, and when that was asked. */
-  readonly #files = new Map<string, { at: number; origin: Promise<string> }>()
+  readonly #files = new FileOrigins()
   /** The owner streams followed, by stream: one follow per stream, however many of its conversations are open. */
   readonly #follows = new Map<string, Follow>()
   /** The conversations open on screen or read for a card (`open`, `peek`), each by how many hold it: listed and read once. */
@@ -280,7 +277,7 @@ export class WebConversations {
     }
     if (queueOnly(channel, args)) throw new Error(copyRefusals.returned)
     try {
-      if (channel === "mako:read-live-file") return await this.#readable(conversation, await this.call(conversation, channel, args))
+      if (channel === "mako:read-live-file" && row) return await this.#readable(row, await this.call(conversation, channel, args))
       return await this.call(conversation, channel, args)
     } catch (error) {
       if (!(error instanceof OwnerUnavailableError) || error.unconfirmed || !row || !mac) throw error
@@ -625,13 +622,20 @@ export class WebConversations {
    * (`mako-file://asset/…`, each URL a capability for one file), and the gateway serves them to this person from an
    * address of their own for that owner's files (`POST /v1/previews` with `files`), through the owner's link.
    */
-  async #readable(conversation: string, value: Json | undefined): Promise<Json | undefined> {
+  async #readable(row: ListedSession, value: Json | undefined): Promise<Json | undefined> {
+    const owner = listedOwner(row)
+    const check = () => {
+      const current = this.#row(row.conversation)
+      if (accountListStore.get().accountId !== this.#account || !current || current.thread !== row.thread || current.session !== row.session || current.generation !== row.generation || !sameRunsOn(current.runsOn, row.runsOn))
+        throw new Error("This Thread changed. Open it from the current list and try again.")
+    }
+    check()
     const read = SignedFileSchema.safeParse(value)
     if (!read.success) return value
     const signed = [read.data.previewUrl, read.data.posterUrl, read.data.thumbnailUrl].some((url) => url?.startsWith(SIGNED_FILES))
-    const row = this.#row(conversation)
-    if (!signed || !row) return value
-    const origin = await this.#filesOrigin(listedOwner(row))
+    if (!signed) return value
+    const origin = await this.#filesOrigin(owner)
+    check()
     const rewrite = (url: string | undefined) => (url?.startsWith(SIGNED_FILES) ? `${origin}file/asset/${url.slice(SIGNED_FILES.length)}` : url)
     // SAFETY: the same file the owner answered, its signed URLs only changed to where this browser reaches them.
     return { ...(value as Record<string, Json>), ...Object.fromEntries((["previewUrl", "posterUrl", "thumbnailUrl"] as const).flatMap((key) => (read.data[key] ? [[key, rewrite(read.data[key])!]] : []))) }
@@ -640,12 +644,10 @@ export class WebConversations {
   /** The address the gateway serves an owner's signed files from, asked once and kept a while: it lasts while it's used. */
   #filesOrigin(owner: ListedOwner): Promise<string> {
     const key = owner.kind === "cloud" ? `t:${owner.threadId}` : `d:${owner.deviceId}`
-    const kept = this.#files.get(key)
-    if (kept && Date.now() - kept.at < FILES_KEPT_MS) return kept.origin
-    const origin = this.#gateway.rest("POST", "/v1/previews", owner.kind === "cloud" ? { threadId: owner.threadId, files: true } : { deviceId: owner.deviceId, files: true }).then((answer) => FilesGrantSchema.parse(answer).url)
-    this.#files.set(key, { at: Date.now(), origin })
-    origin.catch(() => this.#files.delete(key))
-    return origin
+    return this.#files.get(key, async () => {
+      const target = owner.kind === "cloud" ? { threadId: owner.threadId } : { deviceId: owner.deviceId }
+      return FileGrantSchema.parse(await this.#gateway.rest("POST", "/v1/previews", { ...target, files: true }))
+    })
   }
 
   /**

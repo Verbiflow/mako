@@ -497,6 +497,38 @@ test("New lists one project folder of several repositories as one project on eve
   assert.equal(setUpOf("set-up:not json"), undefined)
 })
 
+test("a browser drops a page that moved during its read or grant", async t => {
+  const before = accountListStore.get()
+  const gateway = new Gateway({ origin: "https://example.test", connect: async () => { throw Error("No network") } })
+  try {
+    const device = row(1, { runsOn: { kind: "device", deviceId: STUDIO } })
+    const machine = row(1, {})
+    let current = device
+    accountListStore.set({ accountId: uuid(2), rows: [device], quiet: new Map() })
+    const web = new WebConversations({ gateway, deviceId: uuid(7), account: uuid(2), row: () => current })
+    const page = { previewUrl: "mako-file://asset/fixture/report.html", contents: "REV-A" }
+    t.mock.method(web, "call", async () => page)
+    const read = () => web.bridge.readLiveFile(device.conversation, "report.html", "preview")
+    const grants = t.mock.method(gateway, "rest", async () => {
+      current = device
+      return { url: "https://machine.example.com" }
+    })
+    const moved = read()
+    current = machine
+    await assert.rejects(moved, /Thread changed/)
+    assert.equal(grants.mock.callCount(), 0)
+    await assert.rejects(read(), /Thread changed/)
+    assert.equal(grants.mock.callCount(), 1)
+    current = machine
+    assert.equal((await read()).previewUrl, "https://machine.example.com/file/asset/fixture/report.html")
+    accountListStore.set({ accountId: uuid(3) })
+    await assert.rejects(read(), /Thread changed/)
+  } finally {
+    accountListStore.set(before)
+    gateway.close()
+  }
+})
+
 test("project calls go to the listed owner and never fall back to a sleeping device's copy", async t => {
   const own = row(1, { runsOn: { kind: "device", deviceId: STUDIO } })
   const before = accountListStore.get()
