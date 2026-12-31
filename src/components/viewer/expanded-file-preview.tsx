@@ -72,7 +72,7 @@ export function ExpandedFilePreview({ pageOrigin, file, name, mode, open, onOpen
       {/* The phone's backdrop, fading as a picture is pulled down so the Thread shows through. */}
       {phone ? <div aria-hidden className="pointer-events-none absolute inset-0 -z-10 bg-shell opacity-[calc(1-var(--pull,0))]" /> : null}
       {/* On a phone two fingers on its bar would zoom the page behind the viewer: they're held, as on the picture. */}
-      <div className={phone ? "flex min-w-0 shrink-0 touch-pan-x touch-pan-y items-center gap-3 px-4 py-3 opacity-[calc(1-2*var(--pull,0))]" : "flex min-w-0 shrink-0 items-center gap-3 px-4 py-3"}>
+      <div className={phone ? "flex min-w-0 shrink-0 touch-pan-x touch-pan-y items-center gap-1 px-2 py-1 [&_button]:min-h-11 [&_button]:min-w-11 opacity-[calc(1-2*var(--pull,0))]" : "flex min-w-0 shrink-0 items-center gap-3 px-4 py-3"}>
         <FileIcon path={name} mimeType={file?.mimeType} className="size-4 shrink-0 text-muted-foreground" />
         <DialogTitle className="min-w-0 flex-1 truncate">{name}</DialogTitle>
         {file && !file.binary ? <div className="flex gap-1 text-label" aria-label="Document view">

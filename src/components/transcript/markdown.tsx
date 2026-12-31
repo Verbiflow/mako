@@ -313,9 +313,9 @@ const components = {
 
 function MarkdownTable({ children }: ComponentProps<"table">) {
   return (
-    <div className="mako-table">
+    <div className="mako-table min-w-0 max-w-full">
       <div
-        className="overflow-x-auto"
+        className="max-w-full overflow-x-auto overscroll-x-contain"
         tabIndex={0}
         role="region"
         aria-label="Table"
@@ -326,7 +326,7 @@ function MarkdownTable({ children }: ComponentProps<"table">) {
         <DialogTrigger asChild>
           <button
             type="button"
-            className="pressable mt-1 flex items-center gap-1 px-1 py-0.5 text-label text-faint hover:text-foreground"
+            className="pressable mt-1 flex items-center gap-1 px-1 py-0.5 text-label text-faint hover:text-foreground pointer-coarse:max-md:static! pointer-coarse:max-md:min-h-11 pointer-coarse:max-md:opacity-100!"
           >
             <ExpandIcon className="size-3" />
             Expand table
@@ -336,7 +336,7 @@ function MarkdownTable({ children }: ComponentProps<"table">) {
           <div className="mb-3 flex items-center justify-between">
             <DialogTitle>Table</DialogTitle>
             <DialogClose
-              className="pressable p-1"
+              className="pressable p-1 pointer-coarse:max-md:grid pointer-coarse:max-md:size-11 pointer-coarse:max-md:place-items-center"
               aria-label="Close table"
             >
               <XIcon className="size-4" />

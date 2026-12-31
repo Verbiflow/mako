@@ -1,8 +1,9 @@
 import { assetDigest, PEER_IMAGE } from "@mako/host/contracts/retained-image"
+import type { KeptMedia } from "@mako/host/contracts/turn-media"
 import type { FileContents } from "@/lib/types"
 import { INLINE_OUTPUT_BYTES, type FileReadPurpose } from "@mako/host/contracts/git-workspace-search"
 import { getMako } from "@/lib/bridge"
-import { peerFile, readAgainCount, readBegins, resolveBatches, transcriptOwner, whenReadAgain } from "./transcript-owner"
+import { peerFile, readAgainCount, readBegins, resolveBatches, transcriptOwner, type TranscriptFileSource, whenReadAgain } from "./transcript-owner"
 import { cloudAccountStore } from "./cloud-account"
 import { acpConversations, acpStore } from "@/state/acp-state"
 import { hostConnectionStore } from "@/state/host-connection"
@@ -55,6 +56,19 @@ const TEXT_KEPT_CHARS = INLINE_OUTPUT_BYTES
  * characters, 200 MB of the window's heap; this is a few large files' worth, or a long session's small ones.
  */
 export const KEPT_CHARS = 4_000_000
+
+// A signed page carries its source as well as its URL. Only a confirmed snapshot can use
+// more of the existing text budget. A live path can change without a conversation revision.
+const SAVED_PAGE_CHARS = KEPT_CHARS / 4
+const savedPages = new Map<string, number>()
+
+export function noteSavedPage(source: TranscriptFileSource, media: KeptMedia): void {
+  if (!source.liveId || !source.owner?.remote || media.kind !== "html" || !media.pageDigest ||
+      media.bytes <= TEXT_KEPT_CHARS || media.file === media.path || source.owner !== transcriptOwner(source.liveId)) return
+  savedPages.delete(media.file)
+  savedPages.set(media.file, source.owner.generation)
+  if (savedPages.size > READS_KEPT) savedPages.delete(savedPages.keys().next().value!)
+}
 
 const kept = new Map<string, Kept>()
 let keptChars = 0
@@ -169,6 +183,7 @@ export function heldTranscriptFile(read: TranscriptFileRead, now = Date.now()): 
 
 /** Forget every kept read: the host that signed their URLs went away, or a test starts over. */
 export function forgetTranscriptFiles(): void {
+  savedPages.clear()
   kept.clear()
   keptChars = 0
   reading.clear()
@@ -207,7 +222,10 @@ export function readTranscriptFile(read: TranscriptFileRead, options: ReadOption
     // Small peer images can travel inside a URL. Charge those bytes to the same budget as documents.
     const text = (file.contents?.length ?? 0) + (file.artifactPreview?.kind === "html" ? file.artifactPreview.html.length : 0)
     const chars = text + (file.previewUrl?.length ?? 0) + (file.thumbnailUrl?.length ?? 0) + (file.posterUrl?.length ?? 0)
-    if (!file.withheld && text <= TEXT_KEPT_CHARS && chars <= KEPT_CHARS)
+    const savedPage = text > TEXT_KEPT_CHARS && read.liveId && !file.truncated && file.previewUrl && file.mimeType === "text/html" && file.path === read.path &&
+      savedPages.get(read.path) === transcriptOwner(read.liveId).generation
+    const limit = savedPage ? SAVED_PAGE_CHARS : TEXT_KEPT_CHARS
+    if (!file.withheld && text <= limit && chars <= KEPT_CHARS)
       keep(key, { file, at: Date.now(), revision, chars })
     return file
   })

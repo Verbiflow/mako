@@ -16,9 +16,10 @@ const NEAR_MARGIN = "200px"
  * failed to load, the next one it's handed (the re-read that failure asked
  * for) is loaded instead.
  */
-export function MediaVideo({ url, poster, name, className, style, onError }: {
+export function MediaVideo({ url, poster, name, className, style, onError, preloadMetadata = true }: {
   url: string
   poster?: string
+  preloadMetadata?: boolean
   name: string
   className?: string
   style?: CSSProperties
@@ -33,25 +34,25 @@ export function MediaVideo({ url, poster, name, className, style, onError }: {
     if (!video) return
     playback ??= new VideoPlayback<HTMLVideoElement>(document)
     const player = playback.attach(video)
-    const near = new IntersectionObserver((entries) => {
+    const near = preloadMetadata ? new IntersectionObserver((entries) => {
       if (!entries.some((entry) => entry.isIntersecting)) return
       player.near()
-      near.disconnect()
-    }, { rootMargin: NEAR_MARGIN })
+      near?.disconnect()
+    }, { rootMargin: NEAR_MARGIN }) : undefined
     const shown = new IntersectionObserver((entries) => {
       const entry = entries.at(-1)
       if (entry) player.shown(entry.isIntersecting)
     }, { threshold: 0 })
-    near.observe(video)
+    near?.observe(video)
     shown.observe(video)
     video.addEventListener("play", player.playing)
     return () => {
-      near.disconnect()
+      near?.disconnect()
       shown.disconnect()
       video.removeEventListener("play", player.playing)
       player.release()
     }
-  }, [])
+  }, [preloadMetadata])
   return (
     <video
       ref={ref}

@@ -15,6 +15,7 @@ import { residentOf } from "@mako/host/conversations/live-runtime"
 import { LiveTurnChanges, type TurnLedger } from "@mako/host/conversations/live-turn-changes"
 import { changeCounts } from "../src/state/thread-changes.ts"
 import { recordedTurnChanges, turnChangeSummary, turnChangeWords, UNSURE_LABEL, unsureWords } from "../src/lib/turn-changes.ts"
+import { clearReviewHighlightKeys } from "../src/lib/review-highlight-keys.ts"
 import { diffQueue, type ReviewRead } from "../src/lib/review-diffs.ts"
 import type { GitDiff } from "../src/lib/types.ts"
 import type { TurnFileWriters } from "@mako/host/contracts/turn-review"
@@ -238,6 +239,90 @@ const body = (contents: string): GitDiff => ({
 })
 const shared: TurnFileWriters = { path, body: "journal", runs: [{ side: "additions", start: 1, length: 1, writer: "person" }] }
 const afterReads = () => new Promise<void>((resolve) => setImmediate(resolve))
+
+// A hit saves parsing only. Every status must read the path again, even if the counts are identical.
+{
+  const visible: ReviewRead[] = []
+  const queue = diffQueue((_, read) => visible.push(read))
+  let calls = 0
+  async function refresh(diff: GitDiff, writers?: TurnFileWriters) {
+    const revision = Symbol()
+    const before = calls
+    queue.use(revision, async () => { calls++; return diff }, async () => writers ?? null)
+    queue.need(diff.path)
+    await afterReads()
+    assert.equal(calls, before + 1)
+    const read = visible.at(-1)!
+    assert.equal(read.revision, revision)
+    return read.loaded
+  }
+  const text = body("after")
+  const first = await refresh(text, shared)
+  assert.equal(first.kind, "diff")
+  assert.ok(visible.at(-1)?.writers)
+  const other = { ...body("after"), path: "other.ts" }
+  const second = await refresh(other)
+  assert.notEqual(second, first)
+  assert.equal(await refresh(other), second)
+  assert.equal(await refresh(body("after")), first)
+  assert.equal(visible.at(-1)?.writers, undefined)
+  assert.ok(text.newFile)
+  text.newFile.contents = "later"
+  const changed = await refresh(text)
+  assert.equal(changed.kind, "diff")
+  assert.equal(changed.fileDiff.additionLines.join(""), "later")
+  assert.notEqual(changed, first)
+  text.newFile.name = "renamed.ts"
+  const renamed = await refresh(text)
+  assert.equal(renamed.kind, "diff")
+  assert.notEqual(renamed, changed)
+  assert.notEqual(renamed.fileDiff.cacheKey, changed.fileDiff.cacheKey)
+  assert.ok(text.oldFile)
+  text.oldFile.contents = "older!\n"
+  assert.notEqual(await refresh(text), renamed)
+  const deletion: GitDiff = { path, binary: false, oldFile: text.oldFile, newFile: null }
+  const deleted = await refresh(deletion)
+  assert.equal(await refresh(deletion), deleted)
+  assert.notEqual(await refresh({ ...deletion, newFile: { name: path, contents: "" } }), deleted)
+  const patch = (line: string, limited = false): GitDiff => ({
+    path, binary: false, oldFile: null, newFile: null,
+    preview: { kind: "patch", limited, contents: `diff --git a/app.ts b/app.ts\n--- a/app.ts\n+++ b/app.ts\n@@ -1 +1 @@\n-old\n+${line}\n` },
+  })
+  const parsed = await refresh(patch("one"))
+  assert.equal(parsed.kind, "diff")
+  assert.equal(await refresh(patch("one")), parsed)
+  assert.notEqual(await refresh(patch("one", true)), parsed)
+  const replaced = await refresh(patch("two", true))
+  assert.equal(replaced.kind, "diff")
+  assert.equal(replaced.fileDiff.additionLines.join(""), "two\n")
+  assert.equal((await refresh({ ...deletion, binary: true })).kind, "binary")
+  assert.notEqual(await refresh(patch("two", true)), replaced)
+  const restored = await refresh(body("after"))
+  queue.use(Symbol(), async () => { throw new Error("no longer available") })
+  queue.need(path)
+  await afterReads()
+  assert.deepEqual(visible.at(-1)?.loaded, { kind: "unavailable", reason: "no longer available" })
+  const retried = await refresh(body("after"))
+  assert.notEqual(retried, restored)
+  queue.close()
+  const reopened = await refresh(body("after"))
+  assert.notEqual(reopened, retried)
+  assert.equal(reopened.kind, "diff")
+  assert.equal(reopened.fileDiff.cacheKey, first.fileDiff.cacheKey, "only the highlight key survives reopening")
+  queue.close()
+  clearReviewHighlightKeys()
+  const cold = await refresh(body("after"))
+  assert.equal(cold.kind, "diff")
+  assert.notEqual(cold.fileDiff.cacheKey, reopened.fileDiff.cacheKey)
+  for (let index = 0; index < 16; index++) await refresh({ ...body("after"), path: String(index) })
+  const evicted = await refresh(body("after"))
+  assert.equal(evicted.kind, "diff")
+  assert.notEqual(evicted, cold)
+  assert.notEqual(evicted.fileDiff.cacheKey, cold.fileDiff.cacheKey)
+  const large = body("x".repeat(140_000))
+  assert.notEqual(await refresh(large), await refresh(large))
+  queue.close()
+}
 
 for (const fails of [false, true]) {
   const first = Promise.withResolvers<GitDiff>()
