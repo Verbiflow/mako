@@ -13,7 +13,7 @@ import {
 import { AddConnection, ConnectionMark, MarkTile } from "./add-connection"
 import { SignInCard } from "./provider-accounts"
 import { connectionLine, connectionTestWords, removeQuestion } from "@/lib/model-connection-rows"
-import { localWords } from "@mako/protocol/computer-words"
+import { ConnectedModels } from "./connected-models"
 
 const ROWS = "bg-raised"
 
@@ -43,20 +43,23 @@ export function ModelConnections() {
   const kept = snapshot?.connections ?? []
   return (
     <section id="connections" className="flex flex-col gap-3">
-      <div className="flex items-start justify-between gap-6">
-        <div>
-          <h3 className="text-ui font-medium">Gateways and local models</h3>
-          <p className="mt-0.5 text-label leading-relaxed text-muted-foreground">
-            A gateway, a local model or an endpoint is kept once and runs in every agent that takes it. Plans you
-            sign in to are each agent's own, above.
-          </p>
-        </div>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h3 className="text-ui font-medium">Gateways and local models</h3>
         <Action size="xs" tone="tonal" onClick={() => setAdding(true)} className="shrink-0">
           <PlusIcon />
           Add a connection
         </Action>
       </div>
-      {error ? <p role="alert" className="text-label text-negative">{error}</p> : null}
+      <p className="text-label leading-relaxed text-muted-foreground">
+        Connections and keys stay on this device. Compatible agents can use the models you select here.
+        Manage plan sign-ins under each agent above.
+      </p>
+      {error ? (
+        <div role="alert" className="flex flex-wrap items-center gap-2 text-label text-negative">
+          <span className="wrap-anywhere">{error}</span>
+          <Action size="xs" onClick={() => void modelConnections.load()}>Try again</Action>
+        </div>
+      ) : null}
       {snapshot && !snapshot.secureStorage ? (
         <p role="alert" className="text-label text-caution">Your keychain is locked, so Mako can't keep a key. Unlock it to add a gateway.</p>
       ) : null}
@@ -67,7 +70,7 @@ export function ModelConnections() {
         ))}
         {snapshot && !kept.length ? (
           <div role="listitem" className="px-4 py-4 text-label leading-relaxed text-faint">
-            {localWords("None yet. Paste a gateway key, or point Mako at a model running on this Mac.")}
+            No connections yet. Add a gateway, a local server or a custom endpoint.
           </div>
         ) : null}
       </div>
@@ -79,55 +82,64 @@ export function ModelConnections() {
 function ConnectionRow({ connection, issue }: { connection: ModelConnectionView; issue?: string }) {
   const busy = useModelConnections((state) => state.busy)
   const test = useModelConnections((state) => state.tests[connection.id])
+  const [testing, setTesting] = useState(false)
   const [removing, setRemoving] = useState(false)
   const confirming = useRef(false)
   const provider = providerOf(connection.provider)
-  const working = busy === connection.id
   return (
     <div role="listitem" className="flex flex-col">
-      <div className="flex items-center gap-3 py-2.5 pr-2.5 pl-4">
+      <div className="flex flex-wrap items-start gap-x-3 gap-y-1 py-2.5 pr-2.5 pl-4">
         <MarkTile><ConnectionMark provider={provider} /></MarkTile>
-        <span className="min-w-0 flex-1">
-          <span className="block truncate text-ui font-medium">{connection.name}</span>
-          <span className="block truncate text-label text-faint" title={connection.baseUrl}>
-            {connectionLine(connection, harnessLabel)}
-          </span>
-        </span>
-        <Action size="xs" disabled={Boolean(busy)} onClick={() => void modelConnections.test(connection.id)} className="font-normal text-faint">
-          {working && !removing ? "Testing…" : "Test"}
-        </Action>
-        <Toggle
-          label={connection.enabled ? `Turn off ${connection.name}` : `Turn on ${connection.name}`}
-          on={connection.enabled}
-          disabled={Boolean(busy)}
-          onChange={() => void modelConnections.setEnabled(connection.id, !connection.enabled)}
-        />
-        <Menu modal={false}>
-          <MenuTrigger asChild>
-            <IconAction size="xs" label={`${connection.name} options`}>
-              <EllipsisIcon />
-            </IconAction>
-          </MenuTrigger>
-          <MenuContent
-            align="end"
-            className="min-w-44"
-            onCloseAutoFocus={(event) => {
-              if (!confirming.current) return
-              confirming.current = false
-              event.preventDefault()
+        <div className="min-w-0 flex-1 basis-44 wrap-anywhere">
+          <p className="text-ui font-medium">{connection.name}</p>
+          <p className="text-label text-muted-foreground">{connectionLine(connection, harnessLabel)}</p>
+        </div>
+        <div className="ml-auto flex flex-wrap items-center gap-2">
+          <ConnectedModels connection={connection} />
+          <Action
+            size="xs"
+            disabled={Boolean(busy)}
+            onClick={() => {
+              setTesting(true)
+              void modelConnections.test(connection.id).finally(() => setTesting(false))
             }}
+            className="font-normal text-muted-foreground"
           >
-            <MenuItem
-              className="text-negative"
-              onSelect={() => {
-                confirming.current = true
-                setRemoving(true)
+            {testing ? "Testing…" : "Test"}
+          </Action>
+          <Toggle
+            label={connection.enabled ? `Turn off ${connection.name}` : `Turn on ${connection.name}`}
+            on={connection.enabled}
+            disabled={Boolean(busy)}
+            onChange={() => void modelConnections.setEnabled(connection.id, !connection.enabled)}
+          />
+          <Menu modal={false}>
+            <MenuTrigger asChild>
+              <IconAction size="xs" label={`${connection.name} options`}>
+                <EllipsisIcon />
+              </IconAction>
+            </MenuTrigger>
+            <MenuContent
+              align="end"
+              className="min-w-44"
+              onCloseAutoFocus={(event) => {
+                if (!confirming.current) return
+                confirming.current = false
+                event.preventDefault()
               }}
             >
-              Remove connection
-            </MenuItem>
-          </MenuContent>
-        </Menu>
+              <MenuItem
+                className="text-negative"
+                onSelect={() => {
+                  confirming.current = true
+                  setRemoving(true)
+                }}
+              >
+                Remove connection
+              </MenuItem>
+            </MenuContent>
+          </Menu>
+        </div>
       </div>
       {issue ? <p className="pb-2.5 pl-14 text-label text-caution">{issue}</p> : null}
       {test ? (

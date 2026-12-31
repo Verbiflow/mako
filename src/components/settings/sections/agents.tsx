@@ -16,6 +16,8 @@ export const section = {
     "plan",
     "account",
     "provider",
+    "add provider",
+    "model providers",
     "harness",
     "conversion",
     "accounts",
@@ -46,7 +48,7 @@ export const section = {
   rows: [
     { title: "Mako account", anchor: "you", keywords: ["sign in to mako", "cloud", "devices"] },
     { title: "GitHub", anchor: "you-github", keywords: ["gh", "github", localWords("github on this mac"), "pull requests", "pushes", "clones", "connected"] },
-    { title: "Gateways and local models", anchor: "connections", keywords: ["gateway", "local model", "ollama", "openai compatible", "endpoint", "connection"] },
+    { title: "Gateways and local models", anchor: "connections", keywords: ["add provider", "model provider", "view models", "local server", "gateway", "local model", "ollama", "openai compatible", "endpoint", "connection"] },
   ],
   Component: AgentsSection,
 } as const satisfies SettingsSection

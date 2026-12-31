@@ -16,6 +16,11 @@ const { TooltipProvider } = await import("../src/components/ui/tooltip")
 const renderToStaticMarkup = (node: ReactNode) => render(<TooltipProvider>{node}</TooltipProvider>)
 const { MODEL_CONNECTION_PROVIDERS } = await import("@mako/host/contracts/model-connections")
 const { mockModelConnections } = await import("../src/dev/mock-model-connections")
+const { ModelsSection } = await import("../src/components/settings/models-section")
+const { ProviderAccounts } = await import("../src/components/settings/provider-accounts")
+const { providerStore, providerProfileKey, providers } = await import("../src/state/providers")
+const { applyModelOrder } = await import("../src/state/model-order")
+const { prefsStore } = await import("../src/state/prefs")
 const { ModelConnections } = await import("../src/components/settings/model-connection-list")
 const { ProviderRow, SubscriptionDetail } = await import("../src/components/settings/add-connection")
 const { Dialog } = await import("../src/components/ui/dialog")
@@ -25,7 +30,18 @@ const { threadsStore } = await import("../src/state/thread-store")
 const { fixtureHarnesses } = await import("../src/dev/harness-fixtures")
 const { connectionGroups, connectionLine, connectionSubmit, connectionTestWords, keepAllStep, keptWords, providerRowStatus, removeQuestion } = await import("../src/lib/model-connection-rows")
 
-Object.assign(bridge, mockModelConnections())
+const fixture = mockModelConnections()
+Object.assign(bridge, fixture)
+const refreshes: string[] = []
+bridge.harnessTuning = async (id) => {
+  refreshes.push(id)
+  const snapshot = await fixture.modelConnections()
+  return {
+    id, label: id, available: true, transport: "acp",
+    models: snapshot.connections.filter((entry) => entry.serves.some(({ harness }) => harness === id))
+      .flatMap((entry) => entry.models.map((model) => ({ id: entry.id + "/" + model.id, label: model.name ?? model.id, options: [] }))),
+  }
+}
 threadsStore.set({ descriptors: fixtureHarnesses })
 accountsStore.set({
   loadedAt: Date.now(),
@@ -49,6 +65,9 @@ const provider = (id: string) => MODEL_CONNECTION_PROVIDERS.find((entry) => entr
 await modelConnections.load()
 {
   const words = list()
+  assert.match(renderToStaticMarkup(<ModelConnections />), /View OpenRouter models/)
+  assert.match(text(renderToStaticMarkup(<ProviderAccounts providerId="opencode" hint />)), /Add provider/)
+  assert.doesNotMatch(text(renderToStaticMarkup(<ProviderAccounts providerId="claude" hint />)), /Add provider/)
   assert.ok(words.includes("Serves OpenCode: 42 models · openrouter.ai"), words)
   assert.ok(words.includes("Serves OpenCode: 3 models · localhost:11434"), words)
   assert.equal(/Serves Claude Code · /.test(words), false, "no subscription rows: Claude's accounts are its own row's")
@@ -66,7 +85,7 @@ assert.ok(connectionGroups("local").some((group) => group.title === "Local"), "a
 await modelConnections.detectLocal()
 {
   const row = (id: string) => text(renderToStaticMarkup(<ProviderRow provider={provider(id)} onPick={() => {}} />))
-  assert.ok(row("ollama").includes("Running · 3 models"), row("ollama"))
+  assert.ok(row("ollama").includes("Connected"), row("ollama"))
   assert.ok(row("lmstudio").includes("Not running"), row("lmstudio"))
   assert.match(renderToStaticMarkup(<ProviderRow provider={provider("openrouter")} onPick={() => {}} />), /<button[^>]*disabled=""/, "a connected gateway can't be added twice")
   assert.ok(row("openrouter").includes("Connected"))
@@ -106,7 +125,12 @@ await modelConnections.detectLocal()
   assert.deepEqual(connectionSubmit({ ...form, hasKey: true, check, kept: 1 }), { label: "Add 1 model", disabled: false })
   assert.equal(keptWords(check, kept, ids.slice(0, 2), true).toggle, "Keep none shown", "a filtered list's toggle is for what it shows")
   assert.deepEqual([...keepAllStep(new Set(ids.slice(0, 1)), ids.slice(0, 2))], ids.slice(0, 2), "Keep all shown adds what's shown")
+  await providers.load("opencode", false, "project")
+  refreshes.length = 0
   await modelConnections.add({ provider: "together", apiKey: "tgp-fake-key", models: check.models.filter((model) => kept.has(model.id)) })
+  assert.deepEqual(refreshes, ["opencode"])
+  const catalog = providerStore.get().contexts[providerProfileKey("opencode", "project")]
+  assert.ok(catalog?.models.some(({ id }) => id.startsWith("together/")), "the composer gets the added models")
   assert.ok(list().includes("Serves OpenCode: 8 models · api.together.xyz"), list())
 }
 
@@ -131,7 +155,36 @@ await modelConnections.detectLocal()
   assert.ok(list().includes("Serves OpenCode: 3 models · localhost:11434"))
   modelConnections.dismissTest("openrouter")
   assert.equal(list().includes("Reachable"), false, "Dismiss takes the test's word away")
-  assert.equal(connectionLine({ serves: [], baseUrl: "not a url" }, (harness) => harness), "Off · not a url")
+  assert.equal(connectionLine({ enabled: true, serves: [], baseUrl: "https://example.com" }, String), "No agents using this connection · example.com")
+  assert.equal(connectionLine({ enabled: false, serves: [], baseUrl: "not a url" }, (harness) => harness), "Off · not a url")
 }
+
+assert.deepEqual(refreshes, Array(4).fill("opencode"), "add, disable, remove and enable each retire the old catalog")
+assert.ok(!providerStore.get().profiles.opencode?.models.some(({ id }) => id.startsWith("together/")))
+
+const current = await fixture.modelConnections()
+const slow = Promise.withResolvers<typeof current>()
+bridge.modelConnections = () => slow.promise
+const earlier = modelConnections.load()
+bridge.modelConnections = fixture.modelConnections
+await modelConnections.load()
+slow.resolve({ ...current, connections: [] })
+await earlier
+assert.equal(modelConnectionsStore.get().snapshot?.connections.length, 2, "a late empty read cannot replace the latest connections")
+
+threadsStore.set({ descriptors: fixtureHarnesses.filter((entry) => entry.provider === "opencode") })
+const profile = providerStore.get().profiles.opencode!
+const models = () => text(renderToStaticMarkup(<ModelsSection />))
+providerStore.set({ profiles: { opencode: { ...profile, available: false, models: [] } } })
+assert.match(models(), /Sign in to an agent/)
+providerStore.set({ profiles: { opencode: profile } })
+applyModelOrder([{ harness: "opencode", model: "retired" }, { harness: "opencode" }])
+assert.match(models(), /Automatic default/)
+assert.match(models(), /No longer offered/)
+prefsStore.set({ providerSettings: { opencode: { source: "saved", settings: { model: profile.models[0]!.id, options: {} } } } })
+assert.match(models(), /Your default/)
+assert.match(models(), /Pinned/)
+providerStore.set({ profiles: { opencode: { ...profile, available: false, listingFailed: true, models: [] } } })
+assert.match(models(), /Try again/)
 
 console.log("Model connection rows: kept rows and what they serve, four groups and search, a gateway checked and added, test, off, remove")

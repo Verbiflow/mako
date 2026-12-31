@@ -10,14 +10,16 @@ import { formatTokens } from "@/lib/format"
 import { harnessLabel, useHarnessIdentity } from "@/lib/harness-label"
 import { cn } from "@/lib/utils"
 import { accounts, useAccounts } from "@/state/accounts"
+import { providers } from "@/state/providers"
 import { desktop } from "@/state/desktop"
 import { modelConnections, useModelConnections } from "@/state/model-connections"
 import {
+  MODEL_CONNECTION_PROVIDERS,
   type ConnectionModel,
   type ModelConnectionCheck,
   type ModelConnectionProvider,
 } from "@mako/host/contracts/model-connections"
-import { routeAccepted } from "@mako/host/contracts/model-routes"
+import { routeAccepted, type HarnessModelRoutes } from "@mako/host/contracts/model-routes"
 import { localWords } from "@mako/protocol/computer-words"
 import { connectionGroups, connectionSubmit, keepAllStep, keptWords, providerRowStatus } from "@/lib/model-connection-rows"
 
@@ -57,7 +59,7 @@ function useSubscription(provider: ModelConnectionProvider) {
  * or an endpoint is checked for its models, then kept once and routed to
  * every harness whose adapter takes it.
  */
-export function AddConnection({ onClose }: { onClose: () => void }) {
+export function AddConnection({ target, onClose }: { target?: HarnessModelRoutes; onClose: () => void }) {
   const [query, setQuery] = useState("")
   const [picked, setPicked] = useState<ModelConnectionProvider | null>(null)
   const search = useRef<HTMLInputElement>(null)
@@ -69,7 +71,13 @@ export function AddConnection({ onClose }: { onClose: () => void }) {
     void modelConnections.detectLocal()
   }, [])
 
-  const groups = connectionGroups(query)
+  const choices = target ? MODEL_CONNECTION_PROVIDERS.filter((provider) => provider.kind === "subscription"
+    ? provider.harness === target.harness && provider.openCodeProvider
+    : routeAccepted(target.routes, provider.kind, provider.wire ?? "openai-chat")
+  ) : MODEL_CONNECTION_PROVIDERS
+  const groups = connectionGroups(query, choices)
+  // Lead with methods that work here, before plans managed in the agent's own app.
+  if (target) groups.sort((a, b) => Number(a.kind === "subscription") - Number(b.kind === "subscription"))
 
   const pick = (provider: ModelConnectionProvider, addable: boolean) => {
     if (provider.kind === "subscription" && addable && provider.harness) {
@@ -101,7 +109,7 @@ export function AddConnection({ onClose }: { onClose: () => void }) {
       ) : (
         <>
           <header className="flex items-center gap-3 px-5 pt-5 pb-3">
-            <AnchoredTitle className="flex-1">Add a connection</AnchoredTitle>
+            <AnchoredTitle className="flex-1">{target ? `Add provider to ${harnessLabel(target.harness)}` : "Add a connection"}</AnchoredTitle>
             <IconAction label="Close" onClick={onClose}>
               <XIcon />
             </IconAction>
@@ -124,7 +132,7 @@ export function AddConnection({ onClose }: { onClose: () => void }) {
               return (
                 <section key={group.kind} aria-label={group.title} className="pt-2 pb-1">
                   <Eyebrow className="px-2 pb-0.5">{group.title}</Eyebrow>
-                  <p className="px-2 pb-1.5 text-label text-faint">{group.note}</p>
+                  <p className="px-2 pb-1.5 text-label text-muted-foreground">{target && group.kind === "subscription" ? `Sign in with ${harnessLabel(target.harness)} in a terminal.` : group.note}</p>
                   {rows.map((provider) => (
                     <ProviderRow key={provider.id} provider={provider} onPick={pick} />
                   ))}
@@ -146,12 +154,16 @@ export function AddConnection({ onClose }: { onClose: () => void }) {
 export function ProviderRow({ provider, onPick }: { provider: ModelConnectionProvider; onPick: (provider: ModelConnectionProvider, addable: boolean) => void }) {
   useHarnessIdentity()
   const subscription = useSubscription(provider)
-  const connected = useModelConnections((state) => provider.kind === "gateway" && state.snapshot?.connections.some((connection) => connection.provider === provider.id))
+  const multiple = provider.kind === "custom" || (provider.kind === "local" && provider.urlHint)
+  const saved = useModelConnections((state) => multiple ? undefined : state.snapshot?.connections.find((connection) => connection.provider === provider.id))
+  const connected = Boolean(saved)
   const local = useModelConnections((state) => state.local?.find((server) => server.provider === provider.id))
   const detecting = useModelConnections((state) => provider.kind === "local" && provider.key === "none" && state.local === undefined)
 
-  const { status, action } = providerRowStatus(provider, { signedIn: subscription.signedIn, addable: subscription.addable, connected: Boolean(connected), local })
+  const { status, action } = providerRowStatus(provider, { signedIn: subscription.signedIn, addable: subscription.addable, connected, local })
 
+  const issue = useModelConnections((state) => saved && state.snapshot?.issues.some((entry) => entry.id === saved.id))
+  const stateLabel = saved && !saved.enabled ? "Off" : issue ? "Check connection" : status
   return (
     <button
       type="button"
@@ -164,14 +176,14 @@ export function ProviderRow({ provider, onPick }: { provider: ModelConnectionPro
         <span className="block truncate text-ui font-medium">{provider.name}</span>
         <span className="block truncate text-label text-faint">{provider.description}</span>
       </span>
-      {detecting ? <Spinner className="size-3.5 text-faint" aria-label="Looking for the server" /> : null}
-      {status ? (
+      {detecting && !saved ? <Spinner className="size-3.5 text-faint" aria-label="Looking for the server" /> : null}
+      {stateLabel ? (
         <span className={cn("flex shrink-0 items-center gap-1 text-label", local?.running || subscription.signedIn || connected ? "text-muted-foreground" : "text-faint")}>
-          {subscription.signedIn || connected ? <CheckIcon className="size-3.5" /> : null}
-          {status}
+          {subscription.signedIn || (saved && saved.enabled && !issue) ? <CheckIcon className="size-3.5" /> : null}
+          {stateLabel}
         </span>
       ) : null}
-      {action ? <span className="shrink-0 text-label text-muted-foreground group-hover/row:text-foreground">{action}</span> : <ChevronRightIcon className="size-3.5 shrink-0 text-faint" />}
+      {connected ? null : action ? <span className="shrink-0 text-label text-muted-foreground group-hover/row:text-foreground">{action}</span> : <ChevronRightIcon className="size-3.5 shrink-0 text-faint" />}
     </button>
   )
 }
@@ -195,7 +207,18 @@ function PaneHeader({ provider, title, onBack, onClose, disabled }: { provider: 
 export function SubscriptionDetail({ provider, onBack, onClose }: { provider: ModelConnectionProvider; onBack: () => void; onClose: () => void }) {
   useHarnessIdentity()
   const { info, signedIn } = useSubscription(provider)
-  const command = info?.loginCommand
+  const command = info?.loginCommand && provider.openCodeProvider ? `${info.loginCommand} ${provider.openCodeProvider}` : info?.loginCommand
+  const [checked, setChecked] = useState<"loading" | "done" | "failed">()
+  const refresh = async () => {
+    if (!provider.harness) return
+    setChecked("loading")
+    try {
+      await Promise.all([accounts.reload(provider.harness), providers.load(provider.harness, true)])
+      setChecked("done")
+    } catch {
+      setChecked("failed")
+    }
+  }
   const { copied, copy } = useCopy(command ?? "")
   const harness = harnessLabel(provider.harness ?? "")
   return (
@@ -204,12 +227,12 @@ export function SubscriptionDetail({ provider, onBack, onClose }: { provider: Mo
       <div className="flex flex-col gap-4 px-5 pb-5">
         <p className="text-ui leading-relaxed text-muted-foreground">
           {provider.openCodeProvider
-            ? `${provider.name} signs in through ${harness}'s own login. Run this in a terminal and choose ${provider.name}; its models then appear in ${harness}'s model list.`
+            ? `${provider.name} signs in through ${harness}'s own login. Mako can’t start this plan’s sign-in here. Run this command in a terminal, then refresh models.`
             : `${harness} keeps this login itself. Run this in a terminal to sign in; Mako picks the account up.`}
         </p>
         {command ? (
           <div className="flex items-center gap-2 bg-raised px-3 py-2">
-            <code className="min-w-0 flex-1 truncate font-mono text-code text-foreground">{command}</code>
+            <code className="min-w-0 flex-1 wrap-anywhere font-mono text-code text-foreground">{command}</code>
             <Action size="xs" onClick={() => void copy()}>
               {copied ? <CheckIcon /> : <CopyIcon className="text-faint" />}
               {copied ? "Copied" : "Copy"}
@@ -222,8 +245,10 @@ export function SubscriptionDetail({ provider, onBack, onClose }: { provider: Mo
             {`${harness} is signed in to ${provider.name}.`}
           </p>
         ) : null}
+        {checked === "failed" ? <p role="alert" className="text-label text-negative">Couldn’t load models. Check the connection and refresh again.</p> : null}
+        {checked === "done" && !signedIn ? <p role="status" className="text-label text-muted-foreground">Couldn’t confirm this plan. Check the login in your terminal and refresh again.</p> : null}
         <div className="flex justify-end gap-2">
-          <Action onClick={() => accounts.load(true)}>Check again</Action>
+          <Action disabled={checked === "loading"} onClick={() => void refresh()}>{checked === "loading" ? "Refreshing…" : "Refresh models"}</Action>
           <Action tone="solid" onClick={onClose}>Done</Action>
         </div>
       </div>
@@ -259,8 +284,8 @@ function ConnectionForm({ provider, onBusy, onBack, onClose }: { provider: Model
   const version = useRef(0)
   const working = checking || adding
   useEffect(() => {
-    onBusy(working)
-  }, [onBusy, working])
+    onBusy(adding)
+  }, [onBusy, adding])
   const needsKey = provider.key === "required"
   const host = provider.keyUrl ? keyHost(provider.keyUrl) : null
   useHarnessIdentity()
@@ -270,6 +295,7 @@ function ConnectionForm({ provider, onBusy, onBack, onClose }: { provider: Model
   const invalidate = () => {
     version.current += 1
     setChecking(false)
+    setFilter("")
     setCheck(null)
     setError(null)
   }
@@ -282,9 +308,16 @@ function ConnectionForm({ provider, onBusy, onBack, onClose }: { provider: Model
       const result = await modelConnections.check({ provider: provider.id, baseUrl: baseUrl || undefined, apiKey: key.current?.value || undefined })
       if (current !== version.current) return
       setCheck(result)
-      setKept(new Set(result.models.map((model) => model.id)))
+      // Rechecking a provider must not silently restore models the person unchecked.
+      const previous = new Set(check?.models.map((model) => model.id))
+      setKept(new Set(result.models.filter((model) => !previous.has(model.id) || kept.has(model.id)).map((model) => model.id)))
+      if (result.models.length <= 8) setFilter("")
     } catch (caught) {
-      if (current === version.current) setError(caught instanceof Error ? caught.message : "Couldn't check access. Try again.")
+      if (current === version.current) {
+        setCheck(null)
+        setFilter("")
+        setError(caught instanceof Error ? caught.message : "Couldn't check access. Try again.")
+      }
     } finally {
       if (current === version.current) setChecking(false)
     }
@@ -321,20 +354,27 @@ function ConnectionForm({ provider, onBusy, onBack, onClose }: { provider: Model
   }
 
   const submit = connectionSubmit({ checking, adding, check, kept: kept.size, needsKey, hasKey, editableUrl, baseUrl })
+  const locked = useModelConnections((state) => state.snapshot?.secureStorage === false) && (needsKey || hasKey)
+  const disabled = locked || submit.disabled
 
   return (
     <>
-      <PaneHeader provider={provider} title={`Connect ${provider.name}`} onBack={onBack} onClose={onClose} disabled={working} />
+      <PaneHeader provider={provider} title={`Connect ${provider.name}`} onBack={onBack} onClose={onClose} disabled={adding} />
       <form
         className="flex min-h-0 flex-1 flex-col"
         onSubmit={(event) => {
           event.preventDefault()
-          void (check ? add() : runCheck())
+          if (!disabled) void (check ? add() : runCheck())
         }}
       >
         <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-5 pb-4">
-          <p className="text-label leading-relaxed text-faint">{provider.description}.</p>
-          <fieldset disabled={adding} className="flex min-w-0 flex-col gap-4 disabled:opacity-60">
+          {check ? (
+            <div className="flex items-center justify-between gap-2 text-label">
+              <span className="flex min-w-0 items-center gap-1.5 text-muted-foreground"><CheckIcon className="size-3.5" />Access checked</span>
+              <Action size="xs" disabled={working} onClick={invalidate}>Edit connection</Action>
+            </div>
+          ) : <p className="text-label leading-relaxed text-muted-foreground">{provider.description}.</p>}
+          <fieldset disabled={adding} className={cn("min-w-0 flex-col gap-4 disabled:opacity-60", check ? "hidden" : "flex")}>
             {provider.kind === "custom" ? (
               <label className="flex flex-col gap-2 text-ui font-medium">
                 Name
@@ -397,27 +437,28 @@ function ConnectionForm({ provider, onBusy, onBack, onClose }: { provider: Model
               </label>
             ) : null}
           </fieldset>
-          {check ? <ModelChecklist check={check} kept={kept} filter={filter} onFilter={setFilter} onKept={setKept} disabled={adding} /> : null}
+          {check ? <ModelChecklist check={check} kept={kept} filter={filter} onFilter={setFilter} onKept={setKept} disabled={working} /> : null}
+          {locked ? <p role="alert" className="text-label text-caution">Unlock your keychain and reopen Accounts to save a key.</p> : null}
           {error ? <p role="alert" className="text-ui leading-relaxed text-negative">{error}</p> : null}
         </div>
         <footer className="flex flex-col gap-3 px-5 py-4">
           <p className="text-label leading-relaxed text-faint">
             {check
               ? takenBy.length
-                ? `The models you keep appear in ${takenBy.join(" and ")}'s model list, in new conversations.`
-                : "No harness takes this connection yet; it waits for one that does."
-              : "Check access lists the models it serves. Nothing is saved and no prompt is sent."}
+                ? `Available to ${takenBy.join(" and ")} on this device. Your default stays the same.`
+                : "No agent supports this connection yet."
+              : "Check access to preview models before saving. Mako sends no prompt."}
           </p>
-          <div className="flex justify-end gap-2">
+          <div className="flex flex-wrap justify-end gap-2">
             {check ? (
               <Action disabled={working} onClick={() => void runCheck()}>Check again</Action>
             ) : (
-              <Action onClick={onBack} disabled={working}>Cancel</Action>
+              <Action onClick={onBack} disabled={adding}>Cancel</Action>
             )}
             <Action
               type="submit"
               tone="solid"
-              disabled={submit.disabled}
+              disabled={disabled}
             >
               {working ? <Spinner /> : null}
               {submit.label}
@@ -484,10 +525,11 @@ function ModelChecklist({ check, kept, filter, onFilter, onKept, disabled }: {
             <li key={model.id}>
               <label className="flex cursor-pointer items-center gap-2.5 px-3 py-1.5 hover:bg-fill-hover">
                 <Check label={model.name ?? model.id} checked={kept.has(model.id)} disabled={disabled} onChange={() => toggle(model)} />
-                <span className="min-w-0 flex-1 truncate text-ui">{model.name ?? model.id}</span>
-                <span className="shrink-0 truncate text-label text-faint">
-                  {[model.name ? model.id : undefined, model.contextTokens ? formatTokens(model.contextTokens) : undefined].filter(Boolean).join(" · ")}
+                <span className="min-w-0 flex-1 wrap-anywhere text-ui">
+                  {model.name ?? model.id}
+                  {model.name && model.name !== model.id ? <span className="block text-label text-muted-foreground">{model.id}</span> : null}
                 </span>
+                {model.contextTokens ? <span className="shrink-0 text-label text-faint">{formatTokens(model.contextTokens)}</span> : null}
               </label>
             </li>
           ))}
