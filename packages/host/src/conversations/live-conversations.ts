@@ -2255,7 +2255,10 @@ export class LiveConversations {
       resident.retuned = retune
       hostLog("transfer", "a Thread is retuned on its harness", { conversation: id, harness: to.harness, model: retune.model ?? "" })
     }
-    this.release(resident)
+    // Changing a pin alone must not reopen an idle session. A queued message still
+    // starts it here, including one freed from a hold by arriving above.
+    if (!to.account || nextQueued(resident.snapshot) || this.transfers.pending(resident) || compactionRecovering(control.compactionRecovery))
+      this.release(resident)
     return resident.snapshot
   }
 

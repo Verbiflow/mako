@@ -759,7 +759,11 @@ A missing pin or a wrong name leaves the Fin in place. After the person chooses,
 pass the exact name, including `default` for the CLI login if listed. An active
 account can have another name. A saved login ID resolves to exactly one local
 name and stays bound to that identity at launch. An account-only move keeps the
-model. Review a turn with an unknown sign-in outcome before moving the Fin.
+model. When the harness accepts native IDs, Mako checks the destination catalog
+and model options and keeps a listed versioned ID such as `claude-opus-5-6`
+even if the usual launch name is `opus`. A different model still blocks the move.
+An idle session waits for the next message to reopen. Review a turn with an
+unknown sign-in outcome before moving the Fin.
 
 A saved login can still be refused by the provider. For a local Fin whose pinned
 login failed a plan, permission or sign-in check, `agents_status` gives the parent
