@@ -23,6 +23,7 @@ const { threadsStore } = await import("../src/state/thread-store.ts")
 const {
   observedSessionSettings,
   resolveComposerSettings,
+  promptSettingsForSend,
   settingsForSend,
   chooseComposerModel,
   chooseComposerOption,
@@ -171,12 +172,19 @@ const observed = {
 }
 replaceAcpConversation("live", observed)
 acknowledgeComposerSettings(observed)
+const remote = { kind: "live" as const, id: "live", harness: observed.harness, cwd: "", elsewhere: "Studio" }
+assert.equal(await promptSettingsForSend(remote, false), undefined, "a stale viewer cannot override the owner")
+chooseComposerOption(remote, "serviceTier", "priority")
+assert.equal((await promptSettingsForSend(remote, false))?.options?.serviceTier, "priority")
+resetComposerSettings(remote)
+assert.equal(await promptSettingsForSend(target, true), undefined)
 assert.equal(
   prefsStore.get().settingsOverrides[settingsTargetKey(target)],
   undefined
 )
 assert.equal(resolveComposerSettings(target).settings.options?.effort, "high")
 chooseComposerOption(target, "serviceTier", "priority")
+assert.equal((await promptSettingsForSend(target, true))?.options?.serviceTier, "priority")
 acknowledgeComposerSettings(observed)
 assert.equal(
   resolveComposerSettings(target).settings.options?.serviceTier,

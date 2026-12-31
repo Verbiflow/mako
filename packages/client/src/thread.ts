@@ -14,6 +14,8 @@ export const THREAD_HELP = localWords(`  mako thread move cloud|back|device <nam
                     device <name>: to another of your devices, as the account names it.
                     back: Bring it back to this Mac. From a Thread's shell (${SESSION_VARIABLE}) it moves that Thread,
                     as thread_move does; from your own shell, name the conversation, and it waits for the move's end.
+  mako thread model [name] [--key <k>]
+                    From this Thread's shell, list models or select one for the next message after this turn.
   mako thread rename <title> | archive | restore | file <apex> | unfile | status <backlog|in-progress|in-review|done|none> | unread [--conversation <id>] [--key <k>]
                     Rename, Archive and Restore on the Thread's menu, as the thread tool does.
                     --conversation takes a conversation's ID, or its Thread's ID or handle (mako-7f3k, or 7f3k).
@@ -57,7 +59,11 @@ const StatusSchema = z.enum(["backlog", "in-progress", "in-review", "done", "non
 export function threadActInput(argv: string[]): ThreadActInput {
   const { values, positionals } = parseArgs({ args: argv, allowPositionals: true, options: OPTIONS })
   const [, action, ...words] = positionals
-  if (action !== "rename" && action !== "archive" && action !== "restore" && action !== "file" && action !== "unfile" && action !== "status" && action !== "unread") throw new Error("thread needs a command: move, rename, archive, restore, file, unfile, status or unread")
+  if (action === "model") {
+    if (values.conversation) throw new Error("Select a model only from the active Thread.")
+    return { action, clientKey: values.key ?? randomUUID(), ...(words.length && { model: words.join(" ") }) }
+  }
+  if (action !== "rename" && action !== "archive" && action !== "restore" && action !== "file" && action !== "unfile" && action !== "status" && action !== "unread") throw new Error("thread needs a command: move, model, rename, archive, restore, file, unfile, status or unread")
   const named = words.length ? words.join(" ") : undefined
   const status = action === "status" ? StatusSchema.parse(named) : undefined
   return { action, clientKey: values.key ?? randomUUID(), ...(status ? { status } : named && (action === "file" ? { apex: named } : { title: named })), ...(values.conversation && { conversation: values.conversation }) }

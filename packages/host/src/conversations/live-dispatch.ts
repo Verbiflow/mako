@@ -27,6 +27,7 @@ import { cutAccount } from "./cut-account.js"
 import { heardBy, noteTarget, slotHeld, standingLines } from "./control-cadence.js"
 import type { LiveActions } from "./live-actions.js"
 import type { LiveCheckpoints } from "./live-checkpoints.js"
+import type { LiveModels } from "./live-models.js"
 import { contextConversation, contextPrompt } from "./live-context.js"
 import { activeBinding, atRest, letGoLingering, revokeTools, type LiveAccess, type Resident } from "./live-runtime.js"
 import { liveStages } from "./live-stages.js"
@@ -86,7 +87,7 @@ function personal(request: LiveRequest): boolean {
 
 /** Words and a sender, nothing else: no hold, no edit, no command, nothing it sends or settles of its own. */
 function plain(request: LiveRequest): boolean {
-  return senderOf(request) !== undefined && !request.pause && !request.editing && !request.retry && !request.continues && !request.signIn &&
+  return senderOf(request) !== undefined && !request.modelFrom && !request.pause && !request.editing && !request.retry && !request.continues && !request.signIn &&
     !request.accountSwitch && !request.review && !request.verbatim && !request.ownerCheck && !request.goal && request.displayText === undefined &&
     !request.joinedInto && !request.interruption &&
     // Folded once already, it carries what it carries; and another Apex's message is owed its own reply.
@@ -247,6 +248,7 @@ type DispatchAccess = Pick<LiveAccess,
 
 /** The parts that can hold a conversation's next prompt back, or carry it. */
 interface DispatchParts {
+  models: LiveModels
   actions: LiveActions
   checkpoints: LiveCheckpoints
   transfers: LiveTransfers
@@ -481,6 +483,8 @@ export class LiveDispatch {
     const previousCharacters = resident.pendingCharacters
     const previousDisplayPrompt = resident.displayPrompt
     const control = this.access.control(resident)
+    const modelFrom = request.tuning ? undefined : request.modelFrom
+    let tuning = request.tuning
     const driver = resident.driver
     const review = request.review && driver.review.kind === "native" && driver.review.start.via === "call"
       ? { run: driver.review.start.run, target: request.review }
@@ -592,6 +596,7 @@ export class LiveDispatch {
       if (handoff && (!own || target?.status !== "dispatching" || target.nativeDelivery?.evidence.kind !== "prepared")) throw new HandoffRefused("superseded")
       if (handoff && target?.pause === "stop") throw new HandoffRefused("stopped")
       if (handoff && target && dependencies.agents?.()?.admits?.(resident.snapshot.session.id, target) === false) throw new HandoffRefused("withdrawn")
+      if (handoff && modelFrom && !this.parts.models.allowed(resident, modelFrom)) throw new HandoffRefused("superseded")
       // Each note it was to carry is admitted again here, as its own send would be: one withdrawn since the fold was
       // planned sends the carrier back to the queue, to be worked out again without it (and refused there alone).
       if (handoff && folded?.requests.some((planned) => planned.joinedInto === request.id && dependencies.agents?.()?.admits?.(resident.snapshot.session.id, resident.snapshot.requests.find((each) => each.id === planned.id) ?? planned) === false))
@@ -619,7 +624,7 @@ export class LiveDispatch {
       resident.snapshot = {
         ...resident.snapshot,
         requests: resident.snapshot.requests.map((item) =>
-          item === target ? { ...item, nativePrompt: prompt, nativeDelivery: { ...delivery, evidence: next, ...origin && { origin } } } : item
+          item === target ? { ...item, ...handoff && modelFrom && { tuning, modelFrom: undefined }, nativePrompt: prompt, nativeDelivery: { ...delivery, evidence: next, ...origin && { origin } } } : item
         ),
         ...(changed || rosterCleared) && { control: submittedControl(control, changed, rosterCleared) },
       }
@@ -672,6 +677,10 @@ export class LiveDispatch {
       .prompt(resident, current, async () => {
         timing.gate()
         const active = this.access.control(resident).activeBindingId
+        if (modelFrom) {
+          tuning = await this.parts.models.preflight(resident, modelFrom).catch(() => undefined)
+          if (!tuning) throw new HandoffRefused("superseded")
+        }
         if (review) return review.run(active, review.target, request.tuning, dispatch)
         // A Fin's brief carried again: a Continue goes in its place when the harness's own transcript shows the brief.
         // Read now, in its place in the queue, and sent through the same handoff and Stop as any message.
@@ -754,7 +763,7 @@ export class LiveDispatch {
           ? await timing.wait("attachments", () => preparePromptAsync(dispatch, () => this.access.driverAttachments(request.attachments)))
           : { files: request.attachments, unattached: [] }
         const sent = [text, unattachedNote(unattached)].filter(Boolean).join("\n\n")
-        return stagedCall(resident.snapshot.session.id, "driver.prompt", () => driver.prompt(active, sent, attachments, request.tuning, dispatch))
+        return stagedCall(resident.snapshot.session.id, "driver.prompt", () => driver.prompt(active, sent, attachments, tuning, dispatch))
       })
       .finally(() => timing.done())
       .catch(async (error) => {
@@ -775,9 +784,15 @@ export class LiveDispatch {
         // reason went away is canceled, never to go.
         if (error instanceof HandoffRefused) {
           const status = error.why === "withdrawn" ? "canceled" : error.why === "refold" ? "queued" : "held"
+          const refusedModel = modelFrom && error.why === "superseded"
           resident.snapshot = { ...resident.snapshot, requests: resident.snapshot.requests.map((candidate) =>
             // Refolded, it goes again as never sent: no delivery of its own was attempted, and it drew nothing.
-            candidate === target ? { ...candidate, status, error: undefined, snapshots: undefined, ...status === "queued" && { nativeDelivery: undefined, nativePrompt: undefined } } : candidate) }
+            candidate === target ? {
+              ...candidate, status, snapshots: undefined,
+              ...modelFrom && status === "held" && { modelFrom: undefined },
+              error: refusedModel ? "The selected model could not be confirmed. Choose a model before resuming." : undefined,
+              ...status === "queued" && { nativeDelivery: undefined, nativePrompt: undefined },
+            } : candidate) }
           checkpoints.unsent(resident, request.id)
           hostWarn("live", "a message went no further than its handoff", { conversation: resident.snapshot.session.id, request: request.id, why: error.why })
           try {

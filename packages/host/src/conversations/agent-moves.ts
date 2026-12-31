@@ -154,6 +154,7 @@ export class AgentMoves {
     const left = answer.left?.[0]
     const moved = answer.moved[0]
     if (!moved) return left ? { refused: left.refused, why: left.why } : { refused: "unavailable", why: `${edge.name} didn't move: its device said nothing of it.` }
+    if (input.model && !moved.runsOn) return { refused: "unavailable", why: "The destination did not confirm the model. Check the Fin before making another change." }
     if (moved.state !== "here") {
       const kept = this.store()!.moveEdge(edge.child, { harness: moved.harness, ...(edge.asked.access && { access: edge.asked.access }), ...(input.model && { model: input.model }), ...(input.reasoning && { reasoning: input.reasoning }), ...(input.fast !== undefined && { fast: input.fast }) }, undefined)
       this.rows.forget(edge.parent)
@@ -245,7 +246,7 @@ export class AgentMoves {
     if (!same && !mode) return { refused: "access", why: `${label} runs on ${offered(this.deps.modes(input.harness))}, each above ${fit.tier}, the most this ${FIN_WORD} may have. Move it to another harness.` }
     const decided = same && !retunes
       ? { settings: currentSettings, source: edge.tuned?.source ?? "harness", note: undefined }
-      : await this.models.tuningOf(apex, input.harness, { ...input, ...asked })
+      : await this.models.tuningOf(apex, input.harness, { ...input, ...asked, requireCatalog: true })
     if ("refused" in decided) return { refused: "unknown-model", why: decided.refused }
     if (same && retunes && !decided.settings) return { refused: "unknown-model", why: `${label} offers no model choice to change ${name} to.` }
     if (choice !== undefined && decided.settings?.model && decided.settings.model !== checkedModel) {

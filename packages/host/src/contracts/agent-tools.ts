@@ -1034,12 +1034,12 @@ export function ago(at: number, now: number): string {
 }
 
 const START = [
-  `Start a ${FIN_WORD}, an agent the person can steer, for long, independent or reading-heavy work, or a requested agent, subagent, harness or model.`,
+  `Start a ${FIN_WORD}, an agent the person can steer, for long, independent or reading-heavy work, or when asked for a separate agent.`,
   `Omit place for automatic placement, which may run elsewhere. Pin execution with place: "here" for this host, "device:<name>" for a named device or "cloud" for cloud. Honor the requested destination, harness, model and reasoning. For a model alone choose its maker's harness.`,
   `Give a self-contained brief, paths to edit in touches, and parallel writers separate workspace branches. To choose a local ${FIN_WORD}'s starting point, pair workspace.base with workspace.branch. Existing branches keep their tips. Keep small unowned tasks unless asked to delegate.`,
   `End your turn after background starts unless wake is never. Use mode wait only when you need the result now. Continue on an inline result. Still pending after ${WAIT_WORDS}: end your turn. Never poll.`,
   `Start only needed, unowned pieces worth 15+ minutes together unless asked otherwise. Link dependencies with after, merge in order and check the whole. One owner per change. Skip optional starts once verified.`,
-  `Never duplicate its work or run an agent CLI instead. Use agents_move to change its harness, thread_move for this Thread.`,
+  `Never duplicate its work or run an agent CLI instead. Use agents_move to retune your Fin, thread with action model for yourself, thread_move to move this Thread.`,
   APEX_QUIET,
 ].join(" ")
 
@@ -1172,7 +1172,7 @@ export const AGENT_TOOLS: readonly AgentToolDefinition[] = [
         all: `true instead of child: every ${FIN_WORD} of yours that isn't at work.`,
         harness: "A harness id, as the harness tool's read lists them. One at its limit is refused with its reset.",
         account: "Only when the person explicitly chose it. Exact account name on the destination harness. Never switch on a limit yourself.",
-        model: "Only when the person named one: a model the harness lists. Absent: what the person uses there.",
+        model: "For your Fin between turns, name a model on that harness. Honor an explicit choice even outside Your models. Otherwise prefer a suitable configured model. For yourself use thread with action model. Leave account out to keep the pin.",
         reasoning: "Only when the person said one: a level the model takes.",
         fast: "Only when the person asked for it: true for the fast lane, false for the standard one.",
         clientKey: "Your key for this move: a repeat is the same move.",
