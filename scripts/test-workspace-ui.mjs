@@ -105,7 +105,7 @@ async function checkWindow() {
   })
   if (process.env.MAKO_PROJECT_REQUEST_TEST) {
     const project = '[data-project-name="mako"] [data-open-project]'
-    const ready = async (flags = "", desk = window, beforeOpen = "") => {
+    const ready = async (flags = "", desk = window, beforeOpen = "", offline = false) => {
       await navigate(desk, `${base}?mock&app=apex&idle=1${flags}`)
       await evaluate(`new Promise(resolve => {
         const loaded = () => {
@@ -122,6 +122,13 @@ async function checkWindow() {
       await evaluate("window.apexScene.setChildren([])")
       if (beforeOpen) await evaluate(beforeOpen)
       await click(project)
+      if (offline) {
+        await until('document.body.innerText.includes("Project Apex unavailable")')
+        await evaluate(`[...document.querySelectorAll("button")].find(b => b.innerText.trim() === "Project details").click()`)
+        await until('document.querySelector("[data-project-owner-controls]")')
+        await evaluate('document.querySelector("[data-project-owner-controls]").open = true')
+        return
+      }
       await until('document.querySelector("[data-project-chat]") && document.querySelector(".composer-input")')
     }
     const compose = async words => {
@@ -226,6 +233,7 @@ async function checkWindow() {
     const remote = crypto.randomUUID()
     const filesRace = `import('/src/lib/bridge.ts').then(({getMako}) => {
       const bridge = getMako()
+      bridge.projectApexDraft = async () => "${local}"
       window.localStarts = 0
       window.remoteSends = 0
       window.winner = ${JSON.stringify(snapshot)}
@@ -267,7 +275,7 @@ async function checkWindow() {
       const { applyLiveSnapshot } = await import('/src/state/live-recovery.ts')
       const { updateAcpConversation } = await import('/src/state/acp-state.ts')
       getMako().projectApex = async () => ({ conversation: "${remote}", localDraft: "${local}",
-        ownerSession: window.winner.sessionId, thread: window.winner.threadId })
+        ownerSession: window.winner.sessionId, thread: window.winner.threadId, admission: "held" })
       applyLiveSnapshot(window.winner)
       updateAcpConversation("${remote}", live => ({ ...live, accountListed: true }))
     })()`)
@@ -288,6 +296,33 @@ async function checkWindow() {
     await until(`document.querySelector("[data-open-local-draft]") && document.querySelector(".composer-input").value === "Keep the remote reply"`)
     assert.deepEqual(await evaluate(`import('/src/lib/draft-persistence.ts').then(({readAttachmentDrafts}) =>
       [window.localStarts, window.remoteSends, readAttachmentDrafts()["${remote}"]?.length ?? 0])`), [0, 0, 0])
+    await ready("&peerFiles&offlineOwner", second, `(async () => {
+      await ${filesRace}
+      window.mako.projectApex = window.mako.projectApexRelease = async () => { throw new Error("Offline") }
+    })()`, true)
+    await until('document.querySelector("[data-project-owner-controls] [data-open-local-draft]")')
+    await evaluate(`(async () => {
+      const { cloudAccountStore } = await import('/src/state/cloud-account.ts')
+      window.original = cloudAccountStore.get().account
+      window.mako.projectApexDraft = async () => {
+        cloudAccountStore.set({ account: { ...window.original, state: { status:"signed-in", account:{ id: "different" } } } })
+        return "${local}"
+      }
+    })()`)
+    await click("[data-project-owner-controls] [data-open-local-draft]")
+    await until('!document.querySelector("[data-open-local-draft]")')
+    assert.equal(await evaluate('!!document.querySelector("[data-project-recovery]")'), false)
+    await ready("&peerFiles&offlineAgain", second, `(async () => {
+      await ${filesRace}
+      window.mako.projectApex = window.mako.projectApexRelease = async () => { throw new Error("Offline") }
+    })()`, true)
+    await until('document.querySelector("[data-project-owner-controls] [data-open-local-draft]")')
+    await click("[data-project-owner-controls] [data-open-local-draft]")
+    await until('document.querySelector("[data-project-recovery]") && document.querySelector(".composer-input").value.includes("Keep my newer words")')
+    await evaluate('window.dispatchEvent(new CustomEvent("mako:composer-send"))')
+    await capture("offline-files.png")
+    assert.deepEqual(await evaluate(`import('/src/lib/draft-persistence.ts').then(({readAttachmentDrafts}) =>
+      [window.localStarts, window.remoteSends, readAttachmentDrafts()["project-draft:apex:${local}"]?.[0]?.stagedPath])`), [0, 0, "/retained/proof.txt"])
     page = window.webContents
     second.destroy()
     await click('[data-project-name="api"] [data-open-project]')
@@ -333,11 +368,11 @@ async function checkWindow() {
       }
       window.projectReplies = []
       window.links = []
-      bridge.livePrompt = async (conversation, request, words) => window.projectReplies.push([conversation, words])
+      bridge.livePrompt = async (conversation, request, words, files, tuning, queue, proof) => window.projectReplies.push([conversation, words, proof])
       bridge.projectApex = async (_folder, _account, expected, link) => {
         if (link) window.links.push(link)
         if (window.lostOwner && expected) throw new Error("Reconnect the project’s device.")
-        return { thread: held.threadId, conversation: id, ownerSession }
+        return { thread: held.threadId, conversation: id, ownerSession, admission: "held" }
       }
     })()`)
     await click(project)
@@ -345,13 +380,34 @@ async function checkWindow() {
     await capture("remote.png")
     await send("Check this on the same device")
     await until("window.projectReplies.length === 1")
-    assert.deepEqual(await evaluate("window.projectReplies"), [[target, "Check this on the same device"]])
+    assert.deepEqual(await evaluate("window.projectReplies"), [[target, "Check this on the same device", "held"]])
     await evaluate("window.lostOwner = true")
     await send("Keep this draft here")
     await until('document.body.innerText.includes("Reconnect the project’s device.")')
     assert.ok(await evaluate('document.querySelector(".composer-input").value.includes("Keep this draft here")'))
     assert.deepEqual(await evaluate("[window.projectReplies.length, window.projectStarts.length, window.links.length]"), [1, 3, 0])
     await capture("lost-owner.png")
+    // This desk still sees the same owner. Only the destination knows about release.
+    await evaluate(`(() => {
+      window.lostOwner = false
+      window.refused = []
+      window.mako.livePrompt = async (id, request, text, files, tuning, queue, proof) => {
+        window.refused.push([id, files[0]?.name, proof])
+        throw new Error("Reopen the project on its current device before sending.")
+      }
+      window.dispatchEvent(new CustomEvent("mako:compose", { detail: {
+        text: "Retain @ctx:kept", attachments: [{ id:"kept", index:1, name:"kept.txt", reference:"@ctx:kept",
+          kind:"text", mimeType:"text/plain", size:5, stagedPath:"/retained/kept.txt" }]
+      }}))
+    })()`)
+    await until('document.querySelector(".composer-input").value.includes("Retain")')
+    await click('button[aria-label="Send"]')
+    await until('document.body.innerText.includes("Reopen the project on its current device") && document.querySelector(".composer-input").value.includes("Retain")')
+    await until(`import('/src/lib/draft-persistence.ts').then(({readAttachmentDrafts}) =>
+      Object.values(readAttachmentDrafts()).some(files => files.some(file => file.stagedPath === "/retained/kept.txt")))`)
+    await capture("released-owner.png")
+    assert.deepEqual(await evaluate("window.refused"), [[target, "kept.txt", "held"]])
+    assert.deepEqual(await evaluate("[window.projectReplies.length, window.projectStarts.length]"), [1, 3])
     await ready("&memoryError&mailError")
     await until('document.querySelector("[data-project-chat]")?.innerText.includes("Retry")')
     await capture("unavailable.png")

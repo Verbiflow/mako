@@ -149,7 +149,9 @@ project with an account project key, the draft also includes that key. The first
 before launch. An account listing with the new Session lets the owner confirm the reservation.
 Two first sends cannot both start it. A competing message stays unsent. Reopen the project and choose **Restore** to append it to the
 current draft without replacing newer words. When another device wins, choose **Open local draft**
-and then **Restore**. The words and files stay in the original composer on this device.
+and then **Restore**. If the owner is offline, **Project details → Project Apex → Open local draft**
+uses only this device’s verified account, project and folder key. The composer keeps the words
+and files here with sending disabled.
 **Back to project** returns to the other device’s conversation without sending anything or changing
 its reply draft. The normal outbox checks a lost reply by
 request ID. If the original Thread is unavailable, check project details before continuing. The
@@ -161,7 +163,12 @@ links a preexisting local project Apex without changing its Thread or Session. I
 bindings disagree, open them directly from project details. Neither replaces the other.
 
 Opening a shared project reads the account once. Replies check the held binding and the existing
-Session route on this device. They use ordinary prompt delivery. A changed placement requires
+Session route on this device. A remote project reply carries the binding generation through the
+normal outbox. The receiving host checks it against the current placement before preparing the
+prompt and again before accepting it. Release invalidates that check even while the Session stays
+listed. This adds no account call per message. An offline copy cannot queue a project reply. After
+an owner restart or cache eviction, reopen the project on its device to restore that check. Open
+the Thread directly for steering or changing harness. A changed placement requires
 reopening on the new owner after the same Thread and Session have a higher placement generation.
 To stop sharing the binding, open **Project details → Project Apex** on the current owner while
 its Session is still listed. Choose **Release Apex**, then **Confirm release**. The Thread remains

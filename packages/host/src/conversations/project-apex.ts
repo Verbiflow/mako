@@ -32,6 +32,7 @@ const changed = "Open the project again to check its Apex before sending."
 export class ProjectApexes {
   private readonly owners = new ProjectOwners()
 
+  admit(id: string, proof?: string) { this.owners.admit(id, proof) }
   reset() { this.owners.reset() }
   unlisted(sessions: readonly string[]) { this.owners.unlisted(sessions) }
   listed(rows: readonly ListedSession[]) { this.owners.listed(rows) }
@@ -44,7 +45,7 @@ export class ProjectApexes {
     this.deps = deps
   }
 
-  private async key(folder: string, account: string | null) {
+  private async localKey(folder: string, account: string | null) {
     const store = this.deps.store()
     if (!store || (this.deps.account() ?? null) !== account) throw new Error(changed)
     const project = this.deps.project(folder)
@@ -56,12 +57,21 @@ export class ProjectApexes {
     const identity = account && this.deps.identity ? await this.deps.identity(project) : undefined
     if (store !== this.deps.store() || (this.deps.account() ?? null) !== account) throw new Error(changed)
     const portable = projectKeyOf(identity)
-    if (!portable) return { store, conversation: local }
+    const conversation = !portable || store.journalPlacement(local) ? local : namedUuid(JSON.stringify(["project-owner", local, portable]))
+    return { store, conversation, portable }
+  }
+
+  async localDraft(folder: string, account: string | null) {
+    return (await this.localKey(folder, account)).conversation
+  }
+
+  private async key(folder: string, account: string | null) {
+    const { store, conversation, portable } = await this.localKey(folder, account)
+    if (!portable) return { store, conversation }
     const authority = this.deps.authority?.()
     const owner = this.deps.publicationOwner?.()
     if (!authority || !authority.current() || !owner || store !== this.deps.store() || this.deps.account() !== account) throw new Error(changed)
     // Pin the draft to the exact project seen at open. Losing that identity must never turn its send into a local start.
-    const conversation = store.journalPlacement(local) ? local : namedUuid(JSON.stringify(["project-owner", local, portable]))
     const shared = {
       project: portable, account: authority, owner, store, local: conversation,
       current: () => store === this.deps.store() && this.deps.account() === account && this.deps.publicationOwner?.() === owner,

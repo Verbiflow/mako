@@ -2,8 +2,12 @@ import { useRef, useState } from "react"
 import type { ProjectRelease } from "@mako/host/contracts/project-identity"
 import { Action } from "@/components/ui/kit"
 import { projectApexRelease } from "@/state/project-coordination"
+import { localDraftKey, openLocalProjectDraft, useLocalProjectDraft } from "@/state/project-request"
 
-export function ProjectOwner({ folder, account }: { folder: string; account?: string }) {
+export function ProjectOwner({ folder, name, account }: { folder: string; name: string; account?: string }) {
+  const [localDraft, setLocalDraft] = useState<string>()
+  const chat = { name, cwd: folder, account, localDraft }
+  const saved = useLocalProjectDraft(chat)
   const [view, setView] = useState<ProjectRelease>()
   const [failed, setFailed] = useState(false)
   const [confirming, setConfirming] = useState(false)
@@ -25,9 +29,13 @@ export function ProjectOwner({ folder, account }: { folder: string; account?: st
   }
 
   return <details data-project-owner-controls className="space-y-2 px-2" onToggle={event => {
-    if (event.currentTarget.open) void check()
+    if (event.currentTarget.open) {
+      void localDraftKey(folder, account).then(setLocalDraft)
+      void check()
+    }
   }}>
     <summary className="cursor-pointer py-1 font-semibold">Project Apex</summary>
+    {saved && <Action data-open-local-draft onClick={() => void openLocalProjectDraft(chat)}>Open local draft</Action>}
     {failed ? <Action onClick={() => void check()}>Check current owner again</Action>
       : !view ? <p role="status">Checking current owner…</p>
       : view.kind === "released" ? <p role="status">Apex released. You can still open the Thread directly.</p>

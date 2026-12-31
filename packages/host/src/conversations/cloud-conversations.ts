@@ -2123,6 +2123,8 @@ export class CloudConversations {
       throw new Error(OFFLINE_FILE)
     }
     const op = hostOperationName(channel)
+    if (channel === "mako:live-prompt" && args[5] === "project")
+      throw new AdmissionRefusedError("Reconnect the project’s device and reopen the project before sending.")
     const fallback = { op: hostOperations.has(op) ? op : "unknown", stage: "fallback", route: "copy", reason: interrupted ? "interrupted" : "offline" }
     const began = performance.now()
     let answer

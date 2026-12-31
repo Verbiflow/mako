@@ -1,4 +1,6 @@
 import type { ProjectBinding, ProjectRelease } from "../contracts/project-identity.js"
+import { AdmissionRefusedError } from "../contracts/host-connection.js"
+import { namedUuid } from "./cloud-moves.js"
 import { randomUUID } from "node:crypto"
 import type { ProjectApexReply, ProjectApexRequest, ProjectApexState } from "@mako/protocol/project-apex"
 import type { ListedSession } from "@mako/protocol/thread-listing"
@@ -46,17 +48,37 @@ function placement(scope: Scope, conversation: string) {
     : undefined
 }
 
+function admission(scope: Scope, state: Confirmed) {
+  return namedUuid(JSON.stringify([scope.project, state.deviceId, state.generation, state.conversationId, state.threadId, state.session, state.placement]))
+}
+
 export class ProjectOwners {
+  private revision = 0
+  private readonly releasing = new Set<string>()
   private readonly pending = new Map<string, { scope: Scope; state: Reserved }>()
   private readonly opened = new Map<string, { scope: Scope; state: Confirmed | Reserved }>()
 
+  /** The sender may still see the old listing. Check the owner's binding at the instant of admission. */
+  admit(id: string, proof: string | undefined) {
+    for (const { scope, state } of this.opened.values()) {
+      if (state.kind !== "confirmed" || state.deviceId !== scope.account.device || state.conversationId !== id ||
+          !scope.current() || !scope.account.current() || admission(scope, state) !== proof) continue
+      const at = placement(scope, id)
+      if (at?.session === state.session && at.threadId === state.threadId && at.placement === state.placement &&
+          scope.binding(id).conversation === id) return
+    }
+    throw new AdmissionRefusedError("Reopen the project on its current device before sending.")
+  }
+
   reset() {
+    this.revision++
     this.pending.clear()
     this.opened.clear()
   }
 
   /** Unlisting can also mean a move or an older row leaving the sync window. It never authorizes release. */
   unlisted(sessions: readonly string[]) {
+    this.revision++
     if (!this.opened.size) return
     const gone = new Set(sessions)
     for (const [key, { state }] of this.opened) {
@@ -88,14 +110,16 @@ export class ProjectOwners {
         row.generation !== state.placement || row.project?.identity !== scope.project) throw new Error(reconnect)
     const current = JSON.stringify([scope.project, state.deviceId, state.generation, state.conversationId, state.threadId, state.session, state.placement])
     if (choice === undefined) return { kind: "owner", choice: current }
-    if (current !== choice) throw new Error(reconnect)
+    if (current !== choice || this.releasing.has(scope.project)) throw new Error(reconnect)
+    this.releasing.add(scope.project)
+    this.revision++
     for (const [key, held] of this.opened) {
       if (held.scope.project === scope.project) this.opened.delete(key)
     }
     this.pending.delete(state.conversationId)
     const result = await exchange(scope, {
       kind: "release", project: scope.project, generation: state.generation, conversationId: state.conversationId, op: randomUUID(),
-    }).catch(read)
+    }).catch(read).finally(() => this.releasing.delete(scope.project))
     if (result.kind !== "released" || result.generation !== state.generation + 1) throw new Error(reconnect)
     return { kind: "released" }
   }
@@ -125,11 +149,12 @@ export class ProjectOwners {
     check(scope)
     const at = placement(scope, previous.conversationId)
     if (!at || scope.binding(previous.conversationId).thread !== at.threadId) throw new Error(reconnect)
+    const revision = this.revision
     const state = await exchange(scope, {
       kind: previous.kind === "empty" ? "adopt" : previous.kind === "reserved" ? "confirm" : "transfer", project: scope.project, op: randomUUID(),
       generation: previous.generation, conversationId: previous.conversationId, ...at,
     })
-    if (state.kind !== "confirmed" || state.deviceId !== scope.account.device || state.conversationId !== previous.conversationId ||
+    if (revision !== this.revision || this.releasing.has(scope.project) || state.kind !== "confirmed" || state.deviceId !== scope.account.device || state.conversationId !== previous.conversationId ||
         state.threadId !== at.threadId || state.session !== at.session || state.placement !== at.placement) throw new Error(reconnect)
     this.remember(scope, state)
     return state
@@ -137,9 +162,12 @@ export class ProjectOwners {
 
   async resolve(scope: Scope, remote: (conversation: string) => ListedSession | undefined, expected?: string, link?: string): Promise<ProjectBinding> {
     check(scope)
+    if (this.releasing.has(scope.project)) throw new Error(reconnect)
+    const revision = this.revision
     const held = this.opened.get(scope.local)
     if (expected && (!held || held.scope.project !== scope.project || !held.scope.current() || !held.scope.account.current())) throw new Error(reconnect)
     let state = expected && held ? held.state : await exchange(scope, { project: scope.project, kind: "read" })
+    if (revision !== this.revision) throw new Error(reconnect)
     if (link && (expected || state.kind !== "empty")) throw new Error(reconnect)
     if (state.kind === "empty") {
       const local = scope.binding(scope.local)
@@ -175,9 +203,9 @@ export class ProjectOwners {
       if (local || !row || row.runsOn.kind !== "device" || row.runsOn.deviceId !== state.deviceId || row.thread !== state.threadId ||
           row.session !== state.session || row.generation !== state.placement || row.conversation !== first || row.project?.identity !== scope.project ||
           !row.apex || row.state === "failed" || row.state === "waiting" || row.move || row.continued || row.capture || row.state === "moving") throw new Error(reconnect)
-      result = { thread: row.thread, conversation: row.conversation, first, ownerSession: row.session, localDraft: scope.local }
+      result = { thread: row.thread, conversation: row.conversation, first, ownerSession: row.session, localDraft: scope.local, admission: admission(scope, state) }
     }
-    if (expected && expected !== result.conversation) throw new Error(reconnect)
+    if (revision !== this.revision || (expected && expected !== result.conversation)) throw new Error(reconnect)
     this.remember(scope, state)
     return result
   }

@@ -205,6 +205,7 @@ export function replyAgent(conversation: AcpConversation): string {
 }
 
 export interface AcpState {
+  projectView?: string
   activeKey: string | null
   conversations: Record<string, AcpConversation>
   /**

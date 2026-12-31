@@ -1664,7 +1664,11 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
   })
   // `options.actor`: Mako's own words a move carries (a wait the move ended), drawn and read as Mako's, never the
   // person's. A host that answers `mako:move-ready` with `promptActor` takes it; the device sends none to one that doesn't.
-  methods.handle("mako:live-prompt", async (id: string, requestId: string, text: string, attachments?: PromptAttachment[], tuning?: SessionSettings, options?: "queue" | { actor?: { kind: "service"; name: "turn-wait" } }, carried?: { displayText?: string; hold?: "stop" | { at: number; after: string; since?: number } }) => {
+  methods.handle("mako:live-prompt", async (id: string, requestId: string, text: string, attachments?: PromptAttachment[], tuning?: SessionSettings, options?: "queue" | "project" | { actor?: { kind: "service"; name: "turn-wait" } }, carried?: { project?: string; displayText?: string; hold?: "stop" | { at: number; after: string; since?: number } }) => {
+    const checkProject = () => {
+      if (options === "project") conversations.projectApexes.admit(id, carried?.project)
+    }
+    checkProject()
     const restoring = restored(id)
     if (restoring) await restoring
     const moving = conversations.agents?.pendingAccount(id)
@@ -1683,8 +1687,11 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
       ...sessionTarget(id, session), fromDevice: changed ? true : undefined,
     })), held]).then(([selected]) => selected)
     return live.admitInOrder(id, ready,
-      (selected) => live.submit(id, requestId, text, attachments, selected, undefined, carried?.displayText, options?.actor,
-        carried?.hold === "stop" ? { pause: "stop" } : carried?.hold ? { wake: carried.hold } : {}))
+      (selected) => {
+        checkProject()
+        return live.submit(id, requestId, text, attachments, selected, undefined, carried?.displayText, options === "project" ? undefined : options?.actor,
+          carried?.hold === "stop" ? { pause: "stop" } : carried?.hold ? { wake: carried.hold } : {})
+      })
       .finally(() => live.releaseAttachments(requestId))
   })
   // A message or steer whose answer was lost, sent again once its sender's link is back: taken only by the process the
@@ -1846,6 +1853,10 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
     return desktopProjectSource(project, conversations.projectLinks, deps.peerHistory, threads.store, request, identity)
   })
   const desktopOnly = () => !hostClient().startsWith("gateway:") && !hostSocketCall()?.sessionProof
+  methods.handle("mako:project-apex-draft", (folder: string, account: string | null) => {
+    if (!localHost || !desktopOnly()) throw new Error("Open this draft on its original device.")
+    return conversations.projectApexes.localDraft(folder, account)
+  })
   methods.handle("mako:project-apex-release", (folder: string, account: string | null, choice?: string) => {
     if (!localHost || !desktopOnly()) throw new Error("Open project details on the device that owns this Apex.")
     return conversations.projectApexes.release(folder, account, choice)

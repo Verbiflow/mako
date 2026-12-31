@@ -511,6 +511,7 @@ export const HOST_CHANNELS = [
   "mako:preferences-file",
   "mako:prepare-prompt-files",
   "mako:project-apex",
+  "mako:project-apex-draft",
   "mako:project-apex-release",
   "mako:project-app-setup",
   "mako:project-board",

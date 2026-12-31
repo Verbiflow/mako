@@ -2,7 +2,7 @@ import { refsByPath } from "@/state/thread-store"
 import { stopLive, stopTask } from "./live-stop"
 import { answerLiveApproval } from "./live-approvals"
 import { inboxView } from "@/state/inbox-view"
-import { personNow, type Origin } from "@/state/screen-origin"
+import { personNow, windowChanging, type Origin } from "@/state/screen-origin"
 import { personActed } from "@/state/open-when-listed"
 import type { WorktreeStart } from "@mako/host/contracts/thread-worktrees"
 import type { TurnFileWriters, TurnUndoPreview, TurnUndoResult, TurnUndoScope } from "@mako/host/contracts/turn-review"
@@ -159,7 +159,7 @@ function activateNow(key: string, conversation: AcpConversation, refresh: boolea
       projection: projectAcp(conversation),
       behind: undefined,
     })
-  acpStore.set({ activeKey: key })
+  acpStore.set({ activeKey: key, ...!windowChanging() && { projectView: undefined } })
   if (conversation.kind === "live" && refresh)
     refreshOnOpen(key)
   threadsStore.set({ composerHarness: replyAgent(conversation) })
@@ -905,11 +905,11 @@ export const acp = {
     }
   },
 
-  async send(by: Origin, text: string, attachments: PromptAttachment[] = []): Promise<boolean> {
+  async send(by: Origin, text: string, attachments: PromptAttachment[] = [], project?: string): Promise<boolean> {
     // Sent where the person is: an open the window held for its listing doesn't take the screen from them.
     personActed(by)
     const current = activeAcp(acpStore.get())
-    if (!current) return Promise.resolve(false)
+    if (!current || (project && (current.kind !== "live" || current.key !== acpStore.get().projectView || current.replyBindingId))) return false
     if (current.kind === "starting") {
       const requestId = messageRequestId(attachments)
       attachments = durableAttachments(attachments)
@@ -929,7 +929,7 @@ export const acp = {
         bindingId: promoted.replyBindingId, delivery: { tuning } })
       return sendTo(promoted.key, text, attachments, requestId, promoted.replyBindingId)
     }
-    return sendTo(current.key, text, attachments, undefined, current.replyBindingId)
+    return sendTo(current.key, text, attachments, undefined, current.replyBindingId, undefined, project)
   },
 
   async cancel(): Promise<boolean> {

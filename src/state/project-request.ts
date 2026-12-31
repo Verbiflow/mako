@@ -2,11 +2,11 @@ import { toast } from "sonner"
 import { ACTION_TOAST_MS } from "@/lib/toast-duration"
 import { getMako } from "@/lib/bridge"
 import { draftsStore, useDrafts } from "./drafts"
-import { useSendRecovery } from "./send-recovery"
-import { projectApexDraft } from "./project-draft"
+import { sendRecoveryStore, useSendRecovery } from "./send-recovery"
+import { projectApexDraft, type ProjectDraft } from "./project-draft"
 import { threadFolderKey } from "@/lib/thread-folders"
 import { selectAcpPresence, type AcpPresence } from "./acp-presence"
-import { acpStore, agentAccess } from "./acp-state"
+import { acpStore, agentAccess, useAcp } from "./acp-state"
 import { cloudAccountStore, useCloudAccount } from "./cloud-account"
 import { inboxView, type ProjectPage } from "./inbox-view"
 import { accountId } from "./run-place"
@@ -20,6 +20,7 @@ import { threadMarksStore } from "./thread-marks"
 
 export interface ProjectChat extends ProjectPage {
   account?: string
+  admission?: string
   ownerSession?: string
   localDraft?: string
   recovering?: true
@@ -77,7 +78,7 @@ export async function openProjectChat(page: ProjectPage, link?: string) {
           action: { label: "Link Apex", onClick: () => { if (current()) void openProjectChat(page, target.link) } } })
         return
       }
-      if (!ready(conversation, thread, ownerSession, true) || !acp.open(by, conversation)) throw new Error("Check the original Thread in project details before continuing.")
+      if ((ownerSession && !target.admission) || !ready(conversation, thread, ownerSession, true) || !acp.open(by, conversation)) throw new Error("Check the original Thread in project details before continuing.")
       const draftKey = acpStore.get().conversations[conversation]?.draftKey
       const original = projectApexDraft(target.localDraft ?? first ?? conversation)
       const { rejected } = draftsStore.get()
@@ -86,7 +87,8 @@ export async function openProjectChat(page: ProjectPage, link?: string) {
           item.key === original && item.project?.account === (account ?? null) && item.project.local === page.cwd &&
             !item.attachments.some(file => file.feedback) ? { ...item, key: draftKey } : item) })
       }
-      chats.set({ current: { ...page, account, thread, conversation, ownerSession, localDraft: ownerSession ? original : undefined } })
+      acpStore.set({ projectView: conversation })
+      chats.set({ current: { ...page, account, thread, conversation, ownerSession, admission: target.admission, localDraft: ownerSession ? original : undefined } })
       return
     }
     const draft = projectApexDraft(conversation)
@@ -102,27 +104,43 @@ export async function openProjectChat(page: ProjectPage, link?: string) {
 }
 
 /** Never attach local files or a recovery copy to the winning device's conversation. */
+function matchesDraft(chat: ProjectChat) {
+  return ({ key, project }: { key: string; project?: ProjectDraft }) =>
+    key === chat.localDraft && project?.key === key && project.account === (chat.account ?? null) &&
+    project.local === chat.cwd && project.folder === chat.cwd && !project.cloud && !project.device && !project.owner
+}
+
 export function useLocalProjectDraft(chat: ProjectChat) {
-  const matches = (item: { key: string; project?: { local?: string; account: string | null } }) =>
-    item.key === chat.localDraft && item.project?.account === (chat.account ?? null) && item.project.local === chat.cwd
+  const matches = matchesDraft(chat)
   const saved = useDrafts(state => !!chat.localDraft && (state.rejected.some(matches) || state.drafts.some(matches)))
   const interrupted = useSendRecovery(state => !!chat.localDraft && state.interrupted.some(matches))
   return saved || interrupted
 }
 
+export async function localDraftKey(folder: string, account?: string) {
+  if (accountId(cloudAccountStore.get()) !== account) return
+  const id = await getMako().projectApexDraft?.(folder, account ?? null).catch(() => undefined)
+  if (id && accountId(cloudAccountStore.get()) === account) return projectApexDraft(id)
+}
+
 export async function openLocalProjectDraft(chat: ProjectChat) {
   const { account, cwd, localDraft: key } = chat
-  const current = () => chats.get().current === chat && accountId(cloudAccountStore.get()) === account
-  if (!key || !chat.ownerSession || !current()) return
+  if (!key) return
   const by = inboxView.pendingOpen()
+  if (await localDraftKey(cwd, account) !== key || !by.mine()) return
+  const matches = matchesDraft(chat)
+  const { drafts, rejected } = draftsStore.get()
+  if (!rejected.some(matches) && !drafts.some(matches) && !sendRecoveryStore.get().interrupted.some(matches)) return
   const opened = await actions.resumeProjectDraft(by, { key, account: account ?? null, local: cwd, folder: cwd, cloud: false })
-  if (opened && by.mine() && current()) chats.set({ current: { name: chat.name, cwd, account, draft: key, recovering: true } })
+  if (opened && by.mine() && accountId(cloudAccountStore.get()) === account)
+    chats.set({ current: { name: chat.name, cwd, account, draft: key, recovering: true } })
 }
 
 export function useProjectChat(thread: string | undefined, conversation: string | undefined, draft: string | undefined) {
   const current = useChats(state => state.current)
   const account = useCloudAccount(accountId)
-  if (!current || account !== current.account) return
+  const view = useAcp(state => state.projectView)
+  if (!current || (current.thread ? view !== current.conversation : account !== current.account)) return
   if (draft ? current.draft === draft : conversation && conversation === current.conversation && (!current.thread || !thread || thread === current.thread)) return current
 }
 
@@ -131,5 +149,5 @@ export async function checkProjectReply(chat: ProjectChat) {
   const target = await getMako().projectApex(chat.cwd, chat.account ?? null, chat.conversation)
   return chats.get().current === chat && chat.account === accountId(cloudAccountStore.get()) &&
     target.thread && target.conversation === chat.conversation && (!chat.thread || target.thread === chat.thread) &&
-    target.ownerSession === chat.ownerSession && ready(target.conversation, target.thread, target.ownerSession)
+    target.admission === chat.admission && target.ownerSession === chat.ownerSession && ready(target.conversation, target.thread, target.ownerSession)
 }

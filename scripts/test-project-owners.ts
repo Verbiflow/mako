@@ -119,6 +119,9 @@ try {
   const route = await peer.host.lookup(peer.folder, account)
   assert.equal(route.localDraft, peer === a ? da.conversation : db.conversation)
   assert.equal(route.ownerSession, session)
+  assert.ok(route.admission)
+  owner.host.admit(id, route.admission)
+  assert.throws(() => owner.host.admit(id, "wrong"))
   assert.equal(route.thread, thread)
   assert.equal(route.conversation, id)
   assert.equal(states().kind, "confirmed")
@@ -134,6 +137,13 @@ try {
   await assert.rejects(peer.host.lookup(peer.folder, account))
   row = listed
   offline = true
+  const disconnected = peer.open()
+  const count = calls.length
+  const localArgs = hostCallSchema("mako:project-apex-draft").parse([peer.folder, account])
+  assert.equal(await disconnected.localDraft(...localArgs), route.localDraft)
+  assert.notEqual(await disconnected.localDraft(owner.folder, account), route.localDraft)
+  await assert.rejects(disconnected.localDraft(peer.folder, crypto.randomUUID()))
+  assert.equal(calls.length, count)
   await assert.rejects(peer.host.lookup(peer.folder, account))
   offline = false
   assert.deepEqual(await peer.open().lookup(peer.folder, account), route)
@@ -174,11 +184,36 @@ try {
   await assert.rejects(peer.release(control.choice))
   assert.equal(calls.filter(c => c === "release").length, 0)
   row = beforeUnlisting
+  // The other window keeps its listing even after release. The owner must decide at admission.
+  const proof = (await owner.host.lookup(owner.folder, account, id)).admission
+  assert.ok(proof && proof !== route.admission)
+  const prompt = hostCallSchema("mako:live-prompt")
+  const guarded = prompt.parse([id, crypto.randomUUID(), "Check my draft", [], undefined, "project", { project: proof }])
+  const direct = prompt.parse([id, crypto.randomUUID(), "Direct reply"])
+  const accept = (args: typeof guarded) => {
+    if (args[5] === "project") peer.host.admit(args[0], args[6]?.project)
+    // This world still runs the Session whose store changed devices above.
+    return owner.world.live.submit(args[0], args[1], args[2], args[3], args[4])
+  }
+  peer.host.admit(id, proof)
+  const accepted = prompt.parse([id, crypto.randomUUID(), "Before release", [], undefined, "project", { project: proof }])
+  assert.equal(accept(accepted).id, accepted[1])
+  await owner.world.settle()
+  assert.equal(owner.world.prompts.length, 2)
+  assert.throws(() => peer.host.admit(id, route.admission))
   loseRelease = true
   assert.equal((await peer.release(control.choice)).kind, "released")
   assert.deepEqual(calls.slice(-3), ["read", "release", "read"])
   assert.equal((await peer.release()).kind, "released")
   assert.equal(calls.filter(c => c === "release").length, 1)
+  const stillListed = calls.length
+  assert.equal((await owner.host.lookup(owner.folder, account, id)).admission, proof)
+  assert.throws(() => accept(guarded), /Reopen the project/)
+  assert.equal(owner.world.live.took(id, guarded[1]), false)
+  assert.equal(accept(direct).id, direct[1])
+  await owner.world.settle()
+  assert.equal(owner.world.prompts.length, 3)
+  assert.equal(calls.length, stillListed)
   row = undefined
   const afterRelease = calls.length
   peer.host.unlisted([session])
@@ -201,7 +236,7 @@ try {
   await assert.rejects(peer.open().lookup(peer.folder, account))
   state = { kind: "released", generation: 5 }
   await assert.rejects(peer.open().lookup(peer.folder, account))
-  assert.equal(owner.world.prompts.length, 1)
+  assert.equal(owner.world.prompts.length, 3)
   assert.equal(peer.world.prompts.length, 0)
   // Recreate the original local path-based identity. Reading it must not link it automatically.
   state = { kind: "empty", generation: 0 }
