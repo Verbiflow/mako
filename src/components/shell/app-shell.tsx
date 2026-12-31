@@ -15,6 +15,7 @@ import { CommandPaletteSlot, OpenProjectPaletteSlot } from "@/components/palette
 import { Guide } from "@/components/onboarding/guide"
 import { ConversionOverlay } from "@/components/viewer/conversion-overlay"
 import { usePlugins } from "@/extend/use-plugins"
+import "./console-rails.css"
 import { SessionRail } from "@/components/rail/session-rail"
 import { TitleBar } from "@/components/shell/title-bar"
 import { Divider } from "@/components/shell/divider"
@@ -59,6 +60,7 @@ export function AppShell() {
   const [settingsSection, setSettingsSection] = useState("agents")
   const phase = useSession((state) => state.phase)
   const fault = useSession((state) => state.fault)
+  const consoleRails = usePrefs((prefs) => prefs.chatStyle === "console")
   const railOpen = usePrefs((prefs) => prefs.railOpen)
 
   const railRef = useRef<HTMLDivElement>(null)
@@ -150,7 +152,7 @@ export function AppShell() {
   return (
     <TooltipProvider delayDuration={350}>
       <WorkspaceFocusProvider>
-        <div data-window-shell className="relative isolate flex h-svh flex-col overflow-hidden bg-shell text-foreground">
+        <div data-window-shell data-console-rails={consoleRails || undefined} className="relative isolate flex h-svh flex-col overflow-hidden bg-shell text-foreground">
           <WindowBackdrop paused={settingsOpen} />
           <TitleBar />
           {/* What the window says of itself (the host's link, an update or quit, macOS's file-change service) floats

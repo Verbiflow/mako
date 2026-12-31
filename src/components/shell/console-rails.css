@@ -1,0 +1,48 @@
+/* The desk follows the chosen style even when there is no open chat. Keep the transcript's
+   measurements and the tab bar's fit independent of the rail rows. */
+[data-console-rails] {
+  & [data-rail] :is([data-rail-top], [data-rail-scroller], [data-rail-threads-heading]),
+  & .companion-panel :is([data-side-rail], [data-apex-counts], [data-overview-section], [data-changes-header], [data-change-list], [data-turn-bar], [data-review-tools], [data-review-file]) {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+    font-variant-ligatures: none;
+    letter-spacing: 0;
+  }
+
+  /* The mono face is wider. Keep the two-line rows and their status slots at their usual heights. */
+  & [data-rail] :is([data-rail-top-row], [data-rail-threads-heading], [data-row-title].text-ui, [data-open-project], [data-apex-folder-name]),
+  & .companion-panel :is([data-child-row], [data-native-work], [data-change-list]) .text-ui {
+    font-size: var(--text-row);
+    line-height: 17px;
+  }
+
+  & [data-rail] [data-rail-section] h3,
+  & .companion-panel [data-child-group] {
+    letter-spacing: 0.04em;
+  }
+
+  & [data-rail] [data-row-title].rail-fade {
+    mask-image: none;
+    text-overflow: ellipsis;
+  }
+
+  /* A prompt in the existing inset marks the current Thread without moving its status or title. */
+  & [data-rail] [data-thread-row][data-active]:not([data-apex-tile])::before {
+    content: "❯" / "";
+    position: absolute;
+    left: 1px;
+    color: var(--foreground);
+    font-size: var(--text-label);
+    pointer-events: none;
+  }
+
+  & [data-rail] :is([data-thread-row], [data-rail-top-row]),
+  & .companion-panel :is([data-child-row], [data-surface-id], [data-child-group]) {
+    transition-duration: 0s;
+  }
+
+  & :is([data-rail], .companion-panel) :is(button, [role="button"], [role="tab"]):focus-visible {
+    outline: 1px solid var(--foreground);
+    outline-offset: -2px;
+  }
+}

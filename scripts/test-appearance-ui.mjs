@@ -253,6 +253,27 @@ async function checkWindows() {
   await until(second, "!!document.querySelector('[data-apex-row]')", "a populated rail")
   await press(second.webContents, "[data-apex-row]")
   await until(second, "document.querySelectorAll('[data-transcript-viewport] [data-exchange]').length > 1", "a populated conversation")
+  // Both rails follow the desk preference. A style change must keep the selected row and its focus.
+  const thread = "[data-rail] [data-apex-row][data-active]"
+  const fin = ".companion-panel [data-child-row]"
+  await until(second, `!!document.querySelector('${fin}') && !!document.querySelector('${thread}')`, "the selected Apex and its Overview")
+  const chatStyle = (look) => evaluate(second, `import('/src/state/prefs.ts').then(({ prefsStore }) => prefsStore.set({ chatStyle: '${look}' }))`)
+  const font = (selector) => evaluate(second, `getComputedStyle(document.querySelector('${selector}')).fontFamily`)
+  const reader = await font(thread)
+  const height = await evaluate(second, `document.querySelector('${thread}').offsetHeight`)
+  await evaluate(second, `document.querySelector('${thread}').focus()`)
+  await chatStyle("console")
+  await until(second, "!!document.querySelector('[data-console-rails] [data-transcript-column][data-chat-style=console]')", "Console on the desk")
+  const mono = await font("[data-transcript-column][data-chat-style=console]")
+  assert.notEqual(reader, mono)
+  assert.equal(await font(thread), mono)
+  assert.equal(await font(fin), mono)
+  assert.equal(await evaluate(second, `document.activeElement.matches('${thread}') && document.activeElement.offsetHeight === ${height}`), true)
+  await chatStyle("reader")
+  await until(second, "!document.querySelector('[data-console-rails]')", "Reader on the desk")
+  assert.equal(await font(thread), reader)
+  assert.equal(await font(fin), reader)
+  console.log("PASS: Console follows the conversation on both rails without moving the focused Thread")
   // Each mock preference write announces a full snapshot. Change one at a time, as the controls do.
   await evaluate(second, "window.mako.setPreference('theme', 'dark')")
   const driftwood = (sidebar) => evaluate(second, `window.mako.setPreference('appearance', { theme: 'Driftwood', background: 'engraving', sidebar: '${sidebar}' })`)
