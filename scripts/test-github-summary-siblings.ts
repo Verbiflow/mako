@@ -2,7 +2,7 @@ import "./lib/scratch-git.mjs"
 import assert from "node:assert/strict"
 import { execFile } from "node:child_process"
 import { randomUUID } from "node:crypto"
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { promisify } from "node:util"
@@ -73,7 +73,7 @@ try {
   // Exercise the public one-worktree entry too, with no full-pass cache to hide a subset refill.
   service.forgetPulls(); const beforeSingle = views.length
   assert.equal((await host.run(() => service.summary(a.path, pulls)))?.pull?.checks, "passed")
-  assert.equal(service.heldPulls(repo, b.branch)[0]?.checks, "passed", "a partial read must not erase a sibling's last checks")
+  assert.equal(service.heldPulls(await realpath(repo), b.branch)[0]?.checks, "passed", "a partial read must not erase a sibling's last checks")
   assert.ok(views.slice(beforeSingle).every(view => view.heads.includes(b.head) && view.branches.size === 2))
   now += 6_000
   await command(a.path, "push", "-q", "origin", `HEAD:refs/heads/${a.branch}`)
