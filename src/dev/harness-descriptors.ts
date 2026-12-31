@@ -192,7 +192,7 @@ export const harnessDescriptors: (Pick<HarnessDescriptor, "provider" | "displayN
         "mako": {
           "state": "absent",
           "by": "mako",
-          "reason": "Mako draws the calls that set one up but doesn't track schedules, so closing an idle conversation's process can end them."
+          "reason": "Claude Code session schedules are not tracked. Threads use automation for schedules and wait for a wake."
         }
       },
       "cloudRuns": {
@@ -738,7 +738,7 @@ export const harnessDescriptors: (Pick<HarnessDescriptor, "provider" | "displayN
       "approvals": {
         "state": "absent",
         "by": "harness",
-        "reason": "Local SDK runs expose no interactive approval request or answer method. Native tool availability and workspace hooks enforce access."
+        "reason": "Mako runs Agent without the SDK's optional onToolApproval callback. Native tool availability and workspace hooks enforce access."
       },
       "questions": {
         "state": "absent",
@@ -1466,7 +1466,7 @@ export const harnessDescriptors: (Pick<HarnessDescriptor, "provider" | "displayN
         "mako": {
           "state": "absent",
           "by": "mako",
-          "reason": "Mako draws the calls that set one up but doesn't track schedules, so closing an idle conversation's process can end them."
+          "reason": "With Mako tools, the client hook directs scheduler_create to automation or wait. Existing schedules can still be listed and cancelled."
         }
       },
       "cloudRuns": {
@@ -1794,7 +1794,7 @@ export const harnessDescriptors: (Pick<HarnessDescriptor, "provider" | "displayN
         "mako": {
           "state": "implemented",
           "through": "mako",
-          "via": "Mako asks the agent to review the changes without editing them and to end its reply with the findings as data, which the transcript shows as the review's card. Devin has no command that only reviews, so Mako's review prompt asks Devin to hand the review to its read-only review subagent."
+          "via": "Mako asks the agent to review the changes without editing them and to end its reply with the findings as data, which the transcript shows as the review's card. Mako asks Devin to review the changes in this Thread without editing files."
         }
       },
       "sideQuestions": {
