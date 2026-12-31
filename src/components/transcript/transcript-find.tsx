@@ -102,8 +102,12 @@ function findMatches(root: Element, needle: string): Match[] {
     // Every node is visited in `acceptNode`; none is accepted.
   }
   flush()
-  // What a closed fold or a hidden piece holds is in the DOM but not on screen: a browser's find skips it too.
-  return matches.filter((match) => match.kind === "source" || match.range.startContainer.parentElement?.checkVisibility() !== false)
+  // A closed peer disclosure can reveal a hit. Other hidden content still has no place to scroll to.
+  return matches.filter((match) => {
+    if (match.kind === "source") return true
+    const element = match.range.startContainer.parentElement
+    return element?.checkVisibility() !== false || element.closest("details[data-peer-messages]:not([open])")?.checkVisibility()
+  })
 }
 
 /**
@@ -242,7 +246,12 @@ export const TranscriptFind = memo(function TranscriptFind({ viewport, onReveal 
     if (!match || !root) return
     reveal.current()
     const range = match.kind === "drawn" ? match.range : match.source.reveal(match.start, match.end)
-    if (range) scrollRangeIntoView(range, root)
+    if (range) {
+      // The browser opens a matching disclosure for native Find. Our range walk must do the same before measuring.
+      const peers = range.startContainer.parentElement?.closest<HTMLDetailsElement>("details[data-peer-messages]")
+      if (peers) peers.open = true
+      scrollRangeIntoView(range, root)
+    }
     light()
   }, [viewport, light])
 
