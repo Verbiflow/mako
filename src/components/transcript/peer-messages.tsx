@@ -16,16 +16,17 @@ export function PeerMessages({ messages, request }: { messages: PeerMessage[]; r
   const key = turnFoldKey(source.liveId ?? source.threadPath, `peers:${request.id}`, 0)
   const open = useTurnFolds((state) => state.open.has(key))
   const compact = useContext(CompactPresentationContext)
+  const phone = compact?.navigator === false
   const consoleLook = useContext(ChatStyleContext) === "console" && !compact
   const fold = foldPeers(request, messages, consoleLook)
   const rows = (
     <div className="flex min-w-0 flex-col gap-1 text-ui">
       {messages.map(({ name, body, at }, index) => (
-        <div key={index} className="flex items-baseline gap-1.5">
+        <div key={index} className={cn("flex items-baseline gap-1.5", phone && !fold && "flex-wrap")}>
           <StillMark size={14} className="mt-0.5 shrink-0 self-start" />
-          <span className="font-medium text-foreground [overflow-wrap:anywhere]">{name}</span>
+          <span className={cn("font-medium text-foreground [overflow-wrap:anywhere]", phone && !fold && "min-w-0 flex-1")}>{name}</span>
           {fold ? <span className="min-w-0 flex-1 text-muted-foreground">{body}</span> :
-            <Prose text={body} className="min-w-0 flex-1 prompt-prose whitespace-normal text-muted-foreground" />}
+            <Prose text={body} className={cn("min-w-0 prompt-prose whitespace-normal text-muted-foreground", phone ? "order-last w-full [overflow-wrap:anywhere]" : "flex-1")} />}
           {at ? <time className="tabular shrink-0 text-label text-faint" dateTime={new Date(at).toISOString()}>{formatTime(at)}</time> : null}
         </div>
       ))}

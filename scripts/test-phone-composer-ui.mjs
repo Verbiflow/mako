@@ -161,7 +161,9 @@ async function checkPhone() {
     await press(page, selector, { touch: true, holdFrames })
     await frames(2)
   }
+  const focusDraft = () => evaluate("(() => { const field = document.querySelector('.web-composer-input'); field.focus({ preventScroll: true }); field.dispatchEvent(new FocusEvent('focusin', { bubbles: true })); return true })()")
   const openSheet = async () => {
+    await focusDraft()
     await tap('[data-thread-chip="settings"]')
     await until(`Boolean(document.querySelector('${sheet}'))`, "the settings sheet")
     await settled()
@@ -197,9 +199,18 @@ async function checkPhone() {
     await evaluate(`(() => { document.documentElement.setAttribute('data-keyboard', ''); const field = document.querySelector('.web-composer-input'); field.focus({ preventScroll: true }); field.dispatchEvent(new FocusEvent('focusin', { bubbles: true })); return true })()`)
     await until(`Math.round(${status}.getBoundingClientRect().height) === 0 && getComputedStyle(${status}).opacity === '0'`, "the status line folded under the keyboard")
     await capture("composer-keyboard-iphone-dark.png")
+    const draft = "Check the retry budget and preserve the pending payment. ".repeat(12)
+    await evaluate("document.documentElement.style.setProperty('--app-height', '460px'), true")
+    await typeText(draft)
+    await until(`document.querySelector('.web-composer-input').value === ${JSON.stringify(draft)}`, "the long draft stays whole")
+    const field = await box(".web-composer-input")
+    assert.ok(field.height >= 44 && field.height <= 84, "long draft scrolls within the visible screen")
+    await evaluate("document.documentElement.style.removeProperty('--app-height'), true")
+    await clear()
     await evaluate("(() => { const field = document.querySelector('.web-composer-input'); field.blur(); field.dispatchEvent(new FocusEvent('focusout', { bubbles: true })); document.documentElement.removeAttribute('data-keyboard'); return true })()")
     await until(`Math.round(${status}.getBoundingClientRect().height) === 44`, "the status line back as the field lets go")
-    assert.notEqual(await evaluate(`getComputedStyle(${status}).transitionDuration`), "0s", "it folds and comes back on a short transition")
+    await focusDraft()
+    assert.notEqual(await evaluate(`getComputedStyle(${status}).transitionDuration`), "0s", "the focused composer can fold the status line")
     // Under reduced motion it goes and comes at once.
     await page.debugger.sendCommand("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] })
     assert.ok((await evaluate(`getComputedStyle(${status}).transitionDuration`)).split(",").every((each) => each.trim() === "0s"), "no transition under reduced motion")
@@ -214,6 +225,13 @@ async function checkPhone() {
   const checkSettings = async () => {
     // The bar keeps what a thumb needs: add, mention, the responder chip, the mic and send.
     await phone("dark", "&mode=before")
+    const idle = await box(".web-composer")
+    assert.ok(idle.height <= 64, "one line at rest")
+    for (const selector of ["[data-add-files]", ".web-composer-mic", '[data-thread-chip="access"]']) {
+      const size = await box(selector)
+      assert.ok(size.width >= 44 && size.height >= 44, selector + " has a thumb target at rest")
+    }
+    await focusDraft()
     const bar = await evaluate("[...document.querySelector('.web-composer-bar').querySelectorAll('button')].filter(node => node.offsetParent).map(node => node.dataset.threadChip ? 'chip' : node.dataset.sendAction ? 'send' : node.getAttribute('aria-label'))")
     assert.deepEqual(bar, ["Add photos or files", "Mention a model or harness", "chip", "Dictate", "send"], `the composer's bar: ${JSON.stringify(bar)}`)
     let read = await chip()
@@ -413,6 +431,9 @@ async function checkPhone() {
     await pick("clip.mov", 24 * 1024 * 1024)
     await until(`document.querySelector('.web-composer [data-file="clip.mov"] [data-standing="sending"], .web-composer [data-file="clip.mov"][data-standing="sending"]')`, "the file on its way before Send")
     await write("What goes wrong here?")
+    const remove = await box(".web-composer .web-attachment-remove")
+    assert.ok(remove.width >= 44 && remove.height >= 44, "the remove action has its own thumb target")
+    assert.equal((await box(".web-composer .web-attachment")).height, 44)
     await capture("file-attached-iphone-dark.png")
     await tap(".web-composer [data-send-action]")
     await until("document.querySelector('[data-held-message]') && document.querySelector('.web-composer-input').value === ''", "Send takes the message from the field at once")

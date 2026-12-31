@@ -8,6 +8,7 @@ import { ProjectAvatar } from "@/components/rail/rail-avatars"
 import { StatusDot } from "@/components/rail/status-dot"
 import { cn } from "@/lib/utils"
 import { useWebClient } from "./client"
+import { cloudUpdate } from "./rows"
 import { FinAskCard } from "./fin-ask"
 import { noteAnswered } from "./install"
 import { webHarnessLabel } from "./labels"
@@ -47,6 +48,7 @@ export function NeedsYou({ threads, fins, waiting, older, toRead, working, row, 
   const reading = newestFirst(toRead).slice(0, 3)
   const running = newestFirst(working)
   const unread = toRead.length - reading.length
+  const readingTitle = toRead.some(cloudUpdate) ? "Updated" : "Finished"
   // A Fin's ask opens its Apex's Thread, where its Shiver card holds it, as the Inbox's does.
   const openApex = (id: string) => {
     const thread = threads.find((each) => each.id === id)
@@ -112,8 +114,8 @@ export function NeedsYou({ threads, fins, waiting, older, toRead, working, row, 
         </section>
       ) : null}
       {reading.length ? (
-        <section aria-label="Finished" data-needs-section="finished" className="flex flex-col">
-          <h2 className="web-section-label px-0 pt-3">Finished</h2>
+        <section aria-label={readingTitle} data-needs-section="finished" className="flex flex-col">
+          <h2 className="web-section-label px-0 pt-3">{readingTitle}</h2>
           {reading.map((thread) => (
             <button key={thread.id} type="button" data-finished={thread.id} onClick={() => onOpen(thread)} className="web-finished-row">
               <span aria-hidden data-failed={thread.standing === "failed" || undefined} className="web-finished-dot" />
