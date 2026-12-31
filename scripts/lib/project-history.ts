@@ -7,6 +7,7 @@ import { encodeChunkPack } from "@mako/protocol/records"
 import type { ListedSession } from "@mako/protocol/thread-listing"
 import { OwnerUnavailableError } from "@mako/host/contracts/host-connection"
 import { passedOn, PASSED_ON_NOTE, YOUR_LEAD } from "@mako/host/contracts/children"
+import { SourceRange } from "@mako/host/conversations/project-retrieval"
 import { peerScope, ProjectPeers, projectNotice } from "@mako/host/conversations/project-peers"
 import { heldReferences } from "@mako/host/conversations/thread-tree"
 import { peerReferenceId } from "@mako/host/contracts/cloud-history"
@@ -283,10 +284,9 @@ export async function checkProjectHistory(own: LiveSnapshot, store: ReturnType<T
   const notice = await projectNotice(mail, async () => ({
     grant: recipient, authority: { caller: () => recipient, read: async () => view, canContact: () => true },
   }))
-  assert.ok(notice?.submit())
+  assert.ok(notice && notice.submit())
   mail.close()
-  const pointer = z.object({ kind: z.literal("evidence"), project: z.string(), thread: z.uuid(), artifact: z.uuid(), revision: z.string() })
-    .parse(JSON.parse(notice.text.slice(notice.text.indexOf("{"))))
+  const pointer = SourceRange.parse(JSON.parse(notice.text.slice(notice.text.indexOf("{"))))
   assert.deepEqual(pointer, original)
   const readSource = () => ask({ action: "read", sources: [pointer, { ...pointer, end: 3 }] })
   assert.match(await readSource(), /MCP newest/)
