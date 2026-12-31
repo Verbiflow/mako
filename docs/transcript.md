@@ -195,6 +195,11 @@ prose as it sees one it embeds. A path no answer names, a hidden folder's file o
 a key's folder is never kept this way (`ConversationMedia`,
 `scripts/test-gateway-confinement.ts`). A window's own claim that an answer
 embedded a file is still refused from another device.
+
+If a peer identifies a file as an image but supplies neither a preview URL nor a
+refusal, the read fails before it enters the transcript cache. The viewer can
+retry the read instead of waiting indefinitely for an image to load.
+
 The owner holds only a long conversation's newest page in memory. An earlier
 page's answers are named as the owner serves that page to another of the person's
 devices: a desktop, or a browser or phone signed in (`LiveHistoryReader.servedAnswers`,
