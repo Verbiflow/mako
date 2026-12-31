@@ -38,7 +38,7 @@ async function client(name: string, url: string) {
       if (ask.kind === "read") return ProjectApexReplySchema.parse({ state })
       if (state.generation !== ask.generation) return { applied: false, state }
       const base = { deviceId: device, conversationId: ask.conversationId, generation: state.generation + 1 }
-      if (ask.kind === "reserve" && state.kind === "empty") {
+      if (ask.kind === "reserve" && (state.kind === "empty" || state.kind === "released")) {
         state = { ...base, kind: "reserved" }
         if (loseReserve) throw new Error("Lost receipt")
       } else if (ask.kind === "release" && state.kind === "confirmed" && state.deviceId === device &&
@@ -52,7 +52,10 @@ async function client(name: string, url: string) {
           assert.ok(state.kind === "confirmed" && state.session === ask.session && state.threadId === ask.threadId &&
             ask.placement > state.placement && state.conversationId === ask.conversationId)
         }
-        state = { ...base, kind: "confirmed", threadId: ask.threadId, session: ask.session, placement: ask.placement }
+        const origin = ask.kind === "confirm" && state.kind === "reserved" && state.generation > 1
+          ? { deviceId: state.deviceId, generation: state.generation - 1 }
+          : ask.kind === "transfer" && state.kind === "confirmed" ? state.replacement : undefined
+        state = { ...base, kind: "confirmed", replacement: origin, threadId: ask.threadId, session: ask.session, placement: ask.placement }
       } else return { applied: false, state }
       return ProjectApexReplySchema.parse({ applied: true, state })
     },
@@ -221,7 +224,7 @@ try {
   await assert.rejects(peer.host.lookup(peer.folder, account, id))
   await assert.rejects(owner.host.lookup(owner.folder, account, id))
   assert.equal(calls.length, afterRelease)
-  await assert.rejects(peer.host.lookup(peer.folder, account))
+  assert.ok((await peer.host.lookup(peer.folder, account)).replacement)
   assert.equal(calls.at(-1), "read")
   owner.store.here = moved
   peer.store.here = peer.world.store
@@ -235,7 +238,7 @@ try {
   await assert.rejects(peer.launch(unknown.conversation))
   await assert.rejects(peer.open().lookup(peer.folder, account))
   state = { kind: "released", generation: 5 }
-  await assert.rejects(peer.open().lookup(peer.folder, account))
+  assert.ok((await peer.open().lookup(peer.folder, account)).replacement)
   assert.equal(owner.world.prompts.length, 3)
   assert.equal(peer.world.prompts.length, 0)
   // Recreate the original local path-based identity. Reading it must not link it automatically.
@@ -257,6 +260,121 @@ try {
   assert.equal(calls.filter(c => c === "adopt").length, 1)
   await assert.rejects(owner.host.lookup(owner.folder, account), /disagree/)
   assert.equal(peer.world.prompts.length, 1)
+  const choice = await peer.release()
+  assert.ok(choice.kind === "owner")
+  assert.equal((await peer.release(choice.choice)).kind, "released")
+  loseReserve = false
+  let previousOffer: string | undefined
+  for (const cause of ["release", "archive"]) {
+    const before = a.world.prompts.length + b.world.prompts.length
+    const preview = await Promise.all([a.host.lookup(a.folder, account), b.host.lookup(b.folder, account)])
+    const first = preview[0].replacement
+    const second = preview[1].replacement
+    assert.ok(first && second && first !== second)
+    assert.equal(states().kind, "released")
+    assert.equal(a.world.prompts.length + b.world.prompts.length, before)
+    if (previousOffer) await assert.rejects(a.launch(previousOffer))
+    previousOffer = first
+    const race = await Promise.allSettled([a.launch(first), b.launch(second)])
+    assert.equal(race.filter(result => result.status === "fulfilled").length, 1, cause)
+    const [winner, loser, replacement] = race[0].status === "fulfilled" ? [a, b, first] as const : [b, a, second] as const
+    await winner.world.settle()
+    assert.equal(a.world.prompts.length + b.world.prompts.length, before + 1)
+    const placed = winner.world.store.journalPlacement(replacement)!
+    row = { ...listed, ...placed, conversation: replacement, runsOn: { kind: "device", deviceId: winner.device } }
+    assert.equal((await winner.host.lookup(winner.folder, account)).thread, placed.thread)
+    const reopened = await loser.open().lookup(loser.folder, account)
+    assert.equal(reopened.thread, placed.thread)
+    assert.equal(reopened.localDraft, await loser.host.localDraft(loser.folder, account))
+    assert.equal(peer.world.store.journalPlacement(draft.conversation)?.thread, old.thread)
+    assert.equal(owner.world.store.journalPlacement(id)?.thread, thread)
+    assert.throws(() => winner.host.admit(id, proof))
+    if (cause === "archive") {
+      // Simulate moving just the replacement, keeping each host's own principal and older journal.
+      const source = winner.world.store
+      const target = loser.world.store
+      const sourceRow = source.journalPlacement.bind(source)
+      const targetRow = target.journalPlacement.bind(target)
+      const sourceExecution = source.execution.bind(source)
+      const targetExecution = target.execution.bind(target)
+      const execution = sourceExecution(placed.session)
+      assert.ok(execution?.state === "here" && reopened.admission)
+      const priorDraft = await winner.host.localDraft(winner.folder, account)
+      const otherDraft = await loser.host.localDraft(loser.folder, account)
+      assert.ok(sourceRow(priorDraft) && targetRow(otherDraft))
+      const belongs = target.journalBelongsTo.bind(target)
+      const apex = target.apex.bind(target)
+      const threads = target.threadConversations.bind(target)
+      target.journalBelongsTo = (key, principal) => key === replacement ? source.journalBelongsTo(key, principal) : belongs(key, principal)
+      target.apex = key => key === placed.thread ? source.apex(key) : apex(key)
+      target.threadConversations = (keys, alongside) => {
+        const selected = [...keys]
+        return selected.includes(placed.thread) ? source.threadConversations(selected, alongside) : threads(selected, alongside)
+      }
+      let stale = reopened.admission
+      for (const generation of [2, 3]) {
+        const away = generation === 2
+        const [next, other] = away ? [loser, winner] : [winner, loser]
+        source.journalPlacement = key => key === replacement && away ? undefined : sourceRow(key)
+        target.journalPlacement = key => key === replacement && away ? sourceRow(key) : targetRow(key)
+        source.execution = key => key === placed.session ? { ...execution, generation } : sourceExecution(key)
+        target.execution = key => key === placed.session ? { ...execution, generation } : targetExecution(key)
+        row = { ...row, generation, runsOn: { kind: "device", deviceId: next.device } }
+        const moved = await next.open().lookup(next.folder, account)
+        assert.equal(moved.thread, placed.thread)
+        const fresh = next.open()
+        assert.equal((await fresh.lookup(next.folder, account)).conversation, replacement)
+        const view = other.open()
+        const current = await view.lookup(other.folder, account)
+        assert.equal(current.ownerSession, placed.session)
+        assert.ok(current.admission && current.admission !== stale)
+        const beforeReply = calls.length
+        assert.throws(() => fresh.admit(replacement, stale))
+        fresh.admit(replacement, current.admission)
+        assert.equal((await view.lookup(other.folder, account, replacement)).admission, current.admission)
+        assert.equal(calls.length, beforeReply)
+        stale = current.admission
+        assert.equal(await winner.open().localDraft(winner.folder, account), priorDraft)
+        assert.equal(await loser.open().localDraft(loser.folder, account), otherDraft)
+        assert.deepEqual(source.journalPlacement(priorDraft), sourceRow(priorDraft))
+        assert.deepEqual(target.journalPlacement(otherDraft), targetRow(otherDraft))
+      }
+      const confirmed = states()
+      assert.ok(confirmed.kind === "confirmed" && confirmed.replacement)
+      const reads = calls.length
+      state = { ...confirmed, replacement: undefined }
+      const olderGateway = loser.open()
+      await assert.rejects(olderGateway.lookup(loser.folder, account), /disagree/)
+      assert.equal(await olderGateway.localDraft(loser.folder, account), otherDraft)
+      assert.deepEqual(calls.slice(reads), ["read"])
+      state = { ...confirmed, replacement: { ...confirmed.replacement, generation: confirmed.generation } }
+      await assert.rejects(loser.open().lookup(loser.folder, account))
+      state = { ...confirmed, replacement: { ...confirmed.replacement, deviceId: crypto.randomUUID() } }
+      await assert.rejects(loser.open().lookup(loser.folder, account))
+      state = confirmed
+      // Reopen both journals from disk. Only the placement change above is simulated.
+      await winner.world.restart()
+      await loser.world.restart()
+      winner.store.here = winner.world.store
+      loser.store.here = loser.world.store
+      const restarted = winner.world.store
+      const originalExecution = restarted.execution.bind(restarted)
+      restarted.execution = key => key === placed.session ? { ...execution, generation: 3 } : originalExecution(key)
+      assert.equal((await winner.open().lookup(winner.folder, account)).thread, placed.thread)
+      assert.equal((await loser.open().lookup(loser.folder, account)).admission, stale)
+      assert.equal(await winner.open().localDraft(winner.folder, account), priorDraft)
+      assert.equal(await loser.open().localDraft(loser.folder, account), otherDraft)
+      assert.equal(peer.world.store.journalPlacement(draft.conversation)?.thread, old.thread)
+      assert.equal(owner.world.store.journalPlacement(id)?.thread, thread)
+      assert.equal(a.world.prompts.length + b.world.prompts.length, before + 1)
+    }
+    if (cause === "release") {
+      state = { kind: "released", generation: states().generation + 1 }
+      winner.host.unlisted([placed.session])
+      assert.throws(() => winner.host.admit(replacement, reopened.admission))
+    }
+  }
+  console.log("Replacement races, A to B to A reopens, retained journals and draft keys, stale and unrelated identities passed.")
   console.log("Two hosts, one race winner, remote reopen, transfer after placement advance, confirmed owner release with lost response before unlisting, mixed listing, offline, uncertain reservation and explicit legacy linking passed.")
 } finally {
   await a.world.close()

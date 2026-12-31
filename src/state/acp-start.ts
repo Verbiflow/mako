@@ -81,6 +81,7 @@ export function titleFromPrompt(
 }
 
 interface BeginStartInput {
+  replacement?: string
   projectDraft?: ProjectDraft
   settingsTarget?: ComposerTarget
   deviceTuning?: LiveStartOptions["tuning"]
@@ -102,7 +103,8 @@ interface BeginStartInput {
 export function beginStart(by: Origin, input: BeginStartInput): StartingAcpConversation {
   const now = Date.now()
   revealWorkedProject(input.cwd)
-  const key = (input.projectDraft && projectApexId(input.projectDraft.key)) ?? crypto.randomUUID()
+  const apex = input.projectDraft && projectApexId(input.projectDraft.key)
+  const key = apex ? input.replacement ?? apex : crypto.randomUUID()
   const conversation: StartingAcpConversation = {
     kind: "starting",
     projectDraft: input.projectDraft,

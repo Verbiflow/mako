@@ -88,7 +88,7 @@ export async function startNewThread(by: Origin, harness: string, cwd: string, p
       return false
     }
     const binding = await getMako().projectApex(cwd, project.account)
-    if (binding.thread || binding.conversation !== apex || acpStore.get().conversations[apex]) {
+    if (binding.thread || binding.conversation !== apex || binding.replacement !== project.replacement || acpStore.get().conversations[project.replacement ?? apex]) {
       toast.error("Reopen this project to continue in its Apex. Your draft is saved.")
       return false
     }

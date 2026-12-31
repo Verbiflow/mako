@@ -1392,7 +1392,7 @@ export const actions = {
   },
 
   /** Reopen the saved composer. Refresh alternatives, but never substitute a newer owner for the saved one. */
-  async resumeProjectDraft(by: Origin, resume: ProjectDraft) {
+  async resumeProjectDraft(by: Origin, resume: ProjectDraft, replacement?: string) {
     if (!projectVisible(resume, accountId(cloudAccountStore.get())) || windowRoutesStore.get().routes) return false
     const { folder, local, owner } = resume
     if (local && store.get().platform !== "unknown" && !localProjectPath(local, store.get().platform === "win32")) return false
@@ -1401,7 +1401,7 @@ export const actions = {
     if (!local && !chatFoldersStore.get().root) await guard(() => refreshChatFolders())
     const workspace = local ?? chatFoldersStore.get().root
     if (!workspace || !projectVisible(resume, accountId(cloudAccountStore.get()))) return false
-    return openNewThread(by, workspace, { resume, local, folder, devices: choices })
+    return openNewThread(by, workspace, { resume, local, folder, devices: choices, replacement })
   },
 
   /**
