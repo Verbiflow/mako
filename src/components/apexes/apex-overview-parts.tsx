@@ -1,5 +1,6 @@
+import { ConsoleRails } from "@/components/shell/console-rails"
 import { personNow } from "@/state/screen-origin"
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react"
+import { use, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react"
 import { CheckIcon, ChevronRightIcon, MessageCircleQuestionIcon, PencilLineIcon, XIcon } from "lucide-react"
 import { PlanQuestionAnswers } from "@/components/apexes/plan-question"
 import { DescriptionCount, DescriptionField } from "@/components/apexes/description-field"
@@ -64,9 +65,12 @@ function ApexElsewhereHeader({ apex, elsewhere }: { apex: ApexEntry; elsewhere: 
 
 
 function ApexFields({ apex }: { apex: ApexEntry }) {
+  const consoleRails = use(ConsoleRails)
+  const [expanded, setExpanded] = useState(false)
   const [name, setName] = useState(apex.name)
   const saved = apex.description ?? apex.purpose ?? ""
   const [description, setDescription] = useState(saved)
+  const showScope = !consoleRails || expanded || !fitsAsDescription(description.trim())
   const saveName = () => {
     const next = name.trim()
     if (!next) return setName(apex.name)
@@ -91,30 +95,45 @@ function ApexFields({ apex }: { apex: ApexEntry }) {
         onKeyDown={editKeys(() => leaveField(), () => setName(apex.name))}
         className="-mx-1 min-w-0 bg-transparent px-1 text-title font-semibold text-foreground outline-none hover:bg-fill-hover focus:bg-raised"
       />
-      <div data-apex-purpose className="-mx-2.5 flex flex-col gap-1">
-        <DescriptionField
-          value={description}
-          onChange={setDescription}
-          onBlur={saveDescription}
-          onKeyDown={editKeys(() => leaveField(), () => {
-            setDescription(saved)
-            requestAnimationFrame(leaveField)
-          })}
-          placeholder="Add what it handles so work finds it"
-          rows={1}
-          textareaRef={describeRef}
-          className=" bg-transparent hover:bg-fill-hover focus-within:bg-raised"
-        />
-        <span className="flex items-baseline gap-2 px-2.5 text-label text-faint">
-          {folder}
-          <span className="ml-auto"><DescriptionCount value={description} /></span>
-        </span>
-      </div>
+      {consoleRails ? (
+        <button
+          type="button"
+          data-scope-toggle
+          aria-expanded={showScope}
+          onClick={() => setExpanded(!showScope)}
+          className="flex h-6 items-center gap-1 self-start text-label text-muted-foreground hover:text-foreground"
+        >
+          <ChevronRightIcon className={cn("size-3", showScope && "rotate-90")} />
+          {description ? "What it handles" : "Add a description"}
+        </button>
+      ) : null}
+      {showScope ? (
+        <div data-apex-purpose className="-mx-2.5 flex flex-col gap-1">
+          <DescriptionField
+            value={description}
+            onChange={setDescription}
+            onBlur={saveDescription}
+            onKeyDown={editKeys(() => leaveField(), () => {
+              setDescription(saved)
+              requestAnimationFrame(leaveField)
+            })}
+            placeholder="Add what it handles so work finds it"
+            rows={1}
+            textareaRef={describeRef}
+            className=" bg-transparent hover:bg-fill-hover focus-within:bg-raised"
+          />
+          <span className="flex items-baseline gap-2 px-2.5 text-label text-faint">
+            {folder}
+            <span className="ml-auto"><DescriptionCount value={description} /></span>
+          </span>
+        </div>
+      ) : null}
       {apex.proposed ? (
         <ProposedDescription
           apex={apex}
           proposed={apex.proposed}
           onEdit={(text) => {
+            setExpanded(true)
             setDescription(text)
             requestAnimationFrame(() => describeRef.current?.focus())
           }}
