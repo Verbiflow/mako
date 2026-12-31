@@ -50,7 +50,7 @@ function MediaLightbox({ gallery }: { gallery: MediaGallery }) {
         return element instanceof HTMLElement ? element.querySelector<HTMLElement>("button") ?? element : null
       }}
       navigation={entry ? { index, count: items.length, previous: () => go(index - 1), next: () => go(index + 1) } : undefined}
-      actions={entry?.item.file ? <MediaActions file={entry.item.file} name={entry.item.name} path={entry.item.path} /> : null}
+      actions={entry?.item.file ? <MediaActions file={entry.item.file} name={entry.item.name} path={entry.item.path} dismissGallery={() => gallery.open(null)} /> : null}
     />
     </PreviewRecoveryContext>
   )

@@ -9,7 +9,6 @@ import { personNow } from "@/state/screen-origin"
 import { copyImage, saveFile } from "@/lib/media-clipboard"
 import { cn } from "@/lib/utils"
 import type { FileContents } from "@/lib/types"
-import { useMediaGallery } from "./media-gallery-store"
 
 /**
  * What can be done with a picture or video the agent made: open it in a
@@ -17,8 +16,13 @@ import { useMediaGallery } from "./media-gallery-store"
  * save a copy. Paths the answer gave relative show no file-manager row;
  * an inline attachment has no path at all.
  */
-export function MediaActions({ file, name, path, className }: { file: FileContents; name: string; path?: string; className?: string }) {
-  const gallery = useMediaGallery()
+export function MediaActions({ file, name, path, className, dismissGallery }: {
+  file: FileContents
+  name: string
+  path?: string
+  className?: string
+  dismissGallery?: () => void
+}) {
   const source = useTranscriptSource()
   const fileManager = useSession((state) => state.machine.fileManager)
   const absolute = useCanOpenHere(source, path) && path && (path.startsWith("/") || path.startsWith("~/")) ? path : undefined
@@ -37,11 +41,11 @@ export function MediaActions({ file, name, path, className }: { file: FileConten
           <EllipsisIcon className="size-4" />
         </button>
       </MenuTrigger>
-      <MenuContent align="end" className="min-w-44" onClick={(event) => event.stopPropagation()}>
+      <MenuContent align="end" className={cn("min-w-44", dismissGallery && "z-70")} onClick={(event) => event.stopPropagation()}>
         {path ? (
           <MenuItem onSelect={() => {
             // The dialog lives above the whole desk even when its transcript is hidden.
-            gallery?.open(null)
+            dismissGallery?.()
             void viewer.open(personNow(), path, undefined, source.threadPath, source.liveId)
           }}>
             <FileSymlinkIcon className="size-3.5" />Open
