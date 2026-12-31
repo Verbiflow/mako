@@ -146,7 +146,9 @@ attachments and send controls still apply. Opening the project sends nothing.
 
 An initial request can name a claimed path. Mako follows the claim to the root of its tree. Otherwise
 the existing router can suggest a clear match. Only a current local Apex in this project with an
-available conversation can receive an automatic address. Remove the address to start a new Thread.
+available conversation can receive an automatic address. The project name stays above the match.
+**Use new thread** removes the existing Apex from the draft and keeps the text. Sending then starts a
+new Thread. Matching alone creates nothing.
 The composer checks project membership and the Apex conversation again before sending.
 
 The latest decision opens above the input. You can add it and up to three cited findings to an editable

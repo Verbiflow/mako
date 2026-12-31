@@ -1852,10 +1852,10 @@ function ComposerEditor({ here }: { here: ReturnType<typeof useOnScreen> }) {
             <QueuedEditBar standing={editStand} canSteer={liveOwnsComposer && canSteer} onCancel={() => void cancelEdit()} onAct={() => void submit()} />
           ) : null}
           <ChildComposerNote />
-          <ApexAddresseeNote draft={draftKey} text={draft} folder={cwd} />
           {chat && !queuedEdit
             ? <ProjectRequest key={`project-chat:${draftKey}`} chat={chat} draftKey={draftKey} draft={draft} update={update} />
             : <ApexRouteNote draft={draft} draftKey={draftKey} folder={cwd} active={!liveDraftKey && !viewingPath} />}
+          <ApexAddresseeNote draft={draftKey} text={draft} folder={cwd} />
           <PartOfApexNote running={turnRunning} />
           <StillComposerSendsTo />
           <PlanContextChips

@@ -123,10 +123,13 @@ async function checkWindow() {
       await click(project)
       await until('document.querySelector("[data-project-chat]") && document.querySelector(".composer-input")')
     }
-    const send = async words => {
+    const compose = async words => {
       await click(".composer-input")
       await type(words)
       await until(`document.querySelector('button[aria-label="Send"]:enabled')`)
+    }
+    const send = async words => {
+      await compose(words)
       await click('button[aria-label="Send"]')
     }
     await ready()
@@ -135,14 +138,24 @@ async function checkWindow() {
     await click(".composer-input")
     await type("Fix the TestFlight crash on launch today")
     await until(`document.querySelector('[data-apex-addressee="Mobile polish"]')`)
+    assert.equal(await evaluate('document.querySelector("[data-project-title]").innerText'), "mako")
+    assert.ok(await evaluate('Boolean(document.querySelector("[data-project-title]").compareDocumentPosition(document.querySelector("[data-apex-addressee]")) & Node.DOCUMENT_POSITION_FOLLOWING)'))
+    assert.match(await evaluate('document.querySelector("[data-apex-addressee]").innerText'), /Auto-matched to existing Apex\s+Mobile polish\s+Use new thread/)
     await capture("route.png")
     await click('[data-apex-addressee] button')
     await until('!document.querySelector("[data-apex-addressee]")')
+    assert.equal(await evaluate('document.querySelector("[data-project-title]").innerText'), "mako")
+    await capture("dismissed.png")
     assert.ok(await evaluate(`document.querySelector('.composer-input').value.includes('TestFlight')`))
     await click('[data-project-name="api"] [data-open-project]')
     await until('document.querySelector("[data-project-chat]")?.innerText.includes("api")')
+    assert.equal(await evaluate('document.querySelector("[data-project-title]").innerText'), "api")
+    assert.ok(await evaluate('!document.querySelector("[data-apex-addressee]")'))
     await capture("empty.png")
-    await send("Explain this project")
+    await compose("Explain this project")
+    assert.ok(await evaluate('!document.querySelector("[data-apex-addressee]")'))
+    await capture("unmatched.png")
+    await click('button[aria-label="Send"]')
     await until('document.body.innerText.includes("Explain this project") && document.querySelector("[data-project-chat]")')
     await capture("fresh.png")
     await click(project)

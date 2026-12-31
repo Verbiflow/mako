@@ -22,7 +22,7 @@ export function ProjectRequest(props: ChatProps) {
   return <div data-project-chat className="px-4 pt-2 text-label text-muted-foreground">
     <div className="flex items-center gap-2">
       <FolderIcon className="size-3.5 shrink-0" />
-      <span className="truncate font-medium text-foreground">{chat.name}</span>
+      <span data-project-title className="truncate text-ui font-semibold text-foreground">{chat.name}</span>
       <span className="shrink-0">Project chat</span>
       <button type="button" data-project-details className="ml-auto flex h-6 shrink-0 items-center gap-1 hover:text-foreground"
         onClick={() => inboxView.project(chat)}>Project details <ChevronRightIcon className="size-3" /></button>
