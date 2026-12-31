@@ -660,6 +660,8 @@ hostDataRoots()
   // A crashed host is replaced; suspension alone never permits another writer.
   installed.hold("cursor", "agent-2", "conv-c")
   alive.delete(100)
+  const stale: ThreadRef = { harness: "cursor", nativeId: "agent-2", path: "/fixture/stale", cwd: "/repo" }
+  assert.equal(dev.reportHolds()(stale), stale, "a dead host does not mark a report row")
   assert.equal(dev.heldBy("cursor", "agent-2"), null, "a dead host holds nothing")
   dev.hold("cursor", "agent-2", "conv-d")
   alive.add(100)
@@ -685,6 +687,12 @@ hostDataRoots()
   const unknown: ThreadRef = { harness: "codex", nativeId: "thread-9", path: "/x", cwd: "/repo" }
   assert.equal(dev.annotate(unknown), unknown, "nothing known leaves the ref identity alone")
   installed.hold("cursor", "agent-1", "conv-f")
+  const report = dev.reportHolds()
+  assert.equal(report(unknown), unknown)
+  assert.equal(report({ ...bare, harness: "codex" }).heldBy, undefined)
+  assert.deepEqual(report(bare), { ...bare, heldBy: "the installed Mako app" })
+  assert.equal(installed.reportHolds()(bare), bare, "our own hold does not mark another host")
+
   assert.equal(dev.annotate(bare).heldBy, undefined, "another host's answer is held briefly, so the catalog is not read per ref")
   now += 2_001
   assert.equal(dev.annotate(bare).heldBy, "the installed Mako app", "another host's hold is named on the row")

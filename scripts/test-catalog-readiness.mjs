@@ -674,7 +674,15 @@ try {
     store.createSession({ operationId: randomUUID(), thread: parent.thread, actor })
     const fin = store.place(child, actor)
     store.keepEdge({ child: fin.thread, parent: parent.thread, parentSession: parent.session, name: "child", role: "worker", origin: "started", asked: { brief: { objective: "Fixture" } }, op: randomUUID(), startedBy: actor, createdAt: 1 })
-    const service = threadCatalog({ ...deps, threadStore: store })
+    let passes = 0
+    const sessionMemory = {
+      annotate: row => ({ ...row, accessMode: "plan" }),
+      reportHolds: () => {
+        passes++
+        return row => ({ ...row, heldBy: "another host" })
+      },
+    }
+    const service = threadCatalog({ ...deps, threadStore: store, sessionMemory })
     state.list = deferred()
     service.start()
     await tick()
@@ -685,7 +693,11 @@ try {
       const selected = service.recent(new Date(at).toISOString(), paths)
       assert.deepEqual(selected.map(item => item.nativeId).sort(), ["child", "offset", "older"])
       assert.equal(paths.get("fixture\nsingle"), single.path, "an old native path is usable when its journal moves")
-      assert.equal(service.list().length, 4)
+      assert.equal(passes, 1, "recent rows and older companions share one hold lookup")
+      assert.ok(selected.every(row => row.heldBy === "another host" && !row.accessMode))
+      const listed = service.list()
+      assert.equal(listed.length, 4)
+      assert.ok(listed.every(row => row.accessMode === "plan"))
     } finally { service.stop(); store.close(); state.list = null }
   }
 

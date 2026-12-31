@@ -364,6 +364,10 @@ conversations?.live`) rather than a domain importing another's files.
   journal's writes. As the host stops, the journal writer closes every
   journal's writes awaited (`JournalWriter.closeAll`) before the journals
   close.
+- **A Session report only needs holds from the session ledger.** One scan
+  of hold keys covers the recent rows and their older companions. Only
+  matching rows check liveness. The desk still reads remembered settings
+  and routes when it lists the catalog.
 - **A history read in for its own work waits for the person's.** A
   conversation read in for work that doesn't show it (resuming Fins, a
   restart's cut turns) reads the history its journal names by its session
