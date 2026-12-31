@@ -13,6 +13,7 @@ import { openFinInApex, threadChildren, useApexTitle, useThreadFin } from "@/sta
 import { scrollShiverNeedsIntoView } from "@/state/shiver-card-view"
 import { asked, asksPerson, reportsPhrase, reportStays, said } from "@/lib/fin-report-words"
 import { Collapse } from "@/components/ui/collapse"
+import { CompactPresentationContext } from "@/components/transcript/compact-presentation"
 import { FoldLine } from "@/components/transcript/fold-line"
 import { setTurnFoldOpen, turnFoldKey, useTurnFolds } from "@/state/turn-folds"
 import { useWakeReports, type WakeReport } from "@/components/transcript/use-wake-reports"
@@ -139,6 +140,10 @@ export const FinReport = memo(function FinReport({ card, timestamp, block }: { c
   const [whole, setWhole] = useState(false)
   const { word, tone } = said(card)
   const routed = use(RoutedOpenContext)
+  // A short message can still wrap past four lines on a phone. Never clip text without a way to read it.
+  const phone = use(CompactPresentationContext)?.navigator === false
+  const routine = !card.decides && !card.waiting && !card.forPerson && !card.apex && (card.status === "progress" || card.status === "done")
+  const preview = card.line.length > LONG_REPORT && (block || (phone && routine))
   const made = (card.artifacts ?? []).filter((artifact) => artifact.kind === "pull-request" || artifact.kind === "link")
   return (
     <div data-fin-report={card.status} data-fin={card.fin} data-report-block={block ? "" : undefined} className={cn("flex w-full gap-2.5", block ? "items-start" : "items-end justify-end")}>
@@ -166,9 +171,9 @@ export const FinReport = memo(function FinReport({ card, timestamp, block }: { c
             </time>
           ) : null}
         </p>
-        {card.line ? <p data-fin-report-line className={cn("mt-0.5 text-prose leading-[1.6] text-foreground [overflow-wrap:anywhere]", block && !whole && "line-clamp-4")}>{card.line}</p> : null}
-        {block && card.line.length > LONG_REPORT ? (
-          <button type="button" data-fin-report-whole aria-expanded={whole} onClick={() => setWhole((value) => !value)} className="pressable mt-0.5 text-label text-faint hover:text-foreground">
+        {card.line ? <p data-fin-report-line className={cn("mt-0.5 text-prose leading-[1.6] text-foreground [overflow-wrap:anywhere]", preview && !whole && (phone && !block ? "line-clamp-2" : "line-clamp-4"))}>{card.line}</p> : null}
+        {preview ? (
+          <button type="button" data-fin-report-whole aria-label={`${whole ? "Show less" : "Show all"} from ${card.name}`} aria-expanded={whole} onClick={() => setWhole((value) => !value)} className="pressable mt-0.5 text-label text-faint hover:text-foreground">
             {whole ? "Show less" : "Show all"}
           </button>
         ) : null}

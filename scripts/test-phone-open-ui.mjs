@@ -313,6 +313,18 @@ async function checkOpen() {
         await settled()
         const opened = await evaluate(top)
         if (!keyboard) await capture(style + "-reports.png")
+        if (!keyboard && style === "phone") {
+          const report = "document.querySelector('[data-fin-report=done]')"
+          const words = report + ".querySelector('[data-fin-report-line]')"
+          const more = report + ".querySelector('[data-fin-report-whole]')"
+          const original = await evaluate(words + ".textContent")
+          const preview = await evaluate(words + ".offsetHeight")
+          await evaluate(more + ".click()")
+          await until(words + ".offsetHeight > " + preview, "the full report")
+          assert.equal(await evaluate(words + ".textContent"), original, "the preview keeps every word")
+          await evaluate(more + ".click()")
+          await until(words + ".offsetHeight === " + preview, "back to the preview")
+        }
         assert.ok(Math.abs(opened - start) < 1, style + " opening keeps the heading on screen")
         await toggle(keyboard)
         await until(heading + ".getAttribute('aria-expanded') === 'false'", "closed reports")

@@ -20,7 +20,7 @@ export function FileTile({ file, onRemove, onOpen }: { file: HeldFile; onRemove:
   const drawn = picture ? (
     <img src={picture} alt="" className="size-full object-cover" onError={() => setUndrawable(picture)} />
   ) : (
-    <span className="flex size-full flex-col items-center gap-1 px-1.5 pt-3 text-center">
+    <span className="web-file-name flex size-full flex-col items-center gap-1 px-1.5 pt-3 text-center">
       {video ? <FilmIcon className="size-4 text-muted-foreground" /> : <FileIcon className="size-4 text-muted-foreground" />}
       <span className="w-full truncate text-label text-muted-foreground">{file.name}</span>
     </span>

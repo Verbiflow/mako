@@ -26,6 +26,7 @@ import type { EditStanding } from "@/state/queued-edit"
 import { SendButton } from "./send-button"
 import { useFieldHistory } from "./field-history"
 import { afterSend } from "./keyboard"
+import { pastedImages } from "./pasted-images"
 
 /** Held this long, the mic is push-to-talk: it listens while held and stops on release. A tap toggles it. */
 const HOLD_MS = 300
@@ -403,6 +404,21 @@ export function Composer({
     }
   }
 
+  const paste = (event: React.ClipboardEvent<HTMLTextAreaElement>) => {
+    if (disabled || event.defaultPrevented || !event.clipboardData) return
+    const { images, missing } = pastedImages(event.clipboardData)
+    if (!images.length && !missing) return
+    // Native insertion handles text mixed with pictures, including selection, undo and mentions.
+    // An image alone must not replace selected words with an empty string.
+    if (!event.clipboardData.getData("text/plain")) event.preventDefault()
+    if (editing || !attach) {
+      setProblem(editing ? "Finish editing before attaching an image." : "This answer takes text only. Attach images in a message.")
+      return
+    }
+    void add(images)
+    if (missing) setProblem("An image couldn’t be pasted. Use + to choose it.")
+  }
+
   // A picture drawn on before it's sent takes its place.
   const [drawing, setDrawing] = useState<HeldFile>()
   const redraw = async (each: HeldFile, file: File) => {
@@ -468,7 +484,7 @@ export function Composer({
   ) : null
   const addButton = attach && !editing ? (
     <>
-      <button type="button" aria-label="Add photos or files" className="web-icon-button web-composer-add" disabled={disabled} onClick={() => files.current?.click()}>
+      <button type="button" data-add-files aria-label="Add photos or files" className="web-icon-button web-composer-add" disabled={disabled} onClick={() => files.current?.click()}>
         <PlusIcon className="size-5" />
       </button>
       <input
@@ -520,6 +536,9 @@ export function Composer({
       {button}
     </span>
   )
+  // Only a plain empty Thread can rest on one line. Keep the destination, a suggested
+  // prompt, an edit, a permission question or a pending operation visible in full.
+  const resting = foldStatus && !desk && !focused && !text && !hasContent && !reading && !editing && !waiting && !answering && !header && !suggested && !dictation.listening && !references.menu.menu
   const recording = dictation.listening ? <RecordingPill dictation={dictation} /> : null
   return (
     <div className="web-composer-wrap" data-asks-first={hold ? "" : undefined}>
@@ -553,6 +572,7 @@ export function Composer({
         data-desk={desk || undefined}
         data-fold-status={foldStatus || undefined}
         data-typing={focused || undefined}
+        data-resting={resting || undefined}
         onSubmit={(event) => {
           event.preventDefault()
           void send()
@@ -564,11 +584,12 @@ export function Composer({
           {attachments}
           {markup}
           {references.menu.menu}
-          <div className="relative">
+          <div className="relative" data-draft-field>
             {references.paint}
             <textarea
               ref={input}
               {...references.field}
+              onPaste={paste}
               onChange={(event) => {
                 // Typing anything puts the suggestion aside: it doesn't come back when the words go.
                 if (suggested && event.target.value) dismissSuggestion(suggested.conversation, suggested.after)
@@ -610,7 +631,14 @@ export function Composer({
               }}
             />
           </div>
-          <div className={cn(COMPOSER_CONTROLS, "web-composer-bar")} data-composer-controls>
+          <div
+            className={cn(COMPOSER_CONTROLS, "web-composer-bar")}
+            data-composer-controls
+            onMouseDown={(event) => {
+              // A tap on a tool must reach it before blurring the empty field folds the tools away.
+              if (foldStatus && !desk && focused && !text && !hasContent && event.target instanceof Element && event.target.closest("button")) event.preventDefault()
+            }}
+          >
             {recording ?? (
               <>
                 {addButton}

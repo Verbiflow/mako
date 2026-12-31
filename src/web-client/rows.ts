@@ -12,8 +12,8 @@ interface RowDetail {
   place?: RunPlace
   /** How long its run has gone, after "Working", in figures that hold their width as they count. */
   elapsed?: string
-  /** A word before the rest, in the row's own ink: "Done", for a run that finished since the Thread was last opened. */
-  lead?: "Done"
+  /** What changed since the Thread was last opened, spoken before its place. */
+  lead?: "Done" | "Updated"
   /** The device the glyph stands for, said beside it: a Fin placed there, waiting on the person. */
   where?: string
   /** On its way between a Mac and the cloud: its mark is a blinking arrow, up or down, where its place stood. */
@@ -67,7 +67,12 @@ export function rowDetail(thread: WebThread, named: boolean, context: RowContext
   if (thread.waitingMessages) return { text: thread.waitingMessages === 1 ? "1 message waiting" : `${thread.waitingMessages} messages waiting`, tone: "faint" }
   const line = placeLine(thread.where, thread.project, { named, machine: thread.machine })
   const detail: RowDetail = { text: line.text, tone: "faint", place: line.place }
-  if (context.done && !thread.quietSince) detail.lead = "Done"
+  // A paused cloud session can be listed as idle without a known outcome.
+  if (context.done && !thread.quietSince) detail.lead = cloudUpdate(thread) ? "Updated" : "Done"
   return detail
 }
 
+/** An idle cloud row says only that it changed. Explicit Done marks still stand. */
+export function cloudUpdate(thread: WebThread): boolean {
+  return thread.standing === "idle" && thread.workStatus !== "done" && thread.sessions.some((session) => session.row.runsOn.kind === "cloud")
+}

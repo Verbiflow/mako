@@ -985,6 +985,30 @@ follow as the Inbox's cards, then Finished, the turns that ended unread, newest 
 "Working · 2" line that names its Threads and unfolds to their rows; the projects below still list every Thread. An
 idle or failed Thread swipes left to Done beside Archive. Done marks it read and sets its workflow status in
 one request to its owner. Hold a row to mark it Done or reopen it. A new completion closes the Done group.
+
+On the phone, Recent and the flat Threads list name each project under its title unless an ask needs that line.
+Tap the title to open a Thread. Tap the Fin count or its chevron to expand the roster in place. The total includes
+finished Fins. A second line counts those working, so an idle parent needs no spinning ring for their work.
+Back from a Fin keeps the roster open. Listed changes arrive as before. Relative times share the minute clock
+with Needs you so one working Thread no longer refreshes the whole list every second.
+
+New activity on an idle cloud Thread says Updated. Idle alone cannot tell the phone whether a turn finished
+or paused. A Done mark remains Done, and failures and requests for input keep their own labels.
+
+An empty phone Thread composer fits on one line. The shield opens access and model settings. Tap the field
+to reveal the model, mentions and Send. Stop stays available during a turn. Paste an image in the field
+to attach it just like a photo picked with +. The browser inserts any accompanying text at the selection.
+Mako reads the paste event only. A question that takes text or an edit of a queued message cannot add files.
+
+A long draft in a phone Thread scrolls inside the field. Its height follows the visible viewport, between two
+and five lines for a long message. The attachment preview and Remove each have their own 44 px target.
+The model control opens model and access choices even when the keyboard folds the status line.
+
+When you expand a group of Fin reports on a phone, each long routine update starts with two lines. Show all reveals the original
+text in place. Questions, failures and pending decisions keep their existing treatment outside the fold.
+A short report that wraps past four lines remains readable in full. Messages from other Fins use the full width
+below the sender and time. Original message still shows the entire request.
+
 Phone Search uses the palette. Done Threads appear only for an explicit query and carry a Done label.
 Finish setting up is one row under them that unfolds; Search and the Inbox stand in the bar, so the Threads start right
 under that. The Inbox's waiting Threads are the same cards. An ask need not be answered to go: a card swipes left to

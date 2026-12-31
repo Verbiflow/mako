@@ -1085,7 +1085,12 @@ test("a working row counts its run, and a finished one says Done until it's open
   assert.deepEqual(rowDetail(working, false, { now: 3 * 60_000 + 5_000, workingSince: 0 }).elapsed, "3m")
   assert.deepEqual(rowDetail(working, false, { now: 75 * 60_000, workingSince: 0 }).elapsed, "1h 15m")
   assert.deepEqual(rowDetail(working, false), { text: "Working", tone: "working" }, "a run whose start isn't known says only that it works")
-  assert.deepEqual(rowDetail(idle, false, { done: true }), { text: "api", tone: "faint", place: "cloud", lead: "Done" })
+  assert.deepEqual(rowDetail(idle, false, { done: true }), { text: "api", tone: "faint", place: "cloud", lead: "Updated" })
+  assert.equal(rowDetail({ ...idle, workStatus: "done" }, false, { done: true }).lead, "Done")
+  assert.equal(rowDetail({ ...idle, standing: "failed" }, false, { done: true }).text, "Failed")
+  assert.equal(rowDetail({ ...idle, standing: "waiting" }, false, { done: true }).tone, "attention")
+  const device = foldThreads({ rows: [row(52, { runsOn: { kind: "device", deviceId: STUDIO } })], devices, quiet: new Map(), waiting: new Map(), archived: [] })
+  assert.equal(rowDetail(device.threads[0]!, false, { done: true }).lead, "Done")
 
   // A failed turn is news to read as a finished one is, so it reaches Finished; one never seen here, or archived, isn't.
   const ended = (standing: "idle" | "failed" | "working", extra: { archived?: { move: string; archivedAt: string } } = {}) => ({ standing, activityAt: 20, ...extra })

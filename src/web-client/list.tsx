@@ -128,7 +128,8 @@ export function ThreadList({ selected, onOpen, onNew, onSettings, onInbox, wide,
   const planAsks = useWebPlanAsks(client)
   // What this browser asked an owner to mark, once its rows say it, is theirs to say again.
   useEffect(() => settleAskedMarks([...folded.threads, ...folded.placed, ...folded.archived]), [folded])
-  const now = useTick(threads.some((thread) => thread.standing === "working"))
+  // The list shows relative dates. Share the minute clock with asks instead of repainting every row each second.
+  const now = useAskClock()
   const groups = useMemo(() => railGroups([...threads, ...unplaced], (thread) => shownMarks(thread, asked)), [threads, unplaced, asked])
   const view = useListView((state) => state.view)
   // The Apexes the person made; a Thread that leads Fins stays among the Threads, its Fins under it.
@@ -165,13 +166,12 @@ export function ThreadList({ selected, onOpen, onNew, onSettings, onInbox, wide,
   // A phone's list starts with what waits on the person, answered in place, and the finished turns not yet read.
   // Asks put aside here leave it, and those waiting over a day fold into Older (`sortAsks`).
   const dismissed = useDismissed((state) => state.asks)
-  const askClock = useAskClock()
-  const needs = useMemo(() => (wide ? undefined : sortAsks({ fins: asksBesidePlaced(fins, placed), waiting: waitingThreads(threads, fins, placed), dismissed, now: askClock })), [wide, fins, placed, threads, dismissed, askClock])
+  const needs = useMemo(() => (wide ? undefined : sortAsks({ fins: asksBesidePlaced(fins, placed), waiting: waitingThreads(threads, fins, placed), dismissed, now })), [wide, fins, placed, threads, dismissed, now])
   const toRead = wide ? NO_THREADS : threads.filter((thread) => (thread.standing === "idle" || thread.standing === "failed") && !thread.quietSince && rowProps(thread).unread)
   // What's running folds into one line under them; the projects below still list every Thread where it belongs.
   const working = wide ? NO_THREADS : threads.filter((thread) => thread.standing === "working")
   const listed = threads.length > 0 || archived.length > 0
-  const inboxCount = listed ? webInboxCount(threads, fins, placed, planAsks, dismissed, askClock) : 0
+  const inboxCount = listed ? webInboxCount(threads, fins, placed, planAsks, dismissed, now) : 0
   // The keyboard comes up with the tap, as a phone's search does, before the palette's code has loaded (`holdKeyboard`).
   const openSearch = listed
     ? () => {
@@ -446,7 +446,7 @@ function ListedThread({ wide, made, placed = NO_THREADS, onOpenThread, ...row }:
   const hangs = hung.placed.length + hung.fins.length + hung.finished > 0
   return (
     <>
-      <ThreadRow {...row} apex={{ made, open, hangs, fins: counts, counts: rollupLabel(counts), ...(workedAt !== undefined && { workedAt }), onToggle: () => toggleFold("openApexes", row.thread.id) }} />
+      <ThreadRow {...row} apex={{ made, open, hangs, wide, fins: counts, counts: rollupLabel(counts), ...(workedAt !== undefined && { workedAt }), onToggle: () => toggleFold("openApexes", row.thread.id) }} />
       {hangs ? <ApexFins wide={wide} apex={row.thread} hung={hung} open={open} onOpen={onOpenThread} /> : null}
     </>
   )
@@ -657,27 +657,12 @@ function rowContext(thread: WebThread, read: ReadState, now: number, followed: M
   return { now, workingSince: since }
 }
 
-/** The clock, ticking each second while `on` (a row counts its run), else still. */
-function useTick(on: boolean): number {
-  const [now, setNow] = useState(() => Date.now())
-  useEffect(() => {
-    if (!on) return
-    const tick = () => setNow(Date.now())
-    const first = setTimeout(tick, 0)
-    const timer = setInterval(tick, 1000)
-    return () => {
-      clearTimeout(first)
-      clearInterval(timer)
-    }
-  }, [on])
-  return now
-}
-
 /**
  * The fold of a row with Fins: whether it's an Apex the person made (its round avatar), whether its Fins are all shown,
  * how many stand where (its ring), their counts in words, and the tap that folds.
  */
 export interface ApexFold {
+  wide: boolean
   made: boolean
   open: boolean
   /** Fins hang under it: its fin's line runs down to them. */
@@ -719,14 +704,17 @@ export function ThreadRow({ thread, selected, named, onOpen, context = {}, marks
   // A Mac that's off says so on its own rows, dimmed with a moon; the cloud and a machine of the person's own are marked,
   // as the places apart from their Macs; a move under way wears its blinking arrow.
   const Place = detail.move ? (detail.move === "cloud" ? ArrowUpIcon : ArrowDownIcon) : thread.quietSince ? MoonIcon : detail.place === "cloud" ? CloudIcon : detail.place === "machine" ? ServerIcon : undefined
-  const spoken = detail.elapsed ? `${detail.text} for ${detail.elapsed}` : detail.lead ? `${detail.lead}, ${detail.text}` : detail.text
+  const firstMinute = context.now !== undefined && context.workingSince !== undefined && context.now - context.workingSince < 60_000
+  const elapsed = firstMinute ? "less than a minute" : detail.elapsed
+  const spoken = elapsed ? `${detail.text} for ${elapsed}` : detail.lead ? `${detail.lead}, ${detail.text}` : detail.text
   const status = shown.workStatus ? WORK_STATUS_WORDS[shown.workStatus] : undefined
   // Where the Thread stands, as one quiet mark: leading the row under its project, at its end where the row leads with
   // its project's tile or its Apex's face.
-  // One working mark, as the desk's rail draws it (`apexMark`): an Apex's own turn and its Fins at work share its dot's
-  // ring, and its words say which.
   const own = thread.standing === "idle" && unread ? "unread" : STANDING_MARK[thread.standing]
-  const mark = apexMark(own, liveMarkWord(own), apex?.fins, waitingOn(thread))
+  // On the phone the fold names working Fins, leaving the Thread’s own mark independent.
+  const separate = !!apex && !apex.wide && apex.fins.total > 0
+  const mark = apexMark(own, liveMarkWord(own), separate ? undefined : apex?.fins, waitingOn(thread))
+  const foldLabel = apex && `${apex.open ? "Fold its Fins" : "Show all its Fins"}. ${apex.counts}`
   const dot = <StatusDot state={mark.state} label={mark.label} fins={mark.fins === "dot"} />
   const projectTile = <ProjectAvatar name={projectName ?? ""} folder={undefined} className="web-tile size-5" />
   const keyed = (event: KeyboardEvent) => {
@@ -778,7 +766,9 @@ export function ThreadRow({ thread, selected, named, onOpen, context = {}, marks
               type="button"
               data-row-fold
               data-apex-mark
-              aria-label={apex.open ? "Fold its Fins" : "Show all its Fins"}
+              aria-label={foldLabel}
+              tabIndex={separate ? -1 : undefined}
+              aria-hidden={separate || undefined}
               aria-expanded={apex.open}
               onClick={(event) => {
                 event.stopPropagation()
@@ -786,7 +776,7 @@ export function ThreadRow({ thread, selected, named, onOpen, context = {}, marks
               }}
               className="web-row-mark web-apex-fold"
             >
-              {apex.made ? <ApexAvatar project={project} size={20} /> : flat ? projectTile : dot}
+              {apex.made ? <ApexAvatar project={project} size={20} /> : flat ? projectTile : separate && own === "idle" ? <ApexMark className="text-faint" /> : dot}
             </button>
           </>
         ) : (
@@ -799,7 +789,8 @@ export function ThreadRow({ thread, selected, named, onOpen, context = {}, marks
             {shownTitle(thread)}
             {thread.apex ? <span data-row-apex={thread.apex.thread} className="text-label text-faint"> · {thread.apex.title}</span> : null}
           </span>
-          {apex?.made && project && projectShown && detail.tone !== "attention" ? <ApexProjectLabel project={project} className="max-w-[40%] text-label text-faint" /> : null}
+          {flat && projectName && detail.tone !== "attention" ? <span data-row-project className="truncate text-label text-faint">{projectName}</span> : null}
+          {apex?.made && project && projectShown && detail.tone !== "attention" ? <ApexProjectLabel project={project} className="web-apex-project max-w-[40%] text-label text-faint" /> : null}
           {detail.tone === "attention" ? (
             <span data-row-ask className="web-row-ask shrink truncate text-label text-faint">
               {detail.where ? <span data-row-where>{detail.where} · </span> : null}
@@ -812,21 +803,28 @@ export function ThreadRow({ thread, selected, named, onOpen, context = {}, marks
             <button
               type="button"
               data-row-fold
-              tabIndex={-1}
-              aria-hidden
+              tabIndex={separate ? undefined : -1}
+              aria-hidden={!separate || undefined}
+              aria-label={foldLabel}
+              aria-expanded={apex.open}
               onClick={(event) => {
                 event.stopPropagation()
                 apex.onToggle()
               }}
               className="web-fold-chevron"
             >
+              {apex.fins.total > 0 && (!apex.made || separate) ? (
+                <span data-fin-count={apex.fins.total} className="flex flex-col items-end text-label tabular">
+                  {finsWord(apex.fins.total)}
+                  {separate && apex.fins.working ? <span data-fin-working-count className="text-muted-foreground">{apex.fins.working} working</span> : null}
+                </span>
+              ) : null}
               <ChevronRightIcon className={cn("size-3.5 transition-transform duration-200 ease-[var(--ease-out)]", apex.open && "rotate-90")} />
             </button>
           ) : null}
           {mark.fins === "beside" ? <span ref={observeVisibleAnimation} data-fins-working className="rail-spin spinner" aria-hidden /> : null}
           {Place ? <Place aria-hidden data-move-mark={detail.move} data-place={detail.move ? undefined : thread.quietSince ? "quiet" : detail.place} className={cn("size-3.5 shrink-0", detail.move ? "web-move-blink text-foreground" : "text-faint")} /> : null}
           {shown.workStatus ? <WorkGlyph status={shown.workStatus} className="size-3.5" /> : null}
-          {apex && !apex.made && apex.fins.total ? <span data-fin-count={apex.fins.total} className="tabular text-label text-faint">{finsWord(apex.fins.total)}</span> : null}
           {flat || apex?.made ? dot : null}
           {thread.standing === "failed" ? (
             <span data-status-end="failed" className="text-label text-negative">
@@ -970,7 +968,7 @@ function FlatList({ wide, view, threads, apexes, rowProps, placedByApex, onOpen,
     )}</ThreadRows>
   return (
     <>
-      {view === "apexes" ? (
+      {view === "apexes" && (wide || leading.length > 0) ? (
         <section data-list-section="apexes" className="web-section">
           <h2 data-list-heading className="web-section-label">Apexes</h2>
           {leading.length ? (
@@ -986,7 +984,14 @@ function FlatList({ wide, view, threads, apexes, rowProps, placedByApex, onOpen,
         </section>
       ) : null}
       <section data-list-section="threads" className="web-section">
-        <h2 data-list-heading className="web-section-label">{view === "apexes" ? "Threads" : "Recent"}</h2>
+        <div className="flex items-center justify-between">
+          <h2 data-list-heading className="web-section-label">{view === "apexes" ? "Threads" : "Recent"}</h2>
+          {!wide && view === "apexes" && !leading.length ? (
+            <button type="button" data-new-apex-row onClick={onNewApex} className="pressable flex h-11 items-center gap-2 px-4 text-label text-muted-foreground">
+              <ApexMark /> New Apex
+            </button>
+          ) : null}
+        </div>
         <ul role="list" className="web-rows">{rows(open, true)}</ul>
         {done.length ? (
           <>

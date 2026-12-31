@@ -185,7 +185,19 @@
     content: "";
   }
   .web-fold-chevron {
-    @apply -my-2 flex h-9 w-7 items-center justify-center text-faint;
+    @apply -my-1.5 flex min-h-11 min-w-11 items-center justify-center gap-1 text-faint;
+  }
+  .web-fold-chevron:active {
+    @apply bg-fill-selected;
+  }
+  [data-list="rail"] [data-row-project] {
+    display: none;
+  }
+  [data-list="screen"] .web-row {
+    @apply gap-2 px-3;
+  }
+  [data-list="screen"] .web-apex-fold {
+    margin-right: 4px;
   }
   /*
    * An Apex's Fins hang on a 1px line from its fin (`.rail-branch`, the desk's): the stem from under the fin to the
@@ -193,6 +205,9 @@
    */
   .web-list {
     --branch-x: 25.5px;
+  }
+  .web-list[data-list="screen"] {
+    --branch-x: 21.5px;
   }
   [data-list="rail"] {
     --branch-x: 17.5px;
@@ -229,7 +244,7 @@
   .web-project {
     @apply pt-2;
   }
-  .web-project + .web-project {
+  [data-list="rail"] .web-project + .web-project {
     @apply pt-4;
   }
   .web-project-row {
@@ -753,7 +768,7 @@
    * The composer is the desktop's box (`composer-frame.tsx`; `.composer-box` and `.composer-send` in `index.css`): a
    * box a tone up from the pane, floated by a soft shadow and lifted while typing, the field in the prose size, one control row, the
    * status line under it, and the send a sea square once there is something to send. What's here fits it to a finger:
-   * the field grows to 180 px and then scrolls (the keyboard has half the screen), and every control is 36 px drawn
+   * the field grows to the phone's visible budget or 180 px and then scrolls. Each expanded control is 36 px drawn
    * and 44 px under a finger, reaching past its edges rather than making the row taller. Under a pointer it keeps the
    * desktop's sizes.
    */
@@ -771,6 +786,16 @@
     line-height: 1.6;
     max-height: 180px;
     overflow-y: auto;
+  }
+  /* A resized viewport can leave the keyboard flag off. Budget the draft against the
+     visible screen itself, keeping the mention overlay on exactly the same lines. */
+  @media (max-width: 767px) {
+    .web-composer[data-fold-status] :is(.web-reference-paint, .web-composer-input) {
+      padding-block: 8px 4px;
+      line-height: 1.4;
+      min-height: 44px;
+      max-height: clamp(2lh + 12px, var(--app-height, 100dvh) * 0.18, 5lh + 12px);
+    }
   }
   .web-reference-paint {
     @apply pointer-events-none absolute inset-0 overflow-hidden whitespace-pre-wrap break-words;
@@ -995,6 +1020,13 @@
 /* The Shiver's groups already name and count the Fins waiting for an answer. Keep the full
    summary for screen readers and give the visible space to the group bar and touch targets. */
 @media (max-width: 767px) {
+  [data-list="screen"] .web-apex-project {
+    max-width: 100%;
+  }
+  [data-list="screen"] [data-row-title] {
+    flex: none;
+    font-size: max(15px, var(--text-ui));
+  }
   .web-live [data-shiver] [data-fin-counts] + span {
     @apply sr-only;
   }
@@ -1005,6 +1037,143 @@
   .web-live [data-shiver] > header {
     gap: 6px;
     padding-block: 0;
+  }
+  /* At rest the field shares its row with Add, the access shield, the mic and Stop.
+     Keep the textarea mounted so a tap still raises the keyboard on iOS. */
+  .web-composer[data-resting] {
+    position: relative;
+    padding-bottom: 8px;
+  }
+  .web-composer[data-resting] .web-composer-field {
+    flex-direction: row;
+    align-items: center;
+    padding: 2px 4px;
+    box-shadow: var(--elevation-raised);
+  }
+  .web-composer[data-resting] .web-composer-bar {
+    display: contents;
+  }
+  .web-composer[data-resting] [data-draft-field] {
+    order: 1;
+    flex: 1;
+    min-width: 0;
+  }
+  .web-composer[data-resting] .web-composer-input {
+    padding: 11px 4px;
+    max-height: 44px;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+  .web-composer[data-resting] .web-composer-bar > :not([data-add-files]) {
+    order: 2;
+  }
+  .web-composer[data-resting] .web-composer-bar > .web-composer-add:not([data-add-files]),
+  .web-composer[data-resting] .web-composer-bar > span:has([data-send-action="send"]:disabled),
+  .web-composer[data-resting] .web-composer-tools:empty,
+  .web-composer[data-resting]:has([data-thread-chip="access"]) .web-composer-tools,
+  .web-composer[data-resting] .web-composer-status:not(:has([data-thread-chip="access"])),
+  .web-composer[data-resting] .web-chip > :not(:first-child) {
+    display: none;
+  }
+  .web-composer[data-resting] .web-composer-tools {
+    flex: none;
+  }
+  .web-composer[data-resting] :is(.web-icon-button, .web-chip) {
+    width: 44px;
+    height: 44px;
+    padding: 0;
+    justify-content: center;
+  }
+  .web-composer[data-resting] :is(.web-icon-button, .web-chip)::after {
+    content: none;
+  }
+  .web-composer[data-resting] .web-chip svg {
+    width: 17px;
+    height: 17px;
+  }
+  .web-composer[data-resting]:has([data-thread-chip="access"]) .web-composer-field {
+    padding-right: 48px;
+  }
+  .web-composer[data-resting] > .web-composer-status {
+    position: absolute;
+    right: 16px;
+    top: 8px;
+    width: 44px;
+    height: 44px;
+    margin: 0;
+    padding: 0;
+    transition: none;
+  }
+  /* Give a thumbnail and its remove action separate thumb targets. Keep the
+     upload progress, filename and retry action visible while editing. */
+  .web-composer[data-fold-status] .web-attachment[data-file] {
+    display: grid;
+    grid-template-columns: auto auto 44px;
+    width: auto;
+    height: 44px;
+    align-items: center;
+  }
+  .web-composer[data-fold-status] .web-attachment[data-file] > :is(button:first-child, img) {
+    width: 44px;
+    height: 44px;
+    position: relative;
+  }
+  .web-composer[data-fold-status] .web-attachment[data-file] > button:has(.web-file-name),
+  .web-composer[data-fold-status] .web-attachment .web-file-name {
+    width: 104px;
+  }
+  .web-composer[data-fold-status] .web-attachment .web-file-name {
+    padding: 2px 4px;
+    gap: 0;
+    justify-content: center;
+  }
+  .web-composer[data-fold-status] .web-attachment-words {
+    position: static;
+    padding: 0 4px;
+    color: var(--muted-foreground);
+    background: transparent;
+  }
+  .web-composer[data-fold-status] .web-attachment-remove {
+    position: static;
+    width: 44px;
+    height: 44px;
+    color: var(--foreground);
+    background: transparent;
+  }
+  .web-composer[data-fold-status] .web-attachment-remove::before {
+    content: none;
+  }
+  /* A Fin’s name, state and question can never fit a console line on a phone.
+     Give the words their own row and let the answer action share the heading. */
+  .web-live [data-report-line] > .flex-wrap {
+    flex-wrap: wrap;
+    align-items: center;
+  }
+  .web-live [data-report-line] [data-report-line-words] {
+    order: 1;
+    flex-basis: 100%;
+  }
+  .web-live [data-fin-report] > div > p:first-child {
+    flex-wrap: wrap;
+    align-items: center;
+  }
+  .web-live [data-fin-report] > div {
+    min-width: 0;
+    max-width: 100%;
+  }
+  /* While searching, every matching word must have a visible box in the report. */
+  .web-live [data-transcript-find] ~ [data-transcript-viewport] [data-fin-report-line] {
+    display: block;
+  }
+  .web-live [data-transcript-find] ~ [data-transcript-viewport] [data-fin-report-whole] {
+    display: none;
+  }
+  .web-live [data-fin-report] a {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+    max-width: 100%;
   }
   .web-live [data-shiver] > header button,
   .web-live [data-stop-all-confirm] button,
