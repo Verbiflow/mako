@@ -351,7 +351,8 @@ async function checkOpen() {
       if (style === "phone") {
         const words = "document.querySelector('[data-fin-report=done] [data-fin-report-line]')"
         const preview = await evaluate(words + ".offsetHeight")
-        const tail = await evaluate(words + ".textContent.slice(-36)")
+        // Other reports repeat the same sentences. Search for the unique ending of the first.
+        const tail = "The retry budget held overnight."
         await evaluate(`(() => {
           const root = ${viewport}
           root.focus({ preventScroll: true })

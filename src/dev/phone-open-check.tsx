@@ -174,7 +174,7 @@ let burst: LiveSnapshot | undefined
 if (search.has("navigation") || style) {
   const text = appendFinReports(fromAgent(YOUR_FINS), Array.from({ length: 48 }, (_, index) => ({
     report: requestId(7100 + index), fin: requestId(7200 + index), name: `Review ${index + 1}`, status: index === 47 ? "failed" : "done",
-    line: index === 47 ? "The retry test failed on the last attempt." : paragraph(4),
+    line: index === 47 ? "The retry test failed on the last attempt." : paragraph(4) + (index === 0 ? " The retry budget held overnight." : ""),
   })))
   burst = {
     ...snapshot, session: { ...snapshot.session, id: other.conversation, title: "Review the changes" },
