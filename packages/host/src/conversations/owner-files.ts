@@ -1,14 +1,10 @@
 import { hostFetch } from "../base/host-fetch.js"
-import { z } from "zod"
+import { FileOrigins } from "../contracts/file-origins.js"
 import type { FileOwner } from "../workspaces/index.js"
 import { runtimeFile } from "../transport/index.js"
 import { localWords } from "@mako/protocol/computer-words"
 
-/** An address for an owner's files is asked again after this; the gateway ends one an hour after its last use. */
-const ADDRESS_KEPT_MS = 30 * 60_000
 const SIGNED_FILES = "mako-file://asset/"
-/** What `POST /v1/previews` answers. */
-const FilesGrantSchema = z.lazy(() => z.object({ url: z.url() }))
 
 interface OwnerFilesOptions {
   /** The gateway's address, while this Mac is signed in to a cloud. */
@@ -25,35 +21,27 @@ interface OwnerFilesOptions {
  */
 export class OwnerFiles {
   readonly #options: OwnerFilesOptions
-  readonly #addresses = new Map<string, { at: number; origin: Promise<string> }>()
+  readonly #addresses = new FileOrigins()
 
   constructor(options: OwnerFilesOptions) {
     this.#options = options
   }
 
-  async fetch(owner: FileOwner, url: string, init: { signal: AbortSignal; range?: string }): Promise<Response> {
+  async fetch(owner: FileOwner, url: string, init: { signal: AbortSignal; range?: string; viewer?: string }): Promise<Response> {
     if (!url.startsWith(SIGNED_FILES)) throw new Error("Only a signed file is fetched from its owner")
     const headers = new Headers(init.range ? { range: init.range } : {})
     if (owner.kind === "socket") return runtimeFile(owner.socket, new Request(url, { headers, signal: init.signal }))
-    const origin = await this.#origin(owner)
+    const key = JSON.stringify([init.viewer, keyOf(owner)])
+    const pending = this.#addresses.get(key, () => this.#ask(owner))
+    const origin = await pending
     const fetchFile = this.#options.fetch ?? hostFetch
     const answer = await fetchFile(`${origin}file/asset/${url.slice(SIGNED_FILES.length)}`, { headers, signal: init.signal })
     // The address ended (its grant ran out early, the account signed out): asked anew next time.
-    if (answer.status === 401 || answer.status === 410) this.#addresses.delete(keyOf(owner))
+    if (answer.status === 401 || answer.status === 403 || answer.status === 410) this.#addresses.forget(key, pending)
     return answer
   }
 
-  #origin(owner: Exclude<FileOwner, { kind: "socket" }>): Promise<string> {
-    const key = keyOf(owner)
-    const kept = this.#addresses.get(key)
-    if (kept && Date.now() - kept.at < ADDRESS_KEPT_MS) return kept.origin
-    const origin = this.#ask(owner)
-    this.#addresses.set(key, { at: Date.now(), origin })
-    origin.catch(() => this.#addresses.delete(key))
-    return origin
-  }
-
-  async #ask(owner: Exclude<FileOwner, { kind: "socket" }>): Promise<string> {
+  async #ask(owner: Exclude<FileOwner, { kind: "socket" }>): Promise<unknown> {
     const gateway = this.#options.gateway()
     const token = await this.#options.token()
     if (!gateway || !token) throw new Error(localWords("This Mac isn't signed in to Mako, so another computer's files can't be reached"))
@@ -65,8 +53,7 @@ export class OwnerFiles {
       body: JSON.stringify(body),
     })
     if (!answer.ok) throw new Error(`The gateway gave no address for its files (${answer.status})`)
-    const { url } = FilesGrantSchema.parse(await answer.json())
-    return url.endsWith("/") ? url : `${url}/`
+    return answer.json()
   }
 }
 

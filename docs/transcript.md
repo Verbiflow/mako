@@ -161,6 +161,15 @@ open through its conversation while the check is pending or unsupported.
 A bare name waits for a match. A remote pick among ties stays in the window.
 File matches, previews and media checks are scoped to the conversation and
 owner, so a move, account change or return from a saved copy asks again.
+A browser checks the account and placement again when a file arrives and
+when its address arrives. Desktop copies belong to the viewing enrollment.
+Both clients keep up to 128 file addresses for at most 30 minutes or until
+the grant expires, whichever comes first. The desktop drops a refused
+address before the next request. A page signs the identity of its entry
+alone, so a relative asset is reused only within the same owner grant.
+A transcript can hold a full 256 KiB inline document within the window's
+four million character budget. A settled copy and a live path have separate
+reads. A late reply from a replaced read cannot satisfy the old caller.
 Activity time alone leaves the open file and its matches intact. Earlier pages
 share a limit of four simultaneous file and media checks with the visible
 answers. Each call releases its own slot. When the visible Thread gets a

@@ -2934,7 +2934,7 @@ test("a scroll cancels queued previews, joined retries survive and an old revisi
   assert.notEqual(latest, previous)
   assert.equal((await latest).contents, "7")
   stale.resolve()
-  await previous
+  await assert.rejects(previous, { name: "AbortError" })
   assert.equal(await readTranscriptFile({ liveId: id, path: "old.png" }), await latest)
   assert.equal(retries, 1)
   stop()

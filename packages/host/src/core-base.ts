@@ -280,7 +280,7 @@ export function openCoreBase({ shell, machineLink, trace }: CoreBaseParts) {
   const renditions = new MediaRenditions({ folder: join(environment.dataRoot, "thumbnails") })
   // Pictures and pages a cloud Thread, another device or another host here read: fetched from it, kept here.
   const ownerFiles = new OwnerFiles({ gateway: () => late.cloud?.gateway(), token: async () => late.cloud?.token() })
-  const owned = new OwnedFiles({ folder: join(environment.dataRoot, "owned-files"), fetch: (owner, url, init) => ownerFiles.fetch(owner, url, init) })
+  const owned = new OwnedFiles({ folder: join(environment.dataRoot, "owned-files"), viewer: async () => late.cloud?.deviceId(), fetch: (owner, url, init) => ownerFiles.fetch(owner, url, init) })
   const workspace = async () => (await ready()).active.workspace
 
   trace("host ready")
