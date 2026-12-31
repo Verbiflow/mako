@@ -99,7 +99,10 @@ since, yielding the host loop every 256. On 2,600 turns the first read took 6.5 
 forks and long prompts). The answer is serialized once (`boundedJson`), not walked value by value.
 
 A window reads the index when its window has earlier history (`wantPromptIndex`, `src/state/prompt-index.ts`) and
-reads it again when its start moves past what it holds or its conversation's epoch changes. While the index is on its way, the
+reads it again when its start moves past what it holds, its history token changes or its conversation's epoch changes.
+A successful reply can still be missing the earlier native pages. The window shows the questions it has and
+retries an incomplete index after five seconds while mounted, doubling the interval up to 320 seconds if the
+record remains unavailable. While the index is on its way, the
 navigator fills gaps from the page's `earlierRequests` in journal order. Only requests with a turn before the page
 count. The same author and message rules exclude Fin reports and service turns. Native prompts with no request appear
 when the index arrives. The navigator keeps both the questions it knows and the reader's selection through a
@@ -115,7 +118,9 @@ through the same forwarding as its pages (`scripts/test-live-history-transport.t
 `scripts/test-peer-history-progress.ts` from an offline device's copy).
 
 The navigator draws a tick from the first question onward, and past one row a question (a row is at least 4 px), neighbouring
-questions share a row whose flyout lists them, with the days they span once at its head. Hovering a tick reads its
+questions share a row whose flyout lists them, with the days they span once at its head. Show full question opens the
+whole text in place for both single questions and grouped ones. Only the selected question needs a read, and
+the flyout scrolls when its contents exceed the rail's height. Hovering a tick reads its
 question back without moving the view: its first lines, when it was sent, its files, and a Copy of its whole words
 (read from the owner when only the head is held). The flyout opens level with its tick, measured from where the
 centred tick column actually starts, and clamped inside the rail. On its way from a tick to the flyout the pointer
