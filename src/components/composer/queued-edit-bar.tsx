@@ -27,7 +27,7 @@ export function QueuedEditBar({
       : standing.kind === "removed"
         ? { what: "Removed from the queue", act: "Send this as a new message" }
         : standing.kind === "changed"
-          ? { what: "Changed on another device", act: "Save yours over it" }
+          ? { what: "Queued message changed", act: "Save yours over it" }
           : undefined
   return (
     <div data-queued-edit={standing.kind} role="status" className="flex min-w-0 items-center gap-1.5 px-4 pt-2.5 text-label text-faint">

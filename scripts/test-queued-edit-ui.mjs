@@ -125,7 +125,19 @@ const HOST = `(async () => {
       : change.kind === 'remove' ? { ...request, status: 'canceled', editing: undefined } : request
     host.requests = host.requests.map((each) => each === request ? next : each)
     host.save()
-    return host.snapshot()
+    const reply = host.snapshot()
+    if (host.loseReply) {
+      host.loseReply = false
+      host.publish()
+      throw new Error('Pause reply lost')
+    }
+    if (host.delay && change.kind === 'pause') {
+      host.delay = false
+      host.publish()
+      host.publish()
+      await new Promise(resolve => { host.release = resolve })
+    }
+    return reply
   }
   window.mako.livePrompt = async (_id, requestId, text, attachments) => {
     host.prompts.push({ requestId, text, attachments })
@@ -312,6 +324,55 @@ async function check() {
     await frames()
     return draft()
   }
+  // Pushes can beat the pause reply by many frames. The newer revision must win.
+  const delayedEdit = async () => {
+    await host("delay = true")
+    await click('[data-queued-action="edit"]', "Fix the retry boundary")
+    await until("Boolean(window.__host.release)", "the hold before the pause reply")
+    await frames()
+    const panel = await evaluate(`document.querySelector('[aria-label="Queued messages"]').innerText`)
+    assert.doesNotMatch(panel, /another device|Resume/, "a local hold cannot offer to send the original")
+    assert.match(panel, /Opening/)
+    assert.equal(await evaluate("Boolean(document.querySelector('[data-queued-action=edit]:enabled'))"), false)
+    const revision = "import('/src/state/acp-state.ts').then(({ acpStore }) => acpStore.get().conversations[acpStore.get().activeKey].revision)"
+    const pushed = await evaluate(revision)
+    await host("release()")
+    await until("Boolean(document.querySelector('[data-queued-edit]'))", "the confirmed edit")
+    assert.equal(await evaluate(revision), pushed, "the older reply cannot roll back a newer push")
+  }
+  const existingHold = async (cancel) => {
+    await scene()
+    await host("loseReply = true")
+    await click('[data-queued-action="edit"]', "Fix the retry boundary")
+    await until("document.body.innerText.includes('Pause reply lost')", "the lost pause reply")
+    const panel = await evaluate(`document.querySelector('[aria-label="Queued messages"]').innerText`)
+    assert.match(panel, /Paused for editing/)
+    assert.doesNotMatch(panel, /another device/)
+    assert.deepEqual(await host("edits.map(each => each.change.kind)"), ["pause"], "no automatic retry or release")
+    // Another window with the same hold is indistinguishable. Cancel must leave it alone.
+    await click('[data-queued-action="edit"]', "Fix the retry boundary")
+    await until(`Boolean(document.querySelector('${cancel}'))`, "editing a held message")
+    await click(cancel)
+    await until(`!document.querySelector('${cancel}')`, "the existing hold after Cancel")
+    assert.deepEqual(await host("edits.map(each => each.change.kind)"), ["pause", "pause"])
+    assert.equal(await host("endTurn()"), "Then check the docs build")
+    assert.equal(await host("endTurn()"), null)
+
+    // A separate editor saves while our field has unsaved changes. A reconnect repeats the snapshot.
+    await scene()
+    await click('[data-queued-action="edit"]', "Fix the retry boundary")
+    await until(`Boolean(document.querySelector('${cancel}'))`, "editing before a concurrent save")
+    await frames()
+    await type(" (local change)")
+    await host(`requests.find(each => each.id === '${EDITED}').text = "A concurrent save"`)
+    await host("publish()")
+    await host("publish()")
+    await until("document.querySelector('[data-queued-edit]')?.dataset.queuedEdit === 'changed'", "the concurrent save")
+    assert.match(await evaluate("document.querySelector('.composer-input, .web-composer-input').value"), /local change/)
+    await click(cancel)
+    await until(`!document.querySelector('${cancel}')`, "canceling after a concurrent save")
+    assert.deepEqual(await host("edits.map(each => each.change.kind)"), ["pause"], "Cancel never releases the changed hold")
+  }
   const load = async () => {
     await navigate(window, `${base}/scripts/live-workflow.html`).catch((error) => {
       if (!/ERR_ABORTED|ERR_FAILED/.test(String(error))) throw error
@@ -331,7 +392,7 @@ async function check() {
     // 1. The pencil: the message in the field, the draft aside, the row marked; the host holds it.
     const before = await writeDraft()
     assert.ok(before.text.includes("@src/router/guard.ts") && before.chips.includes("Remove notes.txt"), `the draft: ${JSON.stringify(before)}`)
-    await click('[data-queued-action="edit"]', "Fix the retry boundary")
+    await delayedEdit()
     await until(`document.querySelector('[data-queued-edit]')?.dataset.queuedEdit === 'editing'`, "the editing line")
     await until(`document.querySelector('.composer-input').value.includes('Fix the retry boundary')`, "the message in the field")
     const loaded = await draft()
@@ -470,6 +531,8 @@ async function check() {
     await draftBack(before, "the draft back exactly after the race")
     console.log("Race: Already sent · Send this as a new message, heard first or told by the refusal")
 
+    await existingHold("[data-queued-edit-cancel]")
+
     // 10. The phone's composer, the same flow: the edit holds the queue, ✓ saves it in place, the draft comes back.
     await page.debugger.sendCommand("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 3, mobile: true })
     const phone = async (theme) => {
@@ -488,7 +551,7 @@ async function check() {
     await evaluate("(() => { const input = document.querySelector('.web-composer-input'); input.setSelectionRange(5, 5); return true })()")
     const phoneDraft = () => evaluate("(() => { const input = document.querySelector('.web-composer-input'); return { text: input.value, caret: input.selectionStart } })()")
     const phoneBefore = await phoneDraft()
-    await click('[data-queued-action="edit"]', "Fix the retry boundary")
+    await delayedEdit()
     await until(`document.querySelector('.web-composer-editing')?.dataset.queuedEdit === 'editing' && document.querySelector('.web-composer-input').value === 'Fix the retry boundary'`, "the phone editing the message")
     assert.deepEqual(await host("edits.map((each) => each.change.kind)"), ["pause"])
     assert.equal(await host("endTurn()"), "Then check the docs build")
@@ -517,6 +580,7 @@ async function check() {
     await click(".web-composer-editing-cancel")
     await until("!document.querySelector('.web-composer-editing')", "the phone's Cancel")
     assert.equal(await host("edits.at(-1).change.kind"), "resume")
+    await existingHold(".web-composer-editing-cancel")
     console.log("Phone: the edit holds the queue, ✓ saves in place, the draft back exactly")
   } catch (error) {
     await writeFile(join(root, "failure.png"), (await capturedPage(page)).toPNG()).catch(() => {})
