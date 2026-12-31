@@ -7,7 +7,8 @@ import { join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import { test, type TestContext } from "node:test"
 import type { LiveSnapshot } from "@mako/host/contracts/live-conversations"
-import { CHILDREN_BINDING } from "@mako/host/contracts/native-agents"
+import { CHILDREN_BINDING, NativeAgentSchema } from "@mako/host/contracts/native-agents"
+import { LiveConversations } from "@mako/host/conversations/live-conversations"
 import { followHostLog, type HostLogFields } from "@mako/host/base/host-log"
 import { foregroundRead } from "@mako/host/conversations/peer-reading-diagnostics"
 import { HostStopping } from "@mako/host/base/host-stopping"
@@ -551,6 +552,89 @@ function open(t: TestContext, folder: string, options: Omit<PeerReadingOptions, 
 function capture(cache: PeerReadingWindow, row: PeerReadingRow) {
   return cache.capture(row, { conversationId: row.conversation, harness: row.harness, createdAt: row.activity, waiting: [], waitingChanges: 0 })
 }
+
+test("reading an evicted parent doesn't publish another revision for the same Fins", async t => {
+  const root = folder(t)
+  const row = listed()
+  const id = row.conversation
+  const journal = new LiveJournal(root, id)
+  const source = snapshot(row)
+  journal.commit({ ...source, session: { ...source.session, connection: "disconnected" } })
+  await journal.close()
+  const child = NativeAgentSchema.parse({ nativeId: "mako-child:one", title: "one", bindingId: CHILDREN_BINDING,
+    provider: "mako", observedAt: 1, state: { kind: "completed" }, child: { thread: randomUUID(), name: "one", origin: "started" } })
+  let roster = [child]
+  const owner = new LiveHistoryReader()
+  const batches: string[][] = []
+  const live = new LiveConversations({
+    root, appPath: root, driver: () => undefined, history: async () => null,
+    emit(event) {
+      if (event.type === "live-batch" && event.batch.nativeAgents)
+        batches.push(event.batch.nativeAgents.agents.map(agent => agent.title))
+    },
+    historyReleased: key => owner.released(key),
+    agents: () => ({
+      roster: () => roster, stopChild: async () => false, settled() {}, leadsFins: () => true,
+      frontDoor: () => [], ruleLines: () => ({}),
+    }),
+  })
+  const advance = clock(t)
+  row.activity = Date.now()
+  try {
+    const parent = () => live.snapshot(id)!
+    const first = parent().revision
+    assert.ok(live.letGo(id))
+    batches.length = 0
+    let reads = 0
+    const window = open(t, folder(t), {
+      authorized: () => true,
+      read: async (_, input) => {
+        reads++
+        return owner.read(id, input, async () => ({ ...parent(), threadId: row.thread, sessionId: row.session }))
+      },
+    })
+    const relist = async () => {
+      const revision = live.summaries().find(summary => summary.session.id === id)!.revision
+      window.update({ ...row, revision: String(revision), displayRevision: revision })
+      await advance(15_000)
+    }
+    await relist()
+    assert.ok(live.letGo(id))
+    await relist()
+    assert.equal(reads, 1, "a passive read must not itself queue another head")
+    assert.deepEqual(batches, [])
+    assert.equal(parent().revision, first)
+    assert.ok(live.letGo(id))
+    roster = [{ ...child, title: "two" }]
+    assert.equal(parent().revision, first + 1)
+    assert.ok(live.letGo(id))
+    await relist()
+    assert.equal(reads, 2)
+    assert.ok(live.letGo(id))
+    roster = []
+    assert.equal(parent().revision, first + 2)
+    assert.deepEqual(batches, [["two"], []], "the last removal reaches readers even though the journal already omits Fins")
+    assert.ok(live.letGo(id))
+    assert.equal(parent().revision, first + 2)
+    for (const title of ["aaa", "bbb", "ccc"]) {
+      roster = [{ ...child, title }]
+      live.childrenChanged(id)
+      const changed = parent()
+      assert.equal(changed.nativeAgents?.agents[0]?.title, title)
+      assert.ok(live.letGo(id))
+      assert.equal(parent().revision, changed.revision, "only the change advances the revision")
+    }
+    assert.ok(live.letGo(id))
+    const edited = new LiveJournal(root, id)
+    const saved = edited.read()!
+    edited.commit({ ...saved, revision: saved.revision + 1, blocks: [{ type: "text", id: "0", text: "line 1" }] }, saved)
+    await edited.close()
+    assert.deepEqual(parent().blocks, [{ type: "text", id: "0", text: "line 1" }], "a same-size edit survives the reload")
+  } finally {
+    t.mock.timers.reset()
+    await live.stop()
+  }
+})
 
 test("a saved copy applies the current viewer mask after restart and between reads", async t => {
   const advance = clock(t)

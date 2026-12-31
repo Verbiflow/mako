@@ -335,7 +335,7 @@ export class LiveConversations {
       flush: (resident) => this.flush(resident),
       storageFailed: (resident, boundary) => this.storageFailed(resident, boundary),
       reviewed: snapshot => this.reviewRevisions.get(snapshot),
-      loaded: (resident, reviewed) => {
+      loaded: (resident, reviewed, children) => {
         if (reviewed !== undefined) this.reviewRevisions.set(resident.snapshot, reviewed)
         // Read once nothing the person waits on reads a history: what reads it in for its own work rarely shows it.
         this.sources.readBaseLater(resident)
@@ -343,7 +343,7 @@ export class LiveConversations {
         this.dependencies.historyLoaded?.(resident.snapshot.session.id)
         // A journal keeps no children: their engine says how they are now, and a window that holds the last revision
         // hears what moved while none was in memory.
-        if (this.takeChildren(resident)) this.schedule(resident)
+        if (this.takeChildren(resident, children)) this.schedule(resident)
         // Nor its wait: the Thread store says whether one is armed now.
         if (this.takeWait(resident)) this.schedule(resident)
         // A switch that waited behind another when the last host ended goes on, as it was asked to.
@@ -3123,13 +3123,25 @@ export class LiveConversations {
   }
 
   /** Whether the roster took a change of its children. */
-  private takeChildren(resident: Resident): boolean {
+  private takeChildren(resident: Resident, previous?: readonly WeakRef<object>[]): boolean {
     const agents = this.dependencies.agents?.()?.roster(resident.snapshot.session.id)
     if (!agents) return false
-    const nativeAgents = withChildren(resident.snapshot.nativeAgents, agents)
-    if (nativeAgents === resident.snapshot.nativeAgents) return false
+    const snapshot = resident.snapshot
+    const nativeAgents = withChildren(snapshot.nativeAgents, agents)
+    if (!previous && nativeAgents === snapshot.nativeAgents) return false
+    // Restoring the very same Fin objects isn't an edit. Advancing the revision here tells peers to read
+    // the parent again after every sweep, which advances it again. Only the engine supplies the entries.
+    const sameWork = sameProviderWork(snapshot.nativeAgents, nativeAgents)
+    if (previous && sameWork && snapshot === resident.journalSnapshot &&
+        previous.length === agents.length && previous.every((entry, index) => entry.deref() === agents[index])) {
+      this.displayChange(resident, { nativeAgents })
+      resident.journalSnapshot = resident.snapshot
+      return false
+    }
+    // Even removing the last Fin must reach readers. Their previous roster isn't the journal's provider-only one.
+    if (previous) resident.resendRoster = true
     // A full roster can displace provider work. That changes the saved parent.
-    if (sameProviderWork(resident.snapshot.nativeAgents, nativeAgents)) this.displayChange(resident, { nativeAgents })
+    if (sameWork) this.displayChange(resident, { nativeAgents })
     else resident.snapshot = { ...resident.snapshot, nativeAgents }
     return true
   }
@@ -3533,6 +3545,9 @@ export class LiveConversations {
     if (previous.requests !== snapshot.requests) this.dependencies.turns?.(previous, snapshot)
     if (previous.control !== snapshot.control || previous.threadPath !== snapshot.threadPath)
       this.threads.register(snapshot, undefined)
+    const resendRoster = resident.resendRoster
+    resident.resendRoster = false
+    const changedRoster = previous.nativeAgents !== snapshot.nativeAgents ? snapshot.nativeAgents : undefined
     const batch: LiveBatch = {
         id: snapshot.session.id,
         revision: snapshot.revision,
@@ -3540,10 +3555,7 @@ export class LiveConversations {
         updates,
         changedFrom: changedEntryStart(previous.blocks, snapshot.blocks),
         blockCount: snapshot.blocks.length,
-        nativeAgents:
-          previous.nativeAgents !== snapshot.nativeAgents
-            ? snapshot.nativeAgents
-            : undefined,
+        nativeAgents: resendRoster ? snapshot.nativeAgents ?? { agents: [], limited: false } : changedRoster,
         goal: previous.goal !== snapshot.goal ? (snapshot.goal ?? null) : undefined,
         side: previous.side !== snapshot.side ? (snapshot.side ?? null) : undefined,
         turnWait: previous.turnWait !== snapshot.turnWait ? (snapshot.turnWait ?? null) : undefined,
@@ -3581,7 +3593,7 @@ export class LiveConversations {
     }
     // Readers hold `previous`; its updates were reduced against the blocks it held only when nothing replaced them since.
     const compact = compactLiveBatch(batch, { blocks: previous.blocks === delivered ? delivered : [], requests: previous.requests, ...(previous.control && { control: previous.control }) })
-    const rostered = rosteredLiveBatch(compact, previous.nativeAgents)
+    const rostered = resendRoster ? undefined : rosteredLiveBatch(compact, previous.nativeAgents)
     // Its readers hold `previous.base`: a turn's end that added to the page sends what it added (`BasePatch`), a page
     // too large to go whole too, where only its newest entries changed: a long conversation's page holds paged entries,
     // and its every reader read the conversation again each time a read of its record moved it.
