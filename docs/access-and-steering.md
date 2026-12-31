@@ -779,8 +779,13 @@ acceptance. The enclosing turn ending does not establish that the model acted on
 Only an explicitly linked report counts as an answered receipt. An ordinary result can
 still settle the lead's reminder. Peer replies and placed sends have no such local link.
 
+On a person’s turn, the note reads pending actions only for reports to that Thread.
+It skips that query when there are no open Fins. The full custody check still applies when closing a Fin.
+
 While a steer awaits confirmation, the send returns `queued` with `continuity: "pending"`.
-The action owns the saved row. Acceptance consumes it once. A confirmed refusal restores
+A harness that can hold the steer until turn end gets a chance to answer immediately.
+If the saved action still owns the row on the next event loop turn, the sender gets
+the pending receipt then. Acceptance consumes it once. A confirmed refusal restores
 its original queue position and the receipt shows `fallback: "queue"` even after dispatch.
 An unknown outcome is never a reason to repeat a message. This also applies when the
 lead receives a question by steer. An unconfirmed steer closes the report outbox without
