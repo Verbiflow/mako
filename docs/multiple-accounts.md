@@ -621,7 +621,7 @@ what proves it.
 | Grok | `GROK_AUTH_PATH` per account; sessions, config and skills shared in `~/.grok`. | `handoff` unless a stand-in shows `session/load` under another login sends the history; a refusal of encrypted reasoning hands off. | Billing reading; `rate_limited` events; refusal words. | Scratch HOME with two auth paths and the scripted model. |
 | Devin | `XDG_DATA_HOME` per account, all but `credentials.toml` linked, one `sessions.db`. | Its reason is corrected; `resumes` or `handoff` decided by the scripted Windsurf stand-in. | Plan status; `quota_exhausted`. | Scripted Windsurf stand-in. |
 | Antigravity | Today: `default` (the terminal's Google sign-in), and kept in Mako saved keys, Google sign-ins, Gemini Enterprise sign-ins and Agent Platform projects (formerly Vertex AI: a Google Cloud project and location, on a service account key or Application Default Credentials); each gets its own `--app-data-dir` (`MAKO_AGY_DATA_DIRECTORY`) holding its sign-in, whose `conversations`, `brain`, `annotations` and `implicit` link the one store in `antigravity-cli` (`ensureAgyAccountDirectory`). A launch while another agy runs in that folder runs in `mako-antigravity-runs/<folder>/<n>` beside it, all but its summaries, state and logs linked to it: agy resumes, as it starts, whatever its folder's summaries say was running, and would take the other's turn (`claimAgyRunDirectory`). Enterprise and Agent Platform sign in through ACP's `authenticate` (`oauth-business`, `agent-platform`) on the `settings.json` agy reads in that folder; an Enterprise sign-in and a Google one under one email are two accounts. A key's and an Agent Platform project's usage read `unavailable`; only keys reach cloud machines. An Agent Platform process is let go between turns from 45 minutes, since agy stops reaching its model an hour into one (`AcpLaunch.lifetime`), and a sign-out found as a session opens offers Sign in (`accountSignIn`). | `resumes` on a shared store, else `handoff`. | `agy usage --json` per model group (model-scoped); refusal quota errors. | agy against the scripted Gemini endpoint in a scratch HOME with two credentials. |
-| OpenCode | The terminal uses its providers together. Each saved Zen key is selectable in Mako. | A Zen launch uses its own store and refuses a conflicting provider login. | Limits are read for the login of the model's provider only. | `test:accounts`. |
+| OpenCode | The terminal uses its providers together. Each saved Zen key and ChatGPT sign-in is selectable in Mako. | A Zen launch uses its own store and refuses a conflicting provider login. | Limits are read for the login of the model's provider only. | `test:accounts`. |
 
 ### Antigravity on Windows
 
@@ -828,3 +828,16 @@ An older publication alone cannot establish a saved choice. An upgrade can add t
 existing mirror when exactly one publication matches its recorded access. A downgrade preserves
 the proven choice while the exact credential remains. A stale read, a changed credential or a
 withdrawal cannot authorize the saved choice. These IDs never authorize offline renewal.
+
+## Adding ChatGPT to OpenCode
+
+In Settings → Accounts → OpenCode, choose Add provider → ChatGPT. OpenCode runs its browser login
+(`auth login openai --standalone --method chatgpt-browser`) with a new data folder and database on
+this device. A successful exit must also leave an active OpenAI OAuth login there. Choose the account
+to use it for new Threads. Adding it leaves the current choice and the terminal database alone.
+Cancellation discards the unpublished folder. Removing a published account keeps its session history.
+
+OpenCode 2.6.7 advertises a device flow for GitHub Copilot. It asks for the GitHub deployment and
+shows a pairing code in the terminal. Mako's login card can open a browser page and accept input
+from it, but cannot relay a code from the provider process to the person. Copilot still uses OpenCode's
+terminal login. Refresh models after finishing there.

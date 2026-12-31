@@ -61,6 +61,8 @@ export function accountOrigin(account: ProviderAccount, label: string): string |
   if (account.source === "model-provider")
     return account.email ? `${providerName(account.providerId ?? account.name)} ${authName(account.authType)}` : undefined
   if (account.name === "default") return account.route ? "Same login as your terminal" : `${label}’s own login`
+  if (account.source === "mako" && account.providerId && account.authType === "oauth" && account.email)
+    return `${account.label ?? providerName(account.providerId)} subscription`
   if (account.source === "mako") return account.authType === "api" ? "Key kept in your keychain" : "Added in Mako"
   return undefined
 }

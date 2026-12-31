@@ -25,7 +25,7 @@ const { ModelConnections } = await import("../src/components/settings/model-conn
 const { ProviderRow, SubscriptionDetail } = await import("../src/components/settings/add-connection")
 const { Dialog } = await import("../src/components/ui/dialog")
 const { modelConnections, modelConnectionsStore } = await import("../src/state/model-connections")
-const { accountsStore } = await import("../src/state/accounts")
+const { accounts, accountsStore } = await import("../src/state/accounts")
 const { threadsStore } = await import("../src/state/thread-store")
 const { fixtureHarnesses } = await import("../src/dev/harness-fixtures")
 const { connectionGroups, connectionLine, connectionSubmit, connectionTestWords, keepAllStep, keptWords, providerRowStatus, removeQuestion } = await import("../src/lib/model-connection-rows")
@@ -187,4 +187,31 @@ assert.match(models(), /Pinned/)
 providerStore.set({ profiles: { opencode: { ...profile, available: false, listingFailed: true, models: [] } } })
 assert.match(models(), /Try again/)
 
-console.log("Model connection rows: kept rows and what they serve, four groups and search, a gateway checked and added, test, off, remove")
+// A provider with only named methods never offers the generic login. A late page cannot take over a retry.
+{
+  const kind = { id: "openai", fields: {} }
+  accountsStore.set({ providers: [{ provider: "opencode", label: "OpenCode", mode: "selectable", loginCommand: "opencode auth login",
+    kinds: [{ ...kind, action: "Sign in with ChatGPT", label: "ChatGPT", browser: true, fields: [] }] }] })
+  const row = (id: string) => text(renderToStaticMarkup(<ProviderRow provider={provider(id)} onPick={() => {}} />))
+  assert.match(row("chatgpt"), /Sign in$/)
+  assert.match(row("github-copilot"), /Terminal$/)
+  const first = Promise.withResolvers<Awaited<ReturnType<MakoBridge["startAccountKindLogin"]>>>()
+  const retry = Promise.withResolvers<Awaited<ReturnType<MakoBridge["startAccountKindLogin"]>>>()
+  const cancelled: string[] = []
+  bridge.cancelAccountLogin = async id => { cancelled.push(id) }
+  bridge.startAccountKindLogin = () => first.promise
+  const before = accounts.signIn("opencode", undefined, kind)
+  accounts.cancelSignIn()
+  bridge.startAccountKindLogin = () => retry.promise
+  const after = accounts.signIn("opencode", undefined, kind)
+  first.resolve({ harness: "opencode", id: "old", openPage: false })
+  await before
+  assert.deepEqual(cancelled, ["old"])
+  assert.equal(accountsStore.get().signIn?.phase, "starting")
+  retry.reject(new Error("Access denied"))
+  await after
+  assert.equal(accountsStore.get().signIn?.phase, "failed")
+  accounts.cancelSignIn()
+}
+
+console.log("Model connection rows, provider search, gateway changes, named sign-in and cancelled retries passed")

@@ -137,6 +137,8 @@ export interface AccountLoginTarget {
 
 interface NativeLogin {
   nativeLogin: true
+  /** Only an explicit kind starts a new login. There is no generic login or in-place renewal. */
+  requiresLoginKind?: true
   /**
    * The other ways it signs an account in, each a `target.kind` of `prepareAccountLogin`. A renewal names none: the
    * account keeps the kind it was added as.
