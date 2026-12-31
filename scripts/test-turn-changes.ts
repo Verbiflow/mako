@@ -239,6 +239,27 @@ const body = (contents: string): GitDiff => ({
 const shared: TurnFileWriters = { path, body: "journal", runs: [{ side: "additions", start: 1, length: 1, writer: "person" }] }
 const afterReads = () => new Promise<void>((resolve) => setImmediate(resolve))
 
+{
+  const visible: ReviewRead[] = []
+  const queue = diffQueue((_, read) => visible.push(read))
+  const revision = Symbol()
+  let reads = 0
+  const load = async () => body(String(++reads))
+  for (const next of [Symbol(), revision]) {
+    queue.use(next, load, undefined, path)
+    queue.need(path)
+    await afterReads()
+    assert.equal(visible.at(-1)?.loaded.kind, "deferred")
+  }
+  queue.use(revision, load)
+  queue.need(path)
+  await afterReads()
+  const latest = visible.at(-1)!.loaded
+  assert.equal(latest.kind, "diff")
+  assert.deepEqual(latest.fileDiff.additionLines, ["2"])
+  assert.equal(reads, 2, "reveal parses the latest text without asking the host again")
+}
+
 for (const fails of [false, true]) {
   const first = Promise.withResolvers<GitDiff>()
   const calls: number[] = []

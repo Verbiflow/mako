@@ -4,6 +4,7 @@ import type { GitDiff } from "@/lib/types"
 import { writerNotes, type WriterNote } from "@/lib/turn-writers"
 
 export type Loaded =
+  | { kind: "deferred" }
   | { kind: "diff"; fileDiff: FileDiffMetadata; signature: string; lines: number; limited: boolean }
   | { kind: "binary"; diff: GitDiff }
   | { kind: "unavailable"; reason: string }
@@ -54,6 +55,7 @@ interface Source {
   revision: symbol
   load: (path: string) => Promise<GitDiff>
   writers?: Writers
+  folded?: string
 }
 
 /** A wanted path has a mounted header. Leave it in line behind its own older read, just once however many
@@ -62,13 +64,24 @@ export function diffQueue(publish: (path: string, read: ReviewRead) => void) {
   const wanted = new Set<string>()
   const reading = new Map<string, symbol>()
   let source: Source | undefined
+  let deferred: GitDiff | undefined
 
   // Bound both reads together. An optional lookup may fail but must never replace a readable body.
   async function read(path: string, { revision, load, writers }: Source) {
     const notes = writers ? Promise.resolve().then(() => writers(path)).catch(() => null) : undefined
     let loaded: Loaded
     try {
-      const diff = await load(path)
+      const saved = deferred?.path === path ? deferred : undefined
+      if (saved) deferred = undefined
+      const diff = saved ?? await load(path)
+      // A patch, failure or binary has header feedback even when closed. Keep just
+      // this revision's full text so revealing it never makes a second trip.
+      if (source?.revision === revision && source.folded === path && !writers && diff.path === path &&
+          !diff.binary && !diff.preview && (diff.oldFile || diff.newFile)) {
+        deferred = diff
+        publish(path, { revision, loaded: { kind: "deferred" } })
+        return
+      }
       if (source?.revision !== revision) return
       loaded = toLoaded(diff)
     } catch (error) {
@@ -99,9 +112,12 @@ export function diffQueue(publish: (path: string, read: ReviewRead) => void) {
   }
 
   return {
-    use(revision: symbol, load: Source["load"], writers?: Writers) {
-      if (source?.revision !== revision) wanted.clear()
-      source = { revision, load, writers }
+    use(revision: symbol, load: Source["load"], writers?: Writers, folded?: string) {
+      if (source?.revision !== revision) {
+        wanted.clear()
+        deferred = undefined
+      }
+      source = { revision, load, writers, folded }
     },
     need(path: string) {
       if (!source || reading.get(path) === source.revision) return
@@ -114,6 +130,7 @@ export function diffQueue(publish: (path: string, read: ReviewRead) => void) {
     close() {
       source = undefined
       wanted.clear()
+      deferred = undefined
     },
   }
 }
