@@ -1288,7 +1288,7 @@ export const harnessDescriptors: (Pick<HarnessDescriptor, "provider" | "displayN
   },
   {
     "provider": "grok",
-    "displayName": "Grok",
+    "displayName": "Grok Build",
     "presentation": {
       "mark": {
         "viewBox": "0 0 24 24",

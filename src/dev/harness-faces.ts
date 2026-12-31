@@ -82,7 +82,7 @@ export const harnessFaces: Pick<HarnessDescriptor, "provider" | "displayName" | 
   },
   {
     "provider": "grok",
-    "displayName": "Grok",
+    "displayName": "Grok Build",
     "presentation": {
       "mark": {
         "viewBox": "0 0 24 24",
