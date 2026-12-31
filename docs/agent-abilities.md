@@ -442,6 +442,12 @@ write it; `12.7-14` still reads from entry 7 of turn 12 to turn 14. A `ref` nami
    for five minutes, scoped to the calling conversation, project and account. Each page checks access again.
 
 A person can attach a conversation listed by another desktop without granting the agent file access.
+When a device reports a portable project identity, history checks that identity against the caller’s
+project. A member repository or a matching local path cannot override a different reported identity.
+Older listings without an identity still use the repository or folder. When a Fin receives a forwarded
+message with an added note, the exact peer reference in the host’s stored grants still names the
+harness. Quoted text alone grants nothing.
+
 For an exact attachment in the same project, `thread_read` explains when the Thread or its Apex needs
 a current file grant. It checks access again before returning any text. An unresolved project or placement
 gets the same retry advice as incomplete access information. Only after verifying the attachment and

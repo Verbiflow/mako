@@ -1,4 +1,6 @@
 import { readMessage } from "@mako/sessions/context-wire"
+import { parseThreadToken } from "@mako/sessions/thread-references"
+import { peerReference } from "../contracts/cloud-history.js"
 import type { ThreadParent } from "../contracts/agents.js"
 import type { LiveRequest } from "../contracts/live-conversations.js"
 
@@ -59,7 +61,13 @@ export function heldReferences(requests: readonly Pick<LiveRequest, "text" | "ac
       if (!ref?.startsWith("thread:") || found.has(ref) || !(persons || request.grants?.includes(ref))) continue
       found.set(ref, { ref, ...(item.attrs.harness && { harness: item.attrs.harness }), ...(item.attrs.title && { title: item.attrs.title }) })
     }
-    for (const ref of request.grants ?? []) if (!found.has(ref)) found.set(ref, { ref })
+    // A forwarding note can follow the context block. The host's exact peer grant still names
+    // the harness even when the block is no longer at the end of the message.
+    for (const ref of request.grants ?? []) {
+      if (found.has(ref)) continue
+      const token = parseThreadToken(ref)
+      found.set(ref, token && peerReference(token.id) ? { ref, harness: token.harness } : { ref })
+    }
   }
   return [...found.values()]
 }
