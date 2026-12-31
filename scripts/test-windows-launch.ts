@@ -45,7 +45,7 @@ try {
   const paths = largeResumeBranch(repo, 420)
   const args = ["log", "--name-only", "-n", "10", "HEAD^..origin/main", "--", ...paths, "new 東京.txt"]
   if (windows) await assert.rejects(async () => hostCommand("git", args, { cwd: repo }), { code: "ENAMETOOLONG" })
-  const [branch] = await branchSince(repo, 0)
+  const [branch] = await branchSince(repo, Date.UTC(2000, 0))
   assert.deepEqual(branch?.base?.touching.map(({ subject, files }) => ({ subject, files })), [
     { subject: "Update shared assets", files: [paths.at(-1), "new 東京.txt"] },
   ])
