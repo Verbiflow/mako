@@ -34,6 +34,7 @@ import { Apexes } from "@mako/host/conversations/apexes"
 import { ContextRoom } from "@mako/host/conversations/context-room"
 import { LeadNotes } from "@mako/host/conversations/lead-notes"
 import { withoutShared } from "@mako/host/contracts/shared-notes"
+import type { HarnessProfiles } from "@mako/host/harnesses/harness-profiles"
 import { continueOn, type ContinueOn } from "@mako/host/conversations/continue-on"
 import { carriedTuning } from "@mako/host/harnesses/harness-models"
 import { LiveConversations } from "@mako/host/conversations/live-conversations"
@@ -123,6 +124,7 @@ export interface WorldLaunch {
 }
 
 export interface WorldOptions {
+  profiles?: Pick<HarnessProfiles, "resolveLaunch">
   resolvingLaunch?: (provider: string, account?: string) => Promise<void>
   root: string
   /** Whether the store is one conversation per Thread (`ThreadStoreOptions.oneConversation`); a test may switch it before `restart`. */
@@ -482,8 +484,9 @@ export class AgentsWorld {
         : async () => ({ kind: "resumable", record: "same" })),
     })
     this.live = live
-    const continuing = continueOn({ live, resolveLaunch: async (provider, _cwd, tuning, _changed, account) => {
-      await this.options.resolvingLaunch?.(provider, account)
+    const continuing = continueOn({ live, resolveLaunch: async (provider, cwd, tuning, _changed, target) => {
+      await this.options.resolvingLaunch?.(provider, target.account)
+      if (this.options.profiles) return this.options.profiles.resolveLaunch(provider, cwd, tuning, target)
       return tuning
     }, carried: async (provider, _cwd, tuning) => tuning && carriedTuning(this.options.catalogs?.[provider], tuning), switched: () => {}, resumesUnderAccount: (harness) => this.options.resumesUnderAccount?.includes(harness) ?? (this.options.continuation?.[harness]?.kind ?? "resumes") === "resumes"})
     this.continueOn = (id, continuation, actor, stillDecided) => {

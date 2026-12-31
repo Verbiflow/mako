@@ -405,11 +405,12 @@ export class HarnessProfiles {
     return drain
   }
 
-  async resolveLaunch(harness: string, cwd: string | undefined, tuning: SessionSettings | undefined, target?: { fromDevice?: true; account?: string; nativeSessionModel?: string }): Promise<SessionSettings | undefined> {
+  async resolveLaunch(harness: string, cwd: string | undefined, tuning: SessionSettings | undefined, target?: { fromDevice?: true; account?: string; nativeSessionModel?: string; exactModel?: string }): Promise<SessionSettings | undefined> {
     if (target?.account !== undefined && !await this.host.accounts.deviceAccountReady(harness, target.account))
       throw new Error("The selected account is unavailable on this device. Choose another account and send again.")
     if (!tuning?.model) return tuning
-    const native = this.host.profiles.get(harness)?.nativeModelIds && !Object.keys(tuning.options ?? {}).length
+    const nativeIds = this.host.profiles.get(harness)?.nativeModelIds
+    const native = nativeIds && !Object.keys(tuning.options ?? {}).length
     // Only host-owned session state can vouch for an unchanged native ID. A pick, move or remote
     // request still needs the account's catalog, even if the provider accepts arbitrary native IDs.
     if (native && tuning.model === target?.nativeSessionModel && !target.fromDevice &&
@@ -434,7 +435,13 @@ export class HarnessProfiles {
       if (!model || model.unavailable)
         throw new Error("The selected model is unavailable on this device. Choose another model and send again.")
       if (native) return tuning
-      return resolveHarnessTuning(profile, tuning)
+      const resolved = resolveHarnessTuning(profile, tuning)
+      // An account move keeps the native ID the destination lists. Validate its options above,
+      // but never replace that ID with a floating launch name or undo an encoded variant.
+      if (nativeIds && target?.exactModel === tuning.model && model.id === tuning.model &&
+          !model.variants?.length && resolved && resolved.model === model.launchId)
+        return { ...resolved, model: model.id }
+      return resolved
     } catch (error) {
       // The catalogue refused the selection, and it may be the catalogue that is old: the send fails now, and the
       // harness is asked again behind it so the picker and the next send read what it lists today.
