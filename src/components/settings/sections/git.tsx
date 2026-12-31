@@ -50,6 +50,7 @@ export const section = {
   rows: [
     { title: "Commit messages", anchor: "commit-messages", keywords: ["commit", "generate", "api key", "prompt", "instructions"] },
     { title: "Depth", keywords: ["commit", "analysis", "diff", "depth"] },
+    { title: "Commit instructions", anchor: "commit-instructions", keywords: ["custom prompt", "commit template"] },
     { title: "Credit Mako in commits and pull requests", keywords: ["co-authored-by", "trailer", "co-author", "attribution", "made with mako", "generated with", "harness", "bot"] },
     { title: "Commits and pull requests in the cloud", shortcut: "Pull requests", anchor: "pull-requests", keywords: ["author", "github token", "cloud"] },
     { title: "Open pull requests as me", keywords: ["github token", "author", "pull request", "pr"] },

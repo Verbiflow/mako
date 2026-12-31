@@ -106,30 +106,41 @@ export function sectionKeywords(
     : section.keywords
 }
 
-/** Whether a section answers a search: its name, one of its words, or one of its rows. Every section answers none. */
-export function sectionMatches(
-  section: SettingsSection,
-  term: string,
-  harnesses: readonly { provider: string; displayName: string }[]
-): boolean {
-  if (!term) return true
-  return (
-    section.title.toLowerCase().includes(term) ||
-    sectionKeywords(section, harnesses).some((keyword) => keyword.toLowerCase().includes(term)) ||
-    matchedRows(section, term).length > 0
-  )
+interface SettingsHit {
+  section: SettingsSection
+  row?: SettingsRow
+  keyword?: string
 }
 
-/** Prefer a page named explicitly, then the best row title before looser keyword matches. */
-export function enterLanding(shown: readonly SettingsSection[], activeId: string, term: string): { section: SettingsSection; row?: SettingsRow } | undefined {
-  if (!term) return undefined
-  const page = shown.find((entry) => entry.title.toLowerCase() === term || entry.title.toLowerCase().startsWith(`${term} & `))
-  if (page) return { section: page }
-  const hits = shown.flatMap((section) => matchedRows(section, term).map((row) => ({ section, row })))
-  const best = hits.find(({ row }) => row.title.toLowerCase() === term)
-    ?? hits.find(({ row }) => row.title.toLowerCase().includes(term))
-    ?? hits.find(({ section }) => section.id === activeId)
-    ?? hits[0]
-  if (best) return best
-  return shown[0] ? { section: shown[0] } : undefined
+/** Enter opens the first visible result. Keep ties in page order, then reading order. */
+export function settingsResults(
+  sections: readonly SettingsSection[],
+  activeId: string,
+  term: string,
+  harnesses: readonly { provider: string; displayName: string }[]
+): SettingsHit[] {
+  if (!term) return []
+  const hits: SettingsHit[] = []
+  for (const section of sections) {
+    const rows = matchedRows(section, term)
+    const title = section.title.toLowerCase()
+    if (title.includes(term)) hits.push({ section })
+    else if (!rows.length) {
+      const keyword = sectionKeywords(section, harnesses).find((word) => word.toLowerCase().includes(term))
+      if (keyword) hits.push({ section, keyword })
+    }
+    for (const row of rows) hits.push({ section, row })
+  }
+  function rank({ section, row }: SettingsHit) {
+    if (!row) {
+      const title = section.title.toLowerCase()
+      return title === term || title.startsWith(`${term} & `) ? 0 : 6
+    }
+    const title = row.title.toLowerCase()
+    if (title === term) return 1
+    if (title.startsWith(term)) return 2
+    if (title.includes(term)) return 3
+    return section.id === activeId ? 4 : 5
+  }
+  return hits.sort((a, b) => rank(a) - rank(b))
 }

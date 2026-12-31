@@ -13,7 +13,7 @@ export const section = {
     "mcp", "server", "tools", "external", "stdio", "http", "sync", "registry", "discovery", "sign in",
   ],
   rows: [
-    { title: "MCP servers", anchor: "mcp-servers", keywords: ["mcp", "tools", "servers", "sync to"] },
+    { title: "MCP servers", anchor: "mcp-servers", shortcut: "Servers", keywords: ["mcp", "tools", "servers", "sync to"] },
     { title: "Agents may add servers", keywords: ["mcp permissions", "approval", "inbox"] },
     { title: "Services", shortcut: "Services", keywords: ["integrations", "linear", "slack", "connect"] },
   ],

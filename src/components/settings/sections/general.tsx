@@ -16,7 +16,9 @@ export const section = {
   ],
   rows: [
     { title: "Open files with", keywords: ["editor", "external editor", "vs code", "ide"] },
-    { title: "Send Mako", anchor: "send-mako", keywords: ["usage analytics", "error reports", "telemetry", "privacy", "analytics", "crash"] },
+    { title: "Privacy", shortcut: "Privacy", anchor: "send-mako", keywords: ["send mako", "telemetry", "tracking", "opt out"] },
+    { title: "Usage analytics", keywords: ["statistics", "tracking"] },
+    { title: "Error reports", keywords: ["crash", "stack trace"] },
     { title: "Keep sessions in sync", keywords: ["daemon", "login", "background", "closed"] },
   ],
   Component: GeneralSection,

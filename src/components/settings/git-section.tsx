@@ -98,16 +98,16 @@ function CommitMessages() {
   const customized = Boolean(stored && stored !== fallback)
   return (
     <section id="commit-messages" className="flex scroll-mt-9 flex-col gap-3">
-      <div className="flex items-start justify-between gap-6">
+      <div className="flex items-start justify-between gap-6 max-lg:flex-col max-lg:gap-2">
         <div>
           <h3 className="text-ui font-medium">Commit messages</h3>
           <p className="mt-0.5 text-label text-muted-foreground">
-            Generate writes one from the exact diff with your own API key, and names any file that looks like a secret
-            and was left out. Your agents' subscriptions aren't used.
+            Generate uses your API key to draft a message from the diff. It lists any files skipped for possible secrets.
+            It doesn’t use your agents’ subscriptions.
           </p>
         </div>
         {/* How hard Generate reads was a row of its own; it's the heading's one choice, said in its tip. */}
-        <span className="mt-0.5 flex shrink-0 items-center gap-3 text-label text-faint">
+        <span className="mt-0.5 flex flex-wrap items-center gap-3 lg:shrink-0 text-label text-faint">
           <span data-setting-row="depth" title={DEPTH_TEXT[depth]} className="flex items-center gap-1.5">
             Depth
             <Segmented
@@ -121,7 +121,7 @@ function CommitMessages() {
         </span>
       </div>
       <CommitKeys />
-      <div className="flex flex-col gap-2">
+      <div data-setting-row="commit-instructions" className="flex flex-col gap-2">
         <div className="flex items-center gap-2">
           <label htmlFor="commit-instructions" className="text-ui font-medium">Instructions</label>
           <span className="text-label text-faint">{customized ? "Customized" : "Default"}</span>

@@ -112,7 +112,7 @@ export function ToolsSection() {
           <div className="min-w-0 flex-1">
             <h3 className="text-ui font-medium">Services</h3>
             <p className="mt-0.5 text-label leading-relaxed text-muted-foreground">
-              Work context for every agent, through each agent’s own sign-in. Google uses a signed-in local browser session.
+              Connect each agent to the services it needs. Google uses your local browser sign-in.
             </p>
           </div>
           <Action tone="tonal" size="xs" disabled={state.status === "loading"} onClick={() => void integrations.load()}>

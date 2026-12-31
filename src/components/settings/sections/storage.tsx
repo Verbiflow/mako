@@ -26,7 +26,7 @@ export const section = {
     { title: "Thread scratch and Fins' data", anchor: "thread-scratch", keywords: ["scratch", "data folder", "days", "fins", "data"] },
     { title: "Rewind checkpoints", keywords: ["rewind", "checkpoint", "gb", "budget"] },
     { title: "Worktrees when work is done", anchor: "worktrees-when-done", keywords: ["worktree", "saved worktrees", "retire", "finished", "days", "fins", "archived", "packages", "checkout"] },
-    { title: "What can go", shortcut: "What can go", keywords: ["reclaim", "free up", "delete", "full"] },
+    { title: "What can go", shortcut: "Review cleanup", keywords: ["reclaim", "free up", "delete", "full"] },
     { title: "Folders", shortcut: "Folders", keywords: ["folder", "size", "bytes", "gigabytes", "records", "Cursor"] },
   ],
   Component: function StoragePage() {

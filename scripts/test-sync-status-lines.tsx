@@ -30,7 +30,7 @@ const whole = [tier("now", 2, 3, 3, 3), tier("day", 9, 14, 14, 14), tier("week",
 // 1. Catching up: the Thread at work and today's are in; this week's and the rest go, the older sessions read first.
 let html = draw({ state: "syncing", sessions: 75, tiers: [whole[0]!, whole[1]!, tier("week", 31, 58, 40, 9, 45)], sending: 2, stale: 1, lastSuccessAt: minutesAgo(0.1), failures: [], backfill: { sessions: 5_012, done: 1_880, startedAt: minutesAgo(8) } })
 let said = text(html)
-assert.match(said, /Your last 7 days, in the cloud/)
+assert.match(said, /Threads active in the last 7 days/)
 assert.match(said, /Catching up/)
 assert.match(said, /Working now\n2 Threads · 3 Sessions\nAll 2 Threads/)
 assert.match(said, /Today\n9 Threads · 14 Sessions\nAll 9 Threads/)
