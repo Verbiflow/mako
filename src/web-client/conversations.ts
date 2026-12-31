@@ -117,7 +117,9 @@ export class WebConversations {
   readonly #deviceId: string
   /** The account whose Threads these are: what this browser keeps of them is kept under it (`kept-pages.ts`). */
   readonly #account: string
-  /** Pages read and not kept yet, by conversation: kept a moment after, the newest of a burst once. */
+  readonly #stopKeeping: () => void
+  #stopped = false
+  /** Hold the newest page of a burst until the screen has drawn it. */
   readonly #keeping = new Map<string, ReturnType<typeof setTimeout>>()
   readonly #row: (conversation: string) => ListedSession | undefined
   readonly #listeners = new Set<(event: HostEvent) => void>()
@@ -146,12 +148,15 @@ export class WebConversations {
     this.#row = options.row
     // Every newest page read is kept for the next visit, a moment later so a burst of reads (a resync, a reconnect)
     // is kept once and the work stays off the frame that draws it.
-    keepLivePages((page) => {
+    this.#stopKeeping = keepLivePages((page) => {
       const conversation = page.session.id
+      const owner = this.#pageOwner(conversation)
+      if (!owner) return
       clearTimeout(this.#keeping.get(conversation))
       this.#keeping.set(conversation, setTimeout(() => {
         this.#keeping.delete(conversation)
-        keepPage(this.#account, page).catch((error) => console.warn("[mako] a Thread's page wasn't kept for the next visit", error))
+        if (this.#pageOwner(conversation) !== owner) return
+        keepPage(this.#account, page, owner).catch((error) => console.warn("[mako] a Thread's page wasn't kept for the next visit", error))
       }, KEEP_AFTER_MS))
     })
     this.#copies = new WebCopies({ gateway: options.gateway, retold: (conversation) => this.#retold(conversation) })
@@ -242,6 +247,14 @@ export class WebConversations {
    * its copy for `ASLEEP_MS`, then asked again.
    */
   async #answerFor(conversation: string, channel: string, args: unknown[]): Promise<Json | CopyAnswer | null | undefined> {
+    if (channel === "mako:live-read" || channel === "mako:live-snapshot") {
+      const row = this.#row(conversation)
+      const answer = await this.#answerOf(conversation, channel, args)
+      const current = this.#row(conversation)
+      if (row && (!current || current.thread !== row.thread || current.session !== row.session || listedOwner(current).stream !== listedOwner(row).stream))
+        throw new Error("This Thread changed. Open it from the current list and try again.")
+      return answer
+    }
     if (channel !== "mako:live-prompt") return this.#answerOf(conversation, channel, args)
     // A message sent: how long until the device that runs its Thread took it, or the account kept it (`web.send`).
     const began = performance.now()
@@ -513,6 +526,24 @@ export class WebConversations {
     await whileBusy(this.call(conversation, "mako:thread-archive", [{ id: crypto.randomUUID(), target: { kind: "live", id: conversation }, archived: true }]))
   }
 
+  /** A repeated conversation ID on two devices cannot identify a safe preview. */
+  #pageOwner(conversation: string): string | undefined {
+    const list = accountListStore.get()
+    if (this.#stopped || list.accountId !== this.#account || list.phase === "signed-out") return
+    const row = this.#row(conversation)
+    if (!row) return
+    const owner = listedOwner(row).stream
+    if (list.rows.some((other) => other.conversation === conversation && listedOwner(other).stream !== owner)) return
+    return owner
+  }
+
+  stopKeeping(): void {
+    this.#stopped = true
+    this.#stopKeeping()
+    for (const timer of this.#keeping.values()) clearTimeout(timer)
+    this.#keeping.clear()
+  }
+
   /**
    * Opens a Session on screen: listed as a window lists it, its owner's stream followed from now, its snapshot read
    * (the newest page; earlier ones by the page as the person scrolls), and made the active conversation, whose
@@ -528,9 +559,15 @@ export class WebConversations {
     this.#sync(conversation, false)
     // Nothing held (a cold start): the page this browser kept on its last visit draws as soon as it's read from
     // storage, until the owner's answer replaces it.
-    if (!acpStore.get().conversations[conversation]?.hydrated)
-      void keptPage(this.#account, conversation).then((page) => page && previewKeptPage(conversation, page), () => undefined)
+    const held = acpStore.get().conversations[conversation]
+    const owner = session.owner.stream
+    let closed = false
+    if (!held?.hydrated && !held?.blocks.length && this.#pageOwner(conversation) === owner)
+      void keptPage(this.#account, conversation, owner).then((page) => {
+        if (page && !closed && this.#pageOwner(conversation) === owner) previewKeptPage(conversation, page)
+      }, () => undefined)
     return () => {
+      closed = true
       stop()
       if (acpStore.get().activeKey === conversation) acp.deactivate(personNow())
     }

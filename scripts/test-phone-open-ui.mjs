@@ -232,6 +232,34 @@ async function checkOpen() {
         await navigate(window, `${new URL("scripts/phone-open.html", process.env.MAKO_OPEN_URL).href}?theme=${theme}&turns=${turns}&answer=${ANSWER_MS}${place === "machine" ? "&machine" : ""}`)
         await until("Boolean(document.querySelector('[data-open-thread]'))", "the fixture")
         await evaluate("document.fonts.ready.then(() => true)")
+        if (theme === "dark" && place === "mac" && turns === 40) {
+          const returns = await evaluate(`(async () => {
+            const {watchReturns} = await import("/src/web-client/resume.ts")
+            const events = []
+            const stop = watchReturns({hidden: () => events.push("hidden"), returned: kind => events.push(kind)})
+            for (const persisted of [false, false, true]) {
+              dispatchEvent(new PageTransitionEvent("pagehide"))
+              dispatchEvent(new PageTransitionEvent("pagehide"))
+              dispatchEvent(new PageTransitionEvent("pageshow", {persisted}))
+              dispatchEvent(new Event("focus"))
+            }
+            stop()
+            return events
+          })()`)
+          assert.deepEqual(returns, ["hidden", "probe", "hidden", "probe", "hidden", "long"], "each switch unparked the list once, even within a second")
+          const pages = await evaluate(`(async () => {
+            const {keepPage, keptPage, forgetPages} = await import("/src/web-client/kept-pages.ts")
+            const save = (account, id, revision) => keepPage(account, {session: {id}, revision}, "studio")
+            const read = async (account, id, owner = "studio") => (await keptPage(account, id, owner))?.revision ?? null
+            await save("other", "0", 9)
+            for (let i = 0; i < 9; i++) await save("here", String(i), 1)
+            await save("here", "8", 2)
+            const result = [await read("here", "0"), await read("here", "8"), await read("here", "8", "laptop"), await read("other", "8")]
+            await forgetPages("here")
+            return [...result, await read("here", "8"), await read("other", "0")]
+          })()`)
+          assert.deepEqual(pages, [null, 2, null, null, null, 9], "only the newest eight, isolated by account and device, cleared on sign-out")
+        }
         const said = []
         for (const [label, held] of [["first", false], ["again", true], ["after letting it go", false], ["once more", true]]) {
           // Let go once the read the last open asked of its owner is answered: while one is out, nothing is let go
@@ -272,6 +300,7 @@ async function checkOpen() {
           const digest = "[data-phone-digest] > button"
           await until(`document.querySelector(${JSON.stringify(digest)})?.getAttribute('aria-expanded') === 'false'`, `${where}: its digest, folded`)
           assert.match(await evaluate(`document.querySelector(${JSON.stringify(digest)}).innerText`), /\d+ needs? you/, `${where}: its digest's line says what needs the person`)
+          assert.doesNotMatch(await evaluate(`document.querySelector(${JSON.stringify(digest)}).innerText`), /in progress/, "the folded phone digest puts decisions first")
           await tap(digest)
           await until(`document.querySelector(${JSON.stringify(digest)}).getAttribute('aria-expanded') === 'true' && document.querySelector('[data-phone-digest]').innerText.includes('Needs you')`, `${where}: its digest, opened`)
           await capture(`apex-digest-open-${place}.png`)

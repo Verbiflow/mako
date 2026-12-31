@@ -364,7 +364,23 @@ account, a second after the Mac's page lands; keeping one never subscribes to
 anything. The kept page is drawn through the live door (`previewKeptPage` in
 `state/live-recovery.ts`) only while the read is out, never over content
 already drawn and never once the Thread has its Mac's page, which then
-replaces it. Signing out forgets them. `scripts/test-live-door.ts` holds this.
+replaces it. Each key includes the account, conversation, owner stream and
+save time. Eviction reads only keys so saving one page doesn't deserialize
+the others. Old keys without an owner are ignored and removed on the next
+write. Closing the screen cancels its preview. Signing out or losing the
+sign-in cancels queued saves and forgets the pages. A fresh launch still
+confirms the account before showing any cached content.
+
+Returning to a phone keeps the reader's place. Tapping a notification or
+opening a Thread still goes to the newest message. A hide parks the list
+even if the app was visible for less than a second, so each hide needs its
+own wake. Only duplicate signals for the same return share a repaint.
+While the list locates a Thread opened by link, its transcript placeholder
+fills the space under the title. In an Apex the folded phone digest shows
+pending decisions and plan items first. Expand it for the purpose, new
+work and progress. `scripts/test-phone-open-ui.mjs` covers the cache,
+quick returns and digest, and `scripts/test-live-door.ts` covers the
+handoff to live content.
 
 Coming back after more than ten seconds away (`LONG_AWAY_MS` in `resume.ts`),
 the old socket gets 700 ms (`LONG_RETURN_ANSWER_MS`) to answer its probe

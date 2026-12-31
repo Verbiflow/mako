@@ -3028,6 +3028,21 @@ test("the browser's Settings are the sections a browser reaches, under the deskt
     assert.equal(sectionForLink(sections, old)?.id, now, `${old} opens ${now}`)
 })
 
+test("a phone drops a late history reply after the conversation changes devices without asking again", async t => {
+  const gateway = new Gateway({ origin: "https://example.test", connect: async () => { throw Error("No network") } })
+  let listed = row(81, { thread: uuid(810), runsOn: { kind: "device", deviceId: STUDIO } })
+  const web = new WebConversations({ gateway, deviceId: uuid(7), account: uuid(2), row: () => listed })
+  const answer = Promise.withResolvers<null>()
+  const reads = t.mock.method(web, "call", () => answer.promise)
+  const opening = web.bridge.liveSnapshot(listed.conversation)
+  listed = { ...listed, runsOn: { kind: "device", deviceId: uuid(91) } }
+  answer.resolve(null)
+  await assert.rejects(opening, /Thread changed/)
+  assert.equal(reads.mock.callCount(), 1)
+  web.stopKeeping()
+  gateway.close()
+})
+
 test("a duplicate conversation never captures or marks the first device in the phone list", async t => {
   const before = accountListStore.get()
   t.after(() => accountListStore.set(before))

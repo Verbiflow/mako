@@ -9,7 +9,6 @@ import { useWebClient } from "./client"
 import { useKeyboardInset } from "./keyboard"
 import { ThreadList } from "./list"
 import { followNotices } from "./open-notice"
-import { RETURNED_EVENT, returnedOf } from "./resume"
 import { parseRoute, routeHref, useForm, useRoute, type ScreenRoute, type WebForm } from "./route"
 import { deskReviewCode, touchReviewCode } from "./review-open"
 import { ScreenStack } from "./screens"
@@ -184,15 +183,6 @@ export function WebApp() {
       }),
     [client]
   )
-  // Back in front after being away, the open conversation lands on its newest message, as it does when it's opened.
-  useEffect(() => {
-    if (desk) return
-    const returned = (event: Event) => {
-      if ((returnedOf(event)?.away ?? 0) > 0) landTranscriptsAtEnd()
-    }
-    window.addEventListener(RETURNED_EVENT, returned)
-    return () => window.removeEventListener(RETURNED_EVENT, returned)
-  }, [desk])
   // Under a finger, taps in an open conversation land as the finger lifts, so its redraws while it works never lose one.
   useEffect(() => {
     const root = document.querySelector<HTMLElement>(".web-app")

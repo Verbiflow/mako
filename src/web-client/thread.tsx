@@ -100,11 +100,11 @@ export function ThreadScreen({ threadId, sessionId, onBack, onSession, onOpenThr
     return (
       <div className="flex min-h-0 flex-1 flex-col bg-surface">
         <ThreadBar onBack={wide ? undefined : onBack} title={starting ? `Starting on ${starting}…` : phase === "live" ? "Not in your list" : "Opening…"} subtitle={undefined} headingRef={heading} />
-        {starting ? (
+        {starting || phase !== "live" ? (
           <TranscriptLoading />
-        ) : phase === "live" ? (
+        ) : (
           <p className="mx-auto max-w-[340px] px-6 pt-20 text-center text-ui text-muted-foreground">This Thread isn't in your list any more. It may have been archived or closed on another device.</p>
-        ) : null}
+        )}
       </div>
     )
   }
@@ -154,7 +154,7 @@ export function ThreadScreen({ threadId, sessionId, onBack, onSession, onOpenThr
         />
         <OriginCrumb thread={thread} session={session} onOpen={onOpenThread} />
         {thread.sessions.length > 1 ? <SessionSwitcher thread={thread} current={session} wide={wide} onSession={onSession} onAdd={addingTo ? () => setAdding(true) : undefined} /> : null}
-        {thread.archived ? null : <PhoneApexDigest thread={thread} session={session} onOpenFin={openChild} />}
+        {thread.archived ? null : <PhoneApexDigest compact={!wide} thread={thread} session={session} onOpenFin={openChild} />}
         {thread.archived ? null : <PhoneApexQuiet thread={thread} />}
         <RoutedOpenContext value={openChild}>
           <ThreadBody thread={thread} session={session} openedBy={sessionId === undefined ? "screen" : "person"} onSession={onSession} />
