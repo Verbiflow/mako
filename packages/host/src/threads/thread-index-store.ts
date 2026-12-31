@@ -64,6 +64,7 @@ const TextSchema = z.lazy(() => z.object({ key: z.string(), version: z.string(),
 const ValueSchema = z.lazy(() => z.object({ value: z.string() }))
 const VersionSchema = z.lazy(() => z.object({ version: z.string() }))
 const KeyVersionSchema = z.lazy(() => z.object({ key: z.string(), version: z.string() }))
+const StoredExcerptSchema = z.lazy(() => z.object({ thread: z.string(), version: z.string(), same: z.number() }))
 const ThreadSchema = z.lazy(() => z.object({ thread: z.string() }))
 const UnplacedSchema = z.lazy(() => z.object({ thread: z.string(), path: z.string() }))
 const UserVersionSchema = z.lazy(() => z.object({ user_version: z.number() }))
@@ -247,10 +248,17 @@ export class ThreadIndexStore {
   /** A source's excerpt for `thread`, replacing what it said before, wherever that was. */
   setText(key: string, thread: string, version: string, text: string): void {
     this.write(() => {
-      const before = ThreadSchema.safeParse(this.#sql("SELECT thread FROM texts WHERE key = ?").get(key)).data?.thread
+      // A tool result or a reply growing past the excerpt cap can advance the
+      // journal version without changing any searchable words. Compare in
+      // SQLite so the prior excerpt stays there even when it has changed.
+      const before = StoredExcerptSchema.safeParse(this.#sql("SELECT thread, version, text = ? AS same FROM texts WHERE key = ?").get(text, key)).data
+      if (before?.thread === thread && before.same) {
+        if (before.version !== version) this.#sql("UPDATE texts SET version = ? WHERE key = ?").run(version, key)
+        return
+      }
       this.#sql("INSERT INTO texts VALUES (?, ?, ?, ?) ON CONFLICT(key) DO UPDATE SET thread = excluded.thread, version = excluded.version, text = excluded.text")
         .run(key, thread, version, text)
-      for (const each of new Set([before, thread])) {
+      for (const each of new Set([before?.thread, thread])) {
         const row = each && this.#row(each)
         if (row) this.#reindex(row)
       }

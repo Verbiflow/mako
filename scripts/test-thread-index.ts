@@ -51,6 +51,44 @@ async function until(check: () => Promise<boolean>, what: string): Promise<void>
 }
 
 try {
+  // Journal versions can advance past the excerpt cap. Only new words
+  // or a new owner need to change the full-text index.
+  {
+    const path = join(root, "excerpts.sqlite")
+    const store = new ThreadIndexStore(path)
+    store.upsert([{ thread: "one", origin: "local" }, { thread: "two", origin: "local" }])
+    const changes = () => store.db.prepare("SELECT total_changes() AS n").get()!.n
+    const key = "journal:source"
+    store.setText(key, "one", "v1", "lighthouse 🌊")
+    const before = Number(changes())
+    store.setText(key, "one", "v1", "lighthouse 🌊")
+    assert.equal(changes(), before, "an identical refresh writes nothing")
+    store.setText(key, "one", "v2", "lighthouse 🌊")
+    assert.equal(changes(), before + 1, "only the source version changes")
+    assert.equal(store.textVersions("journal:").get(key), "v2")
+    assert.throws(() => store.write(() => {
+      store.setText(key, "one", "v3", "lighthouse 🌊")
+      store.setText(key, "two", "v4", "rollback")
+      throw new Error("abort batch")
+    }), /abort batch/)
+    assert.equal(store.textVersion(key), "v2")
+    assert.equal(store.search({ query: "lighthouse" }).hits[0]?.thread, "one")
+    assert.equal(store.search({ query: "rollback" }).total, 0)
+    store.setText(key, "one", "v2", "seaside")
+    assert.equal(store.search({ query: "lighthouse" }).total, 0, "a version alone cannot prove equality")
+    store.setText(key, "two", "v2", "seaside")
+    store.setText(key, "two", "v3", "seaside")
+    store.close()
+
+    const reopened = new ThreadIndexStore(path)
+    assert.equal(reopened.textVersion(key), "v3")
+    assert.deepEqual(reopened.search({ query: "seaside" }).hits.map((hit) => hit.thread), ["two"])
+    reopened.forget(["two"])
+    assert.equal(reopened.textVersion(key), undefined)
+    assert.equal(reopened.search({ query: "seaside" }).total, 0)
+    reopened.close()
+  }
+
   // ── The excerpt: the opening prompt, the newest reply, then older turns; a steer is no turn of its own. ──
   const old = randomUUID()
   const blocks: Entry[] = [
