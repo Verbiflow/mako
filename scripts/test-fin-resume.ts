@@ -8,6 +8,7 @@ import type { AgentCaller, ChildState } from "@mako/host/contracts/agents"
 import type { AgentsSendResult } from "@mako/host/contracts/agent-tools"
 import { ThreadIdSchema } from "@mako/host/contracts/thread-identity"
 import { FROM_AGENTS } from "@mako/host/conversations/agent-wakes"
+import { largeResumeBranch } from "./lib/large-resume-branch.ts"
 import { AgentsWorld, type Script } from "./lib/agents-world.ts"
 
 /**
@@ -120,7 +121,10 @@ try {
 
   // Resumed after its turn failed: the account says so, with why.
   {
+    const repo = join(root, "after failure")
+    largeResumeBranch(repo, 12_000)
     const f = await fixture("after-failure", {
+      cwd: repo,
       first: async (world, conversation) => {
         await world.agents.report(world.caller(conversation), { status: "failed", summary: "The labeler crashed on snippet 212.", clientKey: "crash" })
         return "Crashed."
@@ -131,6 +135,7 @@ try {
     sent(await f.world.agents.send(f.apex.caller, { to: "labels", text: "Skip 212 and go on.", clientKey: "go" }))
     await until("its resumed turn", () => f.finPrompts().length === 2)
     assert.ok(f.finPrompts()[1]!.includes("[mako · resumed after a failure just now]\nYour last turn failed just now (The labeler crashed on snippet 212.)"), f.finPrompts()[1])
+    assert.match(f.finPrompts()[1]!, /1 ahead of origin\/main and 1 behind/)
     await until("it to finish", () => { const now = f.state(); return now?.kind === "ended" && now.outcome === "done" })
     await f.world.close()
   }
@@ -162,7 +167,7 @@ try {
     const repo = join(root, "branch-moved")
     mkdirSync(repo, { recursive: true })
     git(repo, "init", "-q", "-b", "main")
-    writeFileSync(join(repo, ".git", "info", "exclude"), "journals/\nthreads.sqlite*\nnative/\n")
+    writeFileSync(join(repo, ".git", "info", "exclude"), "journals/\nthreads.sqlite*\nnative/\nuser/\n")
     writeFileSync(join(repo, "labels.json"), "{}\n")
     writeFileSync(join(repo, "README.md"), "Labels\n")
     git(repo, "add", ".")
