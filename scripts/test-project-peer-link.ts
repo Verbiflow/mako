@@ -11,7 +11,8 @@ import { decodeRuntimeValue } from "@mako/host/contracts/runtime-value"
 import { hostCallReplay } from "@mako/host/contracts/host-call-policy"
 import { declareProjectMail, samePin } from "@mako/host/conversations/project-enrollment"
 import { projectPeerLink } from "@mako/host/conversations/project-peer-link"
-import { ProjectPeers, projectNotice, registerProjectPeers } from "@mako/host/conversations/project-peers"
+import { makoNote } from "@mako/host/conversations/mako-note"
+import { peerScope, ProjectPeers, projectNotice, registerProjectPeers } from "@mako/host/conversations/project-peers"
 
 const projectId = "github.com/acme/project"
 const owner = "account"
@@ -35,6 +36,9 @@ let probes = 0
 let sends = 0
 let listings = 0
 let offline = false
+let held: Promise<void> | undefined
+let directCalls = 0
+let bytes = 0
 let via = "desktop"
 let signed = true
 let changed = false
@@ -68,6 +72,9 @@ async function device(here: typeof a, title: string) {
       listings: async () => { listings++; return rows },
       direct: async (target, args, current) => {
         assert.ok(current())
+        directCalls++
+        bytes += Buffer.byteLength(JSON.stringify(args))
+        if (held) await held
         if (offline) throw new Error("Offline")
         const write = peerWrite.safeParse(args[0]).success
         if (!write) probes++
@@ -78,6 +85,7 @@ async function device(here: typeof a, title: string) {
         const value = await methods.get(target)!.invoke("mako:project-peer", [...args], "gateway:" + via + ":" + here.device)
         if (changed) state.owner = "other"
         if (write && lost) throw new Error("Lost reply")
+        bytes += Buffer.byteLength(JSON.stringify(value))
         return decodeRuntimeValue(value)
       },
     }),
@@ -87,10 +95,14 @@ async function device(here: typeof a, title: string) {
   const [one, two] = InMemoryTransport.createLinkedPair()
   const authority = { caller: () => state.live && state.owner === owner ? grant : undefined, read, canContact, link }
   registerProjectPeers(server, box, authority)
+  const note = makoNote({
+    cloudMachine: false, ownSlot: () => true, controlLine: () => undefined, launchedWith: () => undefined,
+    notices: () => [], projectNotice: () => box.waiting(here.thread) ? projectNotice(box, async () => ({ grant, authority })) : undefined,
+  })
   await Promise.all([server.connect(one), client.connect(two)])
   return {
-    state,
-    notice: () => projectNotice(box, async () => ({ grant, authority })),
+    state, box, authority,
+    prompt: () => note("binding", here.thread, { role: "thread" }),
     async call(name: string, args: Record<string, string> = {}) {
       const response = await client.callTool({ name, arguments: args })
       return result.parse(response.content)[0].text
@@ -150,22 +162,47 @@ try {
   assert.match(await first.call("project_send", message), /replay/)
   assert.match(await first.call("project_send", { ...message, text: "changed" }), /conflict/)
   assert.equal((await second.call("project_inbox")).match(/fixture evidence/g)?.length, 1)
+  for (const mode of ["offline", "slow"] as const) {
+    const gate = Promise.withResolvers<void>()
+    offline = mode === "offline"
+    held = offline ? undefined : gate.promise
+    const requests = directCalls
+    const payload = bytes
+    const reads = listings
+    const start = performance.now()
+    const prompt = await second.prompt()
+    console.log({ mode, ms: performance.now() - start, calls: directCalls - requests, bytes: bytes - payload,
+      listings: listings - reads, context: Buffer.byteLength(prompt.projectNotice?.text ?? "") })
+    assert.equal(directCalls, requests)
+    assert.equal(listings, reads)
+    assert.equal(bytes, payload)
+    const notice = prompt.projectNotice
+    assert.ok(notice && notice.text.includes("project_inbox"))
+    assert.ok(!notice.text.includes(a.thread))
+    assert.doesNotMatch(notice.text, /build|fixture evidence/)
+    if (offline) {
+      second.state.live = false
+      assert.equal(notice.submit(), false)
+      second.state.live = true
+    } else assert.ok(notice.submit())
+    held = undefined
+    gate.resolve()
+  }
   offline = true
   assert.match(await second.call("project_inbox"), /access/)
-  assert.equal(await second.notice(), undefined)
+  assert.equal((await second.prompt()).projectNotice, undefined)
   offline = false
   assert.match(await second.call("project_inbox"), /fixture evidence/)
   first.state.live = false
   assert.doesNotMatch(await second.call("project_inbox"), /fixture evidence/)
-  assert.equal(await second.notice(), undefined)
+  assert.equal((await second.prompt()).projectNotice, undefined)
   first.state.live = true
-  const notice = await second.notice()
-  assert.match(notice!.text, /fixture evidence/)
   second.state.paired = false
-  assert.equal(notice!.submit(), false)
+  assert.doesNotMatch(await second.call("project_inbox"), /fixture evidence/)
   second.state.paired = true
-  assert.ok((await second.notice())?.submit())
-  assert.equal(await second.notice(), undefined)
+  const caughtUp = await second.call("project_inbox")
+  assert.equal(caughtUp.match(/fixture evidence/g)?.length, 1)
+  assert.equal((await second.prompt()).projectNotice, undefined)
   const progress = { ...message, kind: "progress", text: "same progress" }
   for (let i = 0; i < 32; i++)
     assert.match(await first.call("project_send", { ...progress, clientKey: "progress-" + i }), i ? /coalesced/ : /stored/)
@@ -179,6 +216,46 @@ try {
   const resumed = await second.call("project_inbox")
   assert.match(resumed, /new blocker/)
   assert.doesNotMatch(resumed, /fixture evidence/)
+  // One already verified remote row, a synthetic backlog, then an urgent local finding.
+  const local = randomUUID()
+  const grant = second.state.grant
+  const view = await second.authority.read()
+  view.threads.push({ threadId: local, title: "Local", parentThreadId: randomUUID() })
+  const scope = peerScope(grant, view)
+  const members = new Map(scope.members).set(a.thread, "Tester")
+  const authority = { ...second.authority, read: async () => view, canContact: (sender: string) => sender === local }
+  const resolve = async () => ({ grant, authority })
+  const total = 1000
+  for (let i = 1; i < total; i++) {
+    assert.equal(second.box.send({ ...scope, members, self: a.thread }, {
+      ...message, kind: "evidence", text: "remote ".repeat(128), clientKey: prefix + ":busy-" + i,
+    }), "stored")
+  }
+  assert.equal(second.box.send({ ...scope, self: local }, {
+    ...message, kind: "blocker", text: "Local failure", clientKey: prefix + ":local",
+  }), "stored")
+  const calls = directCalls
+  const started = performance.now()
+  const cpu = process.cpuUsage()
+  const batch = await projectNotice(second.box, resolve)
+  assert.ok(batch && batch.text.includes("Local failure"))
+  assert.doesNotMatch(batch.text, /new blocker|remote /)
+  assert.equal(batch.text.match(/other desktops/g)?.length, 1)
+  assert.ok(batch.submit())
+  const spent = process.cpuUsage(cpu)
+  const elapsed = performance.now() - started
+  assert.equal(second.box.waiting(b.thread), false)
+  assert.equal(directCalls, calls)
+  let retained = 0
+  let after: string | undefined
+  for (;;) {
+    const page = second.box.read({ ...scope, members }, after)
+    retained += page.messages.length
+    after = page.cursor
+    if (!page.more) break
+  }
+  assert.equal(retained, total + 1)
+  console.log({ retained, elapsed, cpuMs: (spent.user + spent.system) / 1000, contextBytes: Buffer.byteLength(batch.text) })
   changed = true
   assert.doesNotMatch(await search(), /Builder/)
   console.log("Cross-parent MCP discovery, direction, revocation, reconnect, loss and late account change passed")

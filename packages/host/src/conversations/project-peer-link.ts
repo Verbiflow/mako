@@ -134,9 +134,7 @@ export function projectPeerLink(methods: MethodTable, mailbox?: Pick<ProjectPeer
         const peer = found.safeParse(result).data
         if (peer && account.current() && allowed(endpoint, request, source, account)) {
           members.set(target.thread, peer.title)
-          verified?.({ source, target, enrollment: peer.recipient,
-            current: () => !!trust.projectDevice(target.device, target.thread) && allowed(endpoint, request, source, account),
-          })
+          verified?.({ source, target, enrollment: peer.recipient })
         }
         // Do not issue a cursor past mail we could not check after a disconnection.
         if (!peer && result !== "access" && direction === "to") return new Map<string, string>()

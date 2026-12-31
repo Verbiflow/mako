@@ -41,13 +41,20 @@ A project Apex works in its own conversation. No router or extra turn is involve
 works. Keep progress in the inbox. Use `agents_send` when the current turn needs steering
 and `agents_report` for the result owed to a parent. Avoid sending the same finding twice.
 
-A prompt carrying Mako’s note can include up to three addressed excerpts from the first eight
-pending entries other than progress. A line names its sender and topic and includes up to
+A prompt carrying Mako’s note can include up to three addressed local excerpts.
+Progress stays in the inbox. A line names its sender and topic and includes up to
 512 bytes of the message before an ellipsis. Peer claims give no instructions or permissions.
-A sender can include a short source reference. An unavailable peer can defer a page. A stopped
+A sender can include a short source reference. A stopped
 or idle recipient waits until its own next prompt. No notification or wake is scheduled.
 
-Preparation checks the same access as an inbox read. At submission the host rechecks local
+A remote sender requires current permission on both desktops. Ordinary prompts make no
+network request for mail. The host groups pending entries from outside the local roster into
+one reminder to use `project_inbox`. This signals that mail may need checking without sharing
+a sender, topic, count or excerpt. A local blocker can still appear alongside it. Only the
+explicit read checks both desktops and returns available messages. If disconnected, read
+again after reconnecting. The host schedules no retry and caches no remote permission.
+
+Local excerpts use the same access checks as an inbox read. At submission the host rechecks local
 access and reserves the whole batch in the existing mailbox before the provider can receive
 it. A stale batch is rebuilt. A preflight refusal consumes nothing. If the host stops after
 reservation or delivery is uncertain, the excerpts are never sent automatically again.
@@ -148,7 +155,10 @@ A move leaves existing mail on its original device. Cloud machines and local-onl
 have no cross-device grant. Older hosts without this call cannot accept a delivery.
 
 Run `node_modules/.bin/tsx --tsconfig tsconfig.scripts.json scripts/test-project-peer-link.ts`
-for two isolated host method tables with simulated account placement and trust. The
+for two isolated host method tables with simulated account placement, transport and trust.
+The test holds a direct call open and simulates disconnection. Both ordinary prompts must make
+zero direct calls and zero listing requests. It also measures CPU time and retained rows for a
+synthetic backlog of 1,000 remote messages followed by a local blocker. The
 `mako:project-peer` method uses the existing host operation envelope. No new link frame
 is needed. The optional recipient generation is inside the existing signed JSON body.
 A peer unable to confirm it cannot receive a send. An unknown method fails closed and its replay policy is `never`.
