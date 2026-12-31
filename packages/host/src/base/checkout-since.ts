@@ -37,10 +37,10 @@ export async function branchSince(given: string, since: number): Promise<BranchC
   return Promise.all(repositories.map((repository) => branchOf(folder, repository, since)))
 }
 
-/** A folder as Git names it (`/private/var` for `/var` on macOS), so repositories are named relative to it. */
+/** Resolve both roots on disk so a Windows short name and Git's long name describe the same checkout. */
 function real(folder: string): string {
   try {
-    return realpathSync(folder)
+    return realpathSync.native(folder)
   } catch {
     return folder
   }
@@ -62,7 +62,7 @@ function git(cwd: string, args: readonly string[], input?: string): Promise<stri
 
 async function repositoriesOf(folder: string): Promise<string[]> {
   const top = (await git(folder, ["rev-parse", "--show-toplevel"]))?.trim()
-  if (top) return [top]
+  if (top) return [real(top)]
   let entries: string[]
   try {
     entries = readdirSync(folder)
