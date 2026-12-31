@@ -105,6 +105,7 @@ export type Script = (turn: ScriptedTurn) => Promise<string> | string
 
 /** One of a harness's accounts as the world's person keeps it: at its limit until `spentUntil` (null: no reset named). */
 export interface WorldAccount {
+  unusable?: boolean
   name: string
   portableIdentity?: string
   spentUntil?: number | null
@@ -537,6 +538,7 @@ export class AgentsWorld {
           return (this.options.accounts?.[harness] ?? []).map((account) => ({
           name: account.name,
           label: account.name,
+          ...(account.unusable && { unusable: true }),
           active: account.name === (this.options.selected?.[harness] ?? "default"),
           ...(account.spentUntil !== undefined && (!account.spentModel || account.spentModel === model) && { spent: { until: account.spentUntil } }),
           }))

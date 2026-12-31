@@ -6,7 +6,7 @@ import { join, relative } from "node:path"
 import { transcriptNote, type ThreadRef } from "@mako/sessions"
 import { readMessage, writeMessage } from "@mako/sessions/context-wire"
 import { threadReferenceId, threadToken, writeReference } from "@mako/sessions/thread-references"
-import type { AgentCaller } from "@mako/host/contracts/agents"
+import { FINISHED_CLOSE, type AgentCaller } from "@mako/host/contracts/agents"
 import type { LiveSnapshot } from "@mako/host/contracts/live-conversations"
 import type { AgentMoved, AgentsMoveInput, AgentsMoveResult } from "@mako/host/contracts/agent-tools"
 import { ActorSchema, SessionIdSchema, ThreadIdSchema } from "@mako/host/contracts/thread-identity"
@@ -217,6 +217,65 @@ async function everyPair(): Promise<void> {
 
 /** Cases that only one pair needs: what's refused, a repeat, `all`, a Stop landing as it moves. */
 async function refusals(): Promise<void> {
+  {
+    const identity = "a".repeat(64)
+    const accounts: WorldAccount[] = [{ name: "default", portableIdentity: identity }, { name: "old" }, { name: "out", unusable: true }, { name: "full", spentUntil: null, spentModel: "large" }]
+    const f = await fixture("claude", {
+      startAccount: "old", accounts: { claude: accounts },
+      script: turn => {
+        if (turn.text.includes("You're fin:second")) turn.world.endWith(turn.conversation, { fail: "Work failed" })
+        return "Done"
+      },
+      catalogs: { claude: [{ id: "large", label: "Large", options: [] }] },
+    })
+    await f.world.settle(40, 20_000)
+    const second = await f.world.agents.start(f.apex.caller, { brief: { objective: "Another task" }, name: "second", harness: "claude", account: "old", cwd: f.world.root, clientKey: "second" })
+    assert.ok(!("refused" in second) && second.conversation)
+    await until("the other Fin to fail", () => f.world.live.session(second.conversation!)?.status === "failed")
+    const before = snapshotOf(f)
+    const pin = () => f.world.live.pinnedAccount(before.conversation, "claude")
+    const count = f.prompts().length
+    moved(await move(f, "claude", randomUUID(), { model: "large" }))
+    assert.equal(f.world.live.session(before.conversation)?.settings?.model, "large")
+    const here = moved(await move(f, "claude"))
+    assert.match(here.hears, /default .*active.*old .*pinned/)
+    assert.equal(pin(), "old")
+    f.world.store.keepEdge({ ...f.world.store.edges().of(before.child)!, closedAt: Date.now(), closedReason: FINISHED_CLOSE })
+    accounts.splice(1, 1)
+    for (const account of [undefined, "abc", "out"]) {
+      const answer = await move(f, "claude", randomUUID(), { account })
+      assert.ok("refused" in answer && answer.refused === "unavailable", JSON.stringify(answer))
+      assert.match(answer.why, /default.*active/)
+      assert.doesNotMatch(answer.why, /\b(out|full|abc)\b|login:/)
+      assert.equal(pin(), "old")
+    }
+    const selected = { account: "login:" + identity }
+    accounts.push({ name: "duplicate", portableIdentity: identity })
+    assert.ok("refused" in await move(f, "claude", randomUUID(), selected))
+    accounts.pop()
+    const bulk = await f.world.agents.move(f.apex.caller, { all: true, harness: "claude", clientKey: "recover", ...selected })
+    assert.ok(!("refused" in bulk), JSON.stringify(bulk))
+    assert.deepEqual(bulk.moved.map(row => row.child).sort(), [before.child, second.child].sort())
+    assert.ok(bulk.moved.every(row => row.state === "moved"))
+    assert.equal(f.world.live.pinnedAccount(second.conversation, "claude"), "default")
+    assert.equal(moved(await move(f, "claude", randomUUID(), selected)).state, "here")
+    assert.equal(pin(), "default")
+    assert.ok(f.world.store.edges().of(before.child)?.closedAt)
+    const control = f.world.live.snapshot(before.conversation)?.control
+    assert.equal(control?.bindings.find(binding => binding.id === control.activeBindingId)?.approvedLogin, selected.account)
+    await sameFin(f, before, "claude")
+    assert.equal(f.world.live.session(before.conversation)?.settings?.model, "large")
+    assert.equal(f.prompts().length, count)
+    const sent = await f.world.agents.send(f.apex.caller, { to: "labels", text: "Continue", clientKey: "after" })
+    assert.ok(!("refused" in sent), JSON.stringify(sent))
+    await f.world.settle(40, 20_000)
+    assert.equal(f.prompts().length, count + 1)
+    assert.equal(f.world.launches.filter(each => each.conversation === before.conversation).at(-1)?.account, "default")
+    assert.equal(f.world.prompts.filter(each => each.conversation === second.conversation).length, 1)
+    accounts[0]!.portableIdentity = "b".repeat(64)
+    assert.ok("refused" in await move(f, "claude"), "a replacement in the same slot needs a new choice")
+    await f.world.close()
+  }
   {
     const work: WorldAccount = { name: "work", spentModel: "large" }
     const f = await fixture("claude", {

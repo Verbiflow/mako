@@ -164,21 +164,25 @@ export class FinModels {
     return savedFinLogin(saved)
   }
 
+  /** Only destination slot names are tool arguments. Labels may be email addresses. */
+  async accountOptions(harness: string, model?: string, pinned?: string): Promise<string> {
+    const rows = await this.deps.accounts?.(harness, undefined, true, model).catch(() => undefined)
+    const names = rows?.filter(row => !row.unusable && !row.spent && !row.unread && /^[a-z0-9][a-z0-9_-]{0,63}$/i.test(row.name))
+      .map(row => row.name + (row.active ? " (active)" : "") + (row.name === pinned ? " (pinned)" : ""))
+    return names?.length
+      ? `After the person chooses, pass account with an exact name from this destination: ${names.join(", ")}.`
+      : "Ask the person to check the sign-in where the Fin runs."
+  }
+
   /** Read the named login where the Fin runs. An absent login must never resolve to the active one. */
   async accountFor(harness: string, choice: string, model?: string): Promise<{ account: string } | AgentRefused> {
-    const unavailable = { refused: "unavailable" as const, why: `Choose an available ${this.deps.harnessLabel(harness)} account where the Fin runs.` }
-    if (!choice.trim()) return unavailable
-    try {
-      const name = this.deps.finLoginName ? await this.deps.finLoginName(harness, choice) : choice
-      if (!name) return unavailable
-      const entries = await this.deps.accounts?.(harness, name, false, model)
-      const entry = entries?.find((row) => row.name === name)
-      if (!entry || entry.unusable) return unavailable
-      if (entry.spent) return { refused: "limited" as const, why: this.spentWords(harness, { account: entry.label, until: entry.spent.until }) }
-      return { account: entry.name }
-    } catch {
-      return unavailable
-    }
+    const label = this.deps.harnessLabel(harness)
+    const name = choice.trim() && (this.deps.finLoginName ? await this.deps.finLoginName(harness, choice).catch(() => undefined) : choice)
+    const entries = name ? await this.deps.accounts?.(harness, name, false, model).catch(() => undefined) : undefined
+    const entry = entries?.find(row => row.name === name)
+    if (!entry || entry.unusable) return { refused: "unavailable", why: `The requested ${label} account is unavailable. ${await this.accountOptions(harness, model)}` }
+    if (entry.spent) return { refused: "limited", why: this.spentWords(harness, { account: entry.name, until: entry.spent.until }) }
+    return { account: entry.name }
   }
 
   async limitOf(harness: string): Promise<HarnessLimit | undefined> {

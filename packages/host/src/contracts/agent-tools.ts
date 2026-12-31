@@ -1166,7 +1166,7 @@ export const AGENT_TOOLS: readonly AgentToolDefinition[] = [
     filled: [],
     mcp: {
       name: "agents_move",
-      description: `Switch a ${FIN_WORD} to another account, model or harness even after failure or a limit. Pass child for one or all: true for every ${FIN_WORD} that is not working. Keeps the Thread, checkout, reports and transcript. A stopped ${FIN_WORD} stays stopped. Use agents_send to resume.`,
+      description: `Switch a ${FIN_WORD} to another account, model or harness even after failure or a limit. Pass only child and its current harness to check account names where it runs. Keep its pin until the person chooses. Pass child for one or all: true for every ${FIN_WORD} that is not working. Keeps the Thread, checkout, reports and transcript. A stopped ${FIN_WORD} stays stopped. Use agents_send to resume.`,
       fields: {
         child: `The ${FIN_WORD}'s name or Thread ID.`,
         all: `true instead of child: every ${FIN_WORD} of yours that isn't at work.`,
