@@ -215,7 +215,9 @@ The window asks about an answer's picture only once it is near the screen
 When the gallery opens a picture that already has a thumbnail or inline rendition on screen,
 it draws those pixels at the original's fitted size. Zoom and pan work while the original
 loads. Once it decodes, the same view shows the original. The preview belongs to the selected
-entry and its current file grant. It is never saved or used for downloads.
+entry and its current file grant. It is never saved or used for downloads. Rotating the screen
+resizes the viewer immediately. The caption layout behind it changes when the viewer closes,
+so the selected entry stays mounted.
 
 An answer's file names are links. `inlineFileTarget` (`src/lib/file-citations.ts`)
 turns inline code into one when the whole span reads as a path with a known

@@ -1,4 +1,5 @@
-import { createContext, useContext, useLayoutEffect, useId } from "react"
+import { createContext, useContext, useLayoutEffect, useId, useState, useSyncExternalStore } from "react"
+import { usePhoneViewer } from "./use-phone-viewer"
 import { lonePictureUrl } from "@/lib/transcript-media"
 import type { FileContents } from "@/lib/types"
 
@@ -94,6 +95,19 @@ export const GalleryContext = createContext<MediaGallery | null>(null)
 /** The gallery whose lightbox a picture here opens in, if any scope encloses it. */
 export function useMediaGallery(): MediaGallery | null {
   return useContext(GalleryContext)
+}
+
+const unsubscribed = () => () => {}
+
+/** Rotating can regroup the thumbnails and unmount the entry that owns the open picture.
+ * Let the viewer resize immediately, but regroup its source only after dismissal. */
+export function usePhoneGalleryLayout(): boolean {
+  const gallery = useMediaGallery()
+  const phone = usePhoneViewer()
+  const open = useSyncExternalStore(gallery?.subscribe ?? unsubscribed, () => !!gallery?.current, () => false)
+  const [layout, setLayout] = useState(phone)
+  if (!open && layout !== phone) setLayout(phone)
+  return open ? layout : phone
 }
 
 /**
