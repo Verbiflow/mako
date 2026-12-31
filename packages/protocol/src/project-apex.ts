@@ -23,7 +23,11 @@ export const ProjectApexStateSchema = z.lazy(() => z.discriminatedUnion("kind", 
   z.strictObject({ generation: z.literal(0), kind: z.literal("empty") }),
   z.strictObject({ generation: generation.positive(), kind: z.literal("released") }),
   z.strictObject({ ...reservation, kind: z.literal("reserved") }),
-  z.strictObject({ ...reservation, kind: z.literal("confirmed"), ...placement }),
+  z.strictObject({
+    ...reservation, kind: z.literal("confirmed"), ...placement,
+    // A lost confirmation can be recovered after a move by matching the original device and release.
+    replacement: z.strictObject({ deviceId: z.uuid(), generation: generation.positive() }).optional(),
+  }),
 ]))
 export type ProjectApexState = z.infer<typeof ProjectApexStateSchema>
 
