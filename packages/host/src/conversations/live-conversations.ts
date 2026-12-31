@@ -111,7 +111,7 @@ import { LiveMoves } from "./live-moves.js"
 import { LiveQuestions } from "./live-questions.js"
 import type { ColdView } from "./live-history-reader.js"
 import { advancePrefix } from "./peer-history-prefix.js"
-import { LiveRecords, wakeAt, type ColdOptions, type ColdRefusal } from "./live-records.js"
+import { LiveRecords, wakeAt, type ColdOptions, type ColdRefusal, type UnloadedChildren } from "./live-records.js"
 import { LiveFolderHolds } from "./live-folder-holds.js"
 import { isPaged } from "./paged-entries.js"
 import { LiveRelocations } from "./live-relocations.js"
@@ -3123,7 +3123,7 @@ export class LiveConversations {
   }
 
   /** Whether the roster took a change of its children. */
-  private takeChildren(resident: Resident, previous?: readonly WeakRef<object>[]): boolean {
+  private takeChildren(resident: Resident, previous?: UnloadedChildren): boolean {
     const agents = this.dependencies.agents?.()?.roster(resident.snapshot.session.id)
     if (!agents) return false
     const snapshot = resident.snapshot
@@ -3132,8 +3132,8 @@ export class LiveConversations {
     // Restoring the very same Fin objects isn't an edit. Advancing the revision here tells peers to read
     // the parent again after every sweep, which advances it again. Only the engine supplies the entries.
     const sameWork = sameProviderWork(snapshot.nativeAgents, nativeAgents)
-    if (previous && sameWork && snapshot === resident.journalSnapshot &&
-        previous.length === agents.length && previous.every((entry, index) => entry.deref() === agents[index])) {
+    if (previous?.revision === snapshot.revision && sameWork && snapshot === resident.journalSnapshot &&
+        previous.entries.length === agents.length && previous.entries.every((entry, index) => entry.deref() === agents[index])) {
       this.displayChange(resident, { nativeAgents })
       resident.journalSnapshot = resident.snapshot
       return false

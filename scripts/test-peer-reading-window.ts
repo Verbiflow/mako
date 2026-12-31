@@ -7,7 +7,7 @@ import { join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import { test, type TestContext } from "node:test"
 import type { LiveSnapshot } from "@mako/host/contracts/live-conversations"
-import { CHILDREN_BINDING, NativeAgentSchema } from "@mako/host/contracts/native-agents"
+import { CHILDREN_BINDING } from "@mako/host/contracts/native-agents"
 import { LiveConversations } from "@mako/host/conversations/live-conversations"
 import { followHostLog, type HostLogFields } from "@mako/host/base/host-log"
 import { foregroundRead } from "@mako/host/conversations/peer-reading-diagnostics"
@@ -561,8 +561,7 @@ test("reading an evicted parent doesn't publish another revision for the same Fi
   const source = snapshot(row)
   journal.commit({ ...source, session: { ...source.session, connection: "disconnected" } })
   await journal.close()
-  const child = NativeAgentSchema.parse({ nativeId: "mako-child:one", title: "one", bindingId: CHILDREN_BINDING,
-    provider: "mako", observedAt: 1, state: { kind: "completed" }, child: { thread: randomUUID(), name: "one", origin: "started" } })
+  const child = { ...finAgents([listed()])[0]!, title: "one", state: { kind: "completed" as const } }
   let roster = [child]
   const owner = new LiveHistoryReader()
   const batches: string[][] = []
@@ -586,8 +585,10 @@ test("reading an evicted parent doesn't publish another revision for the same Fi
     assert.ok(live.letGo(id))
     batches.length = 0
     let reads = 0
+    const rosters: number[] = []
     const window = open(t, folder(t), {
       authorized: () => true,
+      roster: (_, locations) => rosters.push(locations.length),
       read: async (_, input) => {
         reads++
         return owner.read(id, input, async () => ({ ...parent(), threadId: row.thread, sessionId: row.session }))
@@ -595,13 +596,16 @@ test("reading an evicted parent doesn't publish another revision for the same Fi
     })
     const relist = async () => {
       const revision = live.summaries().find(summary => summary.session.id === id)!.revision
-      window.update({ ...row, revision: String(revision), displayRevision: revision })
+      const listing = { ...row, revision: String(revision), displayRevision: revision }
+      window.update(listing)
       await advance(15_000)
+      return listing
     }
     await relist()
     assert.ok(live.letGo(id))
     await relist()
     assert.equal(reads, 1, "a passive read must not itself queue another head")
+    assert.deepEqual(rosters, [1])
     assert.deepEqual(batches, [])
     assert.equal(parent().revision, first)
     assert.ok(live.letGo(id))
@@ -625,11 +629,26 @@ test("reading an evicted parent doesn't publish another revision for the same Fi
       assert.equal(parent().revision, changed.revision, "only the change advances the revision")
     }
     assert.ok(live.letGo(id))
+    // Simulate a collected entry deterministically. The owner must not trust an absent witness.
+    const proof = live["records"]["unloaded"].get(id)!.children!
+    proof.entries[0]!.deref = () => undefined
+    assert.equal(parent().revision, proof.revision + 1)
+    const before = await relist()
+    assert.equal(rosters.at(-1), 1)
+    const original = (await capture(window, before))?.snapshot.base?.entries[0]
+    assert.ok(original?.type === "text" && original.text === "line 0")
+    assert.ok(live.letGo(id))
+    roster = []
     const edited = new LiveJournal(root, id)
     const saved = edited.read()!
     edited.commit({ ...saved, revision: saved.revision + 1, blocks: [{ type: "text", id: "0", text: "line 1" }] }, saved)
     await edited.close()
-    assert.deepEqual(parent().blocks, [{ type: "text", id: "0", text: "line 1" }], "a same-size edit survives the reload")
+    assert.equal(parent().revision, saved.revision + 2, "the journal edit and the last Fin removal both advance the revision")
+    assert.deepEqual(batches.at(-1), [])
+    const after = await relist()
+    assert.equal(rosters.at(-1), 0, "the subscriber drops the old Fin")
+    const updated = (await capture(window, after))?.snapshot.base?.entries[0]
+    assert.ok(updated?.type === "text" && updated.text === "line 1", "the subscriber sees the same-size edit")
   } finally {
     t.mock.timers.reset()
     await live.stop()
