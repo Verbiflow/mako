@@ -1,7 +1,8 @@
+import assert from "node:assert/strict"
 import { execFile } from "node:child_process"
-import { mkdtemp, readdir, readFile, realpath, rm } from "node:fs/promises"
+import { mkdtemp, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { delimiter, join } from "node:path"
 import { promisify } from "node:util"
 import { z } from "zod"
 import {
@@ -12,8 +13,9 @@ import {
 } from "../packages/sessions/src/harnesses/index.ts"
 import { resolveExecutable } from "@mako/host/base/executable"
 import { resolveCodexExecutable } from "@mako/host/harnesses/codex/executable"
-import { claudeSdkBinary, codexBinary } from "./harness-binaries.ts"
+import { claudeSdkBinary, codexBinary, inspectedBinary } from "./harness-binaries.ts"
 import { FIXTURE_ROOT } from "./native-decoding.ts"
+import { shimsFolder } from "./lib/harness-launch-check.mjs"
 import { withoutAccounts } from "./lib/account-variables.mjs"
 import { pointNowhere } from "./scripted-harness-env.ts"
 
@@ -227,7 +229,7 @@ function annotatedTypes(text: string, pattern: RegExp): Map<string, string> {
 async function opencode(): Promise<void> {
   const executable = builds.get("opencode") ?? resolveExecutable("opencode", process.env)
   if (!executable) return void notes.push("opencode is not installed; its tables went unchecked")
-  const text = await build(await realpath(executable))
+  const text = await build(await inspectedBinary(executable))
   const current = annotatedTypes(text, /identifier:"Session\.Message\.([A-Za-z.]+)"/g)
   const content = new Set([...current].filter(([name]) => name.startsWith("Assistant.")).map(([, type]) => type))
   const messages = new Set([...current].filter(([name]) => !name.startsWith("Assistant.")).map(([, type]) => type))
@@ -279,6 +281,21 @@ async function cursor(): Promise<void> {
   }
   compare("cursor message parts", parts, new Set(Object.values(CURSOR_MESSAGE_PARTS).flat()))
   checked.push(`Cursor SDK ${sdk}`)
+}
+
+// A runner can have no OpenCode installed. Still prove that inspection reads past the guard.
+if (process.platform !== "win32") {
+  const bin = await mkdtemp(join(tmpdir(), "mako-record-build-"))
+  try {
+    const file = join(bin, "opencode")
+    await writeFile(file, "#!/bin/sh\necho fixture\n", { mode: 0o755 })
+    const env = { PATH: [shimsFolder(), bin].join(delimiter) }
+    const command = resolveExecutable("opencode", env)
+    assert.equal(command, join(shimsFolder(), "opencode"))
+    assert.equal(await inspectedBinary(command, env), await realpath(file))
+  } finally {
+    await rm(bin, { recursive: true, force: true })
+  }
 }
 
 await claude()

@@ -1,8 +1,8 @@
 import { spawnSync } from "node:child_process"
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs"
 import { mkdtemp, rm } from "node:fs/promises"
-import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { homedir, tmpdir } from "node:os"
+import { delimiter, join } from "node:path"
 import { parseArgs } from "node:util"
 import { z } from "zod"
 import { compareVersions } from "@mako/host/contracts/runtime-version"
@@ -424,6 +424,8 @@ if (options.keep) {
 } else if (options.write || options.verify || options.install) {
   if (only.length !== 1) throw new Error("--write, --verify and --install take one harness: name it")
   const provider = only[0]!
+  // Discovery also searches ~/.local/bin. The guard launches by PATH, and the sealed runner has its own home.
+  process.env.PATH = [process.env.PATH, join(homedir(), ".local", "bin")].filter(Boolean).join(delimiter)
   const steps: Step[] = []
   if (options.write) {
     const [read] = await readings(only)
