@@ -1,4 +1,5 @@
 import type { InstructionBlock } from "../contracts/mako-layer.js"
+import type { ProjectNotice } from "./project-peers.js"
 import type { Resident } from "./live-runtime.js"
 import { noteLineMark } from "../base/control-launch.js"
 import type { ConversationControl, NoteHeard } from "../contracts/conversation-control.js"
@@ -13,6 +14,7 @@ import type { ConversationControl, NoteHeard } from "../contracts/conversation-c
 export interface ControlInstructions {
   standing: Readonly<Record<string, string | undefined>>
   notices: readonly string[]
+  projectNotice?: ProjectNotice
   /** Exact blocks supplied by the native slot of a fresh launch. */
   opening?: ReadonlyMap<string, string>
   /** A driver with a per-turn native channel owns the cadence of these blocks. */

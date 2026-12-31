@@ -24,6 +24,7 @@ import { holdForSignIn } from "../contracts/sign-in-hold.js"
 import { checkoutAccount, pendingInterruption, TurnSteps } from "./interrupted-turn.js"
 import { checkoutSince } from "../base/checkout-since.js"
 import { cutAccount } from "./cut-account.js"
+import type { ProjectNotice } from "./project-peers.js"
 import { heardBy, noteTarget, slotHeld, standingLines } from "./control-cadence.js"
 import type { LiveActions } from "./live-actions.js"
 import type { LiveCheckpoints } from "./live-checkpoints.js"
@@ -586,6 +587,7 @@ export class LiveDispatch {
     // the flag in the write that records it sent, so a send that goes no further leaves it for the next.
     let rosterWent = false
     let noteChanged = false
+    let projectNotice: ProjectNotice | undefined
     const report = (evidence: PromptDeliveryEvidence): void => {
       const handoff = evidence.kind === "submitted"
       const target = resident.snapshot.requests.find((item) => item.id === request.id)
@@ -605,6 +607,8 @@ export class LiveDispatch {
       if (handoff && folded?.requests.some((planned) => planned.joinedInto === request.id && planned.digest && !stillWaiting(resident.snapshot.requests.find((each) => each.id === planned.id), planned.text)))
         throw new HandoffRefused("refold")
       if (!own || !target?.nativeDelivery) return
+      // Recheck the same permissions at the last point before submission. A refused note never goes to the provider.
+      if (handoff && projectNotice && !projectNotice.submit()) throw new HandoffRefused("refold")
       const delivery = target.nativeDelivery
       const next = advancePromptDelivery(delivery.evidence, evidence)
       if (next === delivery.evidence) return
@@ -704,6 +708,7 @@ export class LiveDispatch {
         const checkout = toldSince !== undefined ? checkoutAccount(await timing.wait("interruption", () => stagedWait(resident.snapshot.session.id, "interruption account", () => checkoutSince(cwd, toldSince))).catch(() => [])) : undefined
         const leads = !asWritten && (dependencies.agents?.()?.leadsFins(resident.snapshot.session.id) ?? false)
         const instructions = asWritten || !dependencies.controlInstructions ? undefined : await timing.wait("instructions", () => dependencies.controlInstructions!(active, resident.snapshot.session.id, { role: leads ? "lead" : "thread" }))
+        projectNotice = instructions?.projectNotice
         if (instructions?.turnInstructions) dispatch.turnInstructions = instructions.turnInstructions
         const rules = asWritten ? {} : (dependencies.agents?.()?.ruleLines(resident.snapshot.session.id) ?? {})
         const person = !request.actor || request.actor.kind === "person"
@@ -745,6 +750,7 @@ export class LiveDispatch {
           controlNote([
             ...(standing?.lines ?? []),
             ...(instructions?.notices ?? []),
+            ...projectNotice ? [projectNotice.text] : [],
             ...(told ? [checkout ? `${told.account}\n${checkout}` : told.account] : []),
             ...(dependencies.agents?.()?.frontDoor(resident.snapshot.session.id, current, false, !heardNote, forgot, reminders) ?? []),
           ]),

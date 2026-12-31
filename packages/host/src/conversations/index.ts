@@ -9,7 +9,7 @@ import type { PeerWorkspaceRead, ProjectPreview, ProjectRequest, ProjectSyncScop
 import { desktopProjectSource, type ProjectSync } from "./project-sync.js"
 export { declareProjectMail, ProjectEnrollment, samePin, type MailPin } from "./project-enrollment.js"
 export { projectPeerLink } from "./project-peer-link.js"
-export { ProjectPeers, registerDesktopPeers } from "./project-peers.js"
+export { ProjectPeers, projectNotice, type ProjectNotice, registerDesktopPeers } from "./project-peers.js"
 export { ProjectSync, publishedProject, publicationMismatch } from "./project-sync.js"
 export { ProjectAnswers } from "./project-answers.js"
 import { ProjectLinks } from "./project-links.js"

@@ -1,6 +1,6 @@
 import type { BuildGate } from "./contracts/build-gate.js"
 import { z } from "zod"
-import type { RunLogs, ListedJournal } from "./conversations/index.js"
+import type { RunLogs, ListedJournal, ProjectNotice } from "./conversations/index.js"
 import type { HostStopping } from "./base/host-stopping.js"
 import type { ProposalCards } from "./base/config-proposals.js"
 import type { RuntimeEvent } from "./contracts/runtime-value.js"
@@ -125,6 +125,7 @@ export interface LateParts {
   /** The session leases this Mac serves another place's Threads (`Lending`). */
   lending?: Lending
   movers?: WorkspaceMovers
+  projectNotice?(conversation: string): Promise<ProjectNotice | undefined>
   agentServers?: ConversationMcp
   controlService?: ControlService
   /** Calls to the person's other devices from this host's Threads, once control opened. */
