@@ -562,7 +562,9 @@ included (`treeCut`: no Thread leaves its tree's device apart from it), and
 a stopped or failed Fin reads beneath that message when and why it stopped
 and what moved since (`finResumedText`): its checkout (`checkoutSince`) and
 its branch against the one it goes into, with commits landed there touching
-its files (`branchSince`). Its turns report and wake the Apex again, and a
+its files (`branchSince`). Git reads the changed paths on standard input so a
+large branch can resume within the Windows command line limit. One history
+walk finds the ten latest matching commits across the whole branch. Its turns report and wake the Apex again, and a
 repeat of the message resumes it once. Archiving its Thread is the one
 end: one at work stops in those words, once (`Agents.archived`), and
 nothing resumes it until the person restores it (`test:fin-resume`). That

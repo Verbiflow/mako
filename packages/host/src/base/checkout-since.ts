@@ -47,14 +47,19 @@ function real(folder: string): string {
 
 const GIT_TIMEOUT_MS = 10_000
 
-function git(cwd: string, args: readonly string[]): Promise<string | undefined> {
+function git(cwd: string, args: readonly string[], input?: string): Promise<string | undefined> {
   return new Promise((resolve) => {
-    hostExecFile(
+    const child = hostExecFile(
       "git",
       ["-c", "core.quotePath=false", ...args],
       { cwd, timeout: GIT_TIMEOUT_MS, maxBuffer: 16 * 1024 * 1024, env: { ...process.env, GIT_OPTIONAL_LOCKS: "0", GIT_TERMINAL_PROMPT: "0" } },
       (error, stdout) => resolve(error ? undefined : stdout),
     )
+    if (input !== undefined) {
+      // A timeout or an early exit can close the pipe before Git has read all the paths.
+      child.stdin?.on("error", () => resolve(undefined))
+      child.stdin?.end(input)
+    }
   })
 }
 
@@ -183,8 +188,18 @@ async function branchOf(checkout: string, repository: string, since: number): Pr
   const base = (await git(repository, ["merge-base", "HEAD", ref]))?.trim()
   const changed = base ? ((await git(repository, ["diff", "--name-only", "-z", base, "HEAD", "--"]))?.split("\0").filter(Boolean) ?? []) : []
   const touching: NonNullable<BranchChanges["base"]>["touching"] = []
-  if (changed.length) {
-    const log = await git(repository, ["log", "--format=%x1e%H%x1f%s", "--name-only", `--since=@${Math.floor(since / 1000)}`, "-n", "10", base ? `${base}..${ref}` : ref, "--", ...changed])
+  if (base && changed.length) {
+    // One path-limited walk keeps Git's history simplification and the ten newest matches across all paths.
+    // Git reads one path per line after -- on stdin. Only names with line breaks need argument space.
+    const lines: string[] = ["--"]
+    const args: string[] = []
+    for (const path of changed) {
+      if (/[\r\n]/.test(path)) args.push(path)
+      else lines.push(path)
+    }
+    const log = Buffer.byteLength(args.join("\0")) > 16 * 1024 ? undefined : await git(repository, [
+      "--literal-pathspecs", "log", "--format=%x1e%H%x1f%s", "--name-only", `--since=@${Math.floor(since / 1000)}`, "-n", "10", `${base}..${ref}`, "--stdin", "--", ...args,
+    ], lines.join("\n") + "\n")
     for (const record of log?.split("\x1e") ?? []) {
       const [head, ...files] = record.trim().split("\n")
       const [sha, subject] = (head ?? "").split("\x1f")

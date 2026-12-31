@@ -18,7 +18,9 @@ import { delimiter, join } from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
 import { conptyCommand } from "@mako/host/base/conpty-command"
 import { commandNames, environmentVariable, resolveExecutable } from "@mako/host/base/executable"
-import { hostSpawn, hostSpawnTree, ranInJob } from "@mako/host/base/host-command"
+import { branchSince } from "@mako/host/base/checkout-since"
+import { largeResumeBranch } from "./lib/large-resume-branch.ts"
+import { hostCommand, hostSpawn, hostSpawnTree, ranInJob } from "@mako/host/base/host-command"
 import { isLaunchedProgram } from "@mako/host/base/process-liveness"
 import { processTreeAlive, signalProcessTree } from "@mako/host/base/process-tree"
 import { windowsHelper } from "@mako/host/base/windows-helper"
@@ -38,6 +40,17 @@ const alive = (pid: number) => {
 }
 
 try {
+  // The same executable, checkout and environment work when the paths travel over stdin.
+  const repo = join(scratch, "resume branch")
+  const paths = largeResumeBranch(repo, 420)
+  const args = ["log", "--name-only", "-n", "10", "HEAD^..origin/main", "--", ...paths, "new 東京.txt"]
+  if (windows) await assert.rejects(async () => hostCommand("git", args, { cwd: repo }), { code: "ENAMETOOLONG" })
+  const [branch] = await branchSince(repo, 0)
+  assert.deepEqual(branch?.base?.touching.map(({ subject, files }) => ({ subject, files })), [
+    { subject: "Update shared assets", files: [paths.at(-1), "new 東京.txt"] },
+  ])
+  console.log(`ok   Git resume with ${args.join(" ").length} characters before quoting, longest path ${paths.at(-1)!.length}`)
+
   // The names a command is looked for by.
   assert.deepEqual(commandNames("grok", { PATHEXT: ".COM;.EXE;.CMD" }, true), ["grok.com", "grok.exe", "grok.cmd"])
   assert.deepEqual(commandNames("grok.CMD", { PATHEXT: ".COM;.EXE;.CMD" }, true), ["grok.CMD"], "a command with its extension is looked for as it is")
