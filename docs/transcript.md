@@ -78,7 +78,11 @@ A local window can ask for `pageRequests` when opening a journal. For at least 1
 the owner can send the newest 32 and every request whose prompt is visible. The window recognizes this
 by `history.pagedRequests`. It keeps every earlier request ID as a receipt even after unloading the transcript.
 Earlier pages carry the missing rows in `promptRows` from the same read transaction. Newer rows already
-held by the window win. A change to a missing row or a replacement queue calls for a fresh snapshot.
+held by the window win. For a paged view, the window may send `receiptPrefix` on an earlier read.
+The owner then sends the turn offset and an empty earlier ID list. The window keeps the snapshot's
+ordered IDs and uses the offsets to insert just this page between retained requests. A live update
+that replaces the array requires a fresh order check. Older owners ignore the hint, and older
+windows, jumps and unpaged reads still get the full prefix. A change to a missing row or a replacement queue calls for a fresh snapshot.
 
 Review also gets every earlier request with changed files, plus requests with two ready checkpoints
 whose file counts are still unknown. Earlier pages skip these retained rows and the window uses the

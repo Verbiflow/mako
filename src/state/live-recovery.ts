@@ -1773,7 +1773,7 @@ async function readEarlierLive(id: string): Promise<void> {
       await readLive(id, () => readLiveSnapshot(id, false, place), (snapshot) => applyLiveSnapshot(snapshot, undefined, place))
       return
     }
-    const page = await readLiveValue<LiveHistoryPage>(id, { kind: "earlier", token: held.history.token, before })
+    const page = await readLiveValue<LiveHistoryPage>(id, { kind: "earlier", token: held.history.token, before, receiptPrefix: held.history.pagedRequests })
     const current = acpStore.get().conversations[id]
     if (current?.kind !== "live" || current.history?.token !== held.history.token ||
         current.history.before?.blocks !== before.blocks || current.history.before?.base !== before.base) return

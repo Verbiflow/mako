@@ -636,7 +636,7 @@ export class LiveHistoryReader {
           }
         }
         value = input.kind === "range" ? historyRange(input.token, view.snapshot, input.from, input.to, this.versions, this.pageBlocks(view))
-          : historyPage(input.token, view.snapshot, input.before, this.versions, this.pageBlocks(view))
+          : historyPage(input.token, view.snapshot, input.before, this.versions, this.pageBlocks(view), input.receiptPrefix)
         if (view.cold?.requestBoundary !== undefined)
           value = { ...value, promptRows: shownRequests(view.cold.earlierPrompts(value.history.blockStart, value.history.blockEnd, input.kind === "earlier")) }
       }

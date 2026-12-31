@@ -60,6 +60,22 @@ try {
   assert.equal((await open()).history?.token, token)
   assert.deepEqual((await withHostClient("gateway:web:share-test", open)).requests, source.requests)
   await assert.rejects(withHostClient("gateway:web:share-test", () => read({ kind: "earlier", token, before })), /view expired/)
+  const ask = { kind: "earlier", token, before, receiptPrefix: true } as const
+  await assert.rejects(withHostClient("gateway:web:share-test", () => read(ask)), /view expired/)
+  await assert.rejects(read({ ...ask, passive: "peer" }), /view expired/)
+  const compact = await read<LiveHistoryPage>(ask)
+  const legacy = await read<LiveHistoryPage>({ kind: "earlier", token, before })
+  assert.ok(legacy.history.earlierRequests.length)
+  assert.deepEqual(compact.history.earlierRequests, [])
+  assert.equal(compact.history.turnStart, legacy.history.turnStart)
+  assert.deepEqual(prependLiveHistory(head, compact), prependLiveHistory(head, legacy))
+  const fallback = await read<LiveHistoryPage>({ ...ask, token: old.history!.token, before: old.history!.before! })
+  assert.deepEqual(fallback.history.earlierRequests, legacy.history.earlierRequests)
+  assert.ok(compact.promptRows?.length)
+  const reversed = compact.promptRows.toReversed()
+  assert.deepEqual(prependLiveHistory(head, { ...compact, promptRows: reversed }), prependLiveHistory(head, compact))
+  assert.throws(() => prependLiveHistory(head, { ...compact, promptRows: reversed.slice(1) }))
+  assert.throws(() => prependLiveHistory(head, { ...compact, promptRows: [...reversed, first] }))
   const agent = await live.coldView(id)
   assert.deepEqual(agent?.snapshot.requests, source.requests)
   agent?.journal.close()
@@ -85,14 +101,15 @@ try {
     const next = prependLiveHistory(held, page)
     assert.throws(() => prependLiveHistory(next, page))
     if (!page.history.before) {
-      const newer = prependLiveHistory({ ...held, requests: [changed, ...held.requests] }, page)
-      assert.deepEqual(newer.requests.filter(row => row.id === first.id), [changed])
+      const newer = prependLiveHistory({ ...held, requests: [...held.requests, changed] }, page)
+      assert.deepEqual(newer.requests, updated.requests)
     }
     held = next
   }
   assert.deepEqual(held.requests, source.requests)
   assert.equal(held.blocks.length, source.blocks.length)
   reader.loaded(id)
+  await assert.rejects(read(ask), /view expired/)
   let previous = updated
   for (const variant of [
     source,
@@ -213,7 +230,8 @@ try {
       const expected = kind === "pending" ? requests.with(0, { ...oldest, changes: changes(oldest.id, true) }) : requests
       if (kind === "pending") view = { ...view, requests: view.requests.with(0, expected[0]!) }
       while (view.history?.before) {
-        const earlier = await page<LiveHistoryPage>({ kind: "earlier", token: view.history.token, before: view.history.before })
+        const earlier = await page<LiveHistoryPage>({ kind: "earlier", token: view.history.token, before: view.history.before, receiptPrefix: true })
+        assert.deepEqual(earlier.history.earlierRequests, [])
         assert.ok(!earlier.promptRows?.some(row => initial.has(row.id)))
         view = prependLiveHistory(view, earlier)
         assert.equal(settledTurns(view.requests, view.history?.omittedSettled), settledTurns(expected))

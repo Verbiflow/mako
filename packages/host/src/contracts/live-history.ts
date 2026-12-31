@@ -73,7 +73,8 @@ export const LiveHistoryReadSchema = z.lazy(() => z.discriminatedUnion("kind", [
     ifCurrent: z.object({ token: z.string().uuid(), revision: z.number().int().nonnegative() }).optional(),
     pack: HistoryPackSchema.optional(), lean: LeanPage.optional(), why: ReadCause.optional() }),
   z.object({ kind: z.literal("earlier"), passive: PassivePage.optional(), via: FinPath.optional(), token: z.string().uuid(), before: LiveHistoryCursorSchema,
-    lean: LeanPage.optional() }),
+    // This window already holds the complete receipt list for this token.
+    receiptPrefix: z.literal(true).optional(), lean: LeanPage.optional() }),
   z.object({ kind: z.literal("range"), token: z.string().uuid(), from: LiveHistoryCursorSchema, to: LiveHistoryCursorSchema }),
   z.object({ kind: z.literal("detail"), token: z.string().uuid(), at: LiveHistoryAddressSchema }),
   /** The bytes an entry of the view was read from (`EntryOriginal`): its record's, and the stream lines it names. */

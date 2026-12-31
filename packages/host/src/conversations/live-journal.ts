@@ -3148,8 +3148,14 @@ export class ColdJournal {
    * What a page ending at `index` carries of the blocks before it: how many turns begin among those from `covered`
    * (`isTurnStart`), and the requests whose prompt is among them, as `historyPage` counts them over an array.
    */
-  before(index: number, covered: number): PageCounts {
+  before(index: number, covered: number, receiptPrefix = false): PageCounts {
     if (this.requestBoundary !== undefined && !covered) {
+      // The pinned proof gives one prompt per turn. The window already
+      // has these IDs in order from the snapshot, including retained rows.
+      if (receiptPrefix) {
+        const row = this.#db.prepare("SELECT count(*) AS count FROM turn_index WHERE id<?").get(index)
+        return { turnStart: CountSchema.parse(row).count, earlierRequests: [] }
+      }
       const row = RowSchema.parse(this.#db.prepare("SELECT json_group_array(request) AS value FROM (SELECT request FROM turn_index WHERE id<? ORDER BY id)").get(index))
       const earlierRequests = KeyListSchema.parse(JSON.parse(row.value))
       return { turnStart: earlierRequests.length, earlierRequests }

@@ -3724,6 +3724,7 @@ const inputs = {
               })
             )
             .optional(),
+          receiptPrefix: z.literal(true).optional(),
           lean: z.literal(true).optional(),
         }),
         z.object({

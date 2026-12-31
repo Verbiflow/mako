@@ -50,7 +50,7 @@ export interface HistoryBlocks {
   at(index: number): Entry | undefined
   /** The owner can substitute retained references for inline bytes before a saved preview is measured. */
   saved?(entry: Entry, index: number): Entry
-  before(index: number, covered: number): PageCounts
+  before(index: number, covered: number, receiptPrefix?: boolean): PageCounts
 }
 
 /** What a page carries of the blocks before it: the turns that begin among those from `covered`, and the requests whose prompt is among them. */
@@ -134,7 +134,7 @@ export class HistoryCursorError extends Error {
 
 /** The page of `source` ending at `before`: its live blocks back from there, then its saved entries once they're done. */
 export function historyPage(token: string, source: LiveSnapshot, before: LiveHistoryCursor, versions: HistoryVersions,
-  live: HistoryBlocks = arrayBlocks(source.blocks)): LiveHistoryPage {
+  live: HistoryBlocks = arrayBlocks(source.blocks), receiptPrefix = false): LiveHistoryPage {
   const covered = source.baseCoveredBlocks ?? 0
   const baseOrigin = source.base?.start ?? 0
   const baseEnd = baseOrigin + (source.base?.entries.length ?? 0)
@@ -171,7 +171,7 @@ export function historyPage(token: string, source: LiveSnapshot, before: LiveHis
       baseStart--
     }
   }
-  const { turnStart, earlierRequests } = live.before(blockStart, covered)
+  const { turnStart, earlierRequests } = live.before(blockStart, covered, receiptPrefix)
   const base: ThreadPage | null = source.base ? {
     ...source.base, entries: entries.reverse(), start: baseStart,
     hasEarlier: baseStart > baseOrigin || source.base.hasEarlier,
