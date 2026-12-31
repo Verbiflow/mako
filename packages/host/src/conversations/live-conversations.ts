@@ -350,6 +350,7 @@ export class LiveConversations {
       compact: (path) => this.reclaims.reclaim(path),
       paged: (id, unchanged) => this.dependencies.historyPaged?.(id, unchanged),
       released: (id) => {
+        this.sources.cancelLaterRead(id)
         // Let go of: its work is read again, from memory, when it's next loaded.
         this.workSaid.delete(id)
         this.dependencies.historyReleased?.(id)
