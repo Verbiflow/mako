@@ -5,7 +5,7 @@ import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { manualDevUpdates } from "../electron/dev-updates.mjs"
 import { electronExit, guardElectronCheck } from "./lib/electron-check.mjs"
-import { atSize, capturedPage, navigate, press, withMotion } from "./lib/test-window.mjs"
+import { atSize, capturedPage, navigate, press, pressPoint, withMotion } from "./lib/test-window.mjs"
 import { testScratch } from "./lib/test-scratch.mjs"
 
 /**
@@ -171,6 +171,26 @@ async function checkWindows() {
   assert.equal(await evaluate(second, "document.getElementById('mako-theme')?.textContent"), "[data-chrome]{background-color:transparent}", "glass, the one rule left")
   console.log("PASS: Mako's own palette takes the palette's tokens away in both windows")
 
+  await collection("Places")
+  // A small movement inside the print used to start an image drag and swallow the click.
+  await press(first.webContents, '[data-theme-option="Fort Wayne"]')
+  const styles = '[aria-label="Art style"] button'
+  await press(first.webContents, styles, { text: "Hand-painted" })
+  const point = await pressPoint(first.webContents, styles, { text: "Cinematic" })
+  const mouse = (type, buttons, offset) => first.webContents.debugger.sendCommand("Input.dispatchMouseEvent", {
+    type, button: "left", buttons, clickCount: 1, x: point.x + offset, y: point.y,
+  })
+  await first.webContents.debugger.sendCommand("Input.setInterceptDrags", { enabled: true })
+  await mouse("mouseMoved", 0, 0)
+  await mouse("mousePressed", 1, 0)
+  await mouse("mouseMoved", 1, 8)
+  await mouse("mouseReleased", 0, 8)
+  await first.webContents.debugger.sendCommand("Input.setInterceptDrags", { enabled: false })
+  assert.equal(await evaluate(first, "window.mako.preferences().then(p => p.appearance.style)"), "cinematic")
+  for (const win of [first, second]) {
+    await until(win, `document.querySelector('[data-scene="Fort Wayne"] img[src*="/fort-wayne/cinematic-"]')?.naturalWidth > 0`, "both desks load the chosen print")
+  }
+
   // Leave the two-window fixture before the independent glass and populated Thread checks.
   await navigate(second, "about:blank")
   await evaluate(first, "window.mako.setPreference('theme', 'dark')")
@@ -331,6 +351,35 @@ async function checkWindows() {
       assert.equal(filter !== "none", sidebar === "glass", `${selector} filters only in Glass`)
       if (sidebar === "solid") assert.doesNotMatch(await colour(selector), /rgba|\//, `${selector} is opaque`)
     }
+  }
+  // The image covers its box, so even a change of width alone can move the shoreline.
+  const bounds = () => evaluate(second, `document.querySelector("[data-window-shell] > [data-scene] img").getBoundingClientRect().toJSON()`)
+  const painted = await bounds()
+  for (const [name, selector] of [["sessions", "[data-rail]"], ["the right sidebar", ".companion-panel"]]) {
+    await press(second.webContents, `button[aria-label="Hide ${name}"]`)
+    await until(second, `!document.querySelector("${selector}")`, `hide ${name}`)
+    assert.deepEqual(await bounds(), painted, `hiding ${name} keeps the painting in place`)
+    await press(second.webContents, `button[aria-label="Show ${name}"]`)
+    await until(second, `!!document.querySelector("${selector}")`, `show ${name}`)
+    assert.deepEqual(await bounds(), painted, `showing ${name} keeps the painting in place`)
+  }
+  atSize(second, 1440, 920)
+  await until(second, "innerWidth === 1440", "resize the window")
+  assert.equal((await bounds()).width, 1440, "the painting follows the window")
+  // Focus has its own subtle lift. The themed surface beneath it keeps its tint and material.
+  for (const sidebar of ["solid", "glass"]) {
+    await evaluate(second, `window.mako.setPreference("appearance", { theme: "True Black", style: "cinematic", sidebar: "${sidebar}", motion: false })`)
+    await until(second, `!!document.querySelector('[data-scene="True Black"][data-material="${sidebar}"]')`, sidebar)
+    const surface = (action) => evaluate(second, `(() => {
+      const input = document.querySelector(".composer-input")
+      input.${action}()
+      const box = input.closest(".composer-box")
+      const css = getComputedStyle(box)
+      return { focused: box.matches(":focus-within"), fill: css.backgroundColor, filter: css.backdropFilter, image: css.backgroundImage }
+    })()`)
+    const idle = await surface("blur")
+    assert.equal(idle.focused, false)
+    assert.deepEqual(await surface("focus"), { ...idle, focused: true }, `${sidebar} keeps its fill while typing`)
   }
   await second.webContents.debugger.sendCommand("Emulation.setEmulatedMedia", { features: [{ name: "prefers-contrast", value: "more" }] })
   await until(second, "!!document.querySelector('[data-scene][data-material=solid]')", "increased contrast makes the chrome opaque")
