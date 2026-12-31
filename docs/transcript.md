@@ -417,6 +417,11 @@ says it (`WakeReport.answered`). The Overview is the side rail's own surface and
 `scripts/test-report-runs.ts` holds the rule and the words, and `scripts/test-shiver-card.tsx` the update's lines,
 the one place to answer and the Shiver card's rows.
 
+Opening a fold in Reader, Console or on a phone makes its heading the reading position. The timeline captures
+it before activation changes the layout, including a press of Enter. New text can keep arriving below the fold.
+Scrolling takes over immediately. If the reader is still at the end when the fold settles, following resumes.
+`scripts/test-phone-open-ui.mjs` exercises this with 47 folded reports and one failure outside the fold.
+
 ## Chat style
 
 Settings › Appearance › Chat style (and "Toggle Console chat style" in the palette) picks how a Thread's conversation

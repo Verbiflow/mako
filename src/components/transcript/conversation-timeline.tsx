@@ -1681,6 +1681,45 @@ function Timeline({
     event.target.addEventListener("touchcancel", listener, options)
   }, [drawAll, forgetWheel, settleInput])
 
+  // Activating a fold means reading from its heading, even when the transcript was following its end.
+  // Capture before the click changes layout. A keyboard activation has no preceding pointer event.
+  const holdFold = (target: EventTarget) => {
+    const heading = target instanceof Element ? target.closest("[data-fold-line],[data-report-line-words],[data-fin-report-whole]") : null
+    const node = viewport.current
+    const turn = heading?.closest("[data-exchange]")
+    if (!node || !heading || !turn || !node.contains(turn)) return
+    endSeek(node)
+    pendingJump.current = null
+    bookmarkRestore.current = undefined
+    restoringReader.current = null
+    if (!awaitingEarlier.current) {
+      restore.current = null
+      node.removeAttribute("data-preserve-scroll")
+    }
+    pinned.current = false
+    const anchor = captureAnchor(node, [], false, turn)
+    anchor.block = { element: heading, offset: heading.getBoundingClientRect().top - node.getBoundingClientRect().top }
+    readingAnchor.current = anchor
+    node.setAttribute("data-reading-anchor", "")
+    reportReading.current()
+
+    // A short expansion or folding back up can leave the reader at the end. Resume following there
+    // once the grid has settled, unless another gesture, fold or navigation took over.
+    requestAnimationFrame(() => {
+      if (readingAnchor.current !== anchor || !heading.isConnected) return
+      const body = heading.parentElement?.querySelector(":scope > [data-collapse]")
+      void Promise.allSettled((body?.getAnimations() ?? []).map(animation => animation.finished)).then(() => {
+        if (readingAnchor.current !== anchor || viewport.current !== node || !heading.isConnected) return
+        if (node.scrollHeight - node.clientHeight - node.scrollTop > END_SLOP) return
+        pinned.current = true
+        readingAnchor.current = null
+        node.removeAttribute("data-reading-anchor")
+        setShowJump(false)
+        reportReading.current()
+      })
+    })
+  }
+
   const onPointerDown = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
     forgetWheel()
     drawAll()
@@ -2644,6 +2683,7 @@ function Timeline({
           role="region"
           aria-label="Conversation transcript"
           data-virtualized={windowed ? "" : undefined}
+          onClickCapture={(event) => holdFold(event.target)}
           onPointerDown={onPointerDown}
           onPointerUp={(event) => {
             pressing.current = false
