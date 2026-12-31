@@ -466,8 +466,10 @@ Four rules hold this together, and each has a specific failure it prevents:
   waits for it to lift, and a `scrollend` there (the browser sends one for the
   page's own writes too) doesn't end the gesture;
   `test-follow-ui.mjs` holds the follow on the desk, in a laptop's browser and on a phone, and
-  `npm run mobile-behavior` measures the phone's scrolling in WebKit and the iOS simulator. A Thread
-  opened paints its newest turn at the end and nothing moves it after: its
+  `npm run mobile-behavior` measures the phone's scrolling in WebKit and the iOS simulator. On phones Back, Forward and a swipe back restore the reading position from that visit in the
+  page's bounded pane memory. The history entry holds only a visit ID for this purpose. The account, browser
+  device, Thread, Session, owner stream and conversation must all match. A fresh link or reload starts at
+  the newest turn. A Thread freshly opened paints its newest turn at the end and nothing moves it after: its
   entrance (`animate-thread`) only fades, since a 4 px rise read as the
   transcript settling late, and a windowed one opened again places its rows
   at the sizes they last measured (`measuredRows`), since the virtualizer's

@@ -9,7 +9,7 @@ import { useWebClient } from "./client"
 import { useKeyboardInset } from "./keyboard"
 import { ThreadList } from "./list"
 import { followNotices } from "./open-notice"
-import { parseRoute, routeHref, useForm, useRoute, type ScreenRoute, type WebForm } from "./route"
+import { PhoneVisitContext, parseRoute, routeHref, useForm, useRoute, type ScreenRoute, type WebForm } from "./route"
 import { deskReviewCode, touchReviewCode } from "./review-open"
 import { ScreenStack } from "./screens"
 import { startedFromHere } from "./started"
@@ -81,7 +81,7 @@ function afterFirstPaint(then: () => void): () => void {
  */
 export function WebApp() {
   const client = useWebClient()
-  const [route, navigate, back] = useRoute(client.options.base)
+  const [route, navigate, back, visit] = useRoute(client.options.base)
   const form = useForm()
   const wide = form !== "phone"
   const desk = form === "desk"
@@ -179,9 +179,9 @@ export function WebApp() {
         const next = parseRoute(pathname, search, client.options.base)
         if (next.kind === "new") return
         navigateRef.current(next)
-        if (next.kind === "thread") requestAnimationFrame(() => landTranscriptsAtEnd())
+        if (wide && next.kind === "thread") requestAnimationFrame(() => landTranscriptsAtEnd())
       }),
-    [client]
+    [client, wide]
   )
   // Under a finger, taps in an open conversation land as the finger lifts, so its redraws while it works never lose one.
   useEffect(() => {
@@ -196,8 +196,8 @@ export function WebApp() {
   const under: ScreenRoute = route.kind === "new" ? (route.over ?? { kind: "list" }) : route
   const open = (next: ScreenRoute) => {
     navigate(next, { replace: wide && under.kind !== "list" })
-    // A Thread opened again lands on its newest message, though its screen was still drawn from the last time.
-    if (next.kind === "thread") requestAnimationFrame(() => landTranscriptsAtEnd())
+    // The wide pane may already show this Thread. On phones a fresh entry starts at the end on its own.
+    if (wide && next.kind === "thread") requestAnimationFrame(() => landTranscriptsAtEnd())
   }
   const onStarted = (started: Started, where: string) => {
     startedFromHere(started.threadId, where)
@@ -318,7 +318,7 @@ export function WebApp() {
         </>
       ) : (
         <main className="relative flex min-w-0 flex-1 flex-col">
-          <ScreenStack under={list} top={detail} topKey={detail ? routeHref(under, client.options.base).split("?")[0] : undefined} onBack={back} />
+          <ScreenStack under={list} top={detail ? <PhoneVisitContext value={visit}>{detail}</PhoneVisitContext> : null} topKey={detail ? routeHref(under, client.options.base).split("?")[0] : undefined} onBack={back} />
           <ReviewLayer form={form} place={reviewPlace} />
           <FilesLayer form={form} place={reviewPlace} />
         </main>
