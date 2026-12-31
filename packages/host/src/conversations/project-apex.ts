@@ -1,6 +1,11 @@
 import { realpath, stat } from "node:fs/promises"
 import { basename } from "node:path"
-import { APEX_NAME_CHARS } from "../contracts/apexes.js"
+import { sessionAccessTier } from "../contracts/access.js"
+import { childAccess, type AgentCaller } from "../contracts/agents.js"
+import { ThreadIdSchema } from "../contracts/thread-identity.js"
+import { boundTreeOf } from "./api-runs.js"
+import type { ApexesDeps } from "./apexes.js"
+import { APEX_NAME_CHARS, type ApexActInput, type ApexActResult } from "../contracts/apexes.js"
 import type { LiveStartOptions } from "../contracts/live-conversations.js"
 import { checkoutKey } from "../contracts/worktree-paths.js"
 import type { ThreadStore } from "../threads/index.js"
@@ -9,6 +14,7 @@ import { namedUuid } from "./cloud-moves.js"
 interface Dependencies {
   store(): ThreadStore | undefined
   account(): string | undefined
+  publicationOwner?(): string | undefined
   project(folder: string): string
   archived?(id: string): boolean
 }
@@ -50,6 +56,78 @@ export class ProjectApexes {
         store.journalPlacement(current)?.thread !== thread)
       throw new Error("Open the original Thread from project details to check its status.")
     return { thread, conversation: current, first: conversation }
+  }
+
+  /** A deliberate handoff to an independent root. No parent edge, promotion, inferred recipient or history read. */
+  async coordinate(runtime: ApexesDeps, caller: Extract<AgentCaller, { kind: "agent" }>, own: { thread: string; conversation: string }, input: ApexActInput): Promise<ApexActResult> {
+    const store = this.deps.store()
+    const agents = runtime.agents()
+    const source = runtime.live.session(own.conversation)
+    const tier = sessionAccessTier(source)
+    const account = this.deps.account()
+    const owner = this.deps.publicationOwner?.()
+    const unavailable = { refused: "unavailable", why: "Check the active Thread and its project before delegating. No other Thread was selected." } as const
+    if (!store || !source || !tier || !agents?.sendProject || Boolean(account) !== Boolean(owner)) return unavailable
+    const text = input.text?.trim()
+    const name = input.name?.trim()
+    const to = input.to?.trim().replace(/^thread:/, "")
+    if (!text || !input.clientKey.trim() || (input.to !== undefined ? input.name !== undefined || !ThreadIdSchema.safeParse(to).success : !name) ||
+        input.harness || input.model || input.folder || input.threads)
+      return { refused: "invalid", why: "Give the task as text, a stable clientKey and either an existing Thread ID in to or a new name." }
+    const folder = this.deps.project(source.cwd)
+    const binding = await this.lookup(folder, account ?? null).catch(() => undefined)
+    if (binding?.thread !== own.thread || binding.conversation !== own.conversation) return unavailable
+    const canLead = () => !runtime.live.pauseAllState?.() && runtime.live.session(own.conversation)?.connection === "connected" &&
+      store === this.deps.store() && account === this.deps.account() && owner === this.deps.publicationOwner?.() &&
+      store.journalBelongsTo(own.conversation, owner) && store.liveSession(own.thread) === caller.session &&
+      store.conversationsOf(caller.session).at(-1) === own.conversation && !!store.apex(own.thread) &&
+      !store.edges().of(own.thread) && !this.deps.archived?.(own.conversation) && !boundTreeOf(store, own.thread) &&
+      sessionAccessTier(runtime.live.session(own.conversation)) === tier
+    if (!canLead()) return unavailable
+    const key = namedUuid(JSON.stringify(["coordinate", own.thread, input.clientKey]))
+    try {
+      if (!store.reserveProjectHandoff(key, caller.session, { to, name, text }))
+        return { refused: "invalid", why: "This handoff was already attempted. Check the original receipt or Thread. Nothing was sent again." }
+      if (store.journalPlacement(key)) return unavailable
+      if (name) {
+        const worktree = await runtime.worktrees?.(key, folder, name)
+        if (!canLead()) return unavailable
+        await runtime.startLive(source.harness, folder, {
+          conversationId: key, title: name.slice(0, APEX_NAME_CHARS), modeId: source.launchMode ?? source.currentMode ?? undefined,
+          ...(worktree && { worktree: true }),
+        })
+      }
+      const thread = to ?? store.journalPlacement(key)?.thread
+      if (!thread || thread === own.thread) return unavailable
+      const id = ThreadIdSchema.parse(thread)
+      const sessions = store.thread(id)?.sessions
+      const sessionId = sessions?.length === 1 ? sessions[0] : undefined
+      const conversation = sessionId && store.conversationsOf(sessionId).at(-1)
+      if (!sessionId || !conversation || (!to && conversation !== key)) return unavailable
+      const ready = (selected: string) => {
+        const session = runtime.live.session(conversation)
+        // An empty new root can still be launching. Only its own first handoff can queue
+        // under the mode just requested. An existing Thread must already be connected.
+        const launching = !to && conversation === key && session?.connection === "starting" && session.status === "starting"
+        const access = sessionAccessTier(session) ?? (launching ? tier : undefined)
+        const held = runtime.live.held(conversation)
+        return selected === conversation && canLead() && !!session && !!access && !!childAccess(tier, access) &&
+          !!held && !held.elsewhere && !held.permissions?.length &&
+          (launching || (session.connection === "connected" && (session.status === "ready" || session.status === "running"))) &&
+          !/cancel|interrupt|abort|fail/i.test(session.lastStop ?? "") && !held.requests.some(request => request.status === "held") &&
+          !this.deps.archived?.(conversation) && !store.apex(id) && !store.edges().of(id) && !boundTreeOf(store, id) &&
+          store.markEntry(id)?.status !== "done" && store.journalBelongsTo(conversation, owner) &&
+          store.thread(id)?.sessions.length === 1 && store.journalPlacement(conversation)?.thread === id &&
+          store.conversationsOf(sessionId).at(-1) === conversation &&
+          checkoutKey(this.deps.project(session.cwd)) === checkoutKey(folder)
+      }
+      if (!ready(conversation)) return unavailable
+      const sent = await agents.sendProject(caller, { to: "thread:" + thread, text, kind: "handoff", clientKey: key }, ready)
+      if ("refused" in sent) return { refused: "unavailable", why: sent.why }
+      return { outcome: "coordinated", thread: sent.child, request: sent.request, delivery: sent.delivery, hears: sent.hears, deduped: sent.deduped }
+    } catch {
+      return { refused: "failed", why: "The handoff could not be confirmed. Check the project and the receiving Thread before sending anything else." }
+    }
   }
 
   async start<T>(folder: string, options: LiveStartOptions, launch: (input: LiveStartOptions, check: () => Promise<void>) => Promise<T>) {

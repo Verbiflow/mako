@@ -121,6 +121,7 @@ const APEX_ACTOR: Actor = { kind: "service", name: "apex" }
 
 /** What the Apexes read of the agents engine: rosters, and how to tell windows a Shiver changed. */
 interface ApexAgents {
+  sendProject?: import("./agents.js").Agents["sendProject"]
   roster(conversation: string): readonly NativeAgent[]
   leadsFins(conversation: string): boolean
   conversationFor(thread: string): string | undefined
@@ -136,11 +137,13 @@ interface ApexAgents {
 export interface ApexLive {
   session(id: string): LiveSessionState | undefined
   listed(): readonly LiveSummary[]
-  held(id: string): { requests: readonly { id: string; status?: string }[] } | undefined
+  pauseAllState?(): { at: number } | null
+  held(id: string): { elsewhere?: string; permissions?: readonly unknown[]; requests: readonly { id: string; status?: string }[] } | undefined
   submit(id: string, requestId: string, text: string, attachments: PromptAttachment[], tuning?: SessionSettings, targetBindingId?: string, displayText?: string, actor?: Actor): void
 }
 
 export interface ApexesDeps {
+  projectApexes?: import("./project-apex.js").ProjectApexes
   store(): ThreadStore | undefined
   live: ApexLive
   agents(): ApexAgents | undefined
@@ -1803,6 +1806,10 @@ export class Apexes {
     // An API run's tree acts as the person would; a Thread it makes, or one that leaves its tree, keeps the run's binding.
     const bound = by === "agent" ? boundTreeOf(store, own.thread) : undefined
     switch (input.action) {
+      case "coordinate":
+        if (caller.kind !== "agent" || bound || !this.deps.projectApexes || !store.apex(own.thread) || store.edges().of(own.thread))
+          return { refused: "not-apex", why: "Only the local project Apex can coordinate an independent Thread." }
+        return this.deps.projectApexes.coordinate(this.deps, caller, own, input)
       case "create": {
         if (by === "agent" && store.edges().of(own.thread)) return { refused: "not-top-level", why: `A ${FIN_WORD} works for its lead: tell it the person wants a new ${APEX_WORD}, and it makes one.` }
         const session = this.deps.live.session(own.conversation)

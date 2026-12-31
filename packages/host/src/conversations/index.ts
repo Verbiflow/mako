@@ -759,6 +759,13 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
     const source = await folderSource(deps.git, folder)
     return source.kind === "project" ? { ...source, name: basename(projectFolder(folder)) } : source
   }
+  const projectApexes = new ProjectApexes({
+    store: () => threads.store ?? undefined,
+    account: () => deps.account?.()?.accountId?.(),
+    publicationOwner: deps.publicationOwner,
+    project: projectFolder,
+    archived: deps.archived,
+  })
   const projectIdentities = new ProjectIdentities({
     project: projectFolder,
     // A worktree of a project folder holds one checkout of each of its repositories, each with the folder as its project.
@@ -956,6 +963,7 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
     deps.finCapacity?.subscribe(() => agents?.capacityChanged())
     const engine = agents
     apexes = new Apexes({
+      ...(!deps.machineNotices && { projectApexes }),
       store: () => threads.store ?? undefined,
       live,
       agents: () => engine,
@@ -1159,12 +1167,7 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
     checkouts,
     projectLinks: new ProjectLinks(environment.userRoot),
     folderSource: sourceOf,
-    projectApexes: new ProjectApexes({
-      store: () => threads.store ?? undefined,
-      account: () => deps.account?.()?.accountId?.(),
-      project: projectFolder,
-      archived: deps.archived,
-    }),
+    projectApexes,
     projectIdentities,
     projectCoordination: new ProjectCoordinationStore(join(dataRoot, "project-coordination.sqlite"), {
       owner: () => {

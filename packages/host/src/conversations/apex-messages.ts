@@ -120,7 +120,7 @@ export class ApexMessages {
    * before it's sent (`ApexMessage`), so the hour's count and the reply it's
    * owed outlast this host.
    */
-  async sendToApex(sender: Apex, input: AgentsSendInput, began: number): Promise<AgentsSendResult> {
+  async sendToApex(sender: Apex, input: AgentsSendInput, began: number, projectReady?: (conversation: string) => boolean): Promise<AgentsSendResult> {
     const op = `send:${sender.session}:${input.clientKey}`
     const store = this.deps.store()!
     const above = store.edges().of(sender.thread)
@@ -146,6 +146,8 @@ export class ApexMessages {
     const kind: ApexMailKind = input.kind ?? (input.re !== undefined ? "answer" : "ask")
     if (cause?.mail?.kind === "answer" && kind === "answer") return this.deps.refuse(op, "answered", `That was an answer, which is owed nothing. Send a new ask, without re, only if you need something new. Nothing was sent.`)
     const target = this.deps.otherApexNamed(sender, ref)
+    if (projectReady && ("refused" in target || target.thread !== ref || !projectReady(target.conversation)))
+      return this.deps.refuse(op, "unavailable", "Check the project Thread before handing off. Nothing was sent.")
     if ("refused" in target) {
       await this.deps.readAccountApexes?.()
       const remote = this.remoteApexNamed(sender, ref)
@@ -187,6 +189,8 @@ export class ApexMessages {
       return this.deps.refuse(op, "rate-limited", `${name} had ${APEX_SENDS_PER_HOUR} messages from you in the last hour; the next can go in ${minutes} min. Put everything into one message then, or decide it yourself. Nothing was sent.`)
     }
     const conversation = target.conversation
+    if (projectReady && (!this.deps.live.held(conversation) || !projectReady(conversation)))
+      return this.deps.refuse(op, "unavailable", "The project Thread changed. Nothing was sent.")
     // Read in, not only listed: a repeat of the key is found among its requests, and its harness is known.
     if (!this.deps.live.held(conversation) && !(await this.deps.live.readIn([conversation], "read in a Thread another messages"))) return this.deps.refuse(op, "unavailable", "Mako is stopping on this device.")
     const ready = this.deps.ready(conversation)

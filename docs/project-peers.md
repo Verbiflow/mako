@@ -163,3 +163,21 @@ A failed memory read leaves the composer available. Permissions load only on ope
 
 Run `node_modules/.bin/tsx --tsconfig tsconfig.scripts.json scripts/test-project-request.ts` for
 the scripted host check and `MAKO_PROJECT_REQUEST_TEST=1 npm run test:workspace-ui` for the mock desk.
+
+### Independent work from the project Apex
+
+The Apex can do the work directly. Use `agents_start` for a Fin it leads. For a separate coordinator
+with its own history and Fins, the project Apex can call `apex` with action `coordinate`, the assignment
+in `text`, and a stable `clientKey`. Give an exact ordinary Thread ID in `to` to reuse it. Give a
+`name` only to create a separate root. The new Thread uses the Apex's harness and launch mode.
+It receives the assignment through the usual handoff mechanism. Its reply follows the existing
+cross-Thread channel. It keeps its own notes. Only include evidence the recipient can use.
+
+This operation is local. It checks the project, account and access, and refuses archived, stopped,
+cold, ambiguous or nested recipients. An older Thread with multiple Sessions remains available
+through its direct conversation. No Thread is moved or promoted. A binding change or an uncertain
+response never triggers a second send or a replacement Thread. A repeated key is refused even
+after restart. Check the original Thread before taking further action.
+
+Run `node_modules/.bin/tsx --tsconfig tsconfig.scripts.json scripts/test-project-delegation.ts` for the
+scripted project Apex, an existing Thread, a new independent Thread and its Fin.

@@ -144,6 +144,7 @@ const PLACE_FIRST_SLICE = 25
 
 /** What an operation acts on; its digest tells a replay from a conflict. */
 interface OperationContent {
+  handoff?: { to?: string; name?: string; text: string }
   thread?: ThreadId
   sessions?: SessionId[]
   undoing?: string
@@ -5540,6 +5541,22 @@ export class ThreadStore {
     if (!move || !sameOwner(ownerFrom(move.source_kind, move.source_id), this.self)) throw new Error("This store never started that move")
     if (move.phase !== "leaving") throw new Error(`This move was already ${move.phase}`)
     return move
+  }
+
+  /** Reserve before starting or messaging. Only the digest sees the brief. A lost reply cannot authorize another send. */
+  reserveProjectHandoff(id: string, session: string, handoff: NonNullable<OperationContent["handoff"]>): boolean {
+    let first = false
+    this.write(() => this.receipt(id, "project-handoff", { handoff }, { kind: "agent", session: SessionIdSchema.parse(session) }, () => {
+      first = true
+      return true
+    }, z.boolean()))
+    return first
+  }
+
+  /** Check one coordinator without reading the entire account inventory. An unclaimed journal stays local. */
+  journalBelongsTo(conversation: string, owner: string | undefined): boolean {
+    const row = this.sql("SELECT owner FROM journal_accounts WHERE conversation = ?").get(conversation)
+    return row ? JournalOwnerRowSchema.parse(row).owner === owner : owner === undefined
   }
 
   /** The one account every journal of `journals` was launched for here, none still being vouched for; else none. */
