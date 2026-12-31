@@ -341,8 +341,12 @@ try {
       }
       const confirmed = states()
       assert.ok(confirmed.kind === "confirmed" && confirmed.replacement)
+      const reads = calls.length
       state = { ...confirmed, replacement: undefined }
-      await assert.rejects(loser.open().lookup(loser.folder, account), /disagree/)
+      const olderGateway = loser.open()
+      await assert.rejects(olderGateway.lookup(loser.folder, account), /disagree/)
+      assert.equal(await olderGateway.localDraft(loser.folder, account), otherDraft)
+      assert.deepEqual(calls.slice(reads), ["read"])
       state = { ...confirmed, replacement: { ...confirmed.replacement, generation: confirmed.generation } }
       await assert.rejects(loser.open().lookup(loser.folder, account))
       state = { ...confirmed, replacement: { ...confirmed.replacement, deviceId: crypto.randomUUID() } }

@@ -297,6 +297,15 @@ async function checkWindow() {
     assert.deepEqual(await evaluate(`import('/src/lib/draft-persistence.ts').then(({readAttachmentDrafts}) =>
       [window.localStarts, window.remoteSends, readAttachmentDrafts()["${remote}"]?.length ?? 0])`), [0, 0, 0])
     // Move the same replacement here and back. Each reopen must retain both draft buckets.
+    const checkDrafts = async () => {
+      assert.deepEqual(await evaluate(`(async () => {
+        const { draftText } = await import('/src/state/drafts.ts')
+        const { readAttachmentDrafts } = await import('/src/lib/draft-persistence.ts')
+        const key = "project-draft:apex:${local}"
+        return [draftText(key), readAttachmentDrafts()[key]?.[0]?.stagedPath, readAttachmentDrafts()["${remote}"]?.length ?? 0,
+          window.localStarts, window.remoteSends]
+      })()`), ["Keep my newer words\n\nReview @ctx:proof", "/retained/proof.txt", 0, 0, 0])
+    }
     const stableSession = await evaluate("window.winner.sessionId")
     for (const away of [false, true]) {
       await ready("&peerFiles&move=" + away, second, `(async () => {
@@ -312,13 +321,20 @@ async function checkWindow() {
         updateAcpConversation("${remote}", live => ({ ...live, accountListed: true }))
       })()`)
       await until(`document.querySelector("[data-open-local-draft]") && document.querySelector(".composer-input").value === "Keep the remote reply"`)
-      assert.deepEqual(await evaluate(`(async () => {
-        const { draftText } = await import('/src/state/drafts.ts')
-        const { readAttachmentDrafts } = await import('/src/lib/draft-persistence.ts')
-        const key = "project-draft:apex:${local}"
-        return [draftText(key), readAttachmentDrafts()[key]?.[0]?.stagedPath, readAttachmentDrafts()["${remote}"]?.length ?? 0,
-          window.localStarts, window.remoteSends]
-      })()`), ["Keep my newer words\n\nReview @ctx:proof", "/retained/proof.txt", 0, 0, 0])
+      await checkDrafts()
+    }
+    // The earlier strict client rejects an unfamiliar reply. A missing origin beside an old
+    // journal is a conflict. Both still allow local-only recovery through project details.
+    for (const reason of ["Reconnect the project’s device and reopen the project.", "Two project Apexes disagree."]) {
+      await ready("&peerFiles&incompatible", second, `(async () => {
+        await ${filesRace}
+        window.mako.projectApex = window.mako.projectApexRelease = async () => { throw new Error(${JSON.stringify(reason)}) }
+      })()`, true)
+      await until('document.querySelector("[data-project-owner-controls] [data-open-local-draft]")')
+      await click("[data-project-owner-controls] [data-open-local-draft]")
+      await until('document.querySelector("[data-project-recovery]") && document.querySelector(".composer-input").value.includes("Keep my newer words")')
+      await evaluate('window.dispatchEvent(new CustomEvent("mako:composer-send"))')
+      await checkDrafts()
     }
     await ready("&peerFiles&offlineOwner", second, `(async () => {
       await ${filesRace}
