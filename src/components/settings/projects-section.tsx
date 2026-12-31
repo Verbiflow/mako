@@ -57,7 +57,7 @@ function ProjectList({ onOpen }: { onOpen: (root: string) => void }) {
   return (
     <div className="flex flex-col gap-7">
       <p className="text-ui leading-relaxed text-muted-foreground">
-        Each project’s folder, where its new Threads start, how its app installs, runs and gets checked, what each place has for it, and the GitHub repository its cloud Threads use.
+        Choose a project to set its starting branch, app commands, environment and cloud repository.
       </p>
       <IfCanChooseFolder>
         <CloneInto />

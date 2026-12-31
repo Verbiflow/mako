@@ -274,6 +274,31 @@ async function check() {
     page.sendInputEvent({ type: "keyUp", keyCode: "Enter" })
     await until('!!document.querySelector("[data-setting-row=art-style][data-setting-reveal]")')
     assert.equal(await evaluate(`document.querySelector('[aria-label="Settings sections"]').getAttribute("aria-expanded")`), "false")
+    assert.equal(await evaluate('document.activeElement === document.querySelector("main[aria-label=Appearance]")'), true)
+    await press(page, '[aria-label="Search settings"]')
+    await page.insertText("cloud")
+    await until(`!!document.querySelector('[data-settings-row="integrations#cloud-access"]')`)
+    const key = async (keyCode) => {
+      page.sendInputEvent({ type: "keyDown", keyCode })
+      page.sendInputEvent({ type: "keyUp", keyCode })
+      await frames(page)
+    }
+    await key("Down")
+    assert.equal(await evaluate("document.activeElement.dataset.settingsRow"), "integrations#cloud-access")
+    await key("Up")
+    assert.equal(await evaluate("document.activeElement.ariaLabel"), "Search settings")
+    await press(page, '[aria-label="Clear search"]')
+    assert.equal(await evaluate("document.activeElement.value"), "")
+    await page.debugger.sendCommand("Emulation.setDeviceMetricsOverride", { width: 390, height: 820, deviceScaleFactor: 1, mobile: false })
+    for (const id of await evaluate('[...document.querySelectorAll("[data-settings-section]")].map(button => button.dataset.settingsSection)')) {
+      await open(id)
+      await until(`!!document.querySelector('[data-settings-section="${id}"][aria-current]')`)
+      await frames(page)
+      assert.ok(await evaluate(`(() => {
+        const main = document.querySelector("main[aria-label]")
+        return main.clientWidth > 0 && main.scrollWidth <= main.clientWidth
+      })()`), `${id} fits a narrow window`)
+    }
     app.exit(0)
   } catch (error) {
     console.error(error)

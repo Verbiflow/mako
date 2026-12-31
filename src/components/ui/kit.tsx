@@ -334,7 +334,7 @@ export function SettingRow({
   children?: ReactNode
 }) {
   return (
-    <div data-setting-row={anchor ?? settingAnchor(title)} className="flex min-h-14 items-center justify-between gap-10 py-3">
+    <div data-setting-row={anchor ?? settingAnchor(title)} className="flex min-h-14 items-center justify-between gap-10 py-3 @max-lg/settings:gap-3 @max-lg/settings:flex-col @max-lg/settings:items-start @max-lg/settings:has-[>button[role]]:flex-row @max-lg/settings:has-[>button[role]]:items-center">
       <div className="min-w-0">
         {htmlFor ? (
           <label htmlFor={htmlFor} data-setting-title className="block text-ui font-medium">

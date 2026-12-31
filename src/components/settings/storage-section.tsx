@@ -206,7 +206,7 @@ export function StorageSection() {
             tone="tonal"
             size="xs"
             disabled={busy !== null || report?.collecting === true}
-            title="Removes what Mako's collectors find nothing reads anymore, in stores no session has open"
+            title="Remove unused data from stores that no session has open"
             onClick={() => act("freeing", freeStorage)}
           >
             <Trash2Icon className="size-3" />

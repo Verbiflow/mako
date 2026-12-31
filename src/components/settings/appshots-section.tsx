@@ -125,15 +125,11 @@ export function AppshotsSection() {
             }}
           />
         </SettingRow>
-        <div className="py-3">
-          <div className="flex min-h-8 items-center justify-between gap-6">
-            <div className="min-w-0">
-              <div className="text-ui font-medium">Keys</div>
-              <p className="mt-0.5 text-label leading-relaxed text-muted-foreground">
-                Both keys of a pair, pressed together, aren’t a shortcut apps can register, so few use them. Or choose a key
-                combination.
-              </p>
-            </div>
+        <div className="pb-3">
+          <SettingRow
+            title="Appshot keys"
+            description="Press the left and right keys of the same modifier together, or choose Keys… to record a shortcut."
+          >
             <Segmented
               label="Appshot keys"
               value={recording ? "keys" : choice}
@@ -141,7 +137,7 @@ export function AppshotsSection() {
               options={choices()}
               onChange={choose}
             />
-          </div>
+          </SettingRow>
           {recording || shortcut.kind === "keys" ? (
             <ChordRecorder
               chord={shortcut.kind === "keys" ? shortcut.chord : ""}

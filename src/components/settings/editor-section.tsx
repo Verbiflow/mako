@@ -18,7 +18,7 @@ export function EditorSection() {
     <ListCard>
       <SettingRow
         title="Open files with"
-        description={`${editors.length > 0 ? `${editors.length} editors found. ` : ""}Only for files Mako opens; macOS keeps its own choice for every file type.`}
+        description={`${editors.length > 0 ? `${editors.length} editors found. ` : ""}This choice only affects files you open from Mako.`}
       >
         <SearchSelect
           value={selected ?? "auto"}

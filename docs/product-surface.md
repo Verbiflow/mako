@@ -404,6 +404,12 @@ where it runs and the access level drop to their glyphs first, the branch
 second, and what still overflows scrolls behind a faded edge instead of being
 cut off silently.
 
+Settings keeps the current page mounted while you search. Results show the setting and its page. Enter opens
+the first result, the arrow keys move through matches and Escape clears the query. In a narrow window, Sections
+opens the page list above the same controls. General groups usage analytics and error reports under Privacy.
+Devices & sync puts the signed-in device list before cloud setup. An account can have several devices without
+access to cloud execution.
+
 Settings › Projects is one page per project (`projects-section.tsx`, opened by `openProjectSettings`, the rail's
 project menu and the palette's "Project settings: <name>"), the list grouped Active and Hidden (`hiddenProjects`).
 It shows the folder, the branch new Threads start from, the recipe's setup and run commands, its values and carried
