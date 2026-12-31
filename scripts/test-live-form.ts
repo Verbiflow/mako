@@ -10,13 +10,13 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { mock } from "node:test"
 import { setImmediate as tick } from "node:timers/promises"
-import { COMPACT_LIVE_FORM, ROSTER_LIVE_FORM, WINDOW_LIVE_FORM } from "@mako/protocol/live-form"
+import { ACTION_PATCH_LIVE_FORM, BASE_PATCH_LIVE_FORM, COMPACT_LIVE_FORM, ROSTER_LIVE_FORM, WINDOW_LIVE_FORM } from "@mako/protocol/live-form"
 import { reduceLiveUpdates, type LiveUpdate } from "@mako/sessions/live-content"
 import type { RecordRef } from "@mako/sessions/entries"
 import { toast } from "sonner"
 import type { ConversationControl } from "@mako/host/contracts/conversation-control"
-import { compactLiveBatch, requestsAfter, type CompactLiveBatch, type LiveBatch, type LiveRequest, type LiveSnapshot } from "@mako/host/contracts/live-conversations"
-import { encodeRuntimeEvent, readEventLine } from "@mako/host/contracts/runtime-value"
+import { actionPatchedLiveBatch, expandLiveBatch, compactLiveBatch, requestsAfter, type CompactLiveBatch, type LiveBatch, type LiveRequest, type LiveSnapshot } from "@mako/host/contracts/live-conversations"
+import { batchPayloadForm, payloadFor, encodeRuntimeEvent, readEventLine } from "@mako/host/contracts/runtime-value"
 import type { RuntimePacket } from "@mako/host/contracts/runtime"
 import { startWebHost } from "@mako/host/transport/server"
 import { subscribeRuntime } from "@mako/host/transport/connection"
@@ -70,7 +70,8 @@ function owner(snapshot: LiveSnapshot) {
     send(fields: Omit<LiveBatch, "id" | "revision">, deliver = true): CompactLiveBatch {
       revision += 1
       const batch: LiveBatch = { id: whole, revision, ...fields }
-      const written = compactLiveBatch(batch, { blocks: held.blocks, requests: held.requests, ...(held.control && { control: held.control }) })
+      const basic = compactLiveBatch(batch, { blocks: held.blocks, requests: held.requests, ...(held.control && { control: held.control }) })
+      const written = actionPatchedLiveBatch(basic, held.control) ?? basic
       held = { blocks: reduceLiveUpdates(held.blocks, batch.updates), requests: requestsAfter(held.requests, batch) ?? held.requests, control: batch.control ?? held.control }
       const line = JSON.stringify({ type: "live-batch", batch })
       const compactLine = JSON.stringify({ type: "live-batch", batch: { ...written, id: compact } })
@@ -110,6 +111,46 @@ assert.ok(settled.requestPatches?.length && !settled.requestChanges && settled.b
 same("a request settled and the binding grown")
 assert.ok(conversation.saved > 0.1, `the compact form says the turn in fewer bytes than the whole form (${Math.round(conversation.saved * 100)}% fewer)`)
 assert.equal(reading.mock.callCount(), 0, "nothing read again while every batch reads against what the window holds")
+
+// Steering a held turn must preserve every previous receipt without sending all their inputs again.
+{
+  const actions: NonNullable<ConversationControl["actions"]> = Array.from({ length: 64 }, (_, index) => ({
+    input: { kind: "steer", id: auditId(1000 + index), requestId: request.id, text: "message ".repeat(64), attachments: [] },
+    digest: "fixture", bindingId: auditId(802), createdAt: index, state: { kind: "accepted" },
+  }))
+  const held = { ...control(12), actions: actions.slice(0, -1) }
+  conversation.send({ updates: [], control: held })
+  const next = { ...held, actions }
+  const added = conversation.send({ updates: [], control: next })
+  assert.equal(added.actionPatch?.keep, 63)
+  same("an action appended")
+  const changed: ConversationControl = { ...next, actions: [...held.actions, { ...actions.at(-1)!, state: { kind: "uncertain", reason: "no reply" } }] }
+  const outcome = conversation.send({ updates: [], control: changed })
+  assert.equal(outcome.actionPatch?.control.actions?.length, 1)
+  same("the last outcome changed")
+  assert.equal(expandLiveBatch(outcome, { blocks: [] }).unread, true)
+  const stale = { ...next, actions: actions.map((a, i) => i ? a : { ...a, digest: "other" }) }
+  assert.equal(expandLiveBatch(outcome, { blocks: [], control: stale }).unread, true)
+  const batch = { id: conversation.compact, updates: [], revision: outcome.revision, control: changed }
+  const event = encodeRuntimeEvent({ type: "live-batch", batch, compact: compactLiveBatch(batch, { blocks: [], requests: [] }), actionPatched: outcome })
+  const older = payloadFor(event, BASE_PATCH_LIVE_FORM)!
+  assert.deepEqual(JSON.parse(older).batch.control, changed)
+  const latest = payloadFor(event, ACTION_PATCH_LIVE_FORM)!
+  assert.equal(batchPayloadForm(latest), ACTION_PATCH_LIVE_FORM)
+  assert.ok(latest.length * 10 < older.length)
+  // An earlier dispatch can settle after newer actions have been accepted.
+  const earlier: ConversationControl = { ...changed, actions: changed.actions!.map((a, i) => i === 7 ? { ...a, state: { kind: "completed" } } : a) }
+  const late = conversation.send({ updates: [], control: earlier })
+  assert.equal(late.actionPatch?.keep, 7)
+  assert.deepEqual(expandLiveBatch(late, { blocks: [], control: changed }).batch.control, earlier)
+  same("an earlier action changed and every later receipt survived")
+  const first: ConversationControl = { ...earlier, actions: earlier.actions!.map((a, i) => i === 0 ? { ...a, state: { kind: "completed" } } : a) }
+  const replaced = conversation.send({ updates: [], control: first })
+  assert.equal(replaced.actionPatch, undefined)
+  assert.deepEqual(replaced.control, first)
+  same("a change to the first action leaves no prefix to reuse")
+  assert.equal(reading.mock.callCount(), 0)
+}
 
 // A batch the compact window missed: the next one doesn't read against what it holds, so it's read again, not misread.
 conversation.send({ updates: [answer("text-after", " Missed.")] }, false)

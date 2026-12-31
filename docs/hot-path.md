@@ -147,7 +147,7 @@ and every window, the owner's own included, read its whole window again: 2.4 to
 3.3 MB of a watcher's reads in a two-round scorecard run on one computer
 (`scripts/test-paged-page-patch.ts`). The gateway's link carries page patches
 from link version 45 (`BASE_PATCH_LIVE_VERSION`): a client of the gateway says
-it reads form 4 (`LIVE_FORM`), the gateway tells the owner the form every
+the newest form it reads (`LIVE_FORM`), the gateway tells the owner the form every
 watcher of the conversation reads, but never past what the owner's link carries
 (`linkLiveForm`), and the owner sends each update in the newest form it has that
 fits and that form takes (`writtenFor`, as over a direct route). One watcher of
@@ -784,3 +784,14 @@ Each send writes one host log line as it ends, `a message's send ended`
 `acceptedMs` when the harness said it took it, with `outcome`. Each checkpoint
 logs `a turn's checkpoint was saved` with its `boundary`, `heldMs` and
 `savedMs`.
+
+### Actions on a running turn
+
+A steer adds a receipt and then changes its outcome. Sending the full list
+twice per steer made traffic grow quadratically through a long turn. Live
+form 5 (`ACTION_PATCH_LIVE_FORM`, link version 48) sends the control with
+only the changed suffix of its actions. Readers restore the prefix from the
+previous revision and check the resulting actions in order with the same
+checksum used for roster entries. A missing or different prefix requires
+a fresh read. Older readers still get the entire control. The owner keeps
+every receipt for recovery and duplicate checks.

@@ -70,9 +70,10 @@ export const PROTOCOL_VERSION = 1
  * completion proposals and explicit Done requests (`TIDY_VERSION`). 47 lets a device whose Thread's folder no machine
  * can make name the machine's folders and its own, a Windows one too, in a quiet note and a cloud checkpoint
  * (`CLOUD_PLACE_LINK_VERSION`), to a gateway that says it continues from them (`cloudPlace`).
+ * 48 carries live action patches when every watcher reads them.
  * Every envelope stays at `PROTOCOL_VERSION` on every link version.
  */
-export const LINK_VERSION = 47
+export const LINK_VERSION = 48
 
 /** Link 46 carries completion proposals and explicit Done requests. */
 export const TIDY_VERSION = 46

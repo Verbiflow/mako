@@ -37,6 +37,7 @@ import {
   requestsDelta,
   compactLiveBatch,
   rosteredLiveBatch,
+  actionPatchedLiveBatch,
   basePatchedLiveBatch,
   type BatchPageLimit,
   sessionDelta,
@@ -3581,8 +3582,9 @@ export class LiveConversations {
     // and its every reader read the conversation again each time a read of its record moved it.
     const patched = basePatchedLiveBatch(rostered ?? compact, previous.base,
       batch.historyChanged && snapshot.base ? { page: snapshot.base, carried: BATCH_PAGE_LIMIT } : undefined)
+    const actionPatched = actionPatchedLiveBatch(patched ?? rostered ?? compact, previous.control)
     emittedBatches.publish(batch)
-    this.dependencies.emit({ type: "live-batch", batch, compact, ...(rostered && { rostered }), ...(patched && { patched }) })
+    this.dependencies.emit({ type: "live-batch", batch, compact, ...(rostered && { rostered }), ...(patched && { patched }), ...(actionPatched && { actionPatched }) })
     this.relocations.changed(resident)
     if (resident.relaunch) this.relaunchAtRest(resident)
     // A permission, question or edit can end between turns. Restore the idle deadline on that change alone.

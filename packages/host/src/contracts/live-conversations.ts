@@ -4,7 +4,7 @@ import type { RequestRetry } from "./delivery-retry.js"
 import type { Notice } from "./agents.js"
 import type { ListedFin, QuietWhy, ReportedSession } from "@mako/protocol/thread-listing"
 import { TRACE_PREFIX } from "@mako/protocol/live-tail"
-import { BASE_PATCH_LIVE_FORM, COMPACT_LIVE_FORM, ROSTER_LIVE_FORM, type LiveForm } from "@mako/protocol/live-form"
+import { ACTION_PATCH_LIVE_FORM, BASE_PATCH_LIVE_FORM, COMPACT_LIVE_FORM, ROSTER_LIVE_FORM, type LiveForm } from "@mako/protocol/live-form"
 import type { AttentionKind, WaitingFor } from "@mako/protocol/attention"
 import type {
   NativeAgent,
@@ -1133,7 +1133,7 @@ function bindingPatches(held: ConversationControl, next: ConversationControl): F
   const { bindings: heldBindings, ...heldRest } = held
   const { bindings, ...rest } = next
   if (bindings.length !== heldBindings.length || bindings.some((binding, index) => binding.id !== heldBindings[index]!.id)) return undefined
-  if (canonicalJson(rest) !== canonicalJson(heldRest)) return undefined
+  if (!sameCanonical(rest, heldRest)) return undefined
   const patches: FieldPatch<ConversationBinding>[] = []
   for (const [index, binding] of bindings.entries()) {
     const was = heldBindings[index]!
@@ -1155,6 +1155,7 @@ function bindingPatches(held: ConversationControl, next: ConversationControl): F
  * - no `changedFrom` when only the last block changed (it's `blockCount - 1`), and neither it nor `blockCount` when no
  *   block did;
  * - `rosterPatch`, in place of `nativeAgents`, only as a host's own windows hear it (`rosteredLiveBatch`);
+ * - `actionPatch`, the control without its unchanged action prefix, only for readers of `ACTION_PATCH_LIVE_FORM`;
  * - `basePatch`, in place of `base`, only as readers of `BASE_PATCH_LIVE_FORM` hear it (`basePatchedLiveBatch`).
  */
 export type CompactLiveBatch = Omit<LiveBatch, "updates"> & {
@@ -1164,6 +1165,7 @@ export type CompactLiveBatch = Omit<LiveBatch, "updates"> & {
   bindingPatches?: FieldPatch<ConversationBinding>[]
   rosterPatch?: RosterPatch
   basePatch?: BasePatch
+  actionPatch?: { keep: number; seal: number; control: ConversationControl }
 }
 
 /**
@@ -1178,10 +1180,11 @@ type RosterPatch = { agents?: NativeAgent[]; gone?: string[]; limited?: boolean;
 const agentKey = (agent: NativeAgent) => `${agent.bindingId}\0${agent.nativeId}`
 
 /** Each entry's seal, kept by the entry: an entry is never changed in place, and a roster keeps the ones that didn't move. */
-const entrySeals = new WeakMap<NativeAgent, [number, number, number]>()
+type SealedEntry = NativeAgent | NonNullable<ConversationControl["actions"]>[number]
+const entrySeals = new WeakMap<SealedEntry, [number, number, number]>()
 
 /** Every field of an entry, as two independent hashes (FNV-1a and djb2) of its JSON with its keys in order, and that JSON's length. */
-function entrySeal(agent: NativeAgent): [number, number, number] {
+function entrySeal(agent: SealedEntry): [number, number, number] {
   const held = entrySeals.get(agent)
   if (held) return held
   const text = canonicalJson(agent) ?? ""
@@ -1201,8 +1204,12 @@ function entrySeal(agent: NativeAgent): [number, number, number] {
  * differs anywhere a surface reads fails it. 53 bits; only an entry that moved is hashed again.
  */
 function rosterSeal(roster: NativeAgentRoster): number {
-  let low = 0x811c9dc5 ^ (roster.limited ? 1 : 0), high = 5381 + roster.agents.length
-  for (const agent of roster.agents) {
+  return entriesSeal(roster.agents, roster.limited)
+}
+
+function entriesSeal(entries: readonly SealedEntry[], limited = false): number {
+  let low = 0x811c9dc5 ^ (limited ? 1 : 0), high = 5381 + entries.length
+  for (const agent of entries) {
     const [fnv, djb] = entrySeal(agent)
     low = Math.imul(low ^ fnv, 0x01000193)
     high = (Math.imul(high, 33) + djb) | 0
@@ -1402,8 +1409,21 @@ export function basePatchedLiveBatch(batch: CompactLiveBatch, held: ThreadPage |
   return { ...rest, basePatch: patch }
 }
 
+/** A held turn appends an action then changes its outcome. Keep earlier actions in the journal and send only the new suffix. */
+export function actionPatchedLiveBatch(batch: CompactLiveBatch, held: ConversationControl | undefined): CompactLiveBatch | undefined {
+  const actions = batch.control?.actions
+  const prior = held?.actions
+  if (!batch.control || !actions || !prior) return undefined
+  let keep = 0
+  while (keep < prior.length && keep < actions.length && prior[keep] === actions[keep]) keep++
+  if (!keep) return undefined
+  const { control, ...rest } = batch
+  return { ...rest, actionPatch: { keep, seal: entriesSeal(actions), control: { ...control, actions: actions.slice(keep) } } }
+}
+
 /** The form a batch line is in, as each reader is sent it: what the newest of its fields says. */
 export function heardForm(batch: CompactLiveBatch): LiveForm {
+  if (batch.actionPatch) return ACTION_PATCH_LIVE_FORM
   return batch.basePatch ? BASE_PATCH_LIVE_FORM : batch.rosterPatch ? ROSTER_LIVE_FORM : COMPACT_LIVE_FORM
 }
 
@@ -1458,7 +1478,7 @@ type ExpandedLiveBatch = { batch: LiveBatch; unread: boolean; unheld: FieldPatch
  * roster it can't read, which one that only lists it reads whole, since the rail draws from it.
  */
 export function expandLiveBatch(batch: CompactLiveBatch, held: { blocks: Entry[]; requests?: readonly LiveRequest[]; control?: ConversationControl; nativeAgents?: NativeAgentRoster; base?: ThreadPage | null }): ExpandedLiveBatch {
-  const { updates, changedFrom, requestChanges, requestPatches, control, bindingPatches: bindings, rosterPatch: roster, basePatch: page, ...rest } = batch
+  const { updates, changedFrom, requestChanges, requestPatches, control, bindingPatches: bindings, rosterPatch: roster, basePatch: page, actionPatch, ...rest } = batch
   const expanded = expandLiveUpdates(held.blocks, updates)
   let unread = expanded === undefined
   const whole: LiveBatch = { ...rest, updates: expanded ?? [] }
@@ -1483,7 +1503,15 @@ export function expandLiveBatch(batch: CompactLiveBatch, held: { blocks: Entry[]
     if (base) whole.base = base
     else unread = true
   }
-  if (control) whole.control = control
+  if (actionPatch) {
+    const { keep, seal, control: next } = actionPatch
+    const prior = held.control?.actions
+    if (prior && Number.isInteger(keep) && keep > 0 && prior.length >= keep && next.actions) {
+      const actions = prior.slice(0, keep).concat(next.actions)
+      if (entriesSeal(actions) === seal) whole.control = { ...next, actions }
+      else unread = true
+    } else unread = true
+  } else if (control) whole.control = control
   else if (bindings) {
     if (held.control && bindings.every((patch) => held.control!.bindings.some((binding) => binding.id === patch.id)))
       whole.control = { ...held.control, bindings: held.control.bindings.map((binding) => {
