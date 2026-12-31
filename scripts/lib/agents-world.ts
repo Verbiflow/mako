@@ -129,6 +129,7 @@ export interface WorldOptions {
   root: string
   /** Whether the store is one conversation per Thread (`ThreadStoreOptions.oneConversation`); a test may switch it before `restart`. */
   oneConversation?: boolean
+  controlInstructions?: ConstructorParameters<typeof LiveConversations>[0]["controlInstructions"]
   /** The store looks for other processes' commits once a turn of the loop, as the host's does (`threads/index.ts`): a bench's cost is then the host's. */
   versionPerTurn?: boolean
   /** Whether a conversation's next request waits before it runs (`LiveDependencies.ownerCheck`), as the host's `ownerHold` says. */
@@ -447,6 +448,7 @@ export class AgentsWorld {
     const live = new LiveConversations({
       contextRoom: this.contextRoom,
       ...(this.options.stopping && { stopping: this.options.stopping }),
+      ...(this.options.controlInstructions && { controlInstructions: this.options.controlInstructions }),
       ...(this.options.ownerCheck && { ownerCheck: this.options.ownerCheck }),
       ...(this.options.publicationOwner && { publicationOwner: () => this.options.publicationOwner }),
       workMoved: (conversation) => this.options.workMoved?.(conversation),

@@ -1,8 +1,9 @@
+import { existsSync } from "node:fs"
 import { join } from "node:path"
 import { maskWritten } from "./base/written-mask.js"
 import { sessionAccessTier } from "./contracts/access.js"
 import { projectKeyOf } from "./contracts/project-identity.js"
-import { declareProjectMail, ProjectEnrollment, samePin, projectPeerLink, ProjectPeers, registerDesktopPeers, type MailPin } from "./conversations/index.js"
+import { declareProjectMail, ProjectEnrollment, samePin, projectPeerLink, ProjectPeers, projectNotice, registerDesktopPeers, type MailPin } from "./conversations/index.js"
 import type { ConversationToolsParts } from "./core-conversation-tools.js"
 import type { MakoTools } from "./tools/index.js"
 
@@ -14,7 +15,8 @@ export function openProjectMail({ methods, environment, shell, deviceInventory, 
   const enabled = deviceInventory && !cloudMachine
   const policies = enabled ? new ProjectEnrollment(join(environment.dataRoot, "project-mail.json")) : undefined
   let mailbox: ProjectPeers | undefined
-  const mail = () => mailbox ??= new ProjectPeers(join(environment.dataRoot, "project-mail.sqlite"))
+  const path = join(environment.dataRoot, "project-mail.sqlite")
+  const mail = () => mailbox ??= new ProjectPeers(path)
   shell.stopping.register("project mail", () => mailbox?.close())
   const account = () => late.cloud?.projectAccount?.()
   const scope = () => {
@@ -75,11 +77,9 @@ export function openProjectMail({ methods, environment, shell, deviceInventory, 
     return pin && { pin, owner: here.owner }
   }
 
-  const register: MakoTools = (server, authorized, conversation) => {
-    const start = conversation && registration(conversation)
-    if (!start || !policies) return
-    const { pin, owner } = start
-    registerDesktopPeers(server, mail, async () => {
+  function resolver(conversation: string, authorized: () => string, { pin, owner }: NonNullable<ReturnType<typeof registration>>): Parameters<typeof registerDesktopPeers>[2] {
+    return async () => {
+      if (!policies) return
       const here = scope()
       const valid = () => {
         const now = scope()
@@ -121,7 +121,27 @@ export function openProjectMail({ methods, environment, shell, deviceInventory, 
           return from === pin.thread ? access.permits(pin, other) : access.permits(other, pin)
         },
       } }
-    })
+    }
+  }
+  const register: MakoTools = (server, authorized, conversation) => {
+    const start = conversation && registration(conversation)
+    if (conversation && start) registerDesktopPeers(server, mail, resolver(conversation, authorized, start))
+  }
+
+  // A desktop that has never received mail needs no database. All later writes go through mail().
+  if (policies && existsSync(path)) {
+    try {
+      mail()
+    } catch {
+      // A broken inbox must not prevent host startup. An explicit call can still open it later.
+    }
+  }
+  if (policies) late.projectNotice = async conversation => {
+    if (!mailbox) return
+    const thread = threads.store?.journalPlacement(conversation)?.thread
+    if (!thread || !mailbox.waiting(thread)) return
+    const start = registration(conversation)
+    if (start) return projectNotice(mailbox, resolver(conversation, () => conversation, start))
   }
   return { register, registration }
 }

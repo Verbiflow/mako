@@ -23,11 +23,12 @@ interface MakoNoteSources {
   projectFiles?(conversationId: string, bindingId: string): Promise<InstructionBlock | undefined>
   /** The skills the conversation reaches that its harness doesn't load itself, as Mako's `skills` block (`skillsBlock`). */
   skills?(conversationId: string): Promise<InstructionBlock | undefined>
+  projectNotice?(conversation: string): Promise<ControlInstructions["projectNotice"]> | undefined
   notices(conversationId: string, signal: AbortSignal): string[] | Promise<string[]>
 }
 
 /** Notice bookkeeping must not fail a prompt or hold it on stalled storage. */
-async function promptNotices(sources: MakoNoteSources, conversationId: string): Promise<string[]> {
+async function promptNotices(sources: MakoNoteSources, conversationId: string): Promise<Pick<ControlInstructions, "notices" | "projectNotice">> {
   const controller = new AbortController()
   let timer: ReturnType<typeof setTimeout> | undefined
   try {
@@ -37,10 +38,15 @@ async function promptNotices(sources: MakoNoteSources, conversationId: string): 
         reject(new Error("Notice preparation timed out"))
       }, 2_000)
     })
-    return await Promise.race([Promise.resolve().then(() => sources.notices(conversationId, controller.signal)), timeout])
+    // An offline peer must not discard unrelated notices whose receipts already advanced.
+    const [notices, projectNotice] = await Promise.all([
+      Promise.race([sources.notices(conversationId, controller.signal), timeout]),
+      Promise.race([sources.projectNotice?.(conversationId), timeout]).catch(() => undefined),
+    ])
+    return { notices, ...projectNotice && { projectNotice } }
   } catch {
     hostWarn("mako-note", "couldn't prepare notices in time; sending the prompt without them", { conversation: conversationId })
-    return []
+    return { notices: [] }
   } finally {
     clearTimeout(timer)
     controller.abort()
@@ -92,7 +98,7 @@ export function makoNote(sources: MakoNoteSources) {
         ...!perTurn && Object.fromEntries(blocks.map((block) => [block.id, block.text])),
         skills: mako ? skills?.text : undefined,
       },
-      notices,
+      ...notices,
     }
   }
 }

@@ -7,6 +7,7 @@ import { encodeChunkPack } from "@mako/protocol/records"
 import type { ListedSession } from "@mako/protocol/thread-listing"
 import { OwnerUnavailableError } from "@mako/host/contracts/host-connection"
 import { passedOn, PASSED_ON_NOTE, YOUR_LEAD } from "@mako/host/contracts/children"
+import { peerScope, ProjectPeers, projectNotice } from "@mako/host/conversations/project-peers"
 import { heldReferences } from "@mako/host/conversations/thread-tree"
 import { peerReferenceId } from "@mako/host/contracts/cloud-history"
 import { threadToken } from "@mako/sessions/thread-references"
@@ -269,8 +270,24 @@ export async function checkProjectHistory(own: LiveSnapshot, store: ReturnType<T
   }
   // The other host's pointer is data. Only current placement, project and grant allow the read.
   const hash = (...parts: unknown[]) => createHash("sha256").update(JSON.stringify(parts)).digest("hex")
-  const pointer = { kind: "evidence" as const, project: hash(project), thread: peer.thread,
+  const original = { kind: "evidence" as const, project: hash(project), thread: peer.thread,
     artifact: peer.session, revision: hash("text", undefined, "MCP newest " + peer.session, false) }
+  const mail = new ProjectPeers(":memory:")
+  const recipient = { account, enrollment: "current", threadId: own.threadId!, projectId: original.project }
+  const view = { projectId: original.project, claims: [], threads: [
+    { threadId: peer.thread, title: "Tester" }, { threadId: recipient.threadId, title: "Renderer" },
+  ] }
+  const sender = peerScope({ ...recipient, threadId: peer.thread }, view)
+  assert.equal(mail.send(sender, { to: recipient.threadId, topic: "failure", kind: "evidence",
+    clientKey: "case", text: JSON.stringify(original) }), "stored")
+  const notice = await projectNotice(mail, async () => ({
+    grant: recipient, authority: { caller: () => recipient, read: async () => view, canContact: () => true },
+  }))
+  assert.ok(notice?.submit())
+  mail.close()
+  const pointer = z.object({ kind: z.literal("evidence"), project: z.string(), thread: z.uuid(), artifact: z.uuid(), revision: z.string() })
+    .parse(JSON.parse(notice.text.slice(notice.text.indexOf("{"))))
+  assert.deepEqual(pointer, original)
   const readSource = () => ask({ action: "read", sources: [pointer, { ...pointer, end: 3 }] })
   assert.match(await readSource(), /MCP newest/)
   assert.deepEqual(calls, ["device snapshot"], "two ranges share a page")

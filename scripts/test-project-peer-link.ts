@@ -11,7 +11,7 @@ import { decodeRuntimeValue } from "@mako/host/contracts/runtime-value"
 import { hostCallReplay } from "@mako/host/contracts/host-call-policy"
 import { declareProjectMail, samePin } from "@mako/host/conversations/project-enrollment"
 import { projectPeerLink } from "@mako/host/conversations/project-peer-link"
-import { ProjectPeers, registerProjectPeers } from "@mako/host/conversations/project-peers"
+import { ProjectPeers, projectNotice, registerProjectPeers } from "@mako/host/conversations/project-peers"
 
 const projectId = "github.com/acme/project"
 const owner = "account"
@@ -85,10 +85,12 @@ async function device(here: typeof a, title: string) {
   const server = new McpServer({ name: "project", version: "test" })
   const client = new Client({ name: "fixture", version: "test" })
   const [one, two] = InMemoryTransport.createLinkedPair()
-  registerProjectPeers(server, box, { caller: () => state.live && state.owner === owner ? grant : undefined, read, canContact, link })
+  const authority = { caller: () => state.live && state.owner === owner ? grant : undefined, read, canContact, link }
+  registerProjectPeers(server, box, authority)
   await Promise.all([server.connect(one), client.connect(two)])
   return {
     state,
+    notice: () => projectNotice(box, async () => ({ grant, authority })),
     async call(name: string, args: Record<string, string> = {}) {
       const response = await client.callTool({ name, arguments: args })
       return result.parse(response.content)[0].text
@@ -150,11 +152,20 @@ try {
   assert.equal((await second.call("project_inbox")).match(/fixture evidence/g)?.length, 1)
   offline = true
   assert.match(await second.call("project_inbox"), /access/)
+  assert.equal(await second.notice(), undefined)
   offline = false
   assert.match(await second.call("project_inbox"), /fixture evidence/)
   first.state.live = false
   assert.doesNotMatch(await second.call("project_inbox"), /fixture evidence/)
+  assert.equal(await second.notice(), undefined)
   first.state.live = true
+  const notice = await second.notice()
+  assert.match(notice!.text, /fixture evidence/)
+  second.state.paired = false
+  assert.equal(notice!.submit(), false)
+  second.state.paired = true
+  assert.ok((await second.notice())?.submit())
+  assert.equal(await second.notice(), undefined)
   const progress = { ...message, kind: "progress", text: "same progress" }
   for (let i = 0; i < 32; i++)
     assert.match(await first.call("project_send", { ...progress, clientKey: "progress-" + i }), i ? /coalesced/ : /stored/)
