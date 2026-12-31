@@ -136,9 +136,13 @@ export const TurnNavigator = memo(function TurnNavigator({
   useEffect(() => {
     const node = paneRef.current
     if (!node) return
-    const measure = () => setWidth(node.clientWidth)
-    measure()
-    return watchSize(node, measure)
+    return watchSize(node, () => {
+      setWidth(node.clientWidth)
+      if (node.clientWidth < MIN_PANE_WIDTH) {
+        setHoverId(null)
+        setFocusId(null)
+      }
+    })
   }, [paneRef])
 
   useLayoutEffect(() => {
@@ -168,10 +172,6 @@ export const TurnNavigator = memo(function TurnNavigator({
 
   useEffect(() => {
     clearTimeout(aimTimer.current)
-    if (!wide) {
-      setHoverId(null)
-      setFocusId(null)
-    }
   }, [wide, prompts, height])
 
   if (!wide) return null
