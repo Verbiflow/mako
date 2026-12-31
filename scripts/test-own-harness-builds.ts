@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import { execFileSync } from "node:child_process"
 import { createHash } from "node:crypto"
 import { existsSync, statSync } from "node:fs"
-import { mkdir, readFile, rm, utimes, writeFile } from "node:fs/promises"
+import { mkdir, readFile, rename, rm, symlink, utimes, writeFile } from "node:fs/promises"
 import { testScratch } from "./lib/test-scratch.mjs"
 import { join } from "node:path"
 import { brotliCompressSync } from "node:zlib"
@@ -62,7 +62,7 @@ const scratch = testScratch("mako-own-builds-")
   }) as typeof fetch
   const root = join(scratch, "harness-builds")
   const progress: PinnedProgress[] = []
-  const builds = new PinnedBuilds({ root, manifest: manifest("1.2.3"), target, fetch: fetcher, progress: (each) => progress.push(each) })
+  const builds = new PinnedBuilds({ root, deviceDownloads: true, manifest: manifest("1.2.3"), target, fetch: fetcher, progress: (each) => progress.push(each) })
   assert.deepEqual(builds.harnesses(), ["fake", "packed"])
 
   // Two asks share one download, which lands whole: checked, unpacked, executable, with its record.
@@ -169,5 +169,66 @@ const scratch = testScratch("mako-own-builds-")
   const weighed = updates.restoreRuntime("fake")
   assert.deepEqual(weighed.theirs?.map((install) => install.version), ["1.0.0"], "the person's install is among what a resume weighs, Mako's copy isn't")
   assert.ok(weighed.theirs?.every((install) => install.since === undefined || install.since === statSync(own).mtimeMs), "with when its binary was put there, while that reading holds")
+  assert.equal(after.fake?.download, "removable")
+  assert.equal(after["fake:own"]?.download, undefined)
+  const peer = new PinnedBuilds({ root, deviceDownloads: true, manifest: manifest("1.2.3"), target, fetch: fetcher })
+  const image = new PinnedBuilds({ root, manifest: manifest("1.2.3"), target, fetch: fetcher })
+  await assert.rejects(image.remove("fake", first.executable), /Check the installation/)
+  await assert.rejects(peer.remove("fake", own), /Check the installation/)
+  await assert.rejects(updates.removeDownload("fake", "9.9.9"), /changed/)
+  const record = join(first.folder, "build.json")
+  const original = await readFile(record, "utf8")
+  await writeFile(record, original.replace(sha256, "wrong"))
+  await assert.rejects(peer.remove("fake", first.executable), /Check the installation/)
+  await writeFile(record, original)
+  const elsewhere = join(scratch, "elsewhere")
+  await rename(first.folder, elsewhere)
+  await symlink(elsewhere, first.folder, "dir")
+  await assert.rejects(peer.remove("fake", first.executable), /Check the installation/)
+  await rm(first.folder)
+  await rename(elsewhere, first.folder)
+  const entering = Promise.withResolvers<void>()
+  const finish = Promise.withResolvers<void>()
+  const fetching = new PinnedBuilds({ root, deviceDownloads: true, manifest: manifest("1.2.3"), target, fetch: async () => {
+    entering.resolve()
+    await finish.promise
+    return new Response(bytes)
+  } })
+  const future = fetching.install("fake", manifest("3.0.0"))
+  await entering.promise
+  try {
+    await assert.rejects(peer.remove("fake", first.executable), /in use/)
+  } finally {
+    finish.resolve()
+    await future
+  }
+  const release = peer.hold("fake")!
+  const releaseHere = builds.hold("fake")!
+  releaseHere()
+  await assert.rejects(updates.removeDownload("fake", "1.2.3"), /in use/)
+  release()
+  const removed = await updates.removeDownload("fake", "1.2.3")
+  assert.equal(removed.download, "removed")
+  assert.equal(removed.binary, undefined)
+  assert.equal(existsSync(first.folder), false)
+  assert.equal(existsSync(own), true)
+  assert.equal(existsSync(packed.executable), true)
+  const restarted = new PinnedBuilds({ root, deviceDownloads: true, manifest: next, target, fetch: fetcher })
+  assert.equal(restarted.placed("fake"), undefined, "even a prefetched release respects removal")
+  await assert.rejects(peer.install("fake"), /Reinstall/)
+  await assert.rejects(updates.ready("fake"), /Reinstall/)
+  await assert.rejects(updates.install("fake"), /reinstalling/)
+  await fetchOwnCopies(builds, updates)
+  assert.equal((await peer.prefetch(next)).placed.some((row) => row.startsWith("fake ")), false)
+  assert.equal(existsSync(first.folder), false)
+  const broken = new PinnedBuilds({ root, deviceDownloads: true, manifest: manifest("1.2.3"), target, fetch: async () => new Response("bad") })
+  await assert.rejects(broken.install("fake", undefined, true), /downloaded/)
+  assert.equal(builds.removed("fake"), true)
+  const reinstalled = await updates.install("fake", true)
+  assert.equal(reinstalled.result?.outcome, "installed")
+  assert.equal(reinstalled.download, "removable")
+  assert.equal(restarted.removed("fake"), false)
+  assert.equal(peer.placed("fake")?.executable, first.executable)
+  assert.equal(await readFile(own, "utf8"), "#!/bin/sh\necho fake 1.0.0\n")
   console.log("own harness builds: downloads held to their sha256, resolvers, Settings rows, restores, prefetch and collection")
 }

@@ -332,6 +332,8 @@ export const HOST_CHANNELS = [
   "mako:harness-order",
   "mako:harness-order-saved",
   "mako:harness-profiles",
+  "mako:harness-reinstall-download",
+  "mako:harness-remove-download",
   "mako:harness-tuning",
   "mako:harness-update",
   "mako:harness-updates",

@@ -67,7 +67,7 @@ export function useHarnessInstallNotice(): ComposerNotice | null {
     title: missing.failure ? `${label} wasn't installed` : `${label} isn't installed`,
     description: missing.failure ?? (missing.installs ? `installs ${missing.installs}, the version Mako is tested with` : undefined),
     detail: <p>{install.summary ?? <>Runs <code className="font-mono break-all">{installPlanText(install)}</code></>}</p>,
-    actions: [{ label: missing.failure ? "Try again" : "Install", primary: true, onClick: () => void installHarness(harness) }],
+    actions: [{ label: missing.failure ? "Try again" : missing.removed ? "Reinstall" : "Install", primary: true, onClick: () => void installHarness(harness) }],
     data: { ...data, "data-harness-install-step": missing.failure ? "failed" : "install" },
   }
 }

@@ -1107,9 +1107,17 @@ export function installMockBridge() {
    * One harness at each version standing: Codex below its oldest, OpenCode between oldest and tested, Devin at tested
    * and Grok newer than tested; and Antigravity as Mako's own copy at tested while its vendor has shipped a newer build.
    */
+  let removedDownload = false
   const mockRuntimeReadings = (): HarnessUpdates => ({
-    antigravity: {
+    antigravity: removedDownload ? {
       provider: "antigravity",
+      download: "removed",
+      checkedAt: Date.now(),
+      installs: "1.5.15",
+      install: { command: "mako-harness-build", label: "Reinstall", args: [], summary: "Downloads Mako’s copy of Antigravity on this device." },
+    } : {
+      provider: "antigravity",
+      download: "removable",
       binary: "/Users/you/.mako/harness-builds/antigravity/1.5.15/antigravity",
       installed: "1.5.15",
       latest: "1.5.15",
@@ -3061,11 +3069,19 @@ export function installMockBridge() {
       grok: true,
       devin: true,
       opencode: true,
-      antigravity: true,
+      antigravity: !removedDownload,
     }),
     // One harness at each version standing: Codex below its oldest, OpenCode
     // between oldest and tested, Devin at tested and Grok newer than tested.
     harnessUpdates: async () => mockRuntimeReadings(),
+    removeHarnessDownload: async () => {
+      removedDownload = true
+      return mockRuntimeReadings().antigravity!
+    },
+    reinstallHarnessDownload: async () => {
+      removedDownload = false
+      return { ...mockRuntimeReadings().antigravity!, result: { at: Date.now(), outcome: "installed" as const } }
+    },
     runHarnessInstall: async (provider: string) => ({ binary: `/Users/you/.local/bin/${provider}`, installed: "1.0.0", channel: "self" as const, checkedAt: Date.now(), result: { at: Date.now(), outcome: "installed" as const, to: "1.0.0" } }),
     // An update goes to the tested version, so the reading comes back at it.
     runHarnessUpdate: async (provider: string) => {

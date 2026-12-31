@@ -195,6 +195,11 @@ function opened(harness: string): string {
   threadsStore.set({ composerHarness: "devin" })
   assert.equal(step(line()), "install")
   assert.equal(text(line()), "Devin isn't installed · installs 3000.14.30821, the version Mako is tested with Install")
+  providerStore.set({ runtimeUpdates: { ...versions, devin: { ...versions.devin!, download: "removed" } } })
+  assert.match(text(line()), /Reinstall$/)
+  assert.match(text(row(table(), "Devin")), /Reinstall/)
+  assert.equal(pickerInstallWord(missingHarness(providerStore.get().runtimeUpdates, "devin")!), "Reinstall")
+  providerStore.set({ runtimeUpdates: versions })
   const runs: string[] = []
   let answer: ((info: HarnessUpdateInfo) => void) | undefined
   bridge.runHarnessInstall = (id) => {

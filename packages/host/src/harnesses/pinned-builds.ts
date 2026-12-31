@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto"
-import { createReadStream, createWriteStream, existsSync, readdirSync, statSync } from "node:fs"
-import { chmod, mkdir, readFile, rename, rm, stat, utimes, writeFile } from "node:fs/promises"
+import { createReadStream, createWriteStream, existsSync, readdirSync, lstatSync } from "node:fs"
+import { chmod, mkdir, readFile, rename, rm, rmdir, stat, utimes, writeFile } from "node:fs/promises"
 import { delimiter, dirname, join, relative, sep } from "node:path"
 import { Readable, Transform } from "node:stream"
 import type { ReadableStream as WebReadableStream } from "node:stream/web"
@@ -13,6 +13,7 @@ import { errorMessage } from "../base/error-message.js"
 import { hostLog, hostWarn } from "../base/host-log.js"
 import { buildTarget, type BuildTarget, type HarnessBuilds, type PinnedArtifact } from "../contracts/harness-builds.js"
 import type { HarnessUpdateInfo, HarnessUpdates } from "../contracts/harness-updates.js"
+import { BuildFileSchema, changeBuild, directory, holdBuild, verifiedBuild } from "./build-access.js"
 import { HARNESS_BUILDS } from "./harness-builds.js"
 
 /**
@@ -74,6 +75,7 @@ export function pinnedExecutable(harness: string, env: NodeJS.ProcessEnv = proce
   const root = pinnedBuildsRoot(env)
   const pinned = root ? pinnedArtifact(harness) : undefined
   if (!root || !pinned) return undefined
+  if (removed(root, harness)) return null
   const executable = join(root, harness, pinned.version, pinned.artifact.executable)
   return existsSync(join(root, harness, pinned.version, BUILD_FILE)) && existsSync(executable) ? executable : null
 }
@@ -88,8 +90,6 @@ export function isPinnedBuild(path: string, env: NodeJS.ProcessEnv = process.env
 const BUILD_FILE = "build.json"
 /** Touched at every launch of a build, so a host can tell a copy no Mako here has run for a while. */
 const USED_FILE = "used"
-const BuildFileSchema = z.lazy(() => z.object({ harness: z.string(), version: z.string(), target: z.string(), sha256: z.string(), executable: z.string(), installedAt: z.number(), ms: z.number().optional() }))
-
 /** How long a copy of a version no manifest here names is kept after its last launch. */
 const UNUSED_MS = 14 * 24 * 60 * 60_000
 /** How long one archive's download may take. */
@@ -97,7 +97,13 @@ const DOWNLOAD_MS = 15 * 60_000
 
 export type PinnedProgress = { harness: string; version: string; received: number; size: number }
 
+function removed(root: string, harness: string): boolean {
+  return Boolean(lstatSync(join(root, harness, ".removed"), { throwIfNoEntry: false }))
+}
+
 type PinnedBuildsOptions = {
+  /** Only the device host’s standard shared download root permits removal. */
+  deviceDownloads?: boolean
   /** The folder of Mako's copies: `<user root>/harness-builds`. */
   root: string
   /** This release's manifest. */
@@ -150,10 +156,48 @@ export class PinnedBuilds {
   /** `harness`'s copy of this release, when it's in place. */
   placed(harness: string, manifest = this.#manifest): PlacedBuild | undefined {
     const pinned = pinnedArtifact(harness, manifest, this.#target)
-    if (!pinned) return undefined
+    if (!pinned || this.removed(harness)) return undefined
     const folder = join(this.root, harness, pinned.version)
     const executable = join(folder, pinned.artifact.executable)
     return existsSync(join(folder, BUILD_FILE)) && existsSync(executable) ? { harness, version: pinned.version, folder, executable } : undefined
+  }
+
+  removed(harness: string): boolean {
+    return /^[a-z0-9_-]+$/i.test(harness) && removed(this.root, harness)
+  }
+
+  hold(harness: string): (() => void) | undefined {
+    if (this.#options.deviceDownloads && this.version(harness)) return holdBuild(this.root, harness)
+    return undefined
+  }
+
+  removable(harness: string, binary: string): boolean {
+    const pinned = this.#pinned(harness)
+    return Boolean(this.#options.deviceDownloads && pinned && this.#target && this.placed(harness)?.executable === binary &&
+      verifiedBuild(this.root, harness, pinned.version, { target: this.#target, artifact: pinned.artifact }))
+  }
+
+  async remove(harness: string, binary: string): Promise<void> {
+    if (!this.removable(harness, binary)) throw new Error("Check the installation again before removing it.")
+    await changeBuild(this.root, harness, true, async () => {
+      const placed = this.placed(harness)
+      if (!placed || !this.removable(harness, binary)) throw new Error("The installation changed. Check it again.")
+      const parent = dirname(placed.folder)
+      const marker = join(parent, ".removed")
+      const trash = join(parent, `.discard-${randomUUID()}`)
+      // Commit the opt-out before making the executable disappear. A crash at either step
+      // leaves the download disabled until a successful, explicit reinstall.
+      await mkdir(marker)
+      try {
+        await rename(placed.folder, trash)
+      } catch (error) {
+        await rmdir(marker)
+        throw error
+      }
+      await rm(trash, { recursive: true, force: true }).catch(() => {
+        hostWarn("harness-builds", "removed download awaits cleanup", { harness })
+      })
+    })
   }
 
   /** The download in flight for `harness`, as bytes received of its size. */
@@ -179,15 +223,28 @@ export class PinnedBuilds {
    * Puts `harness`'s build in place, from `manifest` (this release's, or the next one's for a prefetch), unless it's
    * there already. Concurrent asks share one download.
    */
-  install(harness: string, manifest: HarnessBuilds = this.#manifest): Promise<PlacedBuild> {
+  install(harness: string, manifest: HarnessBuilds = this.#manifest, reinstall = false): Promise<PlacedBuild> {
     const pinned = pinnedArtifact(harness, manifest, this.#target)
-    if (!pinned) return Promise.reject(new Error(`Mako pins no build of ${harness} for this machine`))
+    if (!pinned || !/^[a-z0-9][a-z0-9.+_-]*$/i.test(pinned.version)) return Promise.reject(new Error(`Mako pins no build of ${harness} for this machine`))
+    if (this.removed(harness) && !reinstall) return Promise.reject(new Error("Reinstall this agent in Settings to use it on this device."))
     const placed = this.placed(harness, manifest)
     if (placed) return Promise.resolve(placed)
     const key = `${harness}\n${pinned.version}`
     let installing = this.#installs.get(key)
     if (!installing) {
-      installing = this.#download(harness, pinned.version, pinned.artifact).finally(() => {
+      installing = changeBuild(this.root, harness, false, async () => {
+        const disabled = this.removed(harness)
+        if (disabled && (!reinstall || !this.#options.deviceDownloads)) throw new Error("Reinstall this agent in Settings first.")
+        const folder = join(this.root, harness, pinned.version)
+        if (lstatSync(folder, { throwIfNoEntry: false })) {
+          if (!this.#target || !verifiedBuild(this.root, harness, pinned.version, { target: this.#target, artifact: pinned.artifact }))
+            throw new Error("The download folder contains an unknown installation. Check the folder before retrying.")
+        } else await this.#download(harness, pinned.version, pinned.artifact)
+        if (disabled) await rmdir(join(this.root, harness, ".removed"))
+        const build = this.placed(harness, manifest)
+        if (!build) throw new Error("The download could not be found. Try again.")
+        return build
+      }).finally(() => {
         this.#installs.delete(key)
         this.#received.delete(harness)
       })
@@ -235,7 +292,7 @@ export class PinnedBuilds {
     const placed: string[] = []
     const failed: Record<string, string> = {}
     for (const harness of Object.keys(next.builds)) {
-      if (!this.kept(harness) || !pinnedArtifact(harness, next, this.#target)) continue
+      if (this.removed(harness) || !this.kept(harness) || !pinnedArtifact(harness, next, this.#target)) continue
       try {
         const build = await this.install(harness, next)
         placed.push(`${harness} ${build.version}`)
@@ -255,15 +312,21 @@ export class PinnedBuilds {
     const removed: string[] = []
     const named = new Set([this.#manifest, ...keep].flatMap((manifest) => Object.entries(manifest.builds).map(([harness, build]) => `${harness}/${build.version}`)))
     for (const harness of readdirSafe(this.root)) {
-      if (harness.startsWith(".")) continue
+      if (!this.#manifest.builds[harness] || !directory(join(this.root, harness))) continue
       for (const version of readdirSafe(join(this.root, harness))) {
         const folder = join(this.root, harness, version)
-        const partial = version.startsWith(".partial-")
-        if (!partial && named.has(`${harness}/${version}`)) continue
+        const partial = /^\.partial-[0-9a-f]{8}$/.test(version)
+        const discarded = /^\.discard-[0-9a-f-]{36}$/.test(version)
+        if (named.has(`${harness}/${version}`) || !directory(folder)) continue
+        if (!partial && !discarded && !verifiedBuild(this.root, harness, version)) continue
         const last = await stat(join(folder, partial ? "." : USED_FILE)).then((info) => info.mtimeMs, () => stat(join(folder, BUILD_FILE)).then((info) => info.mtimeMs, () => 0))
-        if (now - last < (partial ? 24 * 60 * 60_000 : UNUSED_MS)) continue
-        await rm(folder, { recursive: true, force: true })
-        removed.push(`${harness}/${version}`)
+        if (!discarded && now - last < (partial ? 24 * 60 * 60_000 : UNUSED_MS)) continue
+        await changeBuild(this.root, harness, true, async () => {
+          if (!directory(folder)) return
+          if (!partial && !discarded && (!verifiedBuild(this.root, harness, version) || (await stat(join(folder, USED_FILE))).mtimeMs !== last)) return
+          await rm(folder, { recursive: true, force: true })
+          removed.push(`${harness}/${version}`)
+        }).catch(() => undefined)
       }
     }
     if (removed.length) hostLog("harness-builds", "copies no Mako here runs any more were removed", { removed: removed.join(", ") })
@@ -274,7 +337,7 @@ export class PinnedBuilds {
     return pinnedArtifact(harness, this.#manifest, this.#target)
   }
 
-  async #download(harness: string, version: string, artifact: PinnedArtifact): Promise<PlacedBuild> {
+  async #download(harness: string, version: string, artifact: PinnedArtifact): Promise<void> {
     const began = performance.now()
     const folder = join(this.root, harness, version)
     const partial = join(this.root, harness, `.partial-${randomUUID().slice(0, 8)}`)
@@ -307,14 +370,8 @@ export class PinnedBuilds {
       const ms = Math.round(performance.now() - began)
       await writeFile(join(partial, BUILD_FILE), `${JSON.stringify({ harness, version, target: this.#target ?? "", sha256: artifact.sha256, executable: artifact.executable, installedAt: Date.now(), ms } satisfies z.infer<typeof BuildFileSchema>)}\n`)
       await writeFile(join(partial, USED_FILE), "")
-      // Another host that put the same version in place first keeps its copy: same bytes, by their sha256.
-      if (existsSync(join(folder, BUILD_FILE))) await rm(partial, { recursive: true, force: true })
-      else {
-        await rm(folder, { recursive: true, force: true })
-        await rename(partial, folder)
-      }
+      await rename(partial, folder)
       hostLog("harness-builds", "a harness build is in place", { harness, version, ms, bytes: artifact.size })
-      return { harness, version, folder, executable: join(folder, artifact.executable) }
     } catch (error) {
       await rm(partial, { recursive: true, force: true }).catch(() => undefined)
       hostWarn("harness-builds", "a harness build couldn't be put in place", { harness, version, error: errorMessage({ error }) })
@@ -362,7 +419,7 @@ export class PinnedBuilds {
 
 function readdirSafe(folder: string): string[] {
   try {
-    return statSync(folder).isDirectory() ? readdirSync(folder) : []
+    return directory(folder) ? readdirSync(folder) : []
   } catch {
     return []
   }
@@ -397,7 +454,7 @@ export async function fetchOwnCopies(builds: PinnedBuilds, readings: OwnCopyRead
   const updates = await readings.refresh()
   for (const harness of builds.harnesses()) {
     const row = updates[harness]
-    if (!row || row.binary || row.phase === "installing" || !row.install) continue
+    if (builds.removed(harness) || !row || row.binary || row.phase === "installing" || !row.install) continue
     const theirs = Object.values(updates).some((info) => info.provider === harness && info.theirs && info.binary)
     if (!theirs && !builds.kept(harness)) continue
     // A start that needed the copy may have begun its install first (`RuntimeUpdates.ready`): that one puts it in place.

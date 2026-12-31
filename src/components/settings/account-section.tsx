@@ -389,7 +389,7 @@ function InstallAccountAgents({ rows }: { rows: CloudSignInRow[] }) {
   const descriptors = useThreads((state) => state.descriptors)
   const [installing, setInstalling] = useState<string[]>()
   const signedIn = rows.filter((row) => row.kept && row.kept.state !== "needs-reconnect" && (row.status === "sent" || row.status === "offered" || row.status === "waiting"))
-  const missing = signedIn.filter((row) => missingHarness(updates, row.harness)?.install).map((row) => row.harness)
+  const missing = signedIn.filter((row) => updates?.[row.harness]?.download !== "removed" && missingHarness(updates, row.harness)?.install).map((row) => row.harness)
   if (!missing.length && !installing) return null
   const shown = installing ?? missing
   const names = shown.map((harness) => descriptors.find((entry) => entry.provider === harness)?.displayName ?? harness)

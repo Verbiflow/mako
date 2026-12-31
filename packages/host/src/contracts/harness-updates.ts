@@ -53,6 +53,8 @@ export function updateFailureWords(printed: string): string {
 }
 
 export const HarnessUpdateInfoSchema = z.lazy(() => z.object({
+  /** Only a verified download on this device can be removed. Reinstall requires a separate person action. */
+  download: z.enum(["removable", "removed"]).optional(),
   provider: z.string().optional(),
   label: z.string().optional(),
   description: z.string().optional(),

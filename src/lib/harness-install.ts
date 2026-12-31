@@ -15,6 +15,7 @@ interface MissingHarness {
   install?: HarnessUpdateCommand
   /** The version the install puts in place, when it is pinned to the one Mako tested. */
   installs?: string
+  removed?: boolean
   installing: boolean
   /** How far a download of Mako's own copy has got, in percent, while it's installing. */
   progress?: number
@@ -35,6 +36,7 @@ export function missingHarness(
   if (info.checkedAt === undefined && info.phase !== "installing") return undefined
   return {
     id: harness,
+    ...(info.download === "removed" && { removed: true }),
     ...(info.install && { install: info.install }),
     ...(info.installs && { installs: info.installs }),
     installing: info.phase === "installing",
@@ -44,8 +46,8 @@ export function missingHarness(
 }
 
 /** What the harness picker's row says of a missing harness: Install, the install under way, or Retry install after a failure. */
-export function pickerInstallWord(missing: Pick<MissingHarness, "installing" | "failure">): "Install" | "Installing…" | "Retry install" {
-  return missing.installing ? "Installing…" : missing.failure ? "Retry install" : "Install"
+export function pickerInstallWord(missing: Pick<MissingHarness, "installing" | "failure" | "removed">): "Install" | "Reinstall" | "Installing…" | "Retry install" {
+  return missing.installing ? "Installing…" : missing.failure ? "Retry install" : missing.removed ? "Reinstall" : "Install"
 }
 
 /** Whether Mako installed the harness a moment ago, so its sign-in is the next thing to offer. */

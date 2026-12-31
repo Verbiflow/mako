@@ -362,6 +362,7 @@ try {
     resolved.push(binding)
     return { ...launch("one"), hold: { provider: "hold-fixture", name: "one", release: () => releases.set(binding, (releases.get(binding) ?? 0) + 1) } }
   } }
+  let buildHolds = 0
   let holdCleanupFails = false
   const held = withExecutionAdmission({ ...prototype, provider: "hold-fixture",
     start: async (_cwd, options) => {
@@ -370,11 +371,16 @@ try {
       return state("hold-fixture", options.conversationId)
     },
     close: async () => { if (holdCleanupFails) throw new Error("child still alive") },
-  }, holding)
+  }, holding, undefined, undefined, () => {
+    buildHolds++
+    return () => { buildHolds-- }
+  })
   await held.start(root, startOptions("ready"))
+  assert.equal(buildHolds, 1)
   assert.deepEqual(resolved, ["ready"], "the hold names the binding that owns the process")
   assert.equal(releases.get("ready"), undefined, "a ready session keeps its account")
   await held.close("ready")
+  assert.equal(buildHolds, 0)
   assert.equal(releases.get("ready"), 1)
   await assert.rejects(held.start(root, startOptions("refused-open")), /handshake failed/)
   await delay(0)
@@ -383,8 +389,10 @@ try {
   await assert.rejects(held.start(root, startOptions("refused-orphan")), /native handshake failed/)
   await delay(0)
   assert.equal(releases.get("refused-orphan"), undefined, "a process cleanup could not close keeps the account")
+  assert.equal(buildHolds, 1, "a failed close still protects the download")
   holdCleanupFails = false
   await held.close("refused-orphan")
+  assert.equal(buildHolds, 0)
   assert.equal(releases.get("refused-orphan"), 1)
   const refusedEnvironment = withExecutionAdmission({ ...prototype, provider: "hold-unavailable-fixture",
     launchEnvironment: { kind: "unavailable", reason: "Fixture cannot apply managed credentials" },
