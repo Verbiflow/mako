@@ -845,6 +845,11 @@ On the next real need to check children, tree or all, pass the last `agents_list
 with the same scope and filters. The host counts unchanged Fins and still lists open decisions.
 Omit `since` for a complete refresh. Shiver, Apex and Thread searches have no change mark.
 
+To find a sibling without reading every report, use `scope: shiver` with `query`. A query matches
+part of a name or displayed topic regardless of case. Use `fin:billing` for the exact name.
+Only matching siblings count toward the usual fold. Use `ended: true` to include older matches.
+Omit the query to check the whole Shiver for overlap. Older hosts return the whole view either way.
+
 The host reads a local Fin once for its row and its wait mark before asking other devices. If a wait
 starts while another device answers, the next list shows that change. Status uses the same reading
 for state and activity. Only direct Fins have spend rows, while role totals include descendants.

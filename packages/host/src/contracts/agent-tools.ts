@@ -167,7 +167,7 @@ export interface AgentsListInput {
    * on this device an `@` picker offers, newest first (`AgentsThreads`).
    */
   scope?: "children" | "tree" | "all" | "shiver" | "apexes" | "threads" | typeof LEGACY_SHIVER_SCOPE
-  /** With `threads`: words of a title, a Thread ID or a Fin's name. */
+  /** With threads, search titles, IDs or names. With shiver, search sibling names and displayed topics. */
   query?: string
   /**
    * The `mark` an earlier list answered: only the Fins whose state, report, open questions or pull requests changed
@@ -1132,7 +1132,7 @@ export const AGENT_TOOLS: readonly AgentToolDefinition[] = [
       ].join(" "),
       fields: {
         scope: `children (default): your ${FIN_WORD}s at work, waiting or needing a decision, and those that ended or went idle in the last day; what needs you is always listed, older ones counted in folded. all: every one. tree: adds every ${FIN_WORD} below them, folded the same way. shiver (from a ${FIN_WORD}): your ${SHIVER_WORD}: your lead (the Thread that started you) and the other ${FIN_WORD}s it started, what each was asked and last reported. apexes: the person's ${APEX_WORD}es on every device and in the cloud, each with what it handles (line, covers, not), where it runs, whether it's working, and what of yours it holds unread (held) or hasn't answered (owes). threads: this device's conversations, with the refs context and thread_read take.`,
-        query: `With scope threads: words of a title, a Thread ID or a ${FIN_WORD}'s name.`,
+        query: `With threads, search titles, Thread IDs or ${FIN_WORD} names. With shiver, match part of a sibling name or topic, or fin:<name> for an exact name.`,
         since: "The mark an earlier list answered: only the Fins that changed since (state, report, open questions or pull requests) are listed, the rest counted in unchanged. One waiting on you is always listed. A mark from another host or an earlier host life lists every Fin.",
         ended: `With children, tree or shiver: also list the ${FIN_WORD}s that ended or went idle over a day ago, which folded counts.`,
         presentation: "full (default): every PR fact inline. summary: counts and same-Session PR pages, lost at expiresAt or a host restart; a new list can't recover the original facts. Other scopes are always full.",
