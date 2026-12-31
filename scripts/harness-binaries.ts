@@ -1,8 +1,18 @@
 import "./lib/harness-launch-guard.mjs"
 import { existsSync } from "node:fs"
 import { readdir, realpath } from "node:fs/promises"
-import { dirname, join } from "node:path"
+import { basename, dirname, join } from "node:path"
+import { isLaunchGuardShim } from "@mako/host/base/sealed-host"
+import { shimLaunch } from "./lib/harness-launch-check.mjs"
 import { resolveCodexExecutable } from "@mako/host/harnesses/codex/executable"
+
+/** Read the build whose version the guard reports. Launches still go through the guard. */
+export async function inspectedBinary(command: string, env = process.env): Promise<string> {
+  const file = await realpath(command)
+  if (!isLaunchGuardShim(file)) return file
+  const name = basename(file).replace(/\.cmd$/i, "")
+  return realpath(shimLaunch(name, ["--version"], env))
+}
 
 /** The native Codex binary Mako runs; the npm launcher runs one from its platform package. */
 export async function codexBinary(): Promise<string | null> {

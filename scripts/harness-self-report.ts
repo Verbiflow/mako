@@ -1,7 +1,7 @@
 import { execFile, spawn } from "node:child_process"
 import { randomUUID } from "node:crypto"
 import { once } from "node:events"
-import { mkdir, readdir, readFile, realpath, writeFile } from "node:fs/promises"
+import { mkdir, readdir, readFile, writeFile } from "node:fs/promises"
 import { createServer, type ServerResponse } from "node:http"
 import type { AddressInfo } from "node:net"
 import { basename, dirname, join } from "node:path"
@@ -16,7 +16,8 @@ import { resolveExecutable } from "@mako/host/base/executable"
 import { resolveOpenCodeInstallation } from "@mako/host/harnesses/opencode/installation"
 import { resolveCodexExecutable } from "@mako/host/harnesses/codex/executable"
 import { devinExecutable } from "@mako/host/harnesses/devin/executable"
-import { claudeSdkBinary, codexBinary } from "./harness-binaries.ts"
+import { claudeSdkBinary, codexBinary, inspectedBinary } from "./harness-binaries.ts"
+import { pointNowhere } from "./scripted-harness-env.ts"
 import { sandboxed } from "./harness-sandbox.ts"
 
 /**
@@ -60,7 +61,7 @@ async function executableBuild(executable: string | null, versionArgs = ["--vers
   const { stdout } = await run(executable, versionArgs, { timeout: 20_000 })
   const version = /\d+(?:\.\d+)+/.exec(stdout)?.[0]
   if (!version) throw new Error(`${harness} printed no version: ${stdout.slice(0, 80)}`)
-  return { version, files: [await realpath(executable)] }
+  return { version, files: [await inspectedBinary(executable)] }
 }
 
 async function cursorSdk(): Promise<Build> {
@@ -139,7 +140,7 @@ interface AppServerParams {
 }
 
 async function codexSkillList(executable: string, { project, env }: Sandbox): Promise<string> {
-  const child = spawn(executable, ["app-server"], { cwd: project, env, stdio: ["pipe", "pipe", "ignore"] })
+  const child = spawn(executable, [...pointNowhere("codex").args, "app-server"], { cwd: project, env, stdio: ["pipe", "pipe", "ignore"] })
   const replies = new Map<number, (reply: AppServerReply) => void>()
   const lines = createInterface({ input: child.stdout })
   lines.on("line", (line) => {
@@ -238,7 +239,10 @@ const openCodeListing = (path: string): Listing => async (executable, { project,
       }
       server.stdout.on("data", read)
       server.stderr.on("data", read)
-      server.once("exit", () => reject(new Error("opencode serve exited before listening")))
+      server.once("exit", () => {
+        clearTimeout(timer)
+        reject(new Error("opencode serve exited before listening"))
+      })
     })
     let previous = ""
     for (const deadline = Date.now() + 30_000; Date.now() < deadline; await sleep(1_500)) {
@@ -248,7 +252,16 @@ const openCodeListing = (path: string): Listing => async (executable, { project,
     }
     return previous
   } finally {
-    if (server.pid) process.kill(-server.pid, "SIGTERM")
+    if (server.pid) stopOpenCodeGroup(server.pid)
+  }
+}
+
+function stopOpenCodeGroup(pid: number): void {
+  try {
+    process.kill(-pid, "SIGTERM")
+  } catch (error) {
+    // An early exit already removed the group. Keep the failure that explains why.
+    if (!(error instanceof Error && "code" in error && error.code === "ESRCH")) throw error
   }
 }
 
@@ -392,6 +405,7 @@ async function placeProbes(kind: "skills" | "mcpConfig", places: readonly string
 async function listed(kind: "skills" | "mcpConfig", places: readonly string[], listing: Listing, executable: string, format: McpProbeFormat = "mcpServers"): Promise<Places> {
   return sandboxed(`mako-self-report-${kind}`, harness!, async (sandbox) => {
     const names = await placeProbes(kind, places, sandbox, format)
+    Object.assign(sandbox.env, pointNowhere(harness!).env)
     const text = await listing(executable, sandbox)
     const found = [...names].filter(([name]) => text.includes(name)).map(([, place]) => place)
     return { via: "its own listing", listed: found, missing: places.filter((place) => !found.includes(place)) }
