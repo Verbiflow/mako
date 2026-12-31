@@ -3054,7 +3054,13 @@ const inputs = {
     z.tuple([
       z.string(),
       z.number(),
-      z.union([z.literal(4), z.literal(1), z.literal(2), z.literal(3)]),
+      z.union([
+        z.literal(4),
+        z.literal(1),
+        z.literal(2),
+        z.literal(3),
+        z.literal(5),
+      ]),
     ]),
   "mako:done-builds": () => z.tuple([]),
   "mako:done-builds-free": () => z.tuple([]),
