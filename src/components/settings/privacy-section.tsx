@@ -31,32 +31,24 @@ export function PrivacySection() {
 
   const disabled = !state || Boolean(state.off)
   return (
-    <div className="flex flex-col gap-2">
-      <p className="text-ui leading-relaxed text-muted-foreground">
-        Mako sends counts and names from its own code, never anything you or your agents wrote. Both are on until you
-        turn them off.
+    <div id="send-mako" className="flex scroll-mt-9 flex-col gap-2">
+      <p className="text-ui text-muted-foreground">
+        Mako never sends prompts, replies or file contents in these reports. Both choices are on by default.
       </p>
       <ListCard>
-        {/* Usage analytics and error reports were two rows; they're one, each kept a choice of its own. */}
-        <SettingRow
-          title="Send Mako"
-          anchor="send-mako"
-          description="Usage analytics: which agents, models, modes and features you use, and how turns end and how long they take, counted for this computer by a one-way hash of its ID, or for your Mako account while you're signed in. Error reports: crash messages and stack traces with file paths, emails and secrets taken out, the kinds of agent output Mako couldn't read, and how long calls to the Mako cloud take."
-        >
-          <div className="flex shrink-0 flex-col gap-2">
-            {([["usage", "Usage analytics"], ["errors", "Error reports"]] as const).map(([key, label]) => (
-              <label key={key} className="flex items-center gap-2 text-ui">
-                <Check label={label} checked={state?.[key] ?? false} disabled={disabled} onChange={() => flip(key)} />
-                {label}
-              </label>
-            ))}
-          </div>
+        <SettingRow title="Usage analytics" description="Share which agents, models, modes and features you use, how long turns take and how they end.">
+          <Check label="Usage analytics" checked={state?.usage ?? false} disabled={disabled} onChange={() => flip("usage")} />
+        </SettingRow>
+        <SettingRow title="Error reports" description="Share crash messages, stack traces, types of agent output Mako couldn’t read and response times for Mako cloud requests.">
+          <Check label="Error reports" checked={state?.errors ?? false} disabled={disabled} onChange={() => flip("errors")} />
         </SettingRow>
       </ListCard>
-      <p className="text-label leading-relaxed text-faint">
-        Never sent: prompts, replies, file contents, file and folder names, Thread titles, repository and branch names.
-        Turning one off also drops whatever of it was still waiting to go.
-      </p>
+      <details className="text-label leading-relaxed text-muted-foreground">
+        <summary className="cursor-pointer py-1 text-ui text-foreground">How Mako handles these reports</summary>
+        <p>Usage counts follow your account when signed in. Otherwise Mako uses a one-way hash of this computer’s ID.</p>
+        <p>Mako strips file paths, email addresses and secrets from error reports. Neither report includes file or folder names, Thread titles, repository names or branch names.</p>
+        <p>Turning off either report also discards any unsent reports of that kind.</p>
+      </details>
       {state?.off ? <p className="text-label text-faint">{OFF[state.off]}</p> : null}
       {failed ? (
         <p role="alert" className="text-label text-destructive">

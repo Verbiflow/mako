@@ -123,7 +123,9 @@ the skills it doesn't load itself in Mako's note as the `skills` block
 said once and again when it changes, so a Thread skill made mid-session is
 named at the next message. It reads kept snapshots (`SkillSnapshots`), read
 again only once a skill is written through Mako (the `skill` tool, a sync,
-the account follow) or ten minutes pass, so a prompt reads no skill folder. A user skill new to `~/.agents/skills`, from the account or made on this
+the account follow) or ten minutes pass. A cold note reads skill names and descriptions
+from manifests in bounded groups. It skips command availability checks and package
+hashing. The full registry still reads the package for sync and explicit references. A user skill new to `~/.agents/skills`, from the account or made on this
 device, is also copied into those two harnesses' own user folders once, only
 where they hold none of that name (`SkillAccount`, `tools/skill-account.ts`);
 a copy the person removes from one isn't put back. `disable-model-invocation: true` marks a skill
@@ -401,6 +403,12 @@ found by measuring rather than a width breakpoint (`use-compact-row.ts`):
 where it runs and the access level drop to their glyphs first, the branch
 second, and what still overflows scrolls behind a faded edge instead of being
 cut off silently.
+
+Settings keeps the current page mounted while you search. Results show the setting and its page. Enter opens
+the first result, the arrow keys move through matches and Escape clears the query. In a narrow window, Sections
+opens the page list above the same controls. General groups usage analytics and error reports under Privacy.
+Devices & sync puts the signed-in device list before cloud setup. An account can have several devices without
+access to cloud execution.
 
 Settings › Projects is one page per project (`projects-section.tsx`, opened by `openProjectSettings`, the rail's
 project menu and the palette's "Project settings: <name>"), the list grouped Active and Hidden (`hiddenProjects`).

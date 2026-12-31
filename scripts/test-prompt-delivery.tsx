@@ -680,7 +680,7 @@ console.log("PASS: Up next names Mako's notes and agents' messages by who wrote 
 
 {
   // A queued message is edited in the composer (`queued-edit.ts`): its row stays, marked, and the rest of the queue
-  // waits its turn to be edited; another device's edit reads as that, with Resume; and where it stands is read from
+  // waits its turn to be edited; an unclaimed hold offers Resume; and where it stands is read from
   // the host's queue, so a save knows when it can only go as a new message.
   const conversationId = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee"
   const ahead: LiveRequest = { ...second, id: "eeeeeeee-0000-4000-8000-000000000001", text: "Check the docs build" }
@@ -690,7 +690,8 @@ console.log("PASS: Up next names Mako's notes and agents' messages by who wrote 
   acpStore.set({ activeKey: conversationId })
   applyLiveSnapshot({ ...snapshot, revision: 1, session: { ...snapshot.session, id: conversationId, status: "running" }, requests: [running, ahead, edited, behind] })
   const elsewhere = renderToStaticMarkup(<PromptQueue onEdit={noEdit} />)
-  assert.match(elsewhere, /Being edited on another device/, "another device's edit says so")
+  assert.match(elsewhere, /Paused for editing/, "the hold has no editor identity")
+  assert.doesNotMatch(elsewhere, /another device/)
   assert.match(elsewhere, /data-queued-action="resume"/, "and Resume lets it go as it was")
   assert.match(elsewhere, /Waits for the edit|After this turn/)
   const target = { kind: "live" as const, id: conversationId }
@@ -719,4 +720,4 @@ console.log("PASS: Up next names Mako's notes and agents' messages by who wrote 
   assert.equal(queuedBody(appended), "Fix it [Attachment 1]", "the phone edits the words; what Mako appended goes as it was")
   assert.ok(appended.startsWith(queuedBody(appended)))
 }
-console.log("PASS: a queued message edited in the composer: its row marked, one edit at a time, another device's edit said, where it stands read from the host")
+console.log("PASS: a queued message edited in the composer: its row marked, one edit at a time, unclaimed hold explained, where it stands read from the host")

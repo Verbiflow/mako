@@ -197,9 +197,11 @@ export async function readPersonLayers(folder?: string): Promise<PersonLayers | 
   return getMako().ruleLayers(folder).catch(() => undefined)
 }
 
-export async function forgetMemory(id: string): Promise<void> {
-  await getMako().forgetMemory(id).catch(() => undefined)
+export async function forgetMemory(id: string): Promise<boolean> {
+  const forgotten = await getMako().forgetMemory(id).catch(() => false)
+  if (!forgotten) toast.error("Couldn’t confirm removal. Check the lesson before trying again.")
   applyApexRules()
+  return forgotten
 }
 
 /** Everything agents are told to remember on this device (Settings › Rules & skills); undefined when the host didn't answer. */

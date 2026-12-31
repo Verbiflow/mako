@@ -581,6 +581,20 @@ export class SessionMemory {
     return row !== null && this.ownHold(row)
   }
 
+  /**
+   * The owner list only needs to distinguish another host's hold from an open terminal.
+   * For one synchronous pass, look up only sessions with a hold. Keep liveness checks and
+   * stale hold cleanup in heldBy, and leave settings and conversation routes to the desk.
+   */
+  reportHolds(): (ref: ThreadRef) => ThreadRef {
+    const keys = new Set(this.db.prepare("SELECT provider, native_id FROM holds").all().map(row => `${row.provider}\n${row.native_id}`))
+    return ref => {
+      if (!keys.has(`${ref.harness}\n${ref.nativeId}`)) return ref
+      const hold = this.heldBy(ref.harness, ref.nativeId)
+      return hold ? { ...ref, heldBy: hold.hostLabel } : ref
+    }
+  }
+
   heldBy(provider: string, nativeId: string): SessionHold | null {
     const row = this.readHold(provider, nativeId)
     if (!row) return null

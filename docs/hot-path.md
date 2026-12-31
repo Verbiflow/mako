@@ -61,6 +61,17 @@ keeps both the checkpoint and the merge. The merge reads no file snapshots.
 Every other request field must still match, including status and identity.
 Completion and recovery still require the original snapshot.
 
+Stream alignment and fork boundaries share the same shortest edit script
+(`packages/sessions/src/stream-merge.ts`). A path can spend at most 2,000
+insertions and deletions together. The length difference fixes how many
+more of one than the other it must spend. Each round saves only positions
+that can still finish within both budgets, keeping the same tie order.
+After 128 edits, a hard case can also stop if the first 2,000 record units
+cannot find enough possible partners even ignoring order. The estimate
+counts both ways events can match and ignores a tool call's scope. Extra
+possible matches just keep the search going. The record stands alone
+when no path fits, as before.
+
 A batch that withdraws blocks takes what the base and each binding cover down
 by the ones it withdrew under them (`withdrawnUnder`, from the indexes
 `deliverLiveUpdates` names): left where it was, the count hid the blocks that
@@ -136,7 +147,7 @@ and every window, the owner's own included, read its whole window again: 2.4 to
 3.3 MB of a watcher's reads in a two-round scorecard run on one computer
 (`scripts/test-paged-page-patch.ts`). The gateway's link carries page patches
 from link version 45 (`BASE_PATCH_LIVE_VERSION`): a client of the gateway says
-it reads form 4 (`LIVE_FORM`), the gateway tells the owner the form every
+the newest form it reads (`LIVE_FORM`), the gateway tells the owner the form every
 watcher of the conversation reads, but never past what the owner's link carries
 (`linkLiveForm`), and the owner sends each update in the newest form it has that
 fits and that form takes (`writtenFor`, as over a direct route). One watcher of
@@ -466,8 +477,10 @@ Four rules hold this together, and each has a specific failure it prevents:
   waits for it to lift, and a `scrollend` there (the browser sends one for the
   page's own writes too) doesn't end the gesture;
   `test-follow-ui.mjs` holds the follow on the desk, in a laptop's browser and on a phone, and
-  `npm run mobile-behavior` measures the phone's scrolling in WebKit and the iOS simulator. A Thread
-  opened paints its newest turn at the end and nothing moves it after: its
+  `npm run mobile-behavior` measures the phone's scrolling in WebKit and the iOS simulator. On phones Back, Forward and a swipe back restore the reading position from that visit in the
+  page's bounded pane memory. The history entry holds only a visit ID for this purpose. The account, browser
+  device, Thread, Session, owner stream and conversation must all match. A fresh link or reload starts at
+  the newest turn. A Thread freshly opened paints its newest turn at the end and nothing moves it after: its
   entrance (`animate-thread`) only fades, since a 4 px rise read as the
   transcript settling late, and a windowed one opened again places its rows
   at the sizes they last measured (`measuredRows`), since the virtualizer's
@@ -654,6 +667,13 @@ native id, not by comparing it with every row: 12.8 ms a reconcile at 300
 probes over 6,000 rows became 0.6 ms (`npm run bench:thread-activity`). Each
 bench fails over its budget.
 
+## Searching Settings
+
+Typing in the Settings navigation filters the index while the open page keeps its draft.
+`SettingsPanes` reuses the page element so each keystroke skips drawing the models or lessons again.
+The page still receives fresh values through its subscriptions. Choosing a different page changes
+the section key and mounts its editor.
+
 ## Scrolling a long transcript
 
 The transcript is windowed (`useVirtualizer` in `conversation-timeline.tsx`,
@@ -773,3 +793,14 @@ Each send writes one host log line as it ends, `a message's send ended`
 `acceptedMs` when the harness said it took it, with `outcome`. Each checkpoint
 logs `a turn's checkpoint was saved` with its `boundary`, `heldMs` and
 `savedMs`.
+
+### Actions on a running turn
+
+A steer adds a receipt and then changes its outcome. Sending the full list
+twice per steer made traffic grow quadratically through a long turn. Live
+form 5 (`ACTION_PATCH_LIVE_FORM`, link version 48) sends the control with
+only the changed suffix of its actions. Readers restore the prefix from the
+previous revision and check the resulting actions in order with the same
+checksum used for roster entries. A missing or different prefix requires
+a fresh read. Older readers still get the entire control. The owner keeps
+every receipt for recovery and duplicate checks.

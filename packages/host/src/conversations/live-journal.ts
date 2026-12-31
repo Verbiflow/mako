@@ -188,6 +188,8 @@ function controlRow(control: LiveSnapshot["control"]): z.input<typeof Conversati
 }
 
 export const LiveRequestSchema = z.object({
+  nextModel: SessionSettingsSchema.pick({ options: true }).extend({ key: z.string(), asked: z.string(), model: z.string(), scope: z.string(), login: z.string(), automatic: z.boolean() }).optional(),
+  modelFrom: z.string().optional(),
   actor: ActorSchema.optional(),
   grants: z.array(z.string().max(1024)).max(100).optional(),
   nativeDelivery: PromptDeliverySchema.optional(),

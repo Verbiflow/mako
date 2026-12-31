@@ -57,6 +57,21 @@ Mac and three on a Windows PC, so yesterday couldn't be read. An older build's `
 rotation an exit left plain is compressed then too. A rename that Windows refuses because another program holds the
 file loses no line: lines keep going to the current file, which rotates at the next write that can.
 
+### Stream and record differences
+
+The host counts undeclared differences by harness, version, kind and entry type. It queues up to eight samples
+at once for `stream-mismatches.jsonl`. If the disk falls behind, `deferred` in the host log counts occurrences
+without a sample. A later occurrence can still supply one. The file rotates at 2 MiB with one backup.
+
+Each side keeps up to eight entries, 128 field values, 4,096 UTF-16 code units of field text and eight ranges.
+Only direct reads of plain files qualify, up to 4 KiB per side including line boundary checks. Database rows,
+unread raw objects and oversized fields are omitted whole. Look for `omitted` counts and `missing` originals.
+Complete JSON lines are re-encoded with credential fields scrubbed. Samples can still contain private conversation
+content. If escaping or UTF-8 encoding pushes a line over 64 KiB including its newline, only the identifying
+fields and an omission reason survive. `npm run harness:doctor` groups the saved samples by those fields.
+It reads at most 2 MiB per file and keeps only the first 8,192 characters per line so it can also report a
+legacy oversized sample without loading all its evidence.
+
 ## How much is written
 
 Every line is written whole, so a trace has every hop on every device, except periodic totals listed by name in
@@ -160,6 +175,26 @@ away. The areas wired so far:
 | `worktree-retirement` | Quiet worktrees saved and removed | After each hourly pass: live, retired, restorable, retired now, blocked, deferred and bytes reclaimed, with the commonest blocker's slug as the reason. Each retirement and each restore is its own `traceOp` line (`retire worktree`, `restore worktree`) with the Thread, checkpoint bytes, bytes freed and what was left out. |
 
 An area added by its own work registers here the same way and adds a row to this table.
+
+## Worker failures
+
+Match a native report's process ID, timestamp and thread number to the `worker` lines in the host log.
+`startedAt` is the host's time origin in epoch milliseconds, so a reused process ID can be separated from its
+previous run. `worker` is Node's number within that process. `limitMiB` is the initial V8 heap limit observed
+during startup, which can differ from the configured old generation and the limit in a fatal report.
+
+The native question reader and usage scanner remember the last join, UTF-8 decode or parse of a split JSONL
+line at least 1 MiB long. `inputMiBAtLeast` rounds the input bytes down to a power of two in MiB. It measures
+the line, not the allocation. Small lines leave the previous observation intact. Journal collection and the
+Windows storage walk record their operation only, since they inspect metadata. Other workers retain the existing
+aggregate census. Startup before registration, module loading, reply serialization and other allocations can
+have no phase or a stale one. A phase alone cannot establish the cause of a crash.
+
+Each covered reader shares two 32-bit words with its parent. The parent logs startup when the heap probe
+answers, at most one large input sample during an existing memory census, and the final snapshot on worker exit.
+The worker sends no log per record. There is no file name, request correlation or input text in these lines.
+An abrupt worker exit leaves the words readable by the parent. If the whole process dies, only lines already
+written may survive. A failure before the first write may leave no mapping.
 
 ## Tests
 

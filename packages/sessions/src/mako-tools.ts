@@ -104,6 +104,11 @@ function settingsWords(args: Fields): Said {
 
 /** `thread`, by its action, in the words of the Thread's menu. */
 function threadWords(args: Fields): Said {
+  if (args.action === "model") {
+    const model = firstWords(text(args.model))
+    return model ? { verb: verb("Select", "Selecting", "Selected"), what: `${model} for the next message` }
+      : { verb: verb("List", "Listing", "Listed"), what: "this Thread's models" }
+  }
   if (args.action === "archive") return { verb: verb("Archive", "Archiving", "Archived"), what: "this Thread" }
   if (args.action === "restore") return { verb: verb("Restore", "Restoring", "Restored"), what: "this Thread" }
   if (args.action === "file") {

@@ -55,13 +55,7 @@ export function AccountSection() {
   return (
     <div key={state.status} className="flex animate-enter flex-col gap-6" data-testid="account-section">
       {state.status === "signed-in" ? (
-        <>
-          <SignedInView state={state} cloud={account.cloud} />
-          <section id="devices" className="flex scroll-mt-9 flex-col gap-3" aria-label="Devices">
-            <h3 className="text-ui font-medium">Devices</h3>
-            <DevicesSection />
-          </section>
-        </>
+        <SignedInView state={state} cloud={account.cloud} />
       ) : (
         <SignedOutView state={state} cloud={account.cloud} />
       )}
@@ -191,15 +185,15 @@ function SignedInView({ state, cloud }: { state: SignedIn; cloud: string | null 
   const desktop = state.device.kind === "desktop" && state.kept !== "fixture"
   return (
     <>
-      <div className="flex flex-col gap-4 bg-raised/40 p-5">
-        <div className="flex items-center gap-4">
+      <div className="flex flex-col gap-3 bg-raised/40 p-5 max-md:p-3">
+        <div className="flex items-center gap-4 max-md:gap-2">
           <Avatar
             src={identity.kind === "mako" ? identity.avatar : (account.image ?? undefined)}
             name={account.name || account.email}
             size={14}
           />
           <div className="min-w-0 flex-1">
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
               <h3 className="truncate text-title font-medium">{account.name || account.email}</h3>
               <ConnectionChip state={state.connection}>{CONNECTION_LABELS[state.connection]}</ConnectionChip>
             </div>
@@ -210,9 +204,9 @@ function SignedInView({ state, cloud }: { state: SignedIn; cloud: string | null 
             Sign out
           </Action>
         </div>
-        <p className="flex items-center gap-1.5 pt-3.5 text-label text-faint">
+        <p className="flex items-start gap-1.5 text-label text-muted-foreground">
           <LockIcon className="size-3 shrink-0" />
-          <span className="truncate">
+          <span className="wrap-anywhere">
             {cloud ? `Signed in to ${hostOf(cloud)}` : "Signed in"}
             {account.signedInWith ? ` ${SIGNED_IN_WITH[account.signedInWith]}` : null}
             {state.kept === "keychain"
@@ -228,6 +222,11 @@ function SignedInView({ state, cloud }: { state: SignedIn; cloud: string | null 
         <Note tone="caution">{localWords("This Mac's keychain isn't available, so you'll sign in again after Mako quits.")}</Note>
       ) : null}
       {failure?.action === "sign-out" ? <Note tone="negative">{failure.message}</Note> : null}
+
+      <section id="devices" className="flex scroll-mt-9 flex-col gap-3" aria-label="Devices">
+        <h3 className="text-ui font-medium">Devices</h3>
+        <DevicesSection />
+      </section>
 
       <TurnOnCard />
 

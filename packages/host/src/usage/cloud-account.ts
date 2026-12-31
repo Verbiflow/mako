@@ -1,5 +1,6 @@
 import { gatewayHostCalls } from "../contracts/gateway-host-calls.js"
 import { decodeRuntimeValue } from "../contracts/runtime-value.js"
+import { projectApexPath, ProjectApexRequestSchema, ProjectApexReplySchema, type ProjectApexRequest } from "@mako/protocol/project-apex"
 import { projectAccountPath, ProjectReplySchema, type ProjectExchange } from "@mako/protocol/project-exchange"
 import { notebookPath, NotebookAnswerSchema, type NotebookChange } from "@mako/protocol/automation-notebooks"
 import { DisplayWatches } from "./display-watches.js"
@@ -1573,6 +1574,13 @@ export class CloudAccounts {
         } finally {
           session.close()
         }
+      },
+      apex: async (ask: ProjectApexRequest) => {
+        const response = await this.#call("project.coordinate", "POST", projectApexPath(scope.account), ProjectApexRequestSchema.parse(ask), false, [], undefined, scope)
+        const reply = ProjectApexReplySchema.parse(await response.json())
+        this.#checkEnrollment(scope)
+        if (this.#closed) throw new Removed()
+        return reply
       },
       exchange: async (ask: ProjectExchange) => {
         const response = await this.#call("project.coordinate", "POST", projectAccountPath(scope.account), ask, false, [], undefined, scope)

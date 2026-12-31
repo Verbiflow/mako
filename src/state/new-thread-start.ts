@@ -1,4 +1,6 @@
 import type { Origin } from "@/state/screen-origin"
+import { projectApexId } from "./project-draft"
+import { getMako } from "@/lib/bridge"
 import { toast } from "sonner"
 import { newThreadRoute } from "@mako/host/contracts/new-thread-route"
 import { localWords } from "@mako/protocol/computer-words"
@@ -76,6 +78,18 @@ export async function startNewThread(by: Origin, harness: string, cwd: string, p
     const route = newThreadRoute(descriptor, harness)
     if (route.kind === "unavailable") {
       sayUnavailable(route.harness)
+      return false
+    }
+  }
+  const apex = project && projectApexId(project.key)
+  if (apex && project) {
+    if (device || cloud || project.local !== cwd) {
+      toast.error("Choose this computer for the project Apex or start a new Thread on another device.")
+      return false
+    }
+    const binding = await getMako().projectApex(cwd, project.account)
+    if (binding.thread || binding.conversation !== apex || binding.replacement !== project.replacement || acpStore.get().conversations[project.replacement ?? apex]) {
+      toast.error("Reopen this project to continue in its Apex. Your draft is saved.")
       return false
     }
   }

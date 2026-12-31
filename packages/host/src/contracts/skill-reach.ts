@@ -24,10 +24,13 @@ export const UNIVERSAL_SKILL_PROVIDER = "agents"
 /** The largest SKILL.md body carried inside a prompt; above it the prompt points at the file. */
 export const SKILL_HANDOVER_LIMIT = 24 * 1024
 
+export type SkillReader = Pick<SkillProviderStatus, "id" | "readsUniversalRoot" | "readsUniversalWorkspace" | "readsThreadSkills" | "readsWorkspace">
+type SkillPlace = Pick<SkillOrigin, "provider" | "scope">
+
 function isNative(
-  origin: SkillOrigin,
+  origin: SkillPlace,
   harness: string,
-  provider: SkillProviderStatus | undefined
+  provider: SkillReader | undefined
 ): boolean {
   if (origin.scope === "workspace" && provider?.readsWorkspace === false) return false
   const readsUniversal = origin.scope === "workspace" ? (provider?.readsUniversalWorkspace ?? provider?.readsUniversalRoot) : provider?.readsUniversalRoot
@@ -104,10 +107,14 @@ export function skillDeliveryFor(
 /** The most the `skills` block says; past it, how many more and where they're named. */
 export const SKILLS_BLOCK_CHARS = 2_000
 
-/** A skill the `skills` block names: one its harness doesn't load itself. */
 interface ListedSkill {
   name: string
   description: string
+}
+
+/** A note needs only a skill's description and the roots that make it native to a harness. */
+export interface NoteSkill extends ListedSkill {
+  origins: SkillPlace[]
 }
 
 /**
@@ -116,8 +123,8 @@ interface ListedSkill {
  * skill takes the place of a registry skill of its name, as `skill read` reads it first.
  */
 export function unloadedSkills(
-  snapshot: { skills: readonly SkillRecord[]; providers: readonly SkillProviderStatus[] },
-  thread: readonly SkillRecord[],
+  snapshot: { skills: readonly NoteSkill[]; providers: readonly SkillReader[] },
+  thread: readonly ListedSkill[],
   harness: string
 ): ListedSkill[] {
   const provider = snapshot.providers.find((candidate) => candidate.id === harness)
@@ -126,7 +133,7 @@ export function unloadedSkills(
   return [
     ...own.map(({ name, description }) => ({ name, description })),
     ...snapshot.skills
-      .filter((skill) => !named.has(skill.name) && skillDelivery(skill, harness, snapshot.providers).kind === "handover")
+      .filter((skill) => !named.has(skill.name) && skill.origins.length > 0 && !skill.origins.some(origin => isNative(origin, harness, provider)))
       .map(({ name, description }) => ({ name, description })),
   ]
 }

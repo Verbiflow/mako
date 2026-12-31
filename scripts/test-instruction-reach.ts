@@ -5,7 +5,7 @@ import "./lib/scratch-git.mjs"
 // folders, a gitignored CLAUDE.local.md, a harness that cuts long files, and a link that is the same file twice.
 import assert from "node:assert/strict"
 import { execFileSync } from "node:child_process"
-import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, readdir, realpath, rm, symlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { CLAUDE_VOCABULARY, CODEX_VOCABULARY, CURSOR_VOCABULARY, GROK_VOCABULARY, OPENCODE_VOCABULARY, ANTIGRAVITY_VOCABULARY, DEVIN_VOCABULARY } from "@mako/sessions/harnesses"
@@ -133,6 +133,19 @@ try {
     assert.ok(!handed(await reach("opencode", org)).includes("PARENT-CLAUDE"), "OpenCode reads the folder's CLAUDE.md, with no AGENTS.md up from it, whatever its members hold")
     const claude = handed(await reach("claude", org))
     assert.ok(!claude.includes("ROOT-") && !claude.includes("IMPORT"), "Claude Code reads a member's files as it touches them")
+  }
+
+  // Finishing a folder first must never give it precedence over an earlier member.
+  {
+    const group = join(root, "group")
+    for (const name of ["first", "second", "third", "fourth", "fifth"]) {
+      await mkdir(join(group, name, ".git"), { recursive: true })
+      await put(join(group, name, "AGENTS.md"), name)
+      await put(join(group, name, "CLAUDE.local.md"), name + "-local")
+      await put(join(group, name, ".claude", "rules", "one.md"), name + "-rule")
+    }
+    const expected = (await readdir(group)).flatMap(name => [name, name + "-local", name + "-rule"])
+    assert.deepEqual((await files.around(group)).files.map(file => file.text), expected)
   }
 
   // A harness that cuts long files: what it reads only in part is named; past the quote limit, a missed file is named, not quoted.

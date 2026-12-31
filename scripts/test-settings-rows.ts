@@ -11,7 +11,7 @@ import { createElement, type ReactElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import { SETTINGS_SECTIONS } from "@/components/settings/settings-dialog"
-import { enterLanding, matchedRows, rowAnchor, rowLink, sectionForLink, sectionMatches, SETTINGS_GROUPS } from "@/components/settings/sections/manifest"
+import { settingsResults, matchedRows, rowAnchor, rowLink, sectionForLink, SETTINGS_GROUPS } from "@/components/settings/sections/manifest"
 import { ConversationDisplay } from "@/components/settings/conversation-section"
 import { settingsItems } from "@/components/palette/settings-items"
 import { flatRows, searchPalette } from "@/components/palette/palette-search"
@@ -147,9 +147,13 @@ const READ_FIRST = new Set([
 {
   const harnesses: { provider: string; displayName: string }[] = []
   const landing = (activeId: string, term: string) => {
-    const found = enterLanding(SETTINGS_SECTIONS.filter((section) => sectionMatches(section, term, harnesses)), activeId, term)
+    const found = settingsResults(SETTINGS_SECTIONS, activeId, term, harnesses)[0]
     return found && `${found.section.id}#${found.row ? rowAnchor(found.row) : ""}`
   }
+  assert.equal(landing("general", "cloud"), "integrations#cloud-access", "a title beginning with the query ranks above a mention in the middle")
+  assert.equal(landing("agents", "telemetry"), "general#send-mako")
+  assert.equal(landing("agents", "error reports"), "general#error-reports")
+  assert.equal(landing("agents", "commit template"), "git#commit-instructions")
   assert.equal(landing("general", "woodblock"), "appearance#art-style")
   assert.equal(landing("general", "glass"), "appearance#material")
   assert.equal(landing("general", "animated"), "appearance#background-motion")

@@ -4,6 +4,9 @@ import { useRailAcp } from "@/state/acp-state"
 import { composerMention, referenceName, useReferenceLabelKey } from "@/state/reference-names"
 import { GIT_CONFLICT_CONTEXT } from "@/lib/git-conflict-context"
 import { enterWaitsQuietly, openingHeldNotice, sendWaitingWords, sendWaitsForFreshRead } from "@/lib/opening-send"
+import { projectApexId } from "@/state/project-draft"
+import { ProjectRequest } from "@/components/project/project-request"
+import { checkProjectReply, useProjectChat } from "@/state/project-request"
 import { addressApex, apexAddresseeStore, apexesStore, pickedApex, unaddressApex, useApexAddressee, useApexes } from "@/state/apexes"
 import { ApexAddresseeNote, ApexRouteNote } from "@/components/apexes/apex-addressee"
 import { remoteDestination, sendTo, takesSteer, type QueueTarget } from "@/state/acp-queue"
@@ -314,10 +317,14 @@ function ComposerEditor({ here }: { here: ReturnType<typeof useOnScreen> }) {
   // The composer's own draft. A queued message being edited here has a draft of its own (`queued-edit.ts`), which the
   // field works on instead while this one waits, exactly as it was.
   const blankKey = useRunPlace(place => composerDraftKey(workspaceCwd, place))
+  const projectDraft = useRunPlace(place => place.project?.key === blankKey)
   const ownDraftKey = liveDraftKey ?? viewingPath ?? newSessionKey ?? blankKey
   const queuedEdit = useQueuedEdit(ownDraftKey)
   const editStand = useEditStanding(queuedEdit)
   const draftKey = queuedEdit ? queuedEditKey(queuedEdit) : ownDraftKey
+  const liveKey = useAcp((state) => activeAcp(state)?.key)
+  const chat = useProjectChat(here.thread, liveKey, ownDraftKey === blankKey ? blankKey : undefined)
+  const localRecovery = !!projectApexId(ownDraftKey) && (!chat || !!chat.recovering)
   const draftReady = Boolean(liveDraftKey || viewingPath || newSessionKey || workspaceCwd)
   const status = useSession(
     useCallback(
@@ -858,7 +865,7 @@ function ComposerEditor({ here }: { here: ReturnType<typeof useOnScreen> }) {
       if (!deliver && asksBeforeSend()) return
 
       const goalLine = deliver ? null : readGoalLine(text)
-      if (projectStart && (place.device || !place.project?.local) && (goalLine || isReviewLine(text))) {
+      if (projectStart && (projectApexId(submittedDraftKey) || place.device || !place.project?.local) && (goalLine || isReviewLine(text))) {
         toast.error("Start this Thread with a message before setting a goal or requesting a review on its device.")
         return
       }
@@ -1017,6 +1024,19 @@ function ComposerEditor({ here }: { here: ReturnType<typeof useOnScreen> }) {
           return
         }
       }
+      if (chat?.draft && addressed !== apexAddresseeStore.get().to[submittedDraftKey]) return
+      if (chat && !projectStart && !deliver && !addressee && !queuedEditOf(submittedDraftKey)) {
+        const available = await checkProjectReply(chat)
+        if (!by.mine() || draftText(submittedDraftKey) !== storedDraft) return
+        if (chat.ownerSession && (continuesViewing || harness !== activeConversation?.harness || mode === "interrupt" || (mode === "steer" && acp.canSteer()))) {
+          toast.error("Open the Thread directly to steer it or change its harness. Your draft is saved.")
+          return
+        }
+        if (!available) {
+          toast.error("Reopen the project to check its Apex. Your draft is saved.")
+          return
+        }
+      }
       const recoveryId = preserveSendingDraft({
         conversation: feedback && waitsInOutbox ? awayLive?.key : undefined,
         key: submittedDraftKey,
@@ -1075,7 +1095,7 @@ function ComposerEditor({ here }: { here: ReturnType<typeof useOnScreen> }) {
             } else if (mode === "steer" && acp.canSteer()) {
               ok = await acp.steer(by, full, acpAttachments)
             } else {
-              ok = await acp.send(by, full, acpAttachments)
+              ok = await acp.send(by, full, acpAttachments, chat?.admission)
             }
           }
         } else if (sessionDraft) {
@@ -1107,7 +1127,9 @@ function ComposerEditor({ here }: { here: ReturnType<typeof useOnScreen> }) {
         const editing = queuedEditOf(currentOwnKey)
         const currentDraftKey = editing ? queuedEditKey(editing) : currentOwnKey
         // This callback still owns the submitted attachment bucket, even after navigation.
-        const restored = restoreEmptyDraft(
+        // Another window may now own the first journal. Keep this message separately so the
+        // existing composer can offer Restore without replacing a newer draft or resending it.
+        const restored = !projectApexId(submittedDraftKey) && restoreEmptyDraft(
           submittedDraftKey,
           restorableDraft.text,
           restorableDraft.plans,
@@ -1137,7 +1159,7 @@ function ComposerEditor({ here }: { here: ReturnType<typeof useOnScreen> }) {
       else settleSendingDraft(recoveryId)
       return
     },
-    [attachments, draft, storedDraft, draftKey, draftPlans, cwd]
+    [attachments, draft, storedDraft, draftKey, draftPlans, cwd, chat]
   )
 
   /**
@@ -1172,6 +1194,10 @@ function ComposerEditor({ here }: { here: ReturnType<typeof useOnScreen> }) {
     const standing = editStanding(edit)
     if (standing.kind === "missing") return
     let done = false
+    if (chat?.ownerSession && (mode === "steer" || standing.kind === "sent" || standing.kind === "removed")) {
+      toast.error("Open the Thread directly to steer or resend this edit. Your draft is saved.")
+      return
+    }
     if (standing.kind === "sent" || standing.kind === "removed") {
       await submitDraft(by, mode, async (message, files) => {
         done = mode === "steer" && acp.canSteer() ? await acp.steer(by, message, files) : await sendAsNew(by, edit, message, files)
@@ -1194,13 +1220,13 @@ function ComposerEditor({ here }: { here: ReturnType<typeof useOnScreen> }) {
     if (!done) return
     caretAfterEdit.current = edit.caret ?? null
     endQueuedEdit(ownDraftKey)
-  }, [ownDraftKey, submitDraft])
+  }, [ownDraftKey, submitDraft, chat?.ownerSession])
 
   const planDecision = usePlanDecision()
   const submit = useCallback(async (mode?: SendMode, pick?: PickGuard) => {
     // The press, taken before anything awaits: every send and open below lands as it (`Origin`).
     const by = personNow()
-    if (preparingSends.current.has(draftKey)) return
+    if (localRecovery || preparingSends.current.has(draftKey)) return
     preparingSends.current.add(draftKey)
     try {
       if (pick) {
@@ -1248,7 +1274,7 @@ function ComposerEditor({ here }: { here: ReturnType<typeof useOnScreen> }) {
     } finally {
       preparingSends.current.delete(draftKey)
     }
-  }, [draftKey, ownDraftKey, saveEdit, submitDraft, planDecision, draft, attachments.items.length, cwd])
+  }, [draftKey, ownDraftKey, saveEdit, submitDraft, planDecision, draft, attachments.items.length, cwd, localRecovery])
   // An explicit confirmation to send here uses the current draft.
   useEffect(() => {
     const send = () => void submit()
@@ -1483,7 +1509,6 @@ function ComposerEditor({ here }: { here: ReturnType<typeof useOnScreen> }) {
 
   const busy = status.streaming || status.compacting
   const liveHarness = useAcp((state) => activeAcp(state)?.harness ?? null)
-  const liveKey = useAcp((state) => activeAcp(state)?.key)
   const apexStop = useApexStop({ conversationKey: liveKey, onStopApex: () => void stopCurrentTurn() })
   // Another device's conversation read from its copy while that device is off: a message waits for it, words alone.
   const copyOn = useReadingCopy()
@@ -1840,8 +1865,10 @@ function ComposerEditor({ here }: { here: ReturnType<typeof useOnScreen> }) {
             <QueuedEditBar standing={editStand} canSteer={liveOwnsComposer && canSteer} onCancel={() => void cancelEdit()} onAct={() => void submit()} />
           ) : null}
           <ChildComposerNote />
+          {chat && !queuedEdit
+            ? <ProjectRequest key={`project-chat:${draftKey}`} chat={chat} draft={draft} update={update} />
+            : <ApexRouteNote draft={draft} draftKey={draftKey} folder={cwd} active={!projectDraft && !newSessionKey && !liveDraftKey && !viewingPath && !queuedEdit} />}
           <ApexAddresseeNote draft={draftKey} text={draft} folder={cwd} />
-          <ApexRouteNote draft={draft} draftKey={draftKey} folder={cwd} active={!liveDraftKey && !viewingPath} />
           <PartOfApexNote running={turnRunning} />
           <StillComposerSendsTo />
           <PlanContextChips
@@ -1993,7 +2020,7 @@ function ComposerEditor({ here }: { here: ReturnType<typeof useOnScreen> }) {
                 action={primaryAction}
                 resumeLabel={resume?.resume.label}
                 onResume={() => void resume?.run()}
-                ready={hasContent && !held && hostConnected && !recovery && !(liveOwnsComposer && draftPlaceholder) && editStand?.kind !== "missing"}
+                ready={hasContent && !localRecovery && !held && hostConnected && !recovery && !(liveOwnsComposer && draftPlaceholder) && editStand?.kind !== "missing"}
                 waiting={sendWaitingWords(held, confirmingRoute)}
                 stopping={recovery ? "This Thread needs recovery" : liveOwnsComposer ? stopping : undefined}
                 steerTitle={steerTitle}

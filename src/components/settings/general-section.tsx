@@ -69,7 +69,7 @@ function WhenClosed() {
         {loginStart === null ? null : (
           <SettingRow
             title="Keep sessions in sync"
-            description="A small background process keeps your agents' sessions read, so Mako opens straight onto them. Off, Mako reads them each time it opens."
+            description="Read agent sessions in the background so they’re ready when you open Mako. When off, Mako reads them at launch."
           >
             <Toggle label="Keep syncing when closed" on={loginStart} onChange={() => void providers.setDaemonLogin(!loginStart)} />
           </SettingRow>

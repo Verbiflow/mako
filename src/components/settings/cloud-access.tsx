@@ -156,7 +156,7 @@ function CloudKindRows({ kind, client, facts, connections, projects, testAs, ape
         ))
       )}
       {connections.length > 0 && !adding ? (
-        <ListCardRow className={cn("py-1.5", layout === "desk" && "pl-32")}>
+        <ListCardRow className={cn("py-1.5", layout === "desk" && "md:pl-32")}>
           <Action size="xs" className="-ml-1.5 text-faint" disabled={!facts} data-cloud-add={kind} onClick={() => setAdding(true)}>Add another {name} connection</Action>
         </ListCardRow>
       ) : null}
@@ -287,7 +287,7 @@ function TestChip({ test }: { test: TestPhase | undefined }) {
 
 /** What a test found, in the cloud's own words. */
 function TestOutcome({ test, connection }: { test: TestPhase; connection: CloudConnection }) {
-  const indent = useCloudAccessLayout() === "desk" ? "pl-32" : ""
+  const indent = useCloudAccessLayout() === "desk" ? "md:pl-32" : ""
   if (test.kind === "testing") return null
   if (test.kind === "failed") return <p className={cn(indent, "text-label leading-relaxed text-muted-foreground")}>{test.message}</p>
   const result = test.result

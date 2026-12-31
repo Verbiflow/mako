@@ -1,3 +1,4 @@
+import { readerPhase } from "../base/worker-evidence.js"
 import { DatabaseSync } from "node:sqlite"
 import { parentPort, workerData } from "node:worker_threads"
 import { z } from "zod"
@@ -13,6 +14,7 @@ const { path, retainAfter, budget } = z.object({ path: z.string(), retainAfter: 
 exitWhenStopped()
 // The connection closes before the answer goes: the host ends this worker as the answer lands, and a connection left
 // open then would keep its read lock on the journal.
+readerPhase("collect")
 const answer = (() => {
   const db = new DatabaseSync(path, { readOnly: true })
   try {

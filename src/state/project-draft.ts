@@ -35,3 +35,13 @@ export function legacyProjectDraft(key: string): ProjectDraft | undefined {
 export function newDraftKey() {
   return "project-draft:" + crypto.randomUUID()
 }
+
+const PROJECT_APEX = "project-draft:apex:"
+
+export function projectApexDraft(conversation: string) {
+  return PROJECT_APEX + conversation
+}
+
+export function projectApexId(key: string) {
+  return key.startsWith(PROJECT_APEX) ? key.slice(PROJECT_APEX.length) : undefined
+}

@@ -144,6 +144,7 @@ const PLACE_FIRST_SLICE = 25
 
 /** What an operation acts on; its digest tells a replay from a conflict. */
 interface OperationContent {
+  handoff?: { to?: string; name?: string; text: string }
   thread?: ThreadId
   sessions?: SessionId[]
   undoing?: string
@@ -339,6 +340,13 @@ const WaitStartSchema = z.lazy(() => z.object({
   answer: JsonText.pipe(z.object({ outcome: z.literal("already-done"), met: z.array(z.string()), next: z.string() })).nullable(),
 }))
 const DoneRequestSchema = z.uuidv4()
+const HandoffReceipt = z.lazy(() => z.union([
+  z.literal(true), // Earlier reservations carried no evidence of submission.
+  z.object({ stage: z.literal("reserved") }),
+  z.object({ stage: z.literal("sending"), conversation: z.string() }),
+  z.object({ stage: z.literal("accepted"), conversation: z.string(), request: z.string().uuid() }),
+]))
+
 const MarkReceipt = z.lazy(() => z.object({ thread: ThreadIdSchema }))
 const ArrivedOwnersSchema = z.lazy(() => JsonText.pipe(z.tuple([z.number().int(), z.string()])))
 const ArrivedHandoffSchema = z.lazy(() => JsonText.pipe(HandoffSchema))
@@ -1968,7 +1976,7 @@ export class ThreadStore {
    * One read for the whole roster. A handoff still counts against the original parent and child. Its new
    * owner also has custody, while a parent holding its own action only needs to know it has work open.
    */
-  pendingActionThreads(): PendingActionThreads {
+  pendingActionThreads(reportedTo?: ThreadId): PendingActionThreads {
     this.syncVersion()
     const threads = new Map<string, { reported: Map<string, number>; custody: number }>()
     const counts = (thread: string) => {
@@ -1980,7 +1988,10 @@ export class ThreadStore {
       return entry
     }
     if (!this.sql("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'agent_report_actions'").get()) return threads
-    for (const row of this.sql("SELECT parent_thread, child_thread, json_extract(record, '$.owner') AS owner FROM agent_report_actions WHERE pending = 1").all()) {
+    // A prompt needs only the reports to its own Thread. The parent and pending columns lead the roster index.
+    const query = "SELECT parent_thread, child_thread, json_extract(record, '$.owner') AS owner FROM agent_report_actions WHERE pending = 1"
+    const rows = reportedTo === undefined ? this.sql(query).all() : this.sql(query + " AND parent_thread = ?").all(reportedTo)
+    for (const row of rows) {
       const { parent_thread: parent, child_thread: child, owner } = PendingActionRowSchema.parse(row)
       const { reported } = counts(child)
       reported.set(parent, (reported.get(parent) ?? 0) + 1)
@@ -5540,6 +5551,30 @@ export class ThreadStore {
     if (!move || !sameOwner(ownerFrom(move.source_kind, move.source_id), this.self)) throw new Error("This store never started that move")
     if (move.phase !== "leaving") throw new Error(`This move was already ${move.phase}`)
     return move
+  }
+
+  /** Reserve before starting or messaging. Only the digest sees the brief. A lost reply cannot authorize another send. */
+  reserveProjectHandoff(id: string, session: string, handoff: NonNullable<OperationContent["handoff"]>) {
+    let first = false
+    const result = this.write(() => this.receipt<z.infer<typeof HandoffReceipt>>(id, "project-handoff", { handoff }, { kind: "agent", session: SessionIdSchema.parse(session) }, () => {
+      first = true
+      return { stage: "reserved" }
+    }, HandoffReceipt))
+    return { first, result }
+  }
+
+  /** Only the reserving call advances the receipt. Keep the original actor and digest for every inspection. */
+  recordProjectHandoff(id: string, conversation: string, request?: string): void {
+    const result = HandoffReceipt.parse(request ? { stage: "accepted", conversation, request } : { stage: "sending", conversation })
+    this.write(() => {
+      this.sql("UPDATE operations SET result = ? WHERE id = ? AND kind = 'project-handoff'").run(JSON.stringify(result), id)
+    })
+  }
+
+  /** Check one coordinator without reading the entire account inventory. An unclaimed journal stays local. */
+  journalBelongsTo(conversation: string, owner: string | undefined): boolean {
+    const row = this.sql("SELECT owner FROM journal_accounts WHERE conversation = ?").get(conversation)
+    return row ? JournalOwnerRowSchema.parse(row).owner === owner : owner === undefined
   }
 
   /** The one account every journal of `journals` was launched for here, none still being vouched for; else none. */

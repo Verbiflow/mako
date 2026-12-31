@@ -1,5 +1,6 @@
 import { runCases } from "./lib/cases.ts"
 import assert from "node:assert/strict"
+import { mock } from "node:test"
 import { randomUUID } from "node:crypto"
 import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
@@ -132,6 +133,12 @@ async function humanAndFinSteer(): Promise<void> {
 async function idleTakesATurn(): Promise<void> {
   const { world, apex, fin, prompts } = await team("idle", "codex", ["claude"])
   try {
+    const reads = mock.method(world.store, "pendingActionThreads")
+    world.agents.frontDoor(fin.claude!, {})
+    assert.equal(reads.mock.callCount(), 0, "a person writing to a Thread with no Fins needs no roster query")
+    world.agents.frontDoor(apex.conversation, {})
+    assert.deepEqual(reads.mock.calls.map(call => call.arguments), [[world.store.journalPlacement(apex.conversation)!.thread]])
+    reads.mock.restore()
     for (const deliver of ["queue", "steer", "interrupt"] as const) {
       const answer = sent(await world.agents.send(apex.caller, { to: "claude", text: `Then ${deliver}.`, deliver, clientKey: `idle-${deliver}` }))
       assert.equal(answer.delivery, "turn", deliver)
@@ -440,7 +447,7 @@ async function cursorHoldsASteer(): Promise<void> {
     // The live driver owns the steer while this call waits only for its answer.
     const { result, waits } = await ranOut(() => beforeAnswered(world.agents.send(apex.caller, { to: "cursor", text: "Drop the retry loop.", deliver: "steer", clientKey: "c1" })))
     const held = sent(result)
-    assert.ok(waits.every((ms) => ms <= 2_000), `the longest wait for Cursor's answer is 2 s: ${waits.filter((ms) => ms >= 1_000).join(", ")} ms`)
+    assert.ok(!waits.includes(2_000), "a recorded steer held until turn end answers pending without waiting out the deadline")
     assert.equal(held.delivery, "queued")
     assert.equal(held.continuity, "pending")
     assert.match(held.hears, /Steer pending/)

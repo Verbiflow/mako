@@ -978,7 +978,7 @@ export interface ApexPlanReading {
 
 // ── The tools an agent calls ──
 
-export type ApexAction = "create" | "promote" | "demote" | "update" | "list" | "get" | "plan" | "plan_write" | "plan_edit" | "plan_check" | "rules" | "rules_write" | "rules_edit" | "describe" | "gather" | "hand"
+export type ApexAction = "coordinate" | "create" | "promote" | "demote" | "update" | "list" | "get" | "plan" | "plan_write" | "plan_edit" | "plan_check" | "rules" | "rules_write" | "rules_edit" | "describe" | "gather" | "hand"
 
 export interface ApexActInput {
   action: ApexAction
@@ -1016,6 +1016,8 @@ export interface ApexActInput {
 }
 
 export type ApexActResult =
+  | { outcome: "handoff-status"; status: "accepted" | "launched" | "unconfirmed"; thread?: string; request?: string; next: string }
+  | { outcome: "coordinated"; thread: string; request: string; delivery: import("./agent-tools.js").AgentsSent["delivery"]; hears: string; deduped?: true }
   | { outcome: "created"; apex: { thread: string; name: string; conversation: string }; next: string }
   | { outcome: "promoted" | "updated"; apex: ApexEntry; next: string }
   | { outcome: "demoted"; released: string[]; next: string }

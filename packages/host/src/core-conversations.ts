@@ -266,7 +266,11 @@ export async function openCoreConversations({ late, workspaces, controlSessions,
     streams,
     writeHolds,
     // A person's own device reaches their others through the account; a fixture desk reaches none.
-    ...(!fixtureDesk && { account: () => late.cloud }),
+    ...(!fixtureDesk && {
+      account: () => late.cloud,
+      projectListing: (session) => late.cloudConversations?.projectListing(session),
+      projectRecipient: (conversation) => late.cloudConversations?.projectRecipient(conversation),
+    }),
     // The person's Apexes on every device and in the cloud, as the account lists them, for mail between them. A cloud
     // machine has no list: it reads them from the account on its credential (`MachinePeers`).
     ...(!fixtureDesk && (machinePeers
@@ -365,6 +369,7 @@ export async function openCoreConversations({ late, workspaces, controlSessions,
         const [snapshot, own] = await Promise.all([tools.skillSnapshots.folder(session.cwd), data ? tools.skillSnapshots.thread(data) : []])
         return skillsBlock(unloadedSkills(snapshot, own, session.harness))
       },
+      projectNotice: conversation => late.projectNotice?.(conversation),
       notices: async (conversationId, signal) => {
         const returned = await late.cloudReturns?.notices(conversationId, signal) ?? []
         signal.throwIfAborted()

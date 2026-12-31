@@ -1,3 +1,4 @@
+import { openProjectChat } from "@/state/project-request"
 import { offerSettle, useRailRest } from "@/state/rail-settle"
 import { railResting, restActivity, sameResting } from "@/state/rail-resting"
 import { preferenceScope, usePreferenceScope } from "@/state/preference"
@@ -1600,7 +1601,8 @@ const FolderSection = memo(function FolderSection({
       else onToggle()
       return
     }
-    inboxView.project({ cwd: project.cwd, name: project.name, remote: project.remote })
+    if (project.remote) inboxView.project({ cwd: project.cwd, name: project.name, remote: project.remote })
+    else void openProjectChat({ cwd: project.cwd, name: project.name })
   }
   const header = (
     <div data-flip-key={`folder:${folder.key}`} data-current={selected || undefined} data-folder-hidden={hidden || undefined} className="data-[current]:bg-fill-selected rail-folder rail-calm group/folder relative flex h-7 w-full items-center transition-colors duration-100 hover:bg-fill-hover data-[state=open]:bg-fill-hover">

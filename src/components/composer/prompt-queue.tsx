@@ -6,7 +6,7 @@ import { retryWords, waitsForReset } from "@mako/host/contracts/delivery-retry"
 import { DIGEST_WAITS } from "@mako/host/contracts/children"
 import { harnessLabel } from "@/lib/harness-label"
 import { savedContinuation } from "@mako/host/contracts/turn-continuation"
-import { queuedBody, useEditingHere, useEditingInQueue } from "@/state/queued-edit"
+import { queuedBody, useQueueEditLabel } from "@/state/queued-edit"
 import { useThreads } from "@/state/threads"
 import { useState, type ReactNode } from "react"
 import { ExitScene } from "@/components/ui/exit"
@@ -61,6 +61,7 @@ export function PromptQueue({ onEdit }: { onEdit: (request: PendingPrompt, body:
           item.id === right[index]?.id &&
           item.text === right[index]?.text &&
           item.status === right[index]?.status &&
+          item.editing === right[index]?.editing &&
           item.signIn === right[index]?.signIn &&
           item.retry === right[index]?.retry &&
           item.waiting === right[index]?.waiting &&
@@ -290,10 +291,9 @@ function QueueRow({
   const continuation = savedContinuation(request.text) !== undefined
   // An agent's message or Mako's note waiting its turn reads as who wrote it, in a line; it isn't the person's to edit.
   const notThePerson = continuation ? undefined : queuedNotThePerson(request.text)
-  // Being edited in this device's composer: the row stays where it is, marked, its actions the composer's now.
-  const editingHere = useEditingHere(target, request.id)
-  // Another of this queue's messages is: one edit at a time, so its words are never set aside for a second.
-  const editingAnother = useEditingInQueue(target) && !editingHere
+  const label = useQueueEditLabel(target, request.id)
+  const editingAnother = label === "another"
+  const editingHere = label !== undefined && !editingAnother
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string>()
   const [waiting, setWaiting] = useState(false)
@@ -350,7 +350,7 @@ function QueueRow({
         {editingHere ? (
           <span className="flex h-6 shrink-0 items-center gap-1 px-1 text-label text-sea" data-queued-edit-mark>
             <PencilIcon className="size-3" />
-            Editing
+            {label}
           </span>
         ) : (
           <div className="flex shrink-0 items-center gap-0.5 text-faint">
@@ -409,7 +409,7 @@ function QueueRow({
               : request.digest?.resting
                 ? request.digest.nextTry === undefined ? "Your Fins' news, going with your next message." : `Your Fins' news, going with your next message or at ${clockText(request.digest.nextTry)}.`
               : request.editing
-                ? "Being edited on another device. Nothing behind it goes until it's saved; Resume sends it as it was."
+                ? "Paused for editing. Later messages wait. Resume sends the queued version."
                 : request.pause === "stop"
                   ? "Paused by Stop. Messages you send now go ahead of it; Resume sends it."
                   : "Paused when Mako stopped. Resume sends it, then what waits behind it."}

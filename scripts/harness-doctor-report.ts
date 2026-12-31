@@ -14,7 +14,7 @@ import { makoRecords, streamsRoot } from "@mako/sessions/record-streams"
 import { NATIVE_UNKNOWN_FILE } from "@mako/host/base/native-unknown"
 import { UNREAD_INDEX_FILE, unreadCounts, type UnreadCounts, type UnreadGroup } from "@mako/sessions/unread-index"
 import { makoViews } from "@mako/sessions"
-import { STREAM_MISMATCH_FILE } from "@mako/host/base/stream-mismatches"
+import { STREAM_MISMATCH_BYTES, STREAM_MISMATCH_FILE } from "@mako/host/base/stream-mismatches"
 import type { HarnessFamily } from "@mako/host/harnesses/harness-definition"
 import { createHarnessHost, detachedHarnessContext } from "@mako/host/harnesses/harness-host"
 import { capabilityText } from "@mako/host/contracts/harness-capabilities"
@@ -498,7 +498,8 @@ export async function readLogs(logs: string, since: Date, harnesses: string[], s
   const mismatchGroups = new Map<string, Map<string, MismatchGroup>>()
   const mismatchesFound = await eachRecentLine(join(logs, STREAM_MISMATCH_FILE), since, (line) => {
     if (line.startsWith('{"at":"') && line.slice(7, 31) < cutoff) return
-    const parsed = MismatchLineSchema.safeParse(parseJson(line))
+    const evidence = line.indexOf(',"stream":')
+    const parsed = MismatchLineSchema.safeParse(parseJson(evidence === -1 ? line : line.slice(0, evidence) + "}"))
     if (!parsed.success || parsed.data.at < cutoff || !reports.has(parsed.data.harness)) return
     const { harness, version, kind, type, at, conversation } = parsed.data
     const groups = mismatchGroups.get(harness) ?? new Map<string, MismatchGroup>()
@@ -508,7 +509,7 @@ export async function readLogs(logs: string, since: Date, harnesses: string[], s
     group.count++
     if (at >= group.newest) Object.assign(group, { newest: at, conversation })
     groups.set(key, group)
-  })
+  }, mismatchHeaders)
 
   const counts = new Map(harnesses.map((harness): [string, HostLogCounts] => [harness, { notHandled: 0, unreadable: 0, kinds: [] }]))
   const hostKinds = new Map<string, HostLogKind>()
@@ -556,16 +557,36 @@ export async function readLogs(logs: string, since: Date, harnesses: string[], s
   return reports
 }
 
+// Older writers could rotate a single enormous line into a file of its
+// own. Read at most one rotation and keep only the start of each line.
+async function* mismatchHeaders(file: string): AsyncGenerator<string> {
+  let prefix = ""
+  for await (const chunk of createReadStream(file, { encoding: "utf8", end: STREAM_MISMATCH_BYTES - 1 })) {
+    const pieces = String(chunk).split("\n")
+    for (const [index, piece] of pieces.entries()) {
+      if (index) {
+        yield prefix
+        prefix = ""
+      }
+      prefix += piece.slice(0, 8192 - prefix.length)
+    }
+  }
+  if (prefix) yield prefix
+}
+
+function logLines(file: string) {
+  return createInterface({ input: createReadStream(file, "utf8"), crlfDelay: Infinity })
+}
+
 /** Reads `<path>.1` then `<path>`, streamed; false when neither exists. */
-async function eachRecentLine(path: string, since: Date, visit: (line: string) => void): Promise<boolean> {
+async function eachRecentLine(path: string, since: Date, visit: (line: string) => void, lines: (file: string) => AsyncIterable<string> = logLines): Promise<boolean> {
   let found = false
   for (const file of [`${path}.1`, path]) {
     const entry = await stat(file).catch(() => null)
     if (!entry) continue
     found = true
     if (entry.mtime < since) continue
-    const lines = createInterface({ input: createReadStream(file, "utf8"), crlfDelay: Infinity })
-    for await (const line of lines) visit(line)
+    for await (const line of lines(file)) visit(line)
   }
   return found
 }
@@ -695,7 +716,7 @@ function formatHarness(report: HarnessReport): string {
   if (!logs.mismatches) row("merge", "no differences recorded (no stream-mismatches.jsonl)")
   else if (!logs.mismatches.length) row("merge", "no differences recorded")
   else {
-    row("merge", `${logs.mismatches.length} difference${logs.mismatches.length === 1 ? "" : "s"} between stream and record its vocabulary doesn't declare, newest first; each line of stream-mismatches.jsonl holds both sides and their bytes:`)
+    row("merge", `${logs.mismatches.length} difference${logs.mismatches.length === 1 ? "" : "s"} between stream and record its vocabulary doesn't declare, newest first; stream-mismatches.jsonl keeps bounded samples:`)
     for (const group of logs.mismatches) more(`  ${group.kind} ${group.type}  ${group.version}  ×${group.count}  newest ${group.newest} in ${group.conversation}`)
   }
   row("host.log", logs.hostLog

@@ -22,7 +22,7 @@ export const section = {
     { title: "Plan limits", anchor: "usage-limits", keywords: ["limit", "quota", "reset", "window", "weekly"] },
     { title: "Use resets at a limit", keywords: ["credits", "auto reset", "refill"] },
     { title: "Across your account", anchor: "usage-account", keywords: ["account", "devices", "cloud spend"] },
-    { title: "Spend on this machine", anchor: "usage-local", keywords: ["cost", "tokens", "cache", "spend"] },
+    { title: "Spend on this machine", anchor: "usage-local", shortcut: "Spend on this device", keywords: ["cost", "tokens", "cache", "spend"] },
     { title: "Breakdown", anchor: "usage-breakdown", keywords: ["by model", "by project", "by day"] },
   ],
   Component: UsageSection,

@@ -1,3 +1,5 @@
+import { localProjectThreads } from "@/state/project-request"
+import { ProjectOwner } from "./project-owner"
 import { ProjectMail } from "./project-mail"
 import { canManageLocalProject } from "@/state/project-coordination"
 import { useCloudAccount } from "@/state/cloud-account"
@@ -49,7 +51,7 @@ function Project({ project }: { project: ProjectPage }) {
       status: standing,
     })
   }
-  const anchor = [...work.values()].find(row => !row.where)?.id
+  const anchor = localProjectThreads(live.filter(row => threadFolderKey(row, folderMap) === project.cwd))[0]?.thread
   const open = (thread: string) => void openIndexedThread({ thread })
   return <ProjectView anchor={project.remote ? undefined : anchor} account={account} name={project.name} work={[...work.values()]}
     onThread={open}
@@ -59,6 +61,7 @@ function Project({ project }: { project: ProjectPage }) {
     }}
     onNew={() => void actions.newConversationIn(inboxView.beginOpen(), project.cwd, project.remote ? "remote" : "rail")}
   >
+    {!project.remote && canManageLocalProject() && <ProjectOwner key={JSON.stringify([account, project.cwd])} name={project.name} folder={project.cwd} account={account} />}
     {!project.remote && anchor && canManageLocalProject() && <>
       <ProjectMail key={JSON.stringify([account, anchor])} anchor={anchor} />
       <ProjectStaging key={account ?? "local"} threads={[...work.values()].filter(row => !row.where)} />

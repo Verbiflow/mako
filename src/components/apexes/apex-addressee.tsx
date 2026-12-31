@@ -15,6 +15,13 @@ import { useWorktrees } from "@/state/worktrees"
 export function ApexAddresseeNote({ draft, text, folder }: { draft: string; text?: string; folder?: string }) {
   const apex = useApexAddressee((state) => state.to[draft])
   if (!apex) return null
+  const remove = () => {
+    if (apex.routed) {
+      dismissRoute(draft, apex.thread)
+      if (apex.route && text?.trim()) keepRoutedSend({ routed: apex.thread, level: apex.route.level, why: apex.route.why, ...(apex.route.cluster && { cluster: apex.route.cluster }), text, ...(folder && { folder }) })
+    }
+    unaddressApex(draft)
+  }
   return (
     <div data-apex-addressee={apex.name} data-apex-routed={apex.routed ? "" : undefined} className="flex min-w-0 items-center gap-1.5 px-4 pt-2.5 text-label text-faint">
       <span title={apex.routed ? `Why ${apex.name}: ${apex.routed}` : undefined} className="flex h-6 min-w-0 shrink items-center gap-1.5 bg-fill-hover pr-0.5 pl-2 text-ui text-foreground">
@@ -24,13 +31,7 @@ export function ApexAddresseeNote({ draft, text, folder }: { draft: string; text
           type="button"
           aria-label="Write here instead"
           title="Write here instead"
-          onClick={() => {
-            if (apex.routed) {
-              dismissRoute(draft, apex.thread)
-              if (apex.route && text?.trim()) keepRoutedSend({ routed: apex.thread, level: apex.route.level, why: apex.route.why, ...(apex.route.cluster && { cluster: apex.route.cluster }), text, ...(folder && { folder }) })
-            }
-            unaddressApex(draft)
-          }}
+          onClick={remove}
           className="pressable flex size-5 shrink-0 items-center justify-center text-faint hover:text-foreground"
         >
           <XIcon className="size-3" />
@@ -60,7 +61,7 @@ export function ApexRouteNote({ draft, draftKey, folder, active }: { draft: stri
   // The draft as it is: the ask waits for it to be still a moment anyway, and a deferred copy drew this note again in
   // a second commit after every key.
   const text = draft.trim()
-  const wanted = active && routeWanted(text, apexes)
+  const wanted = active && (!addressed || addressed.routed !== undefined) && routeWanted(text, apexes)
   const kept = wanted ? keptRoutes.get(project, text) : undefined
   useEffect(() => {
     if (!wanted || kept) return

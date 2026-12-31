@@ -1,3 +1,4 @@
+import { ReaderEvidence } from "../base/worker-evidence.js"
 import { hostCommand } from "../base/host-command.js"
 import { basename, dirname, join } from "node:path"
 import { Worker } from "node:worker_threads"
@@ -639,10 +640,11 @@ async function measureFolder(path: string, platform: ProcessPlatform): Promise<n
  */
 function walk(root: string): Promise<{ partial: boolean; total: number; entries: [string, number][] }> {
   return new Promise((resolve, reject) => {
-    const worker = new Worker(new URL("./storage-measure-worker.js", import.meta.url), {
-      workerData: { root, deadline: Date.now() + MEASURE_TIMEOUT_MS },
+    const evidence = new ReaderEvidence("storage-walk")
+    const worker = evidence.track(new Worker(new URL("./storage-measure-worker.js", import.meta.url), {
+      workerData: { root, deadline: Date.now() + MEASURE_TIMEOUT_MS, readerState: evidence.state },
       resourceLimits: workerLimits({ maxOldGenerationSizeMb: 128 }),
-    })
+    }))
     let done = false
     const finish = (outcome: { partial: boolean; total: number; entries: [string, number][] } | Error) => {
       if (done) return

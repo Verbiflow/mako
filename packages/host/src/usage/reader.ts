@@ -1,3 +1,4 @@
+import { ReaderEvidence } from "../base/worker-evidence.js"
 import { StoppableWorker } from "../base/worker-stop.js"
 import type { HostUsageSummary as UsageSummary } from "./worker-contract.js"
 import { UsageWorkerReplySchema, type UsageRead, type UsageWorkerData } from "./worker-contract.js"
@@ -57,10 +58,11 @@ export class UsageReader {
   }
 
   private start(): StoppableWorker {
-    const reader = new StoppableWorker(this.entry, {
-      workerData: this.data,
+    const evidence = new ReaderEvidence("usage")
+    const reader = evidence.track(new StoppableWorker(this.entry, {
+      workerData: { ...this.data, readerState: evidence.state },
       resourceLimits: { maxOldGenerationSizeMb: 768 },
-    })
+    }))
     this.worker = reader
     reader.on("message", raw => {
       if (this.worker !== reader) return

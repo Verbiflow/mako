@@ -1643,6 +1643,7 @@ const inputs = {
         action: z.union([
           z.literal("plan"),
           z.literal("rules"),
+          z.literal("coordinate"),
           z.literal("list"),
           z.literal("update"),
           z.literal("create"),
@@ -3656,6 +3657,7 @@ const inputs = {
         .optional(),
       z
         .union([
+          z.literal("project"),
           z.literal("queue"),
           z.object({
             actor: z
@@ -3669,6 +3671,8 @@ const inputs = {
         .optional(),
       z
         .object({
+          project: z.string().optional(),
+          bindingId: z.string().optional(),
           displayText: z.string().optional(),
           hold: z
             .union([
@@ -3870,6 +3874,7 @@ const inputs = {
       z.string(),
       z.string(),
       z.object({
+        projectApexAccount: z.union([z.null(), z.string()]).optional(),
         initialRequest: z
           .object({
             id: z.string(),
@@ -5358,6 +5363,21 @@ const inputs = {
       ),
       z.string(),
     ]),
+  "mako:project-apex": () =>
+    z.tuple([
+      z.string(),
+      z.union([z.null(), z.string()]),
+      z.string().optional(),
+      z.string().optional(),
+    ]),
+  "mako:project-apex-draft": () =>
+    z.tuple([z.string(), z.union([z.null(), z.string()])]),
+  "mako:project-apex-release": () =>
+    z.tuple([
+      z.string(),
+      z.union([z.null(), z.string()]),
+      z.string().optional(),
+    ]),
   "mako:project-app-setup": () => z.tuple([z.string()]),
   "mako:project-board": () =>
     z.tuple([
@@ -6362,6 +6382,7 @@ const inputs = {
       z.object({
         action: z.union([
           z.literal("file"),
+          z.literal("model"),
           z.literal("status"),
           z.literal("unread"),
           z.literal("rename"),
@@ -6369,6 +6390,7 @@ const inputs = {
           z.literal("restore"),
           z.literal("unfile"),
         ]),
+        model: z.string().optional(),
         title: z.string().optional(),
         apex: z.string().optional(),
         status: z
@@ -6457,9 +6479,9 @@ const inputs = {
         action: z
           .union([
             z.literal("start"),
+            z.literal("hold"),
             z.literal("list"),
             z.literal("cancel"),
-            z.literal("hold"),
           ])
           .optional(),
         description: z.string().optional(),
@@ -7169,6 +7191,9 @@ const domains = /* @__PURE__ */ new Map<HostChannel, HostMethodDomain>([
   ["mako:preferences", "harnesses"],
   ["mako:preferences-file", "harnesses"],
   ["mako:prepare-prompt-files", "conversations"],
+  ["mako:project-apex", "conversations"],
+  ["mako:project-apex-draft", "conversations"],
+  ["mako:project-apex-release", "conversations"],
   ["mako:project-app-setup", "workspaces"],
   ["mako:project-board", "git"],
   ["mako:project-clone", "workspaces"],

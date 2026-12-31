@@ -34,6 +34,8 @@ jobs:
           electron: "false"
       - shell: bash
         run: npm run typecheck
+      - name: Restore and move Fins with the recorded model catalog
+        run: npm run test:agents-status
       - shell: bash
         run: |
           npx tsx scripts/test-control-executable.ts

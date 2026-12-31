@@ -11,7 +11,7 @@ export const section: SettingsSection = {
   perHarness: true,
   rows: [
     { title: "Agents may add skills", keywords: ["approval", "inbox"] },
-    { title: "Installed skills", anchor: "skills", keywords: ["copy", "sync", "install"] },
+    { title: "Installed skills", anchor: "skills", shortcut: "Installed skills", keywords: ["copy", "sync", "install"] },
     { title: "Hooks and commands", shortcut: "Hooks and commands", anchor: "hooks-and-commands", keywords: ["hooks", "slash commands", "commands", "agents.md"] },
     { title: "Agents may change hooks", keywords: ["approval", "inbox"] },
   ],

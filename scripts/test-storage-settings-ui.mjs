@@ -218,6 +218,17 @@ async function check() {
     await open("updates")
     await until('!!document.querySelector("#updates")')
     await expectCalls("Updates after a previous search", [])
+    // Count page renders separately from updates inside it, without a timing threshold.
+    await evaluate(`import("/src/components/settings/settings-dialog.tsx").then(({ SETTINGS_SECTIONS }) => {
+      const skills = SETTINGS_SECTIONS.find(section => section.id === "skills")
+      window.skillRenders = 0
+      skills.Component = new Proxy(skills.Component, {
+        apply(component, receiver, args) {
+          window.skillRenders++
+          return Reflect.apply(component, receiver, args)
+        }
+      })
+    })`)
     // Keep page headings on the same gutter as Inbox, even beyond the reading width.
     for (const width of [1512, 1920, 430]) {
       await page.debugger.sendCommand("Emulation.setDeviceMetricsOverride", { width, height: 900, deviceScaleFactor: 1, mobile: false })
@@ -241,6 +252,10 @@ async function check() {
         })()`), "the skill count fits below Refresh")
       }
     }
+    await press(page, "#skills input")
+    await page.insertText("draft")
+    const renders = await evaluate("window.skillRenders")
+    assert.ok(renders > 0)
     // At phone width the same menu and search reach every page, including the theme controls.
     await press(page, '[aria-label="Settings sections"]')
     await until('!!document.querySelector("[data-settings-section=appearance]")?.offsetWidth')
@@ -248,6 +263,8 @@ async function check() {
     await press(page, '[aria-label="Search settings"]')
     await page.insertText("woodblock")
     await until(`!!document.querySelector('[data-settings-row="appearance#art-style"]')`)
+    assert.equal(await evaluate("window.skillRenders"), renders, "search leaves the active page alone")
+    assert.equal(await evaluate('document.querySelector("#skills input").value'), "draft")
     if (process.env.MAKO_UI_SHOTS) {
       await mkdir(process.env.MAKO_UI_SHOTS, { recursive: true })
       await frames(page)
@@ -257,6 +274,31 @@ async function check() {
     page.sendInputEvent({ type: "keyUp", keyCode: "Enter" })
     await until('!!document.querySelector("[data-setting-row=art-style][data-setting-reveal]")')
     assert.equal(await evaluate(`document.querySelector('[aria-label="Settings sections"]').getAttribute("aria-expanded")`), "false")
+    assert.equal(await evaluate('document.activeElement === document.querySelector("main[aria-label=Appearance]")'), true)
+    await press(page, '[aria-label="Search settings"]')
+    await page.insertText("cloud")
+    await until(`!!document.querySelector('[data-settings-row="integrations#cloud-access"]')`)
+    const key = async (keyCode) => {
+      page.sendInputEvent({ type: "keyDown", keyCode })
+      page.sendInputEvent({ type: "keyUp", keyCode })
+      await frames(page)
+    }
+    await key("Down")
+    assert.equal(await evaluate("document.activeElement.dataset.settingsRow"), "integrations#cloud-access")
+    await key("Up")
+    assert.equal(await evaluate("document.activeElement.ariaLabel"), "Search settings")
+    await press(page, '[aria-label="Clear search"]')
+    assert.equal(await evaluate("document.activeElement.value"), "")
+    await page.debugger.sendCommand("Emulation.setDeviceMetricsOverride", { width: 390, height: 820, deviceScaleFactor: 1, mobile: false })
+    for (const id of await evaluate('[...document.querySelectorAll("[data-settings-section]")].map(button => button.dataset.settingsSection)')) {
+      await open(id)
+      await until(`!!document.querySelector('[data-settings-section="${id}"][aria-current]')`)
+      await frames(page)
+      assert.ok(await evaluate(`(() => {
+        const main = document.querySelector("main[aria-label]")
+        return main.clientWidth > 0 && main.scrollWidth <= main.clientWidth
+      })()`), `${id} fits a narrow window`)
+    }
     app.exit(0)
   } catch (error) {
     console.error(error)

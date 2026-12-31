@@ -9,9 +9,10 @@ import type { PeerWorkspaceRead, ProjectPreview, ProjectRequest, ProjectSyncScop
 import { desktopProjectSource, type ProjectSync } from "./project-sync.js"
 export { declareProjectMail, ProjectEnrollment, samePin, type MailPin } from "./project-enrollment.js"
 export { projectPeerLink } from "./project-peer-link.js"
-export { ProjectPeers, registerDesktopPeers } from "./project-peers.js"
+export { ProjectPeers, projectNotice, type ProjectNotice, registerDesktopPeers } from "./project-peers.js"
 export { ProjectSync, publishedProject, publicationMismatch } from "./project-sync.js"
 export { ProjectAnswers } from "./project-answers.js"
+import { ProjectApexes } from "./project-apex.js"
 import { ProjectLinks } from "./project-links.js"
 import { ProjectIdentities, type ProjectFolderBook } from "./project-identities.js"
 import { checkoutKey, pathInside, projectFolderOf, worktreeIn } from "../contracts/worktree-paths.js"
@@ -273,6 +274,7 @@ export interface Conversations {
   folderSource(folder: string): Promise<FolderSource>
   /** Each folder's project identity on every device (`project-identities.ts`): the rail, the listing and the index's. */
   projectCoordination: ProjectCoordinationStore
+  projectApexes: ProjectApexes
   projectIdentities: ProjectIdentities
   /** What credits Mako, and no harness, on each agent commit and pull request (`commit-attribution.ts`). */
   commitAttribution: CommitAttribution
@@ -428,11 +430,13 @@ export interface ConversationsDeps {
   finCapacity?: Pick<FinCapacity, "atOnce" | "observe" | "subscribe" | "read"> & Partial<Pick<FinCapacity, "warm" | "look" | "subscribeMemoryPressure" | "lowered">>
   /** Operations this device runs for another place's Threads (`LentHere`): each takes a Fin's place here. */
   lent?: () => number
+  projectListing?(session: string): import("@mako/protocol/thread-listing").ListedSession | undefined
+  projectRecipient?(conversation: string): import("@mako/protocol/thread-listing").ListedSession | undefined
   /**
    * The Mako account this host is signed in to, through which it reaches the person's other devices: with it a Fin can
    * be placed on one, and one placed here reports to its Apex's device. Without it Fins start here only.
    */
-  account?(): Pick<CloudAccount, "desktopGitRead" | "deviceId" | "devices" | "session" | "heldCloudFinLimits" | "holdsTreeNotices" | "postTreeNotice" | "treeEdge" | "apiRunBound" | "apiRunHanded" | "carriesTree" | "holdsApexMail" | "postApexMail" | "accountId" | "cloudHarnesses" | "reserveCloudFin" | "startCloudFin" | "cancelCloudFin"> | undefined
+  account?(): Pick<CloudAccount, "projectAccount" | "onThreadListings" | "desktopGitRead" | "deviceId" | "devices" | "session" | "heldCloudFinLimits" | "holdsTreeNotices" | "postTreeNotice" | "treeEdge" | "apiRunBound" | "apiRunHanded" | "carriesTree" | "holdsApexMail" | "postApexMail" | "accountId" | "cloudHarnesses" | "reserveCloudFin" | "startCloudFin" | "cancelCloudFin"> | undefined
   /** The person's Apexes the account lists, every device's and the cloud's, as an Apex reaches them by mail (`AccountApex`). */
   accountApexes?(): readonly AccountApex[]
   /** That list read again where it's read over the network (a cloud machine's, `MachinePeers`), before a send or a list needs it. */
@@ -729,9 +733,9 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
   })
   const continueOn = continuing({
     live,
-    resolveLaunch: (provider, cwd, tuning, changedModel, account) => harnesses.profiles.resolveLaunch(provider, cwd, tuning, {
+    resolveLaunch: (provider, cwd, tuning, changedModel, target) => harnesses.profiles.resolveLaunch(provider, cwd, tuning, {
+      ...target,
       ...(changedModel && !deps.unattended && hostClient().startsWith(GATEWAY_CLIENT) && { fromDevice: true }),
-      ...(account && { account }),
     }),
     carried: (provider, cwd, tuning) => harnesses.profiles.carried(provider, cwd, tuning),
     resumesUnderAccount: (harness) => host.liveDrivers.get(harness)?.accountContinuation?.kind === "resumes",
@@ -757,11 +761,28 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
     const source = await folderSource(deps.git, folder)
     return source.kind === "project" ? { ...source, name: basename(projectFolder(folder)) } : source
   }
+  const projectApexes = new ProjectApexes({
+    store: () => threads.store ?? undefined,
+    account: () => deps.account?.()?.accountId?.(),
+    publicationOwner: deps.publicationOwner,
+    project: projectFolder,
+    archived: deps.archived,
+    identity: folder => projectIdentities.identity(folder),
+    authority: () => deps.account?.()?.projectAccount?.(),
+    recipient: deps.projectRecipient,
+    listing: deps.projectListing,
+  })
   const projectIdentities = new ProjectIdentities({
     project: projectFolder,
     // A worktree of a project folder holds one checkout of each of its repositories, each with the folder as its project.
     projectFolders: () => (threads.store?.worktrees() ?? []).flatMap((worktree) => pathInside(worktree.project, worktree.repoRoot) && checkoutKey(worktree.project) !== checkoutKey(worktree.repoRoot) ? [worktree.project] : []),
     ...deps.recordedProjectFolders && { recorded: deps.recordedProjectFolders },
+  })
+  const unwatchProjects = deps.account?.()?.onThreadListings?.(notice => {
+    if (notice === "account-changed") projectApexes.reset()
+    if (notice === "linked" || notice === "account-changed" || !("event" in notice)) return
+    if (notice.event.type === "sessions-listed") projectApexes.listed(notice.event.sessions)
+    if (notice.event.type === "sessions-unlisted") projectApexes.unlisted(notice.event.sessions)
   })
   const checkouts = new PlacedCheckouts({
     knownCheckout: deps.knownCheckout,
@@ -954,6 +975,7 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
     deps.finCapacity?.subscribe(() => agents?.capacityChanged())
     const engine = agents
     apexes = new Apexes({
+      ...(!deps.machineNotices && { projectApexes }),
       store: () => threads.store ?? undefined,
       live,
       agents: () => engine,
@@ -1157,6 +1179,7 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
     checkouts,
     projectLinks: new ProjectLinks(environment.userRoot),
     folderSource: sourceOf,
+    projectApexes,
     projectIdentities,
     projectCoordination: new ProjectCoordinationStore(join(dataRoot, "project-coordination.sqlite"), {
       owner: () => {
@@ -1204,6 +1227,8 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
       })
     },
     async stop() {
+      unwatchProjects?.()
+      projectApexes.reset()
       shared?.dispose()
       agents?.dispose()
       away?.close?.()
@@ -1325,7 +1350,9 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
     if (result.transport === "unavailable") throw new RuntimeDisconnectedError(false)
     return result.transport === "attached" ? result.snapshot : null
   })
-  methods.handle("mako:live-start", async (harness: string, asked: string, options: LiveStartOptions) => {
+  methods.handle("mako:project-apex", (folder: string, account: string | null, expected?: string, link?: string) =>
+    conversations.projectApexes.lookup(folder, account, expected, link))
+  const startLive = async (harness: string, asked: string, options: LiveStartOptions, checkProject?: () => Promise<void>) => {
     // Only the account router can confirm a listed project. A disconnected router cannot turn it into a local start.
     if (options.listedProject) throw new Error("Reconnect to the project’s device before starting a Thread.")
     if (options.webSource && (options.resume || options.threadPath || options.parent || options.apex || options.apiRun || options.worktree || options.worktreeStart || options.device || options.cloud || options.purpose || !options.initialRequest))
@@ -1410,6 +1437,7 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
       const modeId = options.modeId ?? (options.resume ? undefined : deps.accessMode?.(harness))
       // A Fin its Apex stopped while its worktree and profile were prepared writes no edge: its worktree goes back below.
       if (options.parent && !options.resume && conversations.agents && !conversations.agents.startWanted(options.parent.op)) throw new Error("The Thread that started it stopped it before it started.")
+      if (checkProject) await checkProject()
       await live.start(
         harness,
         startCwd,
@@ -1437,6 +1465,11 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
     if (worktree && !opened && !options.parent && snapshot?.session.cwd === worktree.cwd && hostClient().startsWith("gateway:desktop:"))
       return { ...snapshot, rail: { project: { folder: cwd }, worktree: { branch: worktree.branch } } }
     return snapshot
+  }
+  methods.handle("mako:live-start", (harness: string, asked: string, options: LiveStartOptions) => {
+    if (options.projectApexAccount === undefined) return startLive(harness, asked, options)
+    if (!localHost || hostClient().startsWith(GATEWAY_CLIENT)) throw new Error("Open this project on its computer.")
+    return conversations.projectApexes.start(asked, options, (input, check) => startLive(harness, asked, input, check))
   })
   methods.handle("mako:native-receipt", (id: string) => native.receipt(id) ?? null)
   methods.handle("mako:native-dismiss", (id: string) => native.dismiss(id))
@@ -1631,7 +1664,11 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
   })
   // `options.actor`: Mako's own words a move carries (a wait the move ended), drawn and read as Mako's, never the
   // person's. A host that answers `mako:move-ready` with `promptActor` takes it; the device sends none to one that doesn't.
-  methods.handle("mako:live-prompt", async (id: string, requestId: string, text: string, attachments?: PromptAttachment[], tuning?: SessionSettings, options?: "queue" | { actor?: { kind: "service"; name: "turn-wait" } }, carried?: { displayText?: string; hold?: "stop" | { at: number; after: string; since?: number } }) => {
+  methods.handle("mako:live-prompt", async (id: string, requestId: string, text: string, attachments?: PromptAttachment[], tuning?: SessionSettings, options?: "queue" | "project" | { actor?: { kind: "service"; name: "turn-wait" } }, carried?: { project?: string; bindingId?: string; displayText?: string; hold?: "stop" | { at: number; after: string; since?: number } }) => {
+    const checkProject = () => {
+      if (options === "project") conversations.projectApexes.admit(id, carried?.project)
+    }
+    checkProject()
     const restoring = restored(id)
     if (restoring) await restoring
     const moving = conversations.agents?.pendingAccount(id)
@@ -1650,8 +1687,11 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
       ...sessionTarget(id, session), fromDevice: changed ? true : undefined,
     })), held]).then(([selected]) => selected)
     return live.admitInOrder(id, ready,
-      (selected) => live.submit(id, requestId, text, attachments, selected, undefined, carried?.displayText, options?.actor,
-        carried?.hold === "stop" ? { pause: "stop" } : carried?.hold ? { wake: carried.hold } : {}))
+      (selected) => {
+        checkProject()
+        return live.submit(id, requestId, text, attachments, selected, options === "project" ? carried?.bindingId : undefined, carried?.displayText, options === "project" ? undefined : options?.actor,
+          carried?.hold === "stop" ? { pause: "stop" } : carried?.hold ? { wake: carried.hold } : {})
+      })
       .finally(() => live.releaseAttachments(requestId))
   })
   // A message or steer whose answer was lost, sent again once its sender's link is back: taken only by the process the
@@ -1813,6 +1853,14 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
     return desktopProjectSource(project, conversations.projectLinks, deps.peerHistory, threads.store, request, identity)
   })
   const desktopOnly = () => !hostClient().startsWith("gateway:") && !hostSocketCall()?.sessionProof
+  methods.handle("mako:project-apex-draft", (folder: string, account: string | null) => {
+    if (!localHost || !desktopOnly()) throw new Error("Open this draft on its original device.")
+    return conversations.projectApexes.localDraft(folder, account)
+  })
+  methods.handle("mako:project-apex-release", (folder: string, account: string | null, choice?: string) => {
+    if (!localHost || !desktopOnly()) throw new Error("Open project details on the device that owns this Apex.")
+    return conversations.projectApexes.release(folder, account, choice)
+  })
   methods.handle("mako:saved-worktree", async (request: SavedWorktreeRequest) => {
     const started = performance.now()
     const result = desktopOnly() && deps.savedWorktree ? await deps.savedWorktree(request) : null

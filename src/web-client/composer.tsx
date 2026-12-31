@@ -642,7 +642,7 @@ function EditingLine({ editing, onAct }: { editing: EditingQueued; onAct: () => 
       : editing.standing.kind === "removed"
         ? { what: "Removed from the queue", act: "Send this as a new message" }
         : editing.standing.kind === "changed"
-          ? { what: "Changed on another device", act: "Save yours over it" }
+          ? { what: "Queued message changed", act: "Save yours over it" }
           : undefined
   return (
     <div className="web-composer-editing" role="status" data-queued-edit={editing.standing.kind}>

@@ -75,6 +75,8 @@ export interface ViewerDocument {
   line?: number
   /** What a page's link asked of it (`?model=chair.json`): the tab shows the page with it, as the transcript did. */
   query?: string
+  /** The running inline page, only after a fresh read confirmed its contents. */
+  pageOrigin?: string
   pinned: boolean
   renderMode: ViewerRenderMode
 }
@@ -336,6 +338,17 @@ function unread(showing: boolean, what: string, cause: unknown): Partial<ViewerD
   return showing ? { loading: false } : { loading: false, error }
 }
 
+/** The signed path also scopes sibling assets. Even identical HTML can load a
+ * different chart under a fresh grant. Inline URLs have already been resolved. */
+function samePage(previous: FileContents | undefined, file: FileContents, from: "inline" | "tab") {
+  if (!previous?.previewUrl || !file.previewUrl) return false
+  const grant = from === "inline" ? viewerFileUrl(file.previewUrl) : file.previewUrl
+  return previous.previewUrl === grant && !file.withheld && !previous.withheld &&
+    !file.truncated && !previous.truncated && !file.binary && !previous.binary &&
+    file.path === previous.path && file.size === previous.size && file.contents === previous.contents &&
+    file.generatedSha256 === previous.generatedSha256
+}
+
 export const viewer = {
   async open(
     by: Origin,
@@ -344,7 +357,8 @@ export const viewer = {
     threadPath?: string,
     liveId?: string,
     anchor?: string,
-    query?: string
+    query?: string,
+    page?: { id: string; file: FileContents }
   ) {
     if (!hasBridge()) return
     const fileOwner = liveId ? transcriptOwner(liveId).generation : undefined
@@ -360,13 +374,13 @@ export const viewer = {
         liveId,
         title: path.split("/").at(-1) ?? path,
         file: previous?.fileOwner === fileOwner ? previous?.file : undefined,
-        loading: !!point || !previous?.file || !!previous.file.withheld || previous.fileOwner !== fileOwner,
+        loading: !!page || !!point || !previous?.file || !!previous.file.withheld || previous.fileOwner !== fileOwner,
         error: undefined,
         line,
         ...(query && { query }),
         pinned: previous?.pinned ?? false,
         renderMode:
-          previous?.renderMode ?? (hasRichPreview(path) ? "preview" : "source"),
+          page ? "preview" : previous?.renderMode ?? (hasRichPreview(path) ? "preview" : "source"),
       }),
       (candidate) =>
         candidate.kind === "file" &&
@@ -387,6 +401,7 @@ export const viewer = {
       if (!requestIsCurrent(document.id, mine)) return
       if (liveId && transcriptOwner(liveId).generation !== fileOwner) return
       const patch: Partial<ViewerDocument> = { file, loading: false }
+      if (page && samePage(page.file, file, "inline")) patch.pageOrigin = page.id
       if (file.withheld === NO_TRANSCRIPT_COPY || file.withheld === OFFLINE_FILE) patch.missingImage = point
       // A `path#section` link resolves its heading to a line once the file is
       // read, so both source and preview scroll to it.
@@ -453,7 +468,7 @@ export const viewer = {
   },
 
   /** Re-read an open file in place, without flashing its existing contents. */
-  async refresh(path?: string) {
+  async refresh(path?: string, reason: "reload" | "focus" = "reload") {
     if (!hasBridge()) return
     const state = viewerStore.get()
     const active = activeDocument(
@@ -478,8 +493,10 @@ export const viewer = {
             : target.threadPath
               ? await getMako().readThreadFile(target.threadPath, targetPath)
               : await getMako().readFile(targetPath)
-          if (requestIsCurrent(target.id, token))
-            updateDocument(target.id, { file, fileOwner, error: undefined })
+          if (!requestIsCurrent(target.id, token)) return
+          const pageOrigin = reason === "focus" && target.fileOwner === fileOwner && target.pageOrigin && samePage(target.file, file, "tab")
+            ? target.pageOrigin : undefined
+          updateDocument(target.id, { file, fileOwner, pageOrigin, loading: false, error: undefined })
         } catch {
           // A transient read failure mid-write resolves on the next event.
         }
@@ -662,7 +679,7 @@ export const viewer = {
       )
       void watchActiveFile()
       const document = state.documents[id]
-      if (document?.kind === "file") void viewer.refresh(document.path)
+      if (document?.kind === "file") void viewer.refresh(document.path, "focus")
       if (document?.kind === "transcript") void viewer.readTranscript(document.id)
     })
   },
@@ -679,7 +696,7 @@ export const viewer = {
       void watchActiveFile()
       const pane = state.panes.find((candidate) => candidate.id === paneId)
       const document = pane?.activeId ? state.documents[pane.activeId] : undefined
-      if (document?.kind === "file") void viewer.refresh(document.path)
+      if (document?.kind === "file") void viewer.refresh(document.path, "focus")
       if (document?.kind === "transcript") void viewer.readTranscript(document.id)
     })
   },

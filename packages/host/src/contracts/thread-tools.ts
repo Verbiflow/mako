@@ -54,10 +54,11 @@ export type ThreadsMoveResult =
   | ThreadMoveRefused
 
 /** What the app does to a Thread from its menu, for `thread`: `file` is Part of an Apex, `unfile` its Undo. */
-type ThreadAction = "rename" | "archive" | "restore" | "file" | "unfile" | "status" | "unread"
+type ThreadAction = "rename" | "archive" | "restore" | "file" | "unfile" | "status" | "unread" | "model"
 
 export interface ThreadActInput {
   action: ThreadAction
+  model?: string
   /** Rename: the new title. */
   title?: string
   /** File: the Apex by its name, handle or Thread ID, as `apex list` names it. */
@@ -73,6 +74,8 @@ export interface ThreadActInput {
 type ThreadActRefusal = "unavailable" | "no-thread" | "not-yours" | "no-title" | "no-apex" | "no-status" | "failed"
 
 export type ThreadActResult =
+  | { outcome: "choices"; harness: string; current?: string; routing: boolean; preferred: string[]; other: string[] }
+  | { outcome: "selected" | "unchanged"; model: string; next: string }
   | { outcome: "renamed"; title: string }
   | { outcome: "archived"; next: string }
   | { outcome: "restored" }
@@ -316,9 +319,10 @@ export const THREAD_ACT_TOOL: ThreadToolDefinition = {
   filled: ["conversation"],
   mcp: {
     name: "thread",
-    description: "Mark status or unread immediately. Rename, archive, restore, file under an Apex as its Fin or unfile when asked. You can also name the Thread for its work. Below full access, Mako asks before these changes. Archive is refused while this Thread or its Fins are working or waiting.",
+    description: "Change your own model with action model. When the person says ‘change it to X’, pass X as model even outside their list. No route command needed. Report when it takes effect. Omit model to list IDs. For autonomous changes routing must be on. Use preferred first, then other if none fit. For a Fin you manage use agents_move. Mark status or unread immediately. Rename, archive, restore, file under an Apex as its Fin or unfile when asked. You can also name the Thread for its work. Below full access, Mako asks before renaming, archiving, restoring or filing. Archive is refused while this Thread or its Fins are working or waiting.",
     fields: {
-      action: "rename, archive, restore, file, unfile, status or unread.",
+      action: "rename, archive, restore, file, unfile, status, unread or model.",
+      model: "model: name or ID on this harness. Use the person's own words. Clarify ambiguous choices, never substitute. Applies on the next ordinary message after this turn.",
       status: "status: backlog, in-progress, in-review, done or none. status and unread mark it in the list, at once.",
       title: "rename: the new title.",
       apex: "file: the Apex by name or handle; apex list names them.",
@@ -334,7 +338,7 @@ export const SETTINGS_TOOL: ThreadToolDefinition = {
   filled: [],
   mcp: {
     name: "settings",
-    description: "Read or set sleep, restart, model order, run-out, commit, wake, theme or storage settings on request. Below full access, Mako asks before changes. Sign-ins, access and spend stay with the person.",
+    description: "Read or set global preferences on request. For one Thread’s model use thread with action model. Below full access, Mako asks before changes. Sign-ins, access and spend stay with the person.",
     fields: {
       action: "read or set.",
       setting: "set: which one: hand-off-on-sleep, continue-after-restart, models (Your models: the order Mako picks and falls back through, and ⌃⌘1–5), run-out (wait or ask when a model runs out), commit-model, commit-attribution (agents' commits and pull requests credit Mako, not their harness), keep-awake, keep-awake-lid-closed, theme, hot-days (days Threads stay whole here) or free-space (now: Storage's Free up).",
@@ -492,20 +496,21 @@ const APEX_TOOL: ThreadToolDefinition = {
     name: "apex",
     description: [
       "Apexes are agents the person keeps for an area of work, each with a description of what it handles, a plan, rules and Fins.",
+      "From a local project Apex, do work directly or use agents_start for Fins. When independent work needs its own lasting Thread, coordinate with text and a stable clientKey. Use the to field for an exact existing Thread ID. Supply a name instead to start one only when no owner fits. Never replace a refused target automatically. Repeat identical inputs to inspect a lost receipt without sending again.",
       "For the person, when they ask: create one (name, description, folder), promote this Thread into one, demote it, update its name, list or get them.",
       `For yourself as an Apex: plan reads ${PLAN_FILE}, your memory between turns; plan_write replaces it, plan_edit swaps old for new, plan_check ticks an item. Update it before ending a turn where what you do, wait on or decided changed.`,
       "rules reads every layer you and your Fins read; rules_write sets layer apex (RULES.md, how you work) or fins (FIN-RULES.md, what your Fins follow) whole; rules_edit swaps old for new. Write one when the person gives a lasting instruction, or a mistake would repeat.",
       "describe proposes a new description when your work has moved; the person decides, never you. gather moves Threads the person names into you; hand gives one Fin to another Apex.",
     ].join(" "),
     fields: {
-      action: "create, promote, demote, update, list, get, plan, plan_write, plan_edit, plan_check, rules, rules_write, rules_edit, describe, gather or hand.",
-      name: "create, promote, update: a short name, as the person said it.",
+      action: "coordinate, create, promote, demote, update, list, get, plan, plan_write, plan_edit, plan_check, rules, rules_write, rules_edit, describe, gather or hand.",
+      name: "coordinate: a new independent Thread. create, promote, update: a short name, as the person said it.",
       description: `create, promote, describe: what it handles, which decides what work finds it. A first line of at most ${APEX_LINE_CHARS} characters, who it is and what it owns, then up to ${APEX_MORE_CHARS} more: "Covers:" its folders, systems and tasks, and "Not:" what's another Apex's, naming it. From the person's words and your work; don't invent scope.`,
       why: "describe: what changed in the work you get, in a sentence.",
       folder: "create: its folder; absent, this Thread's.",
       harness: "create: its harness; absent, this Thread's.",
       model: "create: its model; absent, this Thread's.",
-      text: `plan_write: the whole plan, in sections ${PLAN_SECTIONS.join(", ")}; items "- [ ] fin:<name> what"; a question for the person ends in ? with answers as [A | B]. rules_write: the whole layer, at most ${RULE_LAYER_CHARS} characters; a correction from the person is one dated line under ## Learned, and nowhere else.`,
+      text: `coordinate: task, decisions, evidence and next step. plan_write: the whole plan, in sections ${PLAN_SECTIONS.join(", ")}; items "- [ ] fin:<name> what"; a question for the person ends in ? with answers as [A | B]. rules_write: the whole layer, at most ${RULE_LAYER_CHARS} characters; a correction from the person is one dated line under ## Learned, and nowhere else.`,
       old: "plan_edit, rules_edit: the exact text to replace.",
       new: "plan_edit, rules_edit: what replaces it; empty removes it.",
       section: "plan_check: the item's section.",
@@ -513,7 +518,7 @@ const APEX_TOOL: ThreadToolDefinition = {
       done: "plan_check: true (default) ticks it, false unticks it.",
       layer: "rules_write, rules_edit: apex or fins.",
       threads: "gather: Threads by handle, title or ID. hand: the one Fin.",
-      to: "hand: the Apex that takes it. get: which; absent, this one.",
+      to: "coordinate: existing ordinary Thread ID. hand: the Apex that takes it. get: which; absent, this one.",
       confirm: "gather, hand: true only after the person agreed to the move the last answer named.",
       clientKey: "Your own key: a repeat is the same action.",
     },

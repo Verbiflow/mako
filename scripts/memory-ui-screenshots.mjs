@@ -71,7 +71,7 @@ async function shoot() {
     await pause(400)
     await writeFile(join(out, name), (await capturedPage(page)).toPNG())
   }
-  // A row's words without its Edit and Forget, which are drawn (faded until focus) beside its title.
+  // Read each row without its Edit and Forget actions.
   const UNACTIONED = "(node) => [...node.querySelectorAll('[data-memory-entry]')].concat(node.matches('[data-memory-entry]') ? [node] : []).reduce((words, row) => words.replace(row.querySelector('[data-memory-edit]')?.parentElement?.innerText ?? '\\u0000', ''), node.innerText).replace(/\\s+/g, ' ').trim()"
   const text = (selector) => evaluate(`(${UNACTIONED})(document.querySelector(${JSON.stringify(selector)}) ?? document.createElement('div'))`)
   const open = async (theme) => {
@@ -99,14 +99,27 @@ async function shoot() {
     assert.match(await text("[data-memory-kind=lessons][data-memory-group='folder:/Users/you/api']"), /test database Start it with npm run db:up/)
     const learned = await evaluate(`[...document.querySelectorAll('[data-memory-entry^="learned:"]')].map(${UNACTIONED})`)
     assert.equal(learned.length, 2, "each lesson the Apex learned on its own")
-    assert.match(learned[0], /^Learned The iPad sheet case needs the landscape run too.*RULES\.md · a correction Mobile polish wrote down · written \d+ days ago$/)
+    assert.match(learned[0], /^Learned The iPad sheet case needs the landscape run too.*RULES\.md · Learned · written \d+ days ago$/)
     assert.match(await text("[data-memory-entry^='apex-fins:']"), /Its Fins' rules Open pull requests as drafts.*FIN-RULES\.md/)
     const overflow = await evaluate("[...document.querySelectorAll('[data-memory-entry]')].filter((row) => [...row.querySelectorAll('.truncate')].some((each) => each.getBoundingClientRect().right > row.getBoundingClientRect().right + 0.5)).length")
     assert.equal(overflow, 0, "no row's words run past its edge")
     await capture(`memory-${theme}.png`)
+    assert.match(await text("[data-memory-group=you]"), /All your Threads across projects/)
+    assert.doesNotMatch(await text("[data-memory-section]"), /on this Mac|written by|wrote down|shared rule/i)
+    assert.match(await text("[data-memory-kind=rules][data-memory-group='folder:/Users/you/mako']"), /This device only.*GitHub project.*Applies to every Thread in this project/)
+    await evaluate("document.querySelector('[data-memory-section] summary').click(); true")
+    await capture(`sync-${theme}.png`)
+    await evaluate("document.querySelector('[data-memory-section] summary').click(); true")
+    for (const [name, width] of [["narrow", 720], ["compact", 480], ["small", 390]]) {
+      window.setContentSize(width, 860)
+      await capture(`${name}-${theme}.png`)
+      assert.equal(await evaluate("document.querySelector('[data-memory-section]').scrollWidth > document.querySelector('[data-memory-section]').clientWidth"), false, `no horizontal overflow at ${width}px`)
+    }
+    await evaluate("document.querySelector('[data-memory-kind=rules][data-memory-group^=\"apex:\"]').scrollIntoView({ block: 'center' }); true")
+    await capture(`apex-small-${theme}.png`)
+    window.setContentSize(1440, 960)
 
-
-    // Under focus a row offers Edit and Forget; Edit opens its words in place.
+    // Edit opens the lesson in place.
     await evaluate("document.querySelector('[data-memory-entry=\"memory:m1\"] [data-memory-edit]').focus(); true")
     await capture(`memory-${theme}-row-actions.png`)
     await evaluate("document.querySelector('[data-memory-entry=\"memory:m1\"] [data-memory-edit]').click(); true")
@@ -149,6 +162,21 @@ async function shoot() {
         field.dispatchEvent(new Event('input', { bubbles: true }))
         return true
       })()`)
+      await until("Boolean(document.querySelector('[data-setting-row=your-rules]'))", "the personal rule after clearing search")
+      await evaluate("window.mako.saveRuleLayer('you', '', {})")
+      await until("document.querySelector('[data-setting-row=your-rules] [data-memory-edit]')?.innerText === 'Write'", "an empty personal rule offers Write")
+      await evaluate("document.querySelector('[data-memory-section]').scrollIntoView(); true")
+      await capture("empty-rule.png")
+      const longRule = ["Before review", "Run the relevant tests.", "List any checks you skipped.", "Attach screenshots for changes to the desk.", "Wait for approval before merging."].join("\n")
+      await evaluate(`window.mako.saveRuleLayer("you", ${JSON.stringify(longRule)}, {})`)
+      const expand = "document.querySelector('[data-setting-row=your-rules] button[aria-expanded]')"
+      await until(`${expand}?.getAttribute("aria-expanded") === "false"`, "a long rule starts folded")
+      await evaluate(`${expand}.click(); true`)
+      await until(`${expand}?.getAttribute("aria-expanded") === "true"`, "a long rule expands without editing")
+      await capture("long-rule.png")
+      await evaluate("import('/src/state/preference.ts').then(({ preferenceScope }) => { preferenceScope.set({ localScope: 'local', generation: preferenceScope.get().generation + 1 }); return true })")
+      await until("document.querySelector('[data-memory-section] summary')?.innerText.includes('This device only')", "a signed-out profile has separate local rules")
+      await capture("local.png")
       // Forget one thing the Apex learned: RULES.md keeps the rest.
       await evaluate("document.querySelector('[data-memory-entry=\"learned:1ead1ead-0000-4000-8000-000000001ead:0\"] [data-memory-forget]').click(); true")
       await until("document.querySelectorAll('[data-memory-entry^=\"learned:\"]').length === 1", "one Learned lesson left")

@@ -41,9 +41,9 @@ export function SyncSection() {
       <ListCard>
         <ListCardRow className="flex items-start justify-between gap-6">
           <div className="min-w-0">
-            <div className="text-ui font-medium">Your last 7 days, in the cloud</div>
+            <div className="text-ui font-medium">Threads active in the last 7 days</div>
             <p className="mt-0.5 max-w-[30rem] text-label leading-relaxed text-pretty text-muted-foreground">
-              {localWords("Every Thread you worked in during the last 7 days goes up whole, the newest first: the one you're working in within seconds of each turn, then today's, then the rest of the week. Your other devices can read each one, and continue it, even while this Mac is off.")}
+              {localWords("Mako uploads each Thread’s full history to the cloud, newest first. You can read synced messages on other devices even while this Mac is off. Check below to see which Sessions are ready to continue.")}
             </p>
           </div>
           <StateChip status={status} />

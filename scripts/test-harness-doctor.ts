@@ -1,5 +1,8 @@
 import assert from "node:assert/strict"
 import { UNREAD_INDEX_FILE, UnreadIndex } from "@mako/sessions/unread-index"
+import fs from "node:fs"
+import { syncBuiltinESMExports } from "node:module"
+import { mock } from "node:test"
 import { mkdir, mkdtemp, rm, utimes, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -44,10 +47,12 @@ try {
     record: { entries: [], record: [], stream: [], originals: { record: [], stream: [] } },
   })
   const OTHER = "9e8d7c6b-5a49-4382-9170-6f5e4d3c2b1a"
+  const legacy = mismatch(ago(4), "codex", "0.159.3", "changed", "provider-turn")
+  await writeFile(join(logs, "stream-mismatches.jsonl.1"), legacy.replace("said", "x".repeat(3 * 1024 * 1024)) + "\n")
   await writeFile(join(logs, "stream-mismatches.jsonl"), [
     mismatch(ago(30), "codex", "0.150.0", "stream-only", "text"),
     mismatch(ago(3), "codex", "0.159.3", "stream-only", "text"),
-    mismatch(ago(2), "codex", "0.159.3", "changed", "provider-turn"),
+    JSON.stringify({ at: ago(2), harness: "codex", version: "0.159.3", kind: "changed", type: "provider-turn", conversation: CONVERSATION, omitted: "Encoded sample exceeds the line limit." }),
     mismatch(ago(1), "codex", "0.159.3", "stream-only", "text", OTHER),
     "not json",
   ].join("\n") + "\n")
@@ -84,7 +89,14 @@ try {
     { type: "unread", kind: "response_item image_generation_call", reason: "undrawn", id: "@30" },
   ])
   index.close()
+  const reads = mock.method(fs, "createReadStream")
+  syncBuiltinESMExports()
   const report = await doctorReport({ dataDir: root, days: 7, now, installed, streams, views, records: join(root, "no-records") })
+  reads.mock.restore()
+  syncBuiltinESMExports()
+  const legacyReads = reads.mock.calls.filter((call) => call.arguments[0] === join(logs, "stream-mismatches.jsonl.1"))
+  assert.equal(legacyReads.length, 1)
+  assert.ok(legacyReads[0]!.result!.bytesRead <= 2 * 1024 * 1024, "doctor never reads beyond one rotation of a legacy line")
   const harness = (name: string) => {
     const found = report.harnesses.find((entry) => entry.harness === name)
     assert.ok(found, `reports ${name}`)
@@ -105,7 +117,7 @@ try {
   assert.equal(harness("grok").unread?.groups.length, 0)
   assert.deepEqual(codex.logs.mismatches, [
     { version: "0.159.3", kind: "stream-only", type: "text", count: 2, newest: ago(1), conversation: OTHER },
-    { version: "0.159.3", kind: "changed", type: "provider-turn", count: 1, newest: ago(2), conversation: CONVERSATION },
+    { version: "0.159.3", kind: "changed", type: "provider-turn", count: 2, newest: ago(2), conversation: CONVERSATION },
   ], "differences between stream and record group by version, kind and type inside the window, naming the newest's conversation")
   assert.deepEqual(harness("grok").logs.mismatches, [], "a harness the file doesn't name has none")
   assert.match(formatReport({ ...report, harnesses: [codex] }), new RegExp(`stream-only text {2}0\\.159\\.3 {2}×2 {2}newest ${ago(1).replace(/\./g, "\\.")} in ${OTHER}`))

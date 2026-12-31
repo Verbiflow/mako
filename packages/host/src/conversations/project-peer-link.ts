@@ -102,7 +102,7 @@ export function projectPeerLink(methods: MethodTable, mailbox?: Pick<ProjectPeer
   }
 
   return {
-    async members(grant, direction, current, view, only, verified, query) {
+    async members(grant, direction, current, view, only, verified, query, offline) {
       const members = new Map<string, string>()
       const account = endpoint.account()
       if (!account?.current()) return members
@@ -137,7 +137,10 @@ export function projectPeerLink(methods: MethodTable, mailbox?: Pick<ProjectPeer
           verified?.({ source, target, enrollment: peer.recipient })
         }
         // Do not issue a cursor past mail we could not check after a disconnection.
-        if (!peer && result !== "access" && direction === "to") return new Map<string, string>()
+        if (!peer && result !== "access" && direction === "to") {
+          offline?.(target.device)
+          return new Map<string, string>()
+        }
       }
       if (!account.current()) members.clear()
       return members

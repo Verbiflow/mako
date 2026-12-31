@@ -364,13 +364,19 @@ conversations?.live`) rather than a domain importing another's files.
   journal's writes. As the host stops, the journal writer closes every
   journal's writes awaited (`JournalWriter.closeAll`) before the journals
   close.
+- **A Session report only needs holds from the session ledger.** One scan
+  of hold keys covers the recent rows and their older companions. Only
+  matching rows check liveness. The desk still reads remembered settings
+  and routes when it lists the catalog.
 - **A history read in for its own work waits for the person's.** A
   conversation read in for work that doesn't show it (resuming Fins, a
   restart's cut turns) reads the history its journal names by its session
   (`baseSource`) later (`LiveSources.readBaseLater`): one at a time, while no
   read the person waits on runs (a window's, a message's: `readBase`), and not
   at all once it's let go before its turn; dispatch reads it only with
-  something to send. A host starting read 45 Fins in at once, each reading its
+  something to send. Only IDs wait in the queue. Unloading removes the ID so
+  a slow foreground read cannot retain discarded journals or snapshots.
+  A host starting read 45 Fins in at once, each reading its
   whole history beside the windows' own, and the windows waited 5 to 32 s
   (`test-history-reads-later.ts`). `npm run bench:thread-open -- --home <a
   scratch home> --conversations <journal copies> [--background <more>] --mode

@@ -59,7 +59,7 @@ async function checkWindow() {
   app.setPath("userData", join(root, "profile"))
   await app.whenReady()
   const window = new BrowserWindow({ width: 1280, height: 900, show: false, webPreferences: { contextIsolation: true, nodeIntegration: false, backgroundThrottling: false } })
-  const page = window.webContents
+  let page = window.webContents
   page.debugger.attach("1.3")
   const type = (text) => page.debugger.sendCommand("Input.insertText", { text })
   const watchdog = setTimeout(() => {
@@ -103,6 +103,436 @@ async function checkWindow() {
   await page.debugger.sendCommand("Page.addScriptToEvaluateOnNewDocument", {
     source: "delete HTMLCanvasElement.prototype.transferControlToOffscreen",
   })
+  if (process.env.MAKO_PROJECT_REQUEST_TEST) {
+    const project = '[data-project-name="mako"] [data-open-project]'
+    const ready = async (flags = "", desk = window, beforeOpen = "", offline = false) => {
+      await navigate(desk, `${base}?mock&app=apex&idle=1${flags}`)
+      await evaluate(`new Promise(resolve => {
+        const loaded = () => {
+          if (!window.apexScene || !document.querySelector('[data-thread-row]')) return
+          observer.disconnect()
+          resolve(true)
+        }
+        const observer = new MutationObserver(loaded)
+        observer.observe(document.body, { childList: true, subtree: true })
+        loaded()
+      })`)
+      await evaluate(`import('/src/lib/bridge.ts').then(({getMako}) => getMako().setPreference('rail.grouping', 'project'))`)
+      await until(`document.querySelector('${project}') && Boolean(window.apexScene)`)
+      await evaluate("window.apexScene.setChildren([])")
+      if (beforeOpen) await evaluate(beforeOpen)
+      await click(project)
+      if (offline) {
+        await until('document.body.innerText.includes("Project Apex unavailable")')
+        await evaluate(`[...document.querySelectorAll("button")].find(b => b.innerText.trim() === "Project details").click()`)
+        await until('document.querySelector("[data-project-owner-controls]")')
+        await evaluate('document.querySelector("[data-project-owner-controls]").open = true')
+        return
+      }
+      await until('document.querySelector("[data-project-chat]") && document.querySelector(".composer-input")')
+    }
+    const compose = async words => {
+      await click(".composer-input")
+      await type(words)
+      await until(`document.querySelector('button[aria-label="Send"]:enabled')`)
+    }
+    const send = async words => {
+      await compose(words)
+      await click('button[aria-label="Send"]')
+    }
+    await ready()
+    await until('document.querySelector("[data-project-chat]")?.innerText.includes("Latest decision")')
+    await capture("project.png")
+    await evaluate(`import('/src/lib/bridge.ts').then(({getMako}) => {
+      const bridge = getMako()
+      window.projectLookups = 0
+      bridge.routeToApex = async () => { window.projectLookups++; return {level:"unsure", why:"No routing needed"} }
+      window.projectStarts = []
+      const start = bridge.liveStart
+      bridge.liveStart = async (harness, cwd, input) => {
+        window.projectStarts.push([input.conversationId, input.projectApexAccount !== undefined])
+        const accepted = await start(harness, cwd, input)
+        if (window.projectStarts.length === 2) {
+          window.lostReply = input.initialRequest.id
+          throw new Error("The launch reply was lost.")
+        }
+        return accepted
+      }
+      const lookup = bridge.projectApex
+      bridge.projectApex = async (...args) => {
+        if (window.offline) throw new Error("Check your connection.")
+        return lookup(...args)
+      }
+    })`)
+    await compose("Fix the TestFlight crash in ios/Launch.swift today")
+    assert.equal(await evaluate('document.querySelector("[data-project-title]").innerText'), "mako")
+    assert.ok(await evaluate('!document.querySelector("[data-apex-addressee]")'))
+    await capture("draft.png")
+    await click('[data-project-name="api"] [data-open-project]')
+    await until('document.querySelector("[data-project-chat]")?.innerText.includes("api")')
+    assert.equal(await evaluate("window.projectStarts.length"), 0)
+    await capture("empty.png")
+    await send("Explain this project")
+    await until('document.body.innerText.includes("Explain this project") && document.querySelector("[data-project-chat]")')
+    await capture("fresh.png")
+    await click(project)
+    await until(`document.querySelector('.composer-input')?.value.includes("TestFlight")`)
+    // Two real composers, one mock host identity. Hold one start across the other's acceptance.
+    const first = await evaluate(`import('/src/state/run-place.ts').then(({runPlaceStore}) => runPlaceStore.get().project.key.split(':').at(-1))`)
+    const second = new BrowserWindow({ width: 1100, height: 800, show: false, webPreferences: { contextIsolation: true, nodeIntegration: false, backgroundThrottling: false } })
+    page = second.webContents
+    page.debugger.attach("1.3")
+    const race = `import('/src/lib/bridge.ts').then(({getMako}) => {
+      const bridge = getMako()
+      window.attempts = []
+      const snapshot = bridge.liveSnapshot
+      bridge.liveSnapshot = async id => id === "${first}" ? window.accepted ?? null : snapshot(id)
+      bridge.projectApex = async () => ({conversation: "${first}", thread: window.accepted?.threadId})
+      bridge.liveStart = async (_harness, _cwd, input) => {
+        window.attempts.push([input.conversationId, input.initialRequest.text])
+        await new Promise(resolve => { window.release = resolve })
+        if (window.accepted.session.id !== input.conversationId) throw new Error("Wrong project")
+        throw new Error("Open the project again to check its Apex before sending.")
+      }
+    })`
+    await ready("", second, race)
+    await evaluate(`window.dispatchEvent(new CustomEvent("mako:compose", { detail: {text:""} }))`)
+    await until(`document.querySelector('.composer-input')?.value === ""`)
+    await send("Review the release notes")
+    await until('Boolean(window.release)')
+    page = window.webContents
+    await click('button[aria-label="Send"]')
+    await until('window.projectStarts.length === 2 && document.body.innerText.includes("Fix the TestFlight crash")')
+    const target = await evaluate('window.projectStarts[1][0]')
+    assert.notEqual(target, await evaluate(`import('/src/dev/mock-apex-thread.ts').then(module => module.APEX_CONVERSATION)`))
+    const received = words => until(`import('/src/state/acp-state.ts').then(({acpStore}) => acpStore.get().conversations["${target}"]?.requests?.some(row => row.text.startsWith("${words}")))`)
+    await received("Fix the TestFlight crash")
+    await until('document.querySelector("[data-project-chat]")')
+    await capture("sent.png")
+    assert.equal(target, first)
+    const snapshot = await evaluate(`import('/src/lib/bridge.ts').then(({getMako}) => getMako().liveSnapshot("${target}"))`)
+    assert.equal(snapshot.requests.length, 1)
+    assert.equal(snapshot.requests[0].id, await evaluate("window.lostReply"))
+    assert.match(snapshot.requests[0].text, /^Fix the TestFlight crash/)
+    page = second.webContents
+    assert.deepEqual(await evaluate("window.attempts"), [[first, "Review the release notes"]])
+    await evaluate(`window.accepted = ${JSON.stringify(snapshot)}; window.release()`)
+    await until(`import('/src/state/drafts.ts').then(({draftsStore}) => draftsStore.get().rejected.some(row => row.text === "Review the release notes"))`)
+    await evaluate(`import('/src/state/live-recovery.ts').then(({applyLiveSnapshot}) => applyLiveSnapshot(window.accepted))`)
+    await click(project)
+    await until('document.querySelector("[data-rejected-drafts]") && document.body.innerText.includes("Fix the TestFlight crash")')
+    await compose("Keep this newer draft")
+    await capture("race.png")
+    await evaluate(`[...document.querySelectorAll('button')].find(button => button.innerText.trim() === 'Restore').click()`)
+    await until(`document.querySelector('.composer-input')?.value === "Keep this newer draft\\n\\nReview the release notes"`)
+    await capture("recovered.png")
+    assert.equal(await evaluate("window.attempts.length"), 1)
+    assert.deepEqual(await evaluate(`import('/src/state/acp-state.ts').then(({acpStore}) => acpStore.get().conversations["${target}"].requests.map(row => row.id))`), [snapshot.requests[0].id])
+    // A different device wins. Its Session and draft are independent of the losing local composer.
+    const local = crypto.randomUUID()
+    const remote = crypto.randomUUID()
+    const filesRace = `import('/src/lib/bridge.ts').then(({getMako}) => {
+      const bridge = getMako()
+      bridge.projectApexDraft = async () => "${local}"
+      window.localStarts = 0
+      window.remoteSends = 0
+      window.winner = ${JSON.stringify(snapshot)}
+      window.winner.session.id = "${remote}"
+      window.winner.sessionId = crypto.randomUUID()
+      window.winner.elsewhere = "Studio"
+      const prior = bridge.liveSnapshot
+      bridge.liveSnapshot = async id => id === "${remote}" ? window.winner : id === "${local}" ? null : prior(id)
+      bridge.livePrompt = async () => { window.remoteSends++ }
+      bridge.projectApex = async () => window.localStarts
+        ? { conversation: "${remote}", localDraft: "${local}", ownerSession: window.winner.sessionId, thread: window.winner.threadId }
+        : { conversation: "${local}" }
+      bridge.liveStart = async () => {
+        window.localStarts++
+        throw new Error("Another device reserved this project.")
+      }
+    })`
+    await ready("&peerFiles", second, filesRace)
+    await evaluate(`window.dispatchEvent(new CustomEvent("mako:compose", {detail:{
+      text:"Review @ctx:proof", attachments:[{id:"proof", index:1, name:"proof.txt", reference:"@ctx:proof",
+        kind:"text", mimeType:"text/plain", size:5, stagedPath:"/retained/proof.txt"}]
+    }}))`)
+    await until(`document.querySelector('button[aria-label="Send"]:enabled')`)
+    await click('button[aria-label="Send"]')
+    await until(`import('/src/state/drafts.ts').then(({draftsStore}) => draftsStore.get().rejected.some(item =>
+      item.key === "project-draft:apex:${local}" && item.attachments[0]?.id === "proof"))`)
+    assert.deepEqual(await evaluate("[window.localStarts, window.remoteSends]"), [1, 0])
+    await evaluate(`(async () => {
+      const { rememberDraft } = await import('/src/state/drafts.ts')
+      rememberDraft("project-draft:apex:${local}", "Keep my newer words")
+      rememberDraft("${remote}", "Keep the remote reply")
+      const { assertDraftsSaved } = await import('/src/lib/draft-persistence.ts')
+      assertDraftsSaved()
+    })()`)
+    // A fresh renderer has no in-memory drafts or pending launch callbacks from the race.
+    await ready("&peerFiles&reopen", second, `(async () => {
+      await ${filesRace}
+      const { getMako } = await import('/src/lib/bridge.ts')
+      const { applyLiveSnapshot } = await import('/src/state/live-recovery.ts')
+      const { updateAcpConversation } = await import('/src/state/acp-state.ts')
+      getMako().projectApex = async () => ({ conversation: "${remote}", localDraft: "${local}",
+        ownerSession: window.winner.sessionId, thread: window.winner.threadId, admission: "held" })
+      applyLiveSnapshot(window.winner)
+      updateAcpConversation("${remote}", live => ({ ...live, accountListed: true }))
+    })()`)
+    await until(`document.querySelector("[data-open-local-draft]") && document.querySelector(".composer-input").value === "Keep the remote reply"`)
+    assert.equal(await evaluate('Boolean(document.querySelector("[data-rejected-drafts]"))'), false)
+    await capture("remote-recovery.png")
+    await click("[data-open-local-draft]")
+    await until('document.querySelector("[data-project-recovery]") && document.querySelector("[data-rejected-drafts]")')
+    await evaluate(`[...document.querySelectorAll("button")].find(button => button.innerText.trim() === "Restore").click()`)
+    await until(`import('/src/lib/draft-persistence.ts').then(({readAttachmentDrafts}) =>
+      readAttachmentDrafts()["project-draft:apex:${local}"]?.[0]?.stagedPath === "/retained/proof.txt")`)
+    await until(`import('/src/state/drafts.ts').then(({draftText}) =>
+      draftText("project-draft:apex:${local}") === "Keep my newer words\\n\\nReview @ctx:proof")`)
+    assert.equal(await evaluate('Boolean(document.querySelector("[data-rejected-drafts]"))'), false)
+    await evaluate('window.dispatchEvent(new CustomEvent("mako:composer-send"))')
+    await capture("local-files.png")
+    await click("[data-project-recovery] button")
+    await until(`document.querySelector("[data-open-local-draft]") && document.querySelector(".composer-input").value === "Keep the remote reply"`)
+    assert.deepEqual(await evaluate(`import('/src/lib/draft-persistence.ts').then(({readAttachmentDrafts}) =>
+      [window.localStarts, window.remoteSends, readAttachmentDrafts()["${remote}"]?.length ?? 0])`), [0, 0, 0])
+    // Move the same replacement here and back. Each reopen must retain both draft buckets.
+    const checkDrafts = async () => {
+      assert.deepEqual(await evaluate(`(async () => {
+        const { draftText } = await import('/src/state/drafts.ts')
+        const { readAttachmentDrafts } = await import('/src/lib/draft-persistence.ts')
+        const key = "project-draft:apex:${local}"
+        return [draftText(key), readAttachmentDrafts()[key]?.[0]?.stagedPath, readAttachmentDrafts()["${remote}"]?.length ?? 0,
+          window.localStarts, window.remoteSends]
+      })()`), ["Keep my newer words\n\nReview @ctx:proof", "/retained/proof.txt", 0, 0, 0])
+    }
+    const stableSession = await evaluate("window.winner.sessionId")
+    for (const away of [false, true]) {
+      await ready("&peerFiles&move=" + away, second, `(async () => {
+        await ${filesRace}
+        const { applyLiveSnapshot } = await import('/src/state/live-recovery.ts')
+        const { updateAcpConversation } = await import('/src/state/acp-state.ts')
+        const session = "${stableSession}"
+        window.winner.sessionId = session
+        if (!${away}) delete window.winner.elsewhere
+        window.mako.projectApex = async () => ({ conversation: "${remote}", localDraft: "${local}",
+          thread: window.winner.threadId, ...${away} && { ownerSession: session, admission: "returned" } })
+        applyLiveSnapshot(window.winner)
+        updateAcpConversation("${remote}", live => ({ ...live, accountListed: true }))
+      })()`)
+      await until(`document.querySelector("[data-open-local-draft]") && document.querySelector(".composer-input").value === "Keep the remote reply"`)
+      await checkDrafts()
+    }
+    // The earlier strict client rejects an unfamiliar reply. A missing origin beside an old
+    // journal is a conflict. Both still allow local-only recovery through project details.
+    for (const reason of ["Reconnect the project’s device and reopen the project.", "Two project Apexes disagree."]) {
+      await ready("&peerFiles&incompatible", second, `(async () => {
+        await ${filesRace}
+        window.mako.projectApex = window.mako.projectApexRelease = async () => { throw new Error(${JSON.stringify(reason)}) }
+      })()`, true)
+      await until('document.querySelector("[data-project-owner-controls] [data-open-local-draft]")')
+      await click("[data-project-owner-controls] [data-open-local-draft]")
+      await until('document.querySelector("[data-project-recovery]") && document.querySelector(".composer-input").value.includes("Keep my newer words")')
+      await evaluate('window.dispatchEvent(new CustomEvent("mako:composer-send"))')
+      await checkDrafts()
+    }
+    await ready("&peerFiles&offlineOwner", second, `(async () => {
+      await ${filesRace}
+      window.mako.projectApex = window.mako.projectApexRelease = async () => { throw new Error("Offline") }
+    })()`, true)
+    await until('document.querySelector("[data-project-owner-controls] [data-open-local-draft]")')
+    await evaluate(`(async () => {
+      const { cloudAccountStore } = await import('/src/state/cloud-account.ts')
+      window.original = cloudAccountStore.get().account
+      window.mako.projectApexDraft = async () => {
+        const previous = cloudAccountStore.get
+        cloudAccountStore.get = () => ({ ...previous(), account: { state: { status:"signed-in", account:{ id:"different" } } } })
+        window.restoreAccount = () => { cloudAccountStore.get = previous }
+        return "${local}"
+      }
+    })()`)
+    await click("[data-project-owner-controls] [data-open-local-draft]")
+    await until('!!window.restoreAccount')
+    await evaluate('window.restoreAccount()')
+    assert.equal(await evaluate('!!document.querySelector("[data-project-recovery]")'), false)
+    await ready("&peerFiles&offlineAgain", second, `(async () => {
+      await ${filesRace}
+      window.mako.projectApex = window.mako.projectApexRelease = async () => { throw new Error("Offline") }
+    })()`, true)
+    await until('document.querySelector("[data-project-owner-controls] [data-open-local-draft]")')
+    await click("[data-project-owner-controls] [data-open-local-draft]")
+    await until('document.querySelector("[data-project-recovery]") && document.querySelector(".composer-input").value.includes("Keep my newer words")')
+    await evaluate('window.dispatchEvent(new CustomEvent("mako:composer-send"))')
+    await capture("offline-files.png")
+    assert.deepEqual(await evaluate(`import('/src/lib/draft-persistence.ts').then(({readAttachmentDrafts}) =>
+      [window.localStarts, window.remoteSends, readAttachmentDrafts()["project-draft:apex:${local}"]?.[0]?.stagedPath])`), [0, 0, "/retained/proof.txt"])
+    page = window.webContents
+    second.destroy()
+    await click('[data-project-name="api"] [data-open-project]')
+    await until('document.querySelector("[data-project-chat]")?.innerText.includes("api")')
+    await click(project)
+    await until('document.body.innerText.includes("Fix the TestFlight crash") && document.querySelector("[data-project-chat]")')
+    await evaluate("window.offline = true")
+    await send("Check the same fix on iPad")
+    await until('document.body.innerText.includes("Check your connection.")')
+    assert.ok(await evaluate(`document.querySelector('.composer-input').value.includes('iPad')`))
+    await evaluate("window.offline = false")
+    await click('button[aria-label="Send"]')
+    await received("Check the same fix")
+    window.setSize(720, 820)
+    await capture("follow-up.png")
+    window.setSize(1280, 900)
+    assert.equal(await evaluate("window.projectLookups"), 0)
+    await click('[aria-label="New thread in mako"]')
+    await until('!document.querySelector("[data-project-chat]") && document.querySelector(".composer-input")')
+    await compose("Fix the TestFlight crash in ios/Launch.swift today")
+    assert.ok(await evaluate('!document.querySelector("[data-project-owner], [data-apex-addressee]")'))
+    await click('button[aria-label="Send"]')
+    await until('window.projectStarts.length === 3 && !document.querySelector("[data-project-chat]")')
+    const direct = await evaluate("window.projectStarts[2][0]")
+    assert.notEqual(direct, target)
+    await until(`import('/src/state/acp-state.ts').then(({acpStore}) => acpStore.get().conversations["${direct}"]?.requests?.some(row => row.text.includes("Fix the TestFlight crash")))`)
+    assert.equal(await evaluate("window.projectLookups"), 0)
+    assert.deepEqual(await evaluate("window.projectStarts.map(row => row[1])"), [true, true, false])
+    // Opening a local project can select a listed remote Session. The normal composer sends to its
+    // current conversation and cannot create a local replacement if that owner disappears.
+    await evaluate(`(async () => {
+      const { getMako } = await import('/src/lib/bridge.ts')
+      const { updateAcpConversation } = await import('/src/state/acp-state.ts')
+      const bridge = getMako()
+      const id = "${target}"
+      const snapshot = bridge.liveSnapshot
+      const ownerSession = crypto.randomUUID()
+      const remote = { elsewhere: "Studio", accountListed: true, sessionId: ownerSession }
+      const held = updateAcpConversation(id, live => ({ ...live, ...remote }))
+      bridge.liveSnapshot = async (...args) => {
+        const value = await snapshot(...args)
+        return args[0] === id && value ? { ...value, ...remote } : value
+      }
+      window.projectReplies = []
+      window.links = []
+      const prompt = bridge.livePrompt
+      bridge.livePrompt = async (...args) => {
+        window.projectReplies.push([args[0], args[2], args[6], args[7]])
+        return prompt(...args)
+      }
+      bridge.projectApex = async (_folder, _account, expected, link) => {
+        if (link) window.links.push(link)
+        if (window.lostOwner && expected) throw new Error("Reconnect the project’s device.")
+        return { thread: held.threadId, conversation: id, ownerSession, admission: "held" }
+      }
+    })()`)
+    await click(project)
+    await until('document.querySelector("[data-project-chat]") && document.body.innerText.includes("Fix the TestFlight crash")')
+    await capture("remote.png")
+    await send("Check this on the same device")
+    await until("window.projectReplies.length === 1")
+    assert.deepEqual(await evaluate("window.projectReplies"), [[target, "Check this on the same device", "held", target]])
+    await received("Check this on the same device")
+    await evaluate("window.lostOwner = true")
+    await send("Keep this draft here")
+    await until('document.body.innerText.includes("Reconnect the project’s device.")')
+    assert.ok(await evaluate('document.querySelector(".composer-input").value.includes("Keep this draft here")'))
+    assert.deepEqual(await evaluate("[window.projectReplies.length, window.projectStarts.length, window.links.length]"), [1, 3, 0])
+    await capture("lost-owner.png")
+    // This desk still sees the same owner. Only the destination knows about release.
+    await evaluate(`(() => {
+      window.lostOwner = false
+      window.refused = []
+      window.mako.livePrompt = async (id, request, text, files, tuning, queue, proof) => {
+        window.refused.push([id, files[0]?.name, proof])
+        throw new Error("Reopen the project on its current device before sending.")
+      }
+      window.dispatchEvent(new CustomEvent("mako:compose", { detail: {
+        text: "Retain @ctx:kept", attachments: [{ id:"kept", index:1, name:"kept.txt", reference:"@ctx:kept",
+          kind:"text", mimeType:"text/plain", size:5, stagedPath:"/retained/kept.txt" }]
+      }}))
+    })()`)
+    await until('document.querySelector(".composer-input").value.includes("Retain")')
+    await click('button[aria-label="Send"]')
+    await until('document.body.innerText.includes("Reopen the project on its current device") && document.querySelector(".composer-input").value.includes("Retain")')
+    await until(`import('/src/lib/draft-persistence.ts').then(({readAttachmentDrafts}) =>
+      Object.values(readAttachmentDrafts()).some(files => files.some(file => file.stagedPath === "/retained/kept.txt")))`)
+    await capture("released-owner.png")
+    assert.deepEqual(await evaluate("window.refused"), [[target, "kept.txt", "held"]])
+    assert.deepEqual(await evaluate("[window.projectReplies.length, window.projectStarts.length]"), [1, 3])
+    await ready("&memoryError&mailError")
+    await until('document.querySelector("[data-project-chat]")?.innerText.includes("Retry")')
+    await capture("unavailable.png")
+    await send("Continue without saved decisions")
+    await until('document.body.innerText.includes("Continue without saved decisions") && document.querySelector("[data-project-chat]")')
+    await capture("offline-send.png")
+    await click("[data-project-details]")
+    await until('document.querySelector("[data-project-view]")')
+    await evaluate(`[...document.querySelectorAll("summary")].find(row => row.innerText.includes("Thread messaging")).click()`)
+    await until('document.body.innerText.includes("Retry loading permissions")')
+    await capture("details.png")
+    await evaluate(`import('/src/lib/bridge.ts').then(({getMako}) => {
+      window.releaseCalls = []
+      getMako().projectApexRelease = async (_folder, _account, choice) => {
+        window.releaseCalls.push(choice ?? "read")
+        if (choice) throw new Error("Reply lost")
+        return window.releaseCalls.length === 1 ? { kind:"owner", choice:"current" } : { kind:"released" }
+      }
+      const details = document.querySelector("[data-project-owner-controls]")
+      details.open = true
+      details.scrollIntoView({ block: "center" })
+    })`)
+    const ownerAction = async label => {
+      const find = `[...document.querySelectorAll("[data-project-owner-controls] button")].find(button => button.innerText.trim() === ${JSON.stringify(label)})`
+      await until(`Boolean(${find})`)
+      await evaluate(`${find}.click()`)
+    }
+    await ownerAction("Release Apex")
+    await ownerAction("Cancel")
+    assert.deepEqual(await evaluate("window.releaseCalls"), ["read"])
+    await ownerAction("Release Apex")
+    await capture("confirm-release.png")
+    await ownerAction("Confirm release")
+    await ownerAction("Check current owner again")
+    await until('document.querySelector("[data-project-owner-controls]").innerText.includes("Apex released")')
+    assert.deepEqual(await evaluate("window.releaseCalls"), ["read", "current", "read"])
+    await capture("released.png")
+    await evaluate(`(() => {
+      const start = window.mako.liveStart
+      window.nextApex = crypto.randomUUID()
+      window.replacements = []
+      const local = crypto.randomUUID()
+      window.mako.projectApex = async () => ({ conversation: local, replacement: window.nextApex })
+      window.mako.liveStart = async (...args) => {
+        window.replacements.push(args[2].conversationId)
+        return start(...args)
+      }
+    })()`)
+    const replace = async () => {
+      await click(project)
+      const button = '[data-sonner-toast] button'
+      const action = `[...document.querySelectorAll('${button}')].find(b => b.innerText.trim() === "New Apex")`
+      await until(`Boolean(${action})`)
+      await capture("replace-offer.png")
+      await evaluate(`${action}.click()`)
+      await until('document.querySelector("[data-project-chat]") && document.querySelector(".composer-input")')
+      assert.deepEqual(await evaluate("window.replacements"), [])
+    }
+    await replace()
+    await compose("Keep this after another release")
+    await evaluate("window.nextApex = crypto.randomUUID()")
+    await click('button[aria-label="Send"]')
+    await until('document.body.innerText.includes("Reopen this project to continue")')
+    assert.deepEqual(await evaluate("window.replacements"), [])
+    await replace()
+    await until('document.querySelector("[data-rejected-drafts]")')
+    await evaluate(`[...document.querySelectorAll("button")].find(button => button.innerText.trim() === "Restore").click()`)
+    await until('document.querySelector(".composer-input").value.includes("Keep this after another release")')
+    await click('button[aria-label="Send"]')
+    await until('window.replacements.length === 1')
+    assert.deepEqual(await evaluate("window.replacements"), [await evaluate("window.nextApex")])
+    console.log("PASS: project Apex first send, draft return, direct New Thread, follow-up, decisions and failures")
+    clearTimeout(watchdog)
+    window.destroy()
+    app.exit(0)
+    return
+  }
   await navigate(window, `${base}scripts/live-workflow.html`)
   console.log("UI fixture loaded")
   await until(`Boolean(document.querySelector('.composer-input'))`)
@@ -314,6 +744,8 @@ async function checkWindow() {
   await evaluate(`import('/src/lib/bridge.ts').then(({getMako}) => getMako().setPreference('rail.grouping', 'project'))`)
   await until(`document.querySelector('button[aria-label="New thread in api"]')`)
   await click('[data-project-name="api"] [data-open-project]')
+  await until('document.querySelector("[data-project-details]")')
+  await click("[data-project-details]")
   await until('document.querySelector("[data-project-view] h2")')
   assert.equal(await evaluate(`(() => {
     const page = document.querySelector("[data-project-view]")
