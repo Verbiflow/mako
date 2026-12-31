@@ -1,3 +1,4 @@
+import { grokLoginEnvironment } from "./accounts.js"
 import { grokExecutable } from "./executable.js"
 import { homedir } from "node:os"
 import { z } from "zod"
@@ -40,7 +41,7 @@ async function readGrokConnection(
   if (!grokExecutable(env))
     return {
       status: "unavailable",
-      message: "Install Grok to connect it to Mako.",
+      message: "Install the Grok Build CLI to connect it to Mako.",
     }
   const { ClientSideConnection, ndJsonStream, PROTOCOL_VERSION } = await heavy.acpSdk.load("grok connection")
   return processes.run(
@@ -121,7 +122,7 @@ export function createGrokConnection(
   let pending:
     Promise<ProviderConnectionState & { checkedAt: string }> | undefined
   let acting = false
-  const env = options.env ?? (() => process.env)
+  const env = () => grokLoginEnvironment(options.env?.() ?? process.env)
   const status = async (refresh = false) => {
     if (
       !refresh &&
@@ -145,7 +146,7 @@ export function createGrokConnection(
   }
   return {
     provider: "grok",
-    label: "Grok",
+    label: profile.label,
     description:
       "Sign in with Grok in your browser. Mako uses the same login as your Grok CLI.",
     actions: ["sign-in-browser", "sign-out"],

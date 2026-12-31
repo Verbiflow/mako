@@ -2,6 +2,44 @@
 
 This page holds how each harness is installed, launched, observed and continued through the harness contract. It was a section of AGENTS.md until 2026-12-09; AGENTS.md now holds only the rules that apply everywhere. Add to this page, not to AGENTS.md, when you change what it describes.
 
+## Grok Build and Cursor
+
+Choose **Grok Build** for the [terminal agent](https://docs.grok.com/build/cli/headless-scripting).
+The stored harness ID stays `grok`. **Cursor** keeps the existing `cursor` ID and the
+[desktop agent's TypeScript SDK](https://docs.grok.com/build/agents-window/sdk/typescript).
+The SDK still ships as `@cursor/sdk`. The [Agent SDK](https://docs.grok.com/build/agents-window/agent-sdk/changelog)
+is a separate package for building agents. Mako uses neither it nor headless prompts as a backup for a live Thread.
+
+A saved ID selects the same driver on every start. The two stores, login methods and permission models differ.
+Renaming the terminal agent leaves existing Threads, Fins, accounts, defaults and files in place. A failed
+start never authorizes sending the message to the other driver. See [account routing](multiple-accounts.md#grok-build-sign-ins).
+
+| Operation | Grok Build (`grok`) | Cursor (`cursor`) |
+| --- | --- | --- |
+| Interactive turn | ACP over `grok agent --no-leader stdio`. Text, reasoning and tool updates stream through the ACP decoder. | The SDK child streams run events and tool calls. Shell output needs one identifiable running shell. |
+| Access and approvals | Ask, Auto and Full are launch choices. Plan changes live. Shell decisions have recovery evidence. Edit, MCP and plan answers prove submission only. | Full access only. Plan is per message. The adapter does not enable interactive approval callbacks. |
+| Steer, queue and stop | Text reaches the next step after a running command. Attachments wait for the next turn. Only an explicit rejection releases a sent steer back to the queue. An unknown reply stays uncertain. Stop asks ACP to cancel. | A steer can interrupt a command but waits for a subagent. Stop cancels the SDK run. Both drivers use Mako's durable queue. |
+| Restart and fork | `session/load` reads the session by ID under `GROK_HOME`. Native fork needs the saved prompt index. Older turns without one use transcript continuation. | `Agent.resume` reads the SDK store, importing legacy Cursor stores when needed. A native fork uses the selected run's saved checkpoint. |
+| Tools and Fins | HTTP MCP, client hooks and the native spawn and workflow switches route delegation to Fins. | HTTP MCP, shell guard and exclusion of the main agent's task tool route delegation to Fins. |
+| Models | The CLI list controls availability. Cached metadata supplies valid reasoning choices for listed models. Faster models have their own IDs. | The SDK reports model parameters, including effort and fast where offered. |
+
+Concurrent subscription lookups for the same Grok account and settings share a running model query
+across folders. Closing the last waiting folder cancels the process. Key accounts keep independent queries.
+The model cache checks the saved key's version or the machine key's in-memory revision from the launch.
+Changing keys in place invalidates the list without another secret read.
+
+The account check in `execution-admission.ts` runs again before a steer. Setup cannot replace the
+selected key, Grok login file, model endpoints or launch policy. A project can still use its own values
+for its app. A fresh launch and a wake apply the same rules before the ACP fork or session opens.
+
+The table describes the adapters in `packages/host/src/harnesses/grok/acp.ts`,
+`cursor/sdk/live-declared.ts` and each harness's `layer.ts`. The synthetic checks are
+`scripts/test-access-modes.ts`, `test-execution-admission.ts`, `test-queued-steering.ts`,
+`test-grok-store.ts`, `test-grok-connection.ts`, `test-grok-models.ts` and `test-cursor-sdk.ts`.
+They do not certify a new vendor build. [#3413](https://github.com/Verbiflow/mako/pull/3413)
+reported successful scripted sessions and decoding on Grok 1.0.122, but its tool and concept records
+still named 1.0.116. Keep the tested pin until those recordings have been reviewed.
+
 ## Provider composition
 
 A provider is installed once from `packages/host/src/harnesses/<id>/index.ts`. That

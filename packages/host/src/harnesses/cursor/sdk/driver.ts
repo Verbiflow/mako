@@ -16,7 +16,7 @@ import { CONNECTION_LOST_STOP, RETRIES_EXHAUSTED_STOP, type LivePermissionRespon
 import { createLiveEngine, type LiveEngineApi } from "../../live-engine.js"
 import { acpMcpServers, throughMakoEndpoint, unlaunchableMcpServers, migrateRetiredMakoMcpFile } from "../../../tools/index.js"
 import { UNATTENDED_SIGN_IN, type ProviderLiveDriver, type ProviderStartOptions, type ProviderSteerResult } from "../../live-driver.js"
-import type { CursorSdkAuth, CursorSdkProbeClient, CursorSdkSpawnOptions } from "./auth.js"
+import { CURSOR_ACCOUNT_ENV, type CursorSdkAuth, type CursorSdkProbeClient, type CursorSdkSpawnOptions } from "./auth.js"
 import { CursorSdkClient, CursorSdkError, cursorLimitEvidence, cursorSdkPackages } from "./client.js"
 import { createCursorModelCache, cursorSettings, type CursorModelCache } from "./models.js"
 import { CURSOR_SDK_DEFAULT_MODE, CURSOR_SDK_MODES, isCursorSdkModeId } from "./modes.js"
@@ -594,7 +594,7 @@ export function createCursorSdkDriver(dependencies: CursorSdkDriverDependencies)
       const launch = await trace.step("account", () => dependencies.auth.childLaunch(options.accountLaunch.env))
       const accountEnvironment = launch.env
       const env = { ...accountEnvironment }
-      applyLayerEnvironment(env, options)
+      applyLayerEnvironment(env, options, ["CURSOR_API_KEY", CURSOR_ACCOUNT_ENV])
       const agentId = options.resume ?? options.conversationId
       const stateRoot = dependencies.stateRoot()
       const spawn: CursorSdkSpawnOptions = {

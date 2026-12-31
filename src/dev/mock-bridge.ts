@@ -2676,7 +2676,7 @@ export function installMockBridge() {
         { provider: "claude", label: "Claude Code", mode: "selectable", loginCommand: "claude /login", apiKey: true, keyCheck: true, nativeLogin: true },
         { provider: "codex", label: "Codex", mode: "selectable", loginCommand: "codex login", apiKey: true, keyCheck: true, nativeLogin: true },
         { provider: "cursor", label: "Cursor", mode: "selectable", loginCommand: "cursor-agent login", nativeLogin: true },
-        { provider: "grok", label: "Grok", mode: "selectable", loginCommand: "grok login", apiKey: true, keyCheck: true, nativeLogin: true },
+        { provider: "grok", label: "Grok Build", mode: "selectable", loginCommand: "grok login", apiKey: true, keyCheck: true, nativeLogin: true },
         { provider: "devin", label: "Devin", mode: "selectable", loginCommand: "devin auth login", nativeLogin: true },
         {
           provider: "opencode",
@@ -4833,7 +4833,7 @@ const MOCK_PROFILES = [
   },
   {
     id: "grok",
-    label: "Grok",
+    label: "Grok Build",
     available: true,
     transport: "acp" as const,
     defaultModel: "grok-4.7",

@@ -3,6 +3,8 @@ import { z } from "zod"
 import { onThisComputer } from "../../base/sealed-host.js"
 import { placed, Setting, text, tomlSettings, type ModelEndpoint, type ModelPlace, type SealedLaunch } from "../sealed-launch.js"
 
+export const GROK_ENDPOINT_VARIABLES = ["GROK_XAI_API_BASE_URL", "GROK_CLI_CHAT_PROXY_BASE_URL", "GROK_MODELS_BASE_URL"] as const
+
 /** What of `config.toml` says where Grok's models are: each model's base URL. */
 const GrokConfig = z.lazy(() => z.object({
   model: z.record(z.string(), z.object({ base_url: Setting }).catch({})).optional().catch(undefined),

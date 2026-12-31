@@ -1069,7 +1069,10 @@ const grokAcp = await providerHost.acpSources.get("grok")!.launch({
   cwd: process.cwd(),
   tuning: { options: { effort: "high" } },
 })
-assert.equal(providerHost.profiles.get("grok")?.label, "Grok")
+assert.deepEqual(providerHost.profiles.list().filter(profile => profile.label === "Grok Build").map(profile => profile.provider), ["grok"])
+assert.equal(providerHost.connections.get("grok")?.label, "Grok Build")
+assert.equal(providerHost.profiles.get("cursor")?.label, "Cursor")
+assert.equal(providerHost.acpSources.get("cursor"), undefined)
 assert.equal(grokAcp?.command, "grok")
 assert.deepEqual(grokAcp?.args, [
   "agent",

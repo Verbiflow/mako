@@ -1818,7 +1818,8 @@ async function acpSession(
       if (wire === "concurrent-prompt" || wire === "interrupting-prompt") void prompt(text).catch(() => undefined)
       else {
         const reply = await peer.call(wire.extension, { sessionId: session.sessionId, text })
-        if (!wire.taken.safeParse(reply).success) throw new Error(`${input.command} did not take the steered message: ${JSON.stringify(reply)?.slice(0, 300)}`)
+        const outcome = wire.outcome.parse(reply)
+        if (outcome.kind === "not-accepted") throw new Error(outcome.reason)
       }
       sent.push({ at: messages.length, text, steered: true })
     }

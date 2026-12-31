@@ -1,3 +1,5 @@
+import { GROK_ENDPOINT_VARIABLES } from "./model-endpoint.js"
+import { GROK_AUTH_ENV } from "./accounts.js"
 import { grokExecutable } from "./executable.js"
 import { grokBackground } from "./background.js"
 import { z } from "zod"
@@ -64,7 +66,11 @@ function grokPermissionMode(tier: AccessTier): string | undefined {
   }
 }
 
-const InterjectQueued = z.lazy(() => z.object({ result: z.object({ status: z.literal("queued") }) }))
+const InterjectReply = z.lazy(() => z.object({
+  result: z.object({ status: z.enum(["queued", "rejected"]) }),
+}).transform(({ result }) => result.status === "queued"
+  ? { kind: "accepted" as const }
+  : { kind: "not-accepted" as const, reason: "Grok Build declined the message during this turn." }))
 
 /** `_x.ai/btw`'s reply, checked against grok 1.0.46. */
 const BtwAnswer = z.lazy(() => z.object({ result: z.object({ answer: z.string() }) }))
@@ -261,7 +267,12 @@ export function createGrokAcpSource(): ProviderAcpSource {
     accountContinuation: { kind: "resumes", via: "Every account is its own credential (`GROK_AUTH_PATH`, a key account's key) over the one `~/.grok`, so `session/load` under another account opens the same session and its next turn sends the whole conversation, reasoning included, on that account's credential.", verified: "Grok 1.0.104 with two key accounts against the scripted model, 2026-12-06 (`scripts/prove-grok-account-switch.ts`): a session made on one key loaded under the other, and its next request carried the first account's turns and reasoning on the second key alone. An xAI sign-in's token can't come from a stand-in (Grok refreshes it at auth.x.ai); a refusal hands off with history." },
     // Measured 2026-11-03 (`scripts/probe-steer-semantics.ts`): steered 4 s into a 15 s command, the model heard it
     // 11.1 s later, once the command returned; a Stop ended the turn in 0.1 s. The command runs to its end.
-    steering: { kind: "supported", hears: "at its next step, once the command it's running returns", via: "`_x.ai/interject` adds the message to the running turn, read at its next step.", wire: { extension: "_x.ai/interject", taken: InterjectQueued } },
+    steering: {
+      kind: "supported",
+      hears: "at its next step, once the command it's running returns",
+      via: "`_x.ai/interject` adds the message to the running turn, read at its next step.",
+      wire: { extension: "_x.ai/interject", outcome: InterjectReply },
+    },
     launchOptionIds: ["effort"],
     access: {
       unlisted: [{ id: "plan", name: "Plan", description: "Reads and writes only its plan file until you approve the plan." }],
@@ -285,6 +296,11 @@ export function createGrokAcpSource(): ProviderAcpSource {
       args.push("stdio")
       const launch: AcpLaunch = {
         command: "grok",
+        accountVariables: [
+          ...GROK_AUTH_ENV, ...GROK_ENDPOINT_VARIABLES, "GROK_AUTH_PATH", "GROK_HOME",
+          ...Object.keys(GROK_OWN_PERMISSIONS), "GROK_DISABLE_AUTOUPDATER",
+          "GROK_SUBAGENTS", "GROK_WORKFLOWS",
+        ],
         versionArgs: ["--version"],
         args,
         configureEnvironment(env) {

@@ -9,7 +9,7 @@ import type { McpServer, ClientCapabilities, SessionNotification, CreateElicitat
 import type { NativeAgentObservation } from "../contracts/native-agents.js"
 import type { SessionSettings } from "@mako/sessions/settings"
 import type { ProviderCapability } from "./registry.js"
-import type { DriverAbsent, DriverSideQuestion, NativeFork, NativeResume, ProviderLiveDriver } from "./live-driver.js"
+import type { DriverAbsent, DriverSideQuestion, NativeFork, NativeResume, ProviderLiveDriver, ProviderSteerResult } from "./live-driver.js"
 import type { InitializeResponse, RequestPermissionRequest, NewSessionRequest, PromptRequest, PromptResponse } from "@agentclientprotocol/sdk"
 import type { AccessTier } from "../contracts/access.js"
 import type { AcpAccessPolicy } from "./acp-access.js"
@@ -131,11 +131,11 @@ export type AcpResume =
  * turn; `interrupting-prompt` cancels the current step and continues with
  * the message. `extension` names the agent's own request, sent
  * `{ sessionId, text }`, that joins the running turn at its next step;
- * `taken` parses only the reply that says it took the message. An agent
- * that queues it behind the turn declares it unavailable.
+ * `outcome` parses only definite replies so the queue never repeats a
+ * message the agent may have received.
  */
 export type AcpSteering =
-  | { kind: "supported"; via: string; hears: string; wire: "concurrent-prompt" | "interrupting-prompt" | { extension: string; taken: z.ZodType } }
+  | { kind: "supported"; via: string; hears: string; wire: "concurrent-prompt" | "interrupting-prompt" | { extension: string; outcome: z.ZodType<ProviderSteerResult> } }
   | DriverAbsent
 
 /** Subagents, observed by the provider's own child evidence; shared ACP owns only binding lifetime and delivery. */

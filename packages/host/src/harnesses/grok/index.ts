@@ -122,7 +122,7 @@ export const installGrok: ProviderModule = (host, context) => {
       versions: GROK_VERSIONS,
       pinned: grokPinnedBuild,
       native: {
-        label: "Update Grok",
+        label: `Update ${profile.label}`,
         args: ["update"],
         ownsPath: (path) => path.includes("/.grok/bin/"),
         // `grok update` goes to xAI's newest; its installer takes a version.

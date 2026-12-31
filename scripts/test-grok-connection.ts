@@ -56,19 +56,30 @@ let state: ProviderConnectionState = { status: "signed-out" }
 const commands: string[][] = []
 let verified = 0
 let changed = 0
+const checked = (env: NodeJS.ProcessEnv) => {
+  assert.equal(env.GROK_AUTH_PATH, "selected")
+  for (const name of GROK_AUTH_ENV) assert.ok(!(name in env))
+}
 const capability = grokConnection({
-  read: async () => state,
-  run: async (args) => {
+  env: () => ({ GROK_AUTH_PATH: "selected", XAI_API_KEY: "ambient" }),
+  read: async env => {
+    checked(env)
+    return state
+  },
+  run: async (args, env) => {
+    checked(env)
     commands.push(args)
     state =
       args[0] === "login"
         ? { status: "signed-in", source: "cli" }
         : { status: "signed-out" }
   },
-  verifyModels: async () => {
+  verifyModels: async env => {
+    checked(env)
     verified++
   },
 })
+assert.equal(capability.label, "Grok Build")
 capability.onChange?.(() => {
   changed++
 })
@@ -113,7 +124,13 @@ try {
   const root = new AccountRoot(home)
   const discovery = new DiscoveryProcesses()
   const probes: NodeJS.ProcessEnv[] = []
-  mock.method(discovery, "run", async ({ env }: DiscoveryOptions) => {
+  const profile = grokProfileLoader(discovery)
+  const modelQueries: NodeJS.ProcessEnv[] = []
+  mock.method(discovery, "run", async ({ env, args }: DiscoveryOptions) => {
+    if (args[0] === "models") {
+      modelQueries.push(env)
+      return "* model (default)"
+    }
     probes.push(env)
     throw new Error("stop before spawn")
   })
@@ -130,7 +147,11 @@ try {
     await accounts.accountUsage(name)
     const billing = probes.at(-1)
     assert.ok(billing)
-    for (const env of [turn, billing]) {
+    const result = await profile.load(turn, home, { signal: new AbortController().signal })
+    assert.equal(result.models[0]?.id, "model")
+    const query = modelQueries.at(-1)
+    assert.ok(query)
+    for (const env of [turn, billing, query]) {
       assert.equal(env.GROK_AUTH_PATH, path)
       assert.equal(env.GROK_HOME, join(home, ".grok"))
       for (const key of GROK_AUTH_ENV) assert.ok(!(key in env), key)
@@ -142,6 +163,9 @@ try {
   assert.equal(keyed.GROK_AUTH_PATH, join(dir, "auth.json"))
   assert.equal(keyed.GROK_HOME, join(home, ".grok"))
   assert.ok(keyed.XAI_API_KEY === "selected")
+  await profile.load(keyed, home, { signal: new AbortController().signal })
+  assert.equal(modelQueries.length, 3)
+  assert.ok(modelQueries.at(-1)?.XAI_API_KEY === "selected")
   for (const key of GROK_AUTH_ENV) {
     assert.ok(process.env[key] === "fixture")
     if (key !== "XAI_API_KEY") assert.ok(!(key in keyed), key)

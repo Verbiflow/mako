@@ -10,6 +10,9 @@ import { memorySecrets } from "@mako/host/base/secrets"
 import { createCursorSdkDriver } from "@mako/host/harnesses/cursor/sdk/driver"
 import { createDevinAcpSource } from "@mako/host/harnesses/devin/acp"
 import { createGrokAcpSource } from "@mako/host/harnesses/grok/acp"
+import { AppKeySchema } from "@mako/host/contracts/thread-environments"
+import { applyLayerEnvironment } from "@mako/host/harnesses/mako-layer"
+import { GROK_AUTH_ENV } from "@mako/host/harnesses/grok/accounts"
 import { grokPermissionPolicy } from "@mako/host/harnesses/grok/permission-policy"
 import { grokNativeRunner } from "@mako/host/harnesses/grok/native-runner"
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs"
@@ -108,6 +111,13 @@ assert.deepEqual(grokModes.map((mode) => [mode.id, mode.access, mode.enforcement
   [accessModeId("full"), "full", "launch"],
 ])
 assert.equal(lands(createAcpLiveDriver(grokAcpSource, host, context)), "step")
+assert.ok(grokAcpSource.steering.kind === "supported" && grokAcpSource.steering.wire !== "concurrent-prompt" && grokAcpSource.steering.wire !== "interrupting-prompt")
+const interject = grokAcpSource.steering.wire
+assert.equal(interject.extension, "_x.ai/interject")
+assert.equal(interject.outcome.parse({ result: { status: "queued" } }).kind, "accepted")
+assert.equal(interject.outcome.parse({ result: { status: "rejected" } }).kind, "not-accepted")
+for (const reply of [null, {}, { result: { status: "changed" } }])
+  assert.equal(interject.outcome.safeParse(reply).success, false, "an unknown receipt must never put a steer back in the queue")
 const grokRoot = realpathSync(mkdtempSync(join(tmpdir(), "grok-access-")))
 const grokHome = join(grokRoot, "home")
 const grokRepo = join(grokRoot, "repo")
@@ -136,6 +146,27 @@ assert.equal(grokAsk?.notices, undefined)
 const grokEnv: NodeJS.ProcessEnv = {}
 grokAsk?.configureEnvironment(grokEnv)
 assert.equal(grokEnv._GROK_CLAUDE_MARKER_OVERRIDE, "1", "Grok launches with its Claude permission import off")
+// A project can supply its app's own credentials. Fresh sessions and resumed agents keep their launch account.
+for (const resume of [undefined, "stored-session"]) {
+  const launch = await grokAcpSource.launch({ ...grokLaunch, access: "ask", resume, nativeSpawnsOff: true })
+  assert.ok(launch)
+  assert.equal(launch.command, "grok")
+  assert.deepEqual(launch.args, ["--permission-mode", "default", "agent", "--no-leader", "stdio"])
+  const env: NodeJS.ProcessEnv = { GROK_HOME: grokPaths.grokHome, GROK_AUTH_PATH: join(grokHome, "auth.json") }
+  if (resume) env.XAI_API_KEY = "selected"
+  launch.configureEnvironment(env)
+  const before = { ...env }
+  applyLayerEnvironment(env, { threadEnvironment: {
+    app: AppKeySchema.parse("folder-0000000000000000"), host: "example.localhost", port: 30920, ports: 10, dataDir: grokRoot,
+    variables: Object.fromEntries(GROK_AUTH_ENV.map(name => [name, "project"])),
+    values: { ...Object.fromEntries(Object.keys(before).map(name => [name, "recipe"])), GROK_XAI_API_BASE_URL: "https://example.com", APP_SETTING: "kept" },
+  } }, launch.accountVariables)
+  for (const name of [...GROK_AUTH_ENV, ...Object.keys(before)]) assert.equal(env[name], before[name], name)
+  assert.equal(env.GROK_SUBAGENTS, "0")
+  assert.equal(env.GROK_WORKFLOWS, "0")
+  assert.equal(env.GROK_XAI_API_BASE_URL, undefined)
+  assert.equal(env.APP_SETTING, "kept")
+}
 for (const command of [grokNativeRunner.fresh("hi", {}), grokNativeRunner.resume("id", "hi", {})])
   assert.equal((await command).env?._GROK_CLAUDE_MARKER_OVERRIDE, "1", "and so do its headless runs")
 
@@ -270,7 +301,7 @@ assert.equal(codexObservedTier({ sandbox: { type: "externalSandbox", networkAcce
 assert.ok(ClaudeModeSchema.safeParse("bypassPermissions").success)
 
 console.log(
-  "Access modes: native policy ownership, Cursor SDK tiers, Devin native tiers, Grok launch tiers with a live Plan and no steering, OpenCode native agents and rulesets, Codex per-turn policy, and Claude bypass verified"
+  "Access modes: native policy ownership, Cursor SDK tiers, Devin native tiers, Grok launch tiers with a live Plan and text steering, OpenCode native agents and rulesets, Codex per-turn policy, and Claude bypass verified"
 )
 
 // Before launch, every driver declares the same ladder its live session will show,

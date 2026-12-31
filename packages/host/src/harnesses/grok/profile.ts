@@ -1,3 +1,4 @@
+import { GROK_ENDPOINT_VARIABLES } from "./model-endpoint.js"
 import { join } from "node:path"
 import { grokHome } from "@mako/sessions"
 import { normalizeGrokModels, type GrokModelCache } from "@mako/sessions/model-catalog"
@@ -13,8 +14,7 @@ import { GROK_VERSIONS } from "./versions.js"
 function catalogKey(env: NodeJS.ProcessEnv): string {
   return JSON.stringify([
     GROK_VERSIONS.tested, grokHome(env), grokAuthPath(env), Boolean(env.XAI_API_KEY),
-    ...[env.GROK_MODELS_BASE_URL, env.GROK_XAI_API_BASE_URL, env.GROK_CLI_CHAT_PROXY_BASE_URL]
-      .map((url) => url && URL.parse(url)?.origin),
+    ...GROK_ENDPOINT_VARIABLES.map((name) => env[name]).map((url) => url && URL.parse(url)?.origin),
   ])
 }
 
