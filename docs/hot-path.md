@@ -61,6 +61,17 @@ keeps both the checkpoint and the merge. The merge reads no file snapshots.
 Every other request field must still match, including status and identity.
 Completion and recovery still require the original snapshot.
 
+Stream alignment and fork boundaries share the same shortest edit script
+(`packages/sessions/src/stream-merge.ts`). A path can spend at most 2,000
+insertions and deletions together. The length difference fixes how many
+more of one than the other it must spend. Each round saves only positions
+that can still finish within both budgets, keeping the same tie order.
+After 128 edits, a hard case can also stop if the first 2,000 record units
+cannot find enough possible partners even ignoring order. The estimate
+counts both ways events can match and ignores a tool call's scope. Extra
+possible matches just keep the search going. The record stands alone
+when no path fits, as before.
+
 A batch that withdraws blocks takes what the base and each binding cover down
 by the ones it withdrew under them (`withdrawnUnder`, from the indexes
 `deliverLiveUpdates` names): left where it was, the count hid the blocks that

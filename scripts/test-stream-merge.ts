@@ -274,6 +274,43 @@ function frames(from: number, to: number): RecordRef {
 }
 
 {
+  // Only these two units can match. Both must count, even though the
+  // event changed its words and the call gained another scope.
+  const half = MAX_STREAM_DIFFERENCES / 2
+  const events = (prefix: string, length: number): Entry[] =>
+    Array.from({ length }, (_, index) => ({ type: "event", label: prefix + index }))
+  const call = tool("scope:run", { stream: frames(4, 8) })
+  const record: Entry[] = [...events("left", half), { type: "event", id: "e", label: "old" }, tool("run")]
+  const stream: Entry[] = [{ type: "event", id: "e", label: "new" }, call, ...events("right", half)]
+  assert.equal(recordSpan(record, stream.slice(0, 2), stream.slice(2)), record.length)
+  const merged = mergeStream(record, stream)
+  assert.ok(!merged.unaligned)
+  assert.deepEqual(merged.entries.find((entry) => entry.type === "tool")?.stream, call.stream)
+  assert.equal(mergeStream(record, [...stream, tool("extra")]).unaligned, true)
+  assert.equal(recordSpan(record, stream, [tool("extra")]), undefined)
+
+  // A repeated label can stand for only as many matches as both sides
+  // hold. A long divergent middle should stop well before 2,000 rounds.
+  const repeated = Array<Entry>(half).fill({ type: "event", label: "repeat" })
+  const divergent = mergeStreamSteps([...events("record", half + 1), ...repeated], [...repeated, ...events("stream", half + 1)])
+  let stops = 0
+  let result = divergent.next()
+  while (!result.done) {
+    stops++
+    result = divergent.next()
+  }
+  assert.equal(result.value.unaligned, true)
+  assert.ok(stops > 10 && stops < 256, `the early rejection yields and avoids the full search (${stops} stops)`)
+  assert.equal(recordSpan([], events("stream", MAX_STREAM_DIFFERENCES), []), 0)
+  assert.equal(recordSpan([], events("stream", MAX_STREAM_DIFFERENCES + 1), []), undefined)
+
+  // The middle, after stripping common ends, needs a 32-bit coordinate.
+  const long = events("shared", 65536)
+  assert.equal(recordSpan([tool("left"), ...long, tool("end")], [tool("right"), ...long], [tool("other")]), long.length + 1)
+  console.log("PASS: exact edit limits, scoped matches, divergent repeats and wide fork positions")
+}
+
+{
   // Past the cap the record stands alone, reported once.
   const record = Array.from({ length: MAX_STREAM_DIFFERENCES }, (_, index) => tool(`record-${index}`))
   const stream = Array.from({ length: MAX_STREAM_DIFFERENCES }, (_, index) => tool(`stream-${index}`))
