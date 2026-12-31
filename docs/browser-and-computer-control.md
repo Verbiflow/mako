@@ -123,6 +123,8 @@ Cancellation after dispatch can leave an unknown outcome.
 The desktop loads a spare Local Control worker only while one session uses the computer and another session
 is listening for its first call. When either group empties, the pool retires its spare. An unused spare also
 expires after ten quiet minutes. Closing the pool waits for retiring workers to exit.
+The session worker builds the browser command schema and action list on first browser use.
+Native calls and JavaScript that never uses a browser skip that work.
 
 A worker lives as long as its task, so its young generations are capped: V8 grows them as cells allocate and never
 gives the space back. The worker's main isolate starts with `--max-semi-space-size=4` (`WORKER_V8_FLAGS`) and the
@@ -508,6 +510,10 @@ background with a private DevTools port and registers it as browser
 `app:<bundle_id>`, and the `browser` object is available inside every
 computer program, so keyboard, pointer and DOM reads that never touch
 focus reach the one kind of window the pid keyboard cannot.
+After Mako sends the launch, window discovery or browser attachment can
+still fail. The app may already be running. Control reports an unknown
+launch outcome and blocks a repeat launch. Observe the exact window and
+use its handle for further input.
 
 Recordings draw their own pointer, click ripples and key hints, and cut dead time; the live view of a watched tab
 draws the same pointer with the same motion, and input waits for it to arrive while someone watches:
@@ -914,8 +920,14 @@ consumer holds a lease, a transport identity at the daemon, so its sessions,
 cursor, recordings and screenshot frames are its own and end with it: the
 person's Appshots in process, and each task's session from its worker over
 the broker's private socket with the grant `ControlSessions` gives it
-(`connectBrokeredDriver`); a worker never sees the daemon's socket. Calls
-go on connections of their own: one proxy read one call at a time, and a
+(`connectBrokeredDriver`); a worker never sees the daemon's socket. Issuing a
+grant starts the daemon in the background so startup can overlap the
+worker's own initialization. Cancelling a cold call while it waits for a lease or a
+broker connection leaves the lease available for later calls and sends no
+action. The broker also checks for cancellation before writing to the daemon.
+Once the worker sends an action, cancellation without a confirmed result
+leaves its outcome unknown. Observe before acting again. Calls go on
+connections of their own: one proxy read one call at a time, and a
 quick read waited 3.1 s behind a 3 s `verify_state` on the same connection.
 A task's calls stay in order; the Appshots lease lets its reads overlap.
 Element snapshots are each lease's own: Mako's driver (+25,
