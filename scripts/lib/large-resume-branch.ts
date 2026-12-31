@@ -28,13 +28,16 @@ export function largeResumeBranch(repo: string, count: number) {
 }
 
 /** A failed Fin on this branch can change a missing pin and take a fresh message in the same conversation. */
-export async function resumeAfterAccountRemoval(repo: string) {
+export async function resumeAfterAccountRemoval(repo: string, failure: "report" | "provider") {
   const { AgentsWorld } = await import("./agents-world.ts")
   const accounts = [{ name: "default" }, { name: "work" }]
   const world = new AgentsWorld({
     root: repo, accounts: { claude: accounts },
     script: async turn => {
-      if (turn.text.includes("You're fin:labels")) await turn.world.agents.report(turn.world.caller(turn.conversation), { status: "failed", summary: "Work failed", clientKey: "failed" })
+      if (turn.text.includes("You're fin:labels")) {
+        if (failure === "provider") turn.world.endWith(turn.conversation, { fail: "Work failed" })
+        else await turn.world.agents.report(turn.world.caller(turn.conversation), { status: "failed", summary: "Work failed", clientKey: "failed" })
+      }
       return "Done"
     },
   })
