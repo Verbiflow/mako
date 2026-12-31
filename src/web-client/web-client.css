@@ -992,6 +992,34 @@
 .web-live .scroll-fade-scroller {
   padding-bottom: 24px;
 }
+/* The Shiver's groups already name and count the Fins waiting for an answer. Keep the full
+   summary for screen readers and give the visible space to the group bar and touch targets. */
+@media (max-width: 767px) {
+  .web-live [data-shiver] [data-fin-counts] + span {
+    @apply sr-only;
+  }
+  .web-live [data-shiver] .shiver-bar {
+    flex: 1;
+    min-width: 0;
+  }
+  .web-live [data-shiver] > header {
+    gap: 6px;
+    padding-block: 0;
+  }
+  .web-live [data-shiver] > header button,
+  .web-live [data-stop-all-confirm] button,
+  .web-live [data-shiver] [data-openable],
+  .web-live [data-shiver] [data-fin-answer],
+  .web-live [data-fin] button[data-report-line-fin],
+  .web-live [data-fin] button[data-report-line-words],
+  .web-live [data-fin] button[data-report-answer],
+  .web-live [data-fold-line],
+  .web-live [data-fin-report] button,
+  .web-live .web-jump {
+    min-height: 44px;
+    min-width: 44px;
+  }
+}
 .web-float {
   position: absolute;
   left: 0;
