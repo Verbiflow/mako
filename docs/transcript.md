@@ -531,12 +531,17 @@ drafts (`QueuedEditRecord`), so another Thread opened mid-edit, or a reload,
 comes back to it. Enter or ✓ saves it in its place (`edit` carries the files
 the composer sends now), and the queue goes on; ⌘↩ saves it and sends it
 into the running turn, as the row's ↑ does, whichever way `steerOnEnter`
-turns the two keys for a new message; Escape or Cancel releases it as it
-was. Its row stays, marked Editing; another device sees it held for an edit,
-with Resume. Where it stands is read from the host's queue
+turns the two keys for a new message; Escape or Cancel releases an unchanged
+message this edit paused. Opening an existing edit hold and canceling leaves
+it held. From the pencil press until the pause answers, this window reserves
+the composer and marks the row Opening. Only a confirmed edit becomes a draft.
+The host reports a hold without naming a device or window. With no matching
+local edit, the row says “Paused for editing” and offers Resume to send the
+queued version. If the reply is lost, the window never retries or resumes
+the message on its own. The host queue determines what Save does
 (`editStanding`): one sent or removed before the save (another device, or a
 race) says "Already sent · Send this as a new message", and one another
-device saved first says "Changed on another device · Save yours over it";
+device saved first says "Queued message changed · Save yours over it";
 Enter does what the line offers, and a refused save keeps the words in the
 field. `npm run test:queued-edit-ui` plays the host's queue rule in the page
 and holds all of it, phone included.
