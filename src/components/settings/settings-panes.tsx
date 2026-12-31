@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react"
+import { useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react"
 import { SectionTitleContext } from "@/components/settings/section-title"
 import { ArrowDownIcon, SearchIcon, MenuIcon } from "lucide-react"
 import { cn } from "@/lib/utils"
@@ -40,6 +40,9 @@ export function SettingsPanes({ sections, active, query, onQuery, onSectionChang
   asked?: { anchor?: string; at: number }
 }) {
   const descriptors = useThreads((state) => state.descriptors)
+  // Search filters the nav. The page still updates from its own state, context and subscriptions.
+  const { Component } = active
+  const page = useMemo(() => <Component />, [Component])
   const term = query.trim().toLowerCase()
   const shown = sections.filter((entry) => sectionMatches(entry, term, descriptors))
   const shortcuts = active.rows?.filter((row) => row.shortcut) ?? []
@@ -214,7 +217,7 @@ export function SettingsPanes({ sections, active, query, onQuery, onSectionChang
             ) : null}
           </div>
           <SectionTitleContext value={active.title}>
-            <active.Component />
+            {page}
           </SectionTitleContext>
         </div>
       </main>

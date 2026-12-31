@@ -654,6 +654,13 @@ native id, not by comparing it with every row: 12.8 ms a reconcile at 300
 probes over 6,000 rows became 0.6 ms (`npm run bench:thread-activity`). Each
 bench fails over its budget.
 
+## Searching Settings
+
+Typing in the Settings navigation filters the index while the open page keeps its draft.
+`SettingsPanes` reuses the page element so each keystroke skips drawing the models or lessons again.
+The page still receives fresh values through its subscriptions. Choosing a different page changes
+the section key and mounts its editor.
+
 ## Scrolling a long transcript
 
 The transcript is windowed (`useVirtualizer` in `conversation-timeline.tsx`,
