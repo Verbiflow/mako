@@ -2985,9 +2985,12 @@ request is paged the same way, by its row in `requests` (`pageRequest`): its
 words (`text`, `displayText`) are read back, its newest 16 stay warm, and the
 first 64 characters of its text stay for the passes over every request that
 read only how each begins (`textStartsWith`); the Mako log's state holds the
-paged copy too (`MakoLogState.replaced`), so the warm one goes. In a long
-Apex's conversation its requests were over half of what it weighed. What a
-pager parses back stays only until the sweep's next pass (`forgetReads`), and
+paged copy too (`MakoLogState.replaced`), so the warm one goes. On close the
+journal drops that in-memory log state before waiting for the last paged
+request to be collected. A reader can still use the request through the
+pager's connection. In a long Apex's conversation its requests were over
+half of what it weighed. What a pager parses back stays only until the
+sweep's next pass (`forgetReads`), and
 a pager watches for its last paged entry with one token every entry holds,
 not a registration each: with tens of thousands of entries a conversation,
 the per-entry cells and a parse cache kept by every conversation in memory
