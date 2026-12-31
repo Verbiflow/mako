@@ -181,10 +181,12 @@ class RemoteBrokeredDriver implements ComputerDriverClient {
   async callTool(name: string, args: JsonObject, options: ComputerDriverCallOptions = {}): Promise<ComputerDriverResult> {
     if (this.ended) throw new DriverNotDispatchedError("This driver lease has ended; nothing was dispatched. The next call connects again.")
     const socket = await connect(this.endpoint.broker, this.endpoint.proof)
-    this.calls++
     this.inFlight++
-    socket.write(`${JSON.stringify({ method: "call", lease: this.lease, name, args } satisfies BrokerRequest)}\n`)
     try {
+      if (options.signal?.aborted || this.ended)
+        throw new DriverNotDispatchedError("The call was cancelled or its lease ended before connecting. Nothing was dispatched.")
+      this.calls++
+      socket.write(`${JSON.stringify({ method: "call", lease: this.lease, name, args } satisfies BrokerRequest)}\n`)
       const line = await waitFor(readLine(socket), name, options, () => socket.destroy())
       const raw: unknown = JSON.parse(line.toString("utf8"))
       const fault = BrokerFaultSchema.safeParse(raw)

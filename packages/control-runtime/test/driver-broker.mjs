@@ -10,7 +10,7 @@ import { createServer } from "node:net"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
-import { ComputerDriverExitedError, DriverBroker, DriverNotDispatchedError, connectBrokeredDriver } from "../dist/host.js"
+import { ComputerDriverExitedError, DriverBroker, DriverNotDispatchedError, connectBrokeredDriver, createControlSession } from "../dist/host.js"
 
 const root = await mkdtemp(join(tmpdir(), "mako-broker-test-"))
 const socket = join(root, "daemon.sock")
@@ -48,11 +48,11 @@ function fakeDaemon({ snapshotScope, contract = "0.8.0" } = {}) {
             ok: true,
             result: {
               tool_observation_owner: "daemon",
-              tools: ["list_windows", "get_window_state", "check_permissions", "wait", "get_session", "set_value"].map((name) => ({
+              tools: ["list_windows", "get_window_state", "check_permissions", "wait", "get_session", "set_value", "launch_app"].map((name) => ({
                 name,
                 description: name,
                 input_schema: { type: "object", properties: { session: { type: "string" } } },
-                read_only: name !== "set_value",
+                read_only: name !== "set_value" && name !== "launch_app",
               })),
             },
           })
@@ -79,7 +79,13 @@ function fakeDaemon({ snapshotScope, contract = "0.8.0" } = {}) {
             }
             state.sessions.set(args.session, session_id)
           }
-          if (name === "wait") {
+          if (name === "launch_app") {
+            if (state.holdLaunch) {
+              state.holdLaunch.entered.resolve()
+              await state.holdLaunch.ready.promise
+            }
+            reply(connection, result({ launched: true }))
+          } else if (name === "wait") {
             await delay(args.ms)
             reply(connection, result({ waited: args.ms }))
           } else if (name === "list_windows") reply(connection, result({ windows: [{ pid: 7, window_id: 70, app_name: "Fixture", title: "Fixture", is_on_screen: true, bounds: { x: 0, y: 0, width: 50, height: 40 } }] }))
@@ -116,7 +122,15 @@ function fakeDaemon({ snapshotScope, contract = "0.8.0" } = {}) {
 let daemon = fakeDaemon()
 await daemon.listen()
 const lines = []
-const broker = new DriverBroker({ socket: async () => socket, own: () => [7], log: (message, fields) => lines.push({ message, ...fields }) })
+let starts = 0
+const broker = new DriverBroker({
+  socket: async () => {
+    starts++
+    return socket
+  },
+  own: () => [7],
+  log: (message, fields) => lines.push({ message, ...fields }),
+})
 const ms = (since) => performance.now() - since
 try {
   const listen = broker.listen.bind(broker)
@@ -136,9 +150,48 @@ try {
   broker.revoke("agent early")
   const replacement = broker.grant("agent early")
   await assert.rejects(starting, DriverNotDispatchedError)
-  const renewed = await connectBrokeredDriver(await replacement)
-  await renewed.close()
+  const grantOnly = await replacement
+  assert.equal(starts, 1, "issuing a grant starts the daemon in the background")
   broker.revoke("agent early")
+  await assert.rejects(connectBrokeredDriver(grantOnly), DriverNotDispatchedError)
+  // Let the sentinel and warm-up finish so only the worker can enter this session_begin.
+  await broker.warm()
+  const acquiringLease = { entered: Promise.withResolvers(), ready: Promise.withResolvers() }
+  daemon.state.holdLease = acquiringLease
+
+  // A PID-less launch has no window checks between acquiring the driver and sending input.
+  const session = createControlSession(await broker.grant("agent early"), "cold", undefined, { previewEnvironment: {} })
+  const launch = { action: "native", name: "launch_app", args: { bundle_id: "com.example.fixture" } }
+  const launches = () => daemon.state.calls.filter(call => call.name === "launch_app").length
+  try {
+    const acquiring = new AbortController()
+    const pending = session.call(launch, acquiring.signal)
+    await acquiringLease.entered.promise
+    acquiring.abort()
+    daemon.state.holdLease = undefined
+    acquiringLease.ready.resolve()
+    await assert.rejects(pending, { outcome: "not-dispatched" })
+    assert.equal(launches(), 0)
+    await session.call(launch, AbortSignal.timeout(5000))
+    assert.equal(launches(), 1, "the same session can still launch")
+
+    const sent = new AbortController()
+    const hold = { entered: Promise.withResolvers(), ready: Promise.withResolvers() }
+    daemon.state.holdLaunch = hold
+    const running = session.call(launch, sent.signal)
+    await hold.entered.promise
+    sent.abort()
+    hold.ready.resolve()
+    await assert.rejects(running, { outcome: "unknown" })
+    await assert.rejects(session.call(launch, AbortSignal.timeout(5000)), { code: "observation-required" })
+    assert.equal(launches(), 2, "no replay after an unconfirmed launch")
+  } finally {
+    daemon.state.holdLaunch = undefined
+    await session.close()
+    broker.revoke("agent early")
+  }
+  assert.equal(starts, 1, "the worker reuses the daemon started by its grant")
+
   const closing = new DriverBroker({ socket: async () => null })
   const interrupted = closing.grant("agent closing")
   await Promise.all([assert.rejects(interrupted, DriverNotDispatchedError), closing.close()])
@@ -196,6 +249,14 @@ try {
   assert.equal(notices.length, 1, "a task's own reads tell nobody")
 
   /* Cancellation --------------------------------------------------------------- */
+  // The serial lease starts the connect on its next microtask. Cancel before the socket can open.
+  const opening = new AbortController()
+  const unsent = first.callTool("launch_app", launch.args, { signal: opening.signal })
+  queueMicrotask(() => opening.abort())
+  await assert.rejects(unsent)
+  await first.callTool("list_windows", {})
+  assert.equal(launches(), 2, "the broker checks again after connecting to the daemon")
+
   const running = first.callTool("wait", { ms: 500 })
   const cancelled = new AbortController()
   const queued = first.callTool("wait", { ms: 50, tag: "never" }, { signal: cancelled.signal })
@@ -222,11 +283,19 @@ try {
   /* Out of process: a task's worker -------------------------------------------- */
   const grant = await broker.grant("agent remote")
   const remote = await connectBrokeredDriver(grant)
-  assert.equal((await remote.listTools()).length, 6)
+  assert.equal((await remote.listTools()).length, 7)
+  // callTool starts connecting synchronously and resumes on a later turn.
+  const connecting = new AbortController()
+  const interruptedCall = remote.callTool("launch_app", launch.args, { signal: connecting.signal })
+  connecting.abort()
+  await assert.rejects(interruptedCall, DriverNotDispatchedError)
+  assert.equal(remote.describe().calls, 0)
+  assert.equal(remote.describe().inFlight, 0)
   const remoteNotices = []
   remote.onSuperseded((event) => remoteNotices.push(event))
   const local = await first.callTool("list_windows", {})
   const relayed = await remote.callTool("list_windows", {})
+  assert.equal(launches(), 2, "no launch crossed the cancelled connection")
   assert.deepEqual(relayed, local, "the relayed reply reads the same as one in process")
   await remote.callTool("get_window_state", { pid: 7, window_id: 70 })
   await second.callTool("get_window_state", { pid: 7, window_id: 70 })
@@ -257,7 +326,7 @@ try {
   const successor = await connectBrokeredDriver(await broker.grant("agent delayed"))
   hold.ready.resolve()
   await assert.rejects(delayed, DriverNotDispatchedError)
-  assert.equal((await successor.listTools()).length, 6)
+  assert.equal((await successor.listTools()).length, 7)
   broker.revoke("agent delayed")
 
   /* The daemon restarts --------------------------------------------------------- */
