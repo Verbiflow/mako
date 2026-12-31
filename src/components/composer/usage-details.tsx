@@ -56,7 +56,10 @@ export function ConversationUsageDetails(props: { usage: LiveSessionUsage; harne
   const harnessTurns = useAcp((state) => scopedLiveAcp(state, scope)?.harnessTurns)
   const spentThrough = useAcp((state) => scopedLiveAcp(state, scope)?.spentThrough)
   const running = useAcp((state) => scopedLiveAcp(state, scope)?.session.status === "running")
-  const settled = useAcp((state) => settledTurns(scopedLiveAcp(state, scope)?.requests))
+  const settled = useAcp((state) => {
+    const live = scopedLiveAcp(state, scope)
+    return settledTurns(live?.requests, live?.history?.omittedSettled)
+  })
   const changes = useThreadChanges(thread, settled)
   const hasFins = useAcp((state) => threadRollup(state, thread).total > 0)
   return <UsageDetails {...props} requests={requests} outside={{ harnessTurns, spentThrough, running }} sideQuestions={sideQuestions} changes={changes} withFins={hasFins || undefined} />

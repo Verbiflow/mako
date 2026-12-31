@@ -29,9 +29,9 @@ export function changeCounts(summary: ThreadChangeSummary): ChangeCounts | undef
  * turns whose record the journal settled, and how far it counted. A string,
  * so the popover reads again exactly when a turn settles, not on a token.
  */
-export function settledTurns(requests: readonly LiveRequest[] | undefined): string {
-  let settled = 0
-  let through = 0
+export function settledTurns(requests: readonly LiveRequest[] | undefined, omitted?: { count: number; through: number }): string {
+  let settled = omitted?.count ?? 0
+  let through = omitted?.through ?? 0
   for (const request of requests ?? []) {
     const counted = countedChanges(request.changes)
     if (counted?.state !== "settled") continue

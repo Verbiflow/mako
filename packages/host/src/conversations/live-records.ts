@@ -23,7 +23,7 @@ import { uncertainPaging } from "./peer-history-prefix.js"
 import { JournalReaders } from "./journal-readers.js"
 import { cutLast, strandedTurn, workTakenAt } from "../contracts/turn-continuation.js"
 import { JournalWriter } from "./journal-writer.js"
-import { ColdJournal, LiveJournal, askedListing, bindingMetadata, journalIds, listJournal, storedFirstRequest, storedQueue, storedRequest, turnIndexWhole, type ListedJournal } from "./live-journal.js"
+import { ColdJournal, LiveJournal, PAGE_REQUESTS_AT, askedListing, bindingMetadata, journalIds, listJournal, storedFirstRequest, storedQueue, storedRequest, turnIndexWhole, type ListedJournal } from "./live-journal.js"
 import { backfillMemory } from "./live-ledger.js"
 import { conversationControl, residentOf, type Dependencies, type Resident } from "./live-runtime.js"
 import { interruptRequests, requestTurnEnd } from "./live-settlement.js"
@@ -141,6 +141,7 @@ interface ForkFacts {
 export type ColdRefusal = { kind: "busy" } | { kind: "structural"; why: string; record?: { path: string; harness: string } }
 
 export interface ColdOptions {
+  pageRequests?: boolean
   releasing?: boolean
   refused?: (why: ColdRefusal) => void
   passive?: boolean
@@ -227,6 +228,22 @@ export class LiveRecords {
   private stopped = false
   /** Where journals read in a slice at a time are read: off the loop (`JournalReaders`). */
   private readonly readers = new JournalReaders()
+  private readonly upgrading = new Set<string>()
+
+  private prepareFacts(journal: ColdJournal, readable: () => boolean): void {
+    const { key, snapshot } = journal
+    if (snapshot.requests.length < PAGE_REQUESTS_AT || this.upgrading.has(key)) return
+    this.upgrading.add(key)
+    setImmediate(async () => {
+      try {
+        if (readable() && journal.canBuildFacts()) await this.readers.scan(key, snapshot.revision)
+      } catch {
+        // The full view remains valid. A later open or write can supply the index.
+      } finally {
+        this.upgrading.delete(key)
+      }
+    })
+  }
 
   /** Writes a journal's WAL header off the host's thread before reading it in commits (`WalPrimer`). */
   private readonly primer = new WalPrimer()
@@ -626,7 +643,7 @@ export class LiveRecords {
    * read (a cold journal's opening is `journalOpened`, which keeps a releasing journal from tidying it); a window's
    * view waits for the release instead.
    */
-  async cold(id: string, { releasing, refused, passive }: ColdOptions = {}): Promise<{ journal: ColdJournal; snapshot: LiveSnapshot; still: () => boolean } | undefined> {
+  async cold(id: string, { releasing, refused, passive, pageRequests }: ColdOptions = {}): Promise<{ journal: ColdJournal; snapshot: LiveSnapshot; still: () => boolean } | undefined> {
     const listed = this.recovered.get(id)
     const readable = () => !!listed && this.recovered.get(id) === listed && !this.stopping() && !this.residents.has(id) && !this.reading.has(id) && (releasing || !this.releasing.has(id))
     // Why it isn't read cold, for a search: what's under way passes, what the journal is doesn't.
@@ -639,7 +656,7 @@ export class LiveRecords {
       const path = join(this.dependencies.root, `${id}.sqlite`)
       const scanned = turnIndexWhole(path) ? undefined : await this.readers.scan(path).catch(() => undefined)
       if (!readable()) return busy()
-      journal = await inSlices(ColdJournal.opening(this.dependencies.root, id, scanned, passive), undefined, () => this.stopping())
+      journal = await inSlices(ColdJournal.opening(this.dependencies.root, id, scanned, passive, pageRequests), undefined, () => this.stopping())
     } catch (error) {
       // Cut by the host's stop: the opening closed what it opened, and nothing's wrong with the journal.
       if (error instanceof StepsStopped) return busy()
@@ -669,6 +686,7 @@ export class LiveRecords {
       else refused?.({ kind: "busy" })
       return undefined
     }
+    if (pageRequests && !passive && journal.requestBoundary === undefined) this.prepareFacts(journal, readable)
     const unloaded = this.unloaded.get(id)
     if (!unloaded) return { journal, still: readable, snapshot: afterRestart(saved, this.dependencies.root, (provider) => this.dependencies.driver(provider)?.backgroundStop.kind === "ends-with-turn") }
     const session = unloaded.commands ? { ...saved.session, commands: unloaded.commands } : saved.session

@@ -31,6 +31,8 @@ export interface AcpQueuedPrompt {
 interface AcpConversationBase {
   hasSessionQuestions?: boolean
   history?: LiveSnapshot["history"]
+  /** Exact receipts survive eviction alongside the requests the window kept. */
+  releasedReceipts?: string[]
   releasedTurns?: ReleasedTurn[]
   /**
    * The native session the next reply goes on in: the one a start bound, or

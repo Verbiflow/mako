@@ -12,7 +12,7 @@ import { buildTurnIndex, coldScan, journalRowSteps, readTurnIndex } from "./live
  */
 /** About a megabyte of a long session's entries: a part the host takes in within a few milliseconds. */
 const ENTRIES_PER_PART = 150
-const AskSchema = z.lazy(() => z.object({ id: z.number(), path: z.string(), withLog: z.boolean(), scan: z.literal(true).optional() }))
+const AskSchema = z.lazy(() => z.object({ id: z.number(), path: z.string(), withLog: z.boolean(), scan: z.literal(true).optional(), factsRevision: z.int().nonnegative().optional() }))
 
 exitWhenStopped()
 parentPort?.on("message", (message) => {
@@ -32,12 +32,10 @@ parentPort?.on("message", (message) => {
       const indexed = readTurnIndex(db)
       const scan = indexed ?? coldScan(db)
       db.exec("COMMIT")
-      if (!indexed) {
-        try {
-          db.exec("PRAGMA query_only=OFF")
-          buildTurnIndex(db, scan)
-        } catch { /* walked again at its next cold open */ }
-      }
+      try {
+        db.exec("PRAGMA query_only=OFF")
+        buildTurnIndex(db, scan, ask.factsRevision)
+      } catch { /* walked again at its next cold open */ }
       // Closed before the answer goes: the opening that waits on it reads the file at once, and a connection still
       // closing here (the last one checkpoints and removes the log) would have it find the file locked.
       db.close()

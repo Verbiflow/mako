@@ -334,7 +334,7 @@ export interface PendingPrompt {
 interface DeliveryInput {
   session: Pick<LiveSessionState, "status">
   blocks: Entry[]
-  history?: Pick<LiveHistoryWindow, "earlierRequests">
+  history?: Pick<LiveHistoryWindow, "earlierRequests" | "pagedRequests">
   requests?: LiveRequest[]
   pendingPrompts?: PendingPrompt[]
   /** Read from its device's copy, that device being off: nothing starts here, so every message waits in the queue. */
@@ -515,7 +515,7 @@ function deliveryOf(requests: readonly LiveRequest[]) {
 
 export function promptDelivery(input: DeliveryInput): PromptDelivery {
   const { ids: accepted, waiting: held, delivering } = deliveryOf(input.requests ?? NO_REQUESTS)
-  const pending = input.pendingPrompts?.length ? input.pendingPrompts.filter((prompt) => !accepted.has(prompt.id)) : []
+  const pending = input.pendingPrompts?.length ? input.pendingPrompts.filter((prompt) => !accepted.has(prompt.id) && !(input.history?.pagedRequests && input.history.earlierRequests.includes(prompt.id))) : []
   const waiting: PendingPrompt[] = pending.length ? [...held, ...pending] : held
   const canStart =
     !input.copy && (input.session.status === "ready" || input.session.status === "starting")

@@ -61,6 +61,8 @@ export const LiveHistoryReadSchema = z.lazy(() => z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("snapshot"), wide: z.literal(true).optional(), passive: PassivePage.optional(), via: FinPath.optional(),
     // A selection in this window may use the desktop's watched view. Removed before forwarding.
     opening: z.literal(true).optional(),
+    // Opt in to receiving completed requests with their prompt pages. Older hosts ignore this.
+    pageRequests: z.literal(true).optional(),
     // The reader may acknowledge two recently saved shows from this owner. Neither digest grants a read.
     outputs: z.union([z.literal(true), z.array(z.string().regex(/^[a-f0-9]{64}$/)).max(2)]).optional(),
     // Only an authenticated direct passive head can certify the live prefix of a prior view.
@@ -71,7 +73,8 @@ export const LiveHistoryReadSchema = z.lazy(() => z.discriminatedUnion("kind", [
     ifCurrent: z.object({ token: z.string().uuid(), revision: z.number().int().nonnegative() }).optional(),
     pack: HistoryPackSchema.optional(), lean: LeanPage.optional(), why: ReadCause.optional() }),
   z.object({ kind: z.literal("earlier"), passive: PassivePage.optional(), via: FinPath.optional(), token: z.string().uuid(), before: LiveHistoryCursorSchema,
-    lean: LeanPage.optional() }),
+    // This window already holds the complete receipt list for this token.
+    receiptPrefix: z.literal(true).optional(), lean: LeanPage.optional() }),
   z.object({ kind: z.literal("range"), token: z.string().uuid(), from: LiveHistoryCursorSchema, to: LiveHistoryCursorSchema }),
   z.object({ kind: z.literal("detail"), token: z.string().uuid(), at: LiveHistoryAddressSchema }),
   /** The bytes an entry of the view was read from (`EntryOriginal`): its record's, and the stream lines it names. */
@@ -99,11 +102,15 @@ export interface LiveHistoryWindow {
    * native base now shows it or its page is not loaded. They are on screen
    * even though no delivered block carries their id. */
   earlierRequests: string[]
+  /** Every earlier id is an exact receipt. Its completed request travels with its prompt. */
+  pagedRequests?: true
+  omittedSettled?: { count: number; through: number }
   before: LiveHistoryCursor | null
 }
 
 /** Earlier pages carry content only, never a second copy of old controls. */
 export interface LiveHistoryPage {
+  promptRows?: LiveSnapshot["requests"]
   blocks: Entry[]
   base: ThreadPage | null
   history: LiveHistoryWindow

@@ -72,6 +72,39 @@ name and a prompt with a file shows the words above it. A released turn keeps
 this label separately because its placeholder loses line breaks and may cut a
 message short.
 
+### Completed requests on a cold open
+
+A local window can ask for `pageRequests` when opening a journal. For at least 1,000 completed requests,
+the owner can send the newest 32 and every request whose prompt is visible. The window recognizes this
+by `history.pagedRequests`. It keeps every earlier request ID as a receipt even after unloading the transcript.
+Earlier pages carry the missing rows in `promptRows` from the same read transaction. Newer rows already
+held by the window win. For a paged view, the window may send `receiptPrefix` on an earlier read.
+The owner then sends the turn offset and an empty earlier ID list. The window keeps the snapshot's
+ordered IDs and uses the offsets to insert just this page between retained requests. A live update
+that replaces the array requires a fresh order check. Older owners ignore the hint, and older
+windows, jumps and unpaged reads still get the full prefix. A change to a missing row or a replacement queue calls for a fresh snapshot.
+
+Review also gets every earlier request with changed files, plus requests with two ready checkpoints
+whose file counts are still unknown. Earlier pages skip these retained rows and the window uses the
+original request IDs to restore their order. When more than half the requests qualify for Review,
+the owner sends the full list. This keeps the oldest changed turn, its prompt, file counts and position available
+before scrolling. The usage popover counts omitted settled turns and their journal positions from
+`history.omittedSettled`. As earlier pages load, their own counts take over. A count that settles on
+an unloaded request causes a fresh read.
+
+At 1,000 requests the journal builds `prompt_facts` once. Subsequent writes update changed requests
+inside their journal transaction. At open, the owner checks eligibility and matches the compact IDs
+against the turn index in stored order. Journal, turn index and request facts revisions (rows 1, 2 and
+4 of `progress`) must agree. On upgrade the first read serves full requests immediately. Only if those rows qualify
+does a reader worker rebuild missing or stale facts, rechecking the revision before committing. A failed proof falls back to full requests. Ordinary model settings,
+mode and turn change records are supported. A pending change count on a completed turn is safe.
+Pending or interrupted work, steers, split prompts, grants, attachments, transfers, forks and native bases
+keep the full list. So do agent reads, shared and passive views, and older readers. An older owner ignores
+the optional hint. The two kinds of reader get separate view tokens, even at the same revision.
+
+Run `npx tsx --tsconfig tsconfig.scripts.json scripts/test-paged-requests.ts` for rollback, concurrent writes,
+mixed readers, paging and receipt checks.
+
 ### The prompt index
 
 A long Thread's window holds its newest pages, so the navigator once drew only the questions on them. It now draws

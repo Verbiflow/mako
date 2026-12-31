@@ -73,6 +73,7 @@ export async function readLiveSnapshot(id: string, conditional: boolean | "check
       // Without a view to resume, open at the head so the desk can show a saved page.
       const epoch = opening && !held.hydrated && !held.history && !from ? undefined : held?.epoch
       const page = selected(await readLiveValue<LiveHistorySnapshot>(id, { kind: "snapshot", epoch,
+        ...!held?.elsewhere && !placedView(id) && { pageRequests: true },
         ...opening && { opening: true },
         ...confirmCopy?.history && { confirmCopy: confirmCopy.history.token },
         ...why && { why },
@@ -128,8 +129,64 @@ export function retainLiveDetails(snapshot: LiveSnapshot): LiveSnapshot {
   return { ...snapshot, blocks, base }
 }
 
-/** Prepend content only. Historical control/receipt state is never authoritative. */
-export function prependLiveHistory<T extends Pick<LiveSnapshot, "blocks" | "base" | "history">>(current: T, page: LiveHistoryPage): T {
+type Requests = LiveSnapshot["requests"]
+
+// The snapshot owns this immutable prefix for the life of its token.
+// A replacement array from a live batch must prove its order again.
+const receiptOrders = new WeakMap<string[], { positions: Map<string, number>; ordered: WeakSet<Requests> }>()
+
+function requestPage(rows: Requests, history: NonNullable<LiveSnapshot["history"]>, page: LiveHistoryPage) {
+  const receipts = history.earlierRequests
+  let order = receiptOrders.get(receipts)
+  if (!order) {
+    order = { positions: new Map(receipts.map((id, index) => [id, index])), ordered: new WeakSet() }
+    receiptOrders.set(receipts, order)
+  }
+  const { positions, ordered } = order
+  const start = page.history.turnStart
+  const end = history.turnStart
+  const position = (request: Requests[number]) => positions.get(request.id) ?? receipts.length
+  let requests = rows
+  if (!ordered.has(rows) && rows.some((row, i) => i > 0 && position(row) < position(rows[i - 1]!))) {
+    // Keep newly appended requests after the prefix in their arrival order.
+    requests = rows.toSorted((a, b) => position(a) - position(b))
+  }
+  function boundary(turn: number): number {
+    let lo = 0
+    let hi = requests.length
+    while (lo < hi) {
+      const mid = Math.floor((lo + hi) / 2)
+      if (position(requests[mid]!) < turn) lo = mid + 1
+      else hi = mid
+    }
+    return lo
+  }
+
+  if (start < 0 || start > end || end > receipts.length) throw new Error("Invalid history turn range.")
+  const left = boundary(start)
+  const right = boundary(end)
+  const gap = new Map(requests.slice(left, right).map(row => [row.id, row]))
+  let omittedSettled = history.omittedSettled
+  for (const request of page.promptRows ?? []) {
+    const index = position(request)
+    if (index < start || index >= end) throw new Error("Unexpected request in earlier history.")
+    if (gap.has(request.id)) continue
+    gap.set(request.id, request)
+    if (omittedSettled && request.changes?.state === "settled")
+      omittedSettled = { count: omittedSettled.count - 1, through: omittedSettled.through - request.changes.through }
+  }
+  const arriving = receipts.slice(start, end).map(id => {
+    const row = gap.get(id)
+    if (!row) throw new Error("Missing request in earlier history.")
+    return row
+  })
+  const merged = requests.slice(0, left).concat(arriving, requests.slice(right))
+  ordered.add(merged)
+  return { requests: merged, omittedSettled }
+}
+
+/** Prepend the missing content without replacing any newer request or control. */
+export function prependLiveHistory<T extends Pick<LiveSnapshot, "blocks" | "base" | "history"> & { requests?: LiveSnapshot["requests"] }>(current: T, page: LiveHistoryPage): T {
   const before = current.history?.before
   if (!before || !page.history || page.history.token !== current.history?.token ||
       page.history.blockEnd !== before.blocks ||
@@ -139,8 +196,17 @@ export function prependLiveHistory<T extends Pick<LiveSnapshot, "blocks" | "base
   const base = current.base && page.base ? {
     ...current.base, entries: [...page.base.entries, ...current.base.entries], start: page.base.start, hasEarlier: page.base.hasEarlier,
   } : current.base
+  // A batch may already have supplied a newer row. Never replace it with the pinned one.
+  let requests = current.requests
+  let omittedSettled = current.history?.omittedSettled
+  if (current.history?.pagedRequests && requests) {
+    const merged = requestPage(requests, current.history, page)
+    requests = merged.requests
+    omittedSettled = merged.omittedSettled
+  }
   return { ...current, base, blocks: [...page.blocks, ...current.blocks],
-    history: { ...current.history, blockStart: page.history.blockStart, turnStart: page.history.turnStart, before: page.history.before } }
+    ...requests && { requests },
+    history: { ...current.history, omittedSettled, blockStart: page.history.blockStart, turnStart: page.history.turnStart, before: page.history.before } }
 }
 
 /** A page can begin halfway through an answer. Copy reads its missing prefix
@@ -158,7 +224,7 @@ async function readCompleteLiveAnswer(id: string | undefined, exchange: Exchange
   const following = projectAcp(current).exchanges[1]?.id
   let answer = exchange
   while (!answer.prompt && view.history?.before) {
-    const page = await readLiveValue<LiveHistoryPage>(current.key, { kind: "earlier", token: view.history.token, before: view.history.before })
+    const page = await readLiveValue<LiveHistoryPage>(current.key, { kind: "earlier", token: view.history.token, before: view.history.before, receiptPrefix: view.history.pagedRequests })
     view = prependLiveHistory(view, page)
     const exchanges = projectLive(view).exchanges
     const index = following ? exchanges.findIndex(item => item.id === following) - 1 : exchanges.length - 1

@@ -13,7 +13,7 @@ import {
   settingsForSend,
   type ComposerTarget,
 } from "@/state/composer-settings"
-import { applyLiveSnapshot, holdsPrompt, readLive } from "@/state/live-recovery"
+import { applyLiveSnapshot, readLive } from "@/state/live-recovery"
 import { getMako } from "@/lib/bridge"
 import type { Entry } from "@mako/sessions/entries"
 import { hostInterruption, isHostReconnectingError } from "@mako/host/contracts/host-connection"
@@ -40,7 +40,7 @@ import { savedAttachment } from "@/lib/draft-persistence"
 import { newDraftKey, projectApexId, type ProjectDraft } from "./project-draft"
 import { draftsStore, projectDraftKey, restoreEmptyDraft, retainRejectedDraft } from "@/state/drafts"
 import { restorePendingPlan, takePendingPlan, withNativePlan } from "@/state/plan-choice"
-import { beginDelivery, commandId, deliveryState, durableAttachments, messageRequestId, pendingMessages, refusedDelivery, saveMessage, settleMessage, startRecovery, type OutboxCommand } from "@/state/message-outbox"
+import { beginDelivery, commandId, deliveryState, durableAttachments, hasMessageReceipt, messageRequestId, pendingMessages, refusedDelivery, saveMessage, settleMessage, startRecovery, type OutboxCommand } from "@/state/message-outbox"
 
 export type AcpStartOptions = Omit<
   NonNullable<Parameters<ReturnType<typeof getMako>["liveStart"]>[2]>,
@@ -384,7 +384,7 @@ function adoptStart(starting: StartingAcpConversation, snapshot: LiveSnapshot, i
   // What the window holds once it took the answer: the batches that came while the start was out, replayed on it, can
   // carry a prompt the answer doesn't (its request, or a steer the host took), and one staged beside it shows twice.
   const held = acpStore.get().conversations[snapshot.session.id] ?? snapshot
-  for (const prompt of pending ?? []) if (!holdsPrompt(held, prompt.id)) stagePrompt(snapshot.session.id, prompt)
+  for (const prompt of pending ?? []) if (!hasMessageReceipt(held, prompt.id)) stagePrompt(snapshot.session.id, prompt)
   if (snapshot.session.id === starting.key) return
   const owner = acpStore.get().conversations[snapshot.session.id]
   if (owner?.kind === "live") promotions.get(starting.key)?.finish(owner)

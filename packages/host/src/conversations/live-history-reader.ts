@@ -5,7 +5,7 @@ import type { SessionPublication } from "../threads/index.js"
 import { publishedWork } from "./fin-window.js"
 import type { LiveRequest, LiveSnapshot } from "../contracts/live-conversations.js"
 import { HISTORY_VIEW_EXPIRED, type LiveHistoryAddress, type LiveHistoryRead, type LiveHistoryChunk, type LiveHistoryCursor } from "../contracts/live-history.js"
-import { HISTORY_READ_EXPIRED, HistoryCursorError, HistoryRecords, HistoryVersions, arrayBlocks, countedBefore, historyCapture, historyPage, historyRange, isPartial, type FinGrant, type HeldCounts, type HistoryBlocks, type HistoryRequest, type PageCounts, type HistoryValue } from "../contracts/history-pages.js"
+import { HISTORY_READ_EXPIRED, HistoryCursorError, HistoryRecords, HistoryVersions, arrayBlocks, countedBefore, historyCapture, historyPage, historyRange, isPartial, shownRequests, type FinGrant, type HeldCounts, type HistoryBlocks, type HistoryRequest, type PageCounts, type HistoryValue } from "../contracts/history-pages.js"
 import type { ColdJournal } from "./live-journal.js"
 import { nativeHistoryRevision } from "./native-history.js"
 import { coveredAttachments, cutOffRequests, IMAGE_ROWS, mergedBaseSteps } from "./stream-merging.js"
@@ -144,7 +144,7 @@ export interface ColdView {
   /** Revalidate the journal and its native record, and take the current roster. */
   recheck?(): Promise<LiveSnapshot | undefined>
 }
-type ColdOpener = (passive: boolean) => Promise<ColdView | undefined>
+type ColdOpener = (passive: boolean, pageRequests: boolean) => Promise<ColdView | undefined>
 
 function blocksOf(view: View): HistoryBlocks {
   return view.cold ?? arrayBlocks(view.snapshot.blocks)
@@ -390,7 +390,8 @@ export class LiveHistoryReader {
 
   capture(snapshot: LiveSnapshot, from?: LiveHistoryCursor, opened?: ColdView, passive = false): LiveSnapshot {
     const held = [...this.views].find(([, view]) => view.id === snapshot.session.id &&
-      view.snapshot.epoch === snapshot.epoch && view.snapshot.revision === snapshot.revision)
+      view.snapshot.epoch === snapshot.epoch && view.snapshot.revision === snapshot.revision &&
+      view.cold?.requestBoundary === opened?.journal.requestBoundary)
     let token = held?.[0] ?? randomUUID()
     let view: View
     if (held) {
@@ -414,7 +415,13 @@ export class LiveHistoryReader {
     }
     this.touchView(token, view, passive)
     if (!held) this.added(view)
-    return historyCapture(token, view.snapshot, this.versions, from, this.pageBlocks(view))
+    const captured = historyCapture(token, view.snapshot, this.versions, from, this.pageBlocks(view))
+    const history = captured.history
+    if (!history || view.cold?.requestBoundary === undefined) return captured
+    const earlier = shownRequests(view.cold.earlierPrompts(history.blockStart, history.blockEnd))
+    const review = view.cold.reviewBefore(history.blockStart)
+    return { ...captured, history: { ...history, pagedRequests: true, omittedSettled: review.totals },
+      requests: [...shownRequests(review.requests), ...earlier, ...captured.requests] }
   }
 
   async read(id: string, input: LiveHistoryRead, snapshot: () => Promise<LiveSnapshot | null>, coldOpen?: ColdOpener, offer?: OutputOffer, published?: SessionPublication, grant?: FinGrant, scope?: string): Promise<LiveHistoryChunk> {
@@ -423,7 +430,8 @@ export class LiveHistoryReader {
     const path: HistorySource = {}
     try {
       const { frame, value } = await this.records.read(id, input, remote,
-        request => this.readValue(id, request, snapshot, coldOpen, published, path), grant)
+        request => this.readValue(id, request, snapshot, coldOpen, published, path,
+          !remote && !published && !grant && !scope), grant)
       let prefix: Pick<LiveHistoryChunk, "prefix" | "shift" | "resident"> | undefined
       const unchanged = !!value && "kind" in value && value.kind === "unchanged"
       // The evidence speaks for the transcript alone, so files and the check of a held view can come with it.
@@ -547,8 +555,8 @@ export class LiveHistoryReader {
   }
 
   /** Opening and paging a long journal each take a few tens of milliseconds. Give each a turn of its own. */
-  private async openCold(open: ColdOpener, passive: boolean): Promise<ColdView | undefined> {
-    const cold = await open(passive)
+  private async openCold(open: ColdOpener, passive: boolean, pageRequests = false): Promise<ColdView | undefined> {
+    const cold = await open(passive, pageRequests)
     if (cold) await new Promise((resolve) => setImmediate(resolve))
     return cold
   }
@@ -562,7 +570,7 @@ export class LiveHistoryReader {
     return work
   }
 
-  private async readValue(id: string, input: HistoryRequest, snapshot: () => Promise<LiveSnapshot | null>, coldOpen: ColdOpener | undefined, published: SessionPublication | undefined, path: HistorySource): Promise<HistoryValue> {
+  private async readValue(id: string, input: HistoryRequest, snapshot: () => Promise<LiveSnapshot | null>, coldOpen: ColdOpener | undefined, published: SessionPublication | undefined, path: HistorySource, local: boolean): Promise<HistoryValue> {
     let value: HistoryValue | undefined
     if (input.kind === "snapshot") {
       // One nothing holds in memory is read where its journal lies, and isn't read in for a window to look at it.
@@ -575,7 +583,7 @@ export class LiveHistoryReader {
         if (prior.cold?.current() && fresh && fresh.threadId === prior.snapshot.threadId && fresh.sessionId === prior.snapshot.sessionId &&
             isDeepStrictEqual(fresh.parent, prior.snapshot.parent)) checked = fresh
       } else if (coldOpen) {
-        cold = await (input.passive ? this.openPassive(id, coldOpen) : this.openCold(coldOpen, false))
+        cold = await (input.passive ? this.openPassive(id, coldOpen) : this.openCold(coldOpen, false, local && !input.via && !!input.pageRequests))
       }
       // Read in meanwhile (its `loaded` came before this view was held): a view must not pin a journal a host writes.
       if (cold && !cold.still()) {
@@ -587,7 +595,7 @@ export class LiveHistoryReader {
       if (!captured) value = null
       else {
         const held = input.ifCurrent && this.views.get(input.ifCurrent.token)
-        if (held?.id === id && input.epoch !== undefined && held.snapshot.epoch === input.epoch && captured.epoch === input.epoch &&
+        if (held?.id === id && held.cold?.requestBoundary === cold?.journal.requestBoundary && input.epoch !== undefined && held.snapshot.epoch === input.epoch && captured.epoch === input.epoch &&
             held.snapshot.revision === captured.revision && captured.revision === input.ifCurrent?.revision &&
             sameRoster(held.snapshot, captured)) {
           if (cold && held.cold !== cold.journal) cold.journal.close()
@@ -599,7 +607,8 @@ export class LiveHistoryReader {
       const current = this.views.get(input.token)
       const prior = current ? undefined : [...this.views].find(([, view]) => view.id === id && view.prior?.includes(input.token))
       const view = current ?? prior?.[1]
-      if (!view || view.id !== id) throw new Error(HISTORY_VIEW_EXPIRED)
+      if (!view || view.id !== id || (view.cold?.requestBoundary !== undefined &&
+          (!local || (input.kind === "earlier" && (input.passive || input.via))))) throw new Error(HISTORY_VIEW_EXPIRED)
       path.source = prior ? "prior-roster" : "retained"
       this.touchView(prior?.[0] ?? input.token, view, input.kind === "earlier" && !!input.passive)
       if (input.kind === "prompts") value = await this.prompts.index(id, input.token, view.snapshot, blocksOf(view), input.before)
@@ -627,7 +636,9 @@ export class LiveHistoryReader {
           }
         }
         value = input.kind === "range" ? historyRange(input.token, view.snapshot, input.from, input.to, this.versions, this.pageBlocks(view))
-          : historyPage(input.token, view.snapshot, input.before, this.versions, this.pageBlocks(view))
+          : historyPage(input.token, view.snapshot, input.before, this.versions, this.pageBlocks(view), input.receiptPrefix)
+        if (view.cold?.requestBoundary !== undefined)
+          value = { ...value, promptRows: shownRequests(view.cold.earlierPrompts(value.history.blockStart, value.history.blockEnd, input.kind === "earlier")) }
       }
       else if (input.kind === "original") value = await this.original(view.snapshot, blocksOf(view), input.at)
       else value = await this.detail(view, input.at)
