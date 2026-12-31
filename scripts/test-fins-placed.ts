@@ -1435,6 +1435,51 @@ async function apiRunTreeKeepsToItsPlaces(): Promise<void> {
   }
 }
 
+async function placedFinReplacement(): Promise<void> {
+  const cloud = account()
+  const harnesses = ["codex", "claude"]
+  const logins = [{ name: "old" }, { name: "replacement" }]
+  const lead = await device(cloud, "Laptop", () => "Noted.", { harnesses })
+  const owner = await device(cloud, "Studio", () => "Done.", {
+    accounts: { claude: logins },
+    resumesUnderAccount: ["claude"],
+  })
+  try {
+    const apex = await lead.world.apex("codex", "full")
+    const children: { child: string; conversation: string }[] = []
+    for (const name of ["header", "footer"]) {
+      const fin = started(await lead.world.agents.start(apex.caller, {
+        brief: { objective: "Check the " + name }, harness: "claude", account: "old", name,
+        place: "device:Studio", cwd: lead.world.root, clientKey: name,
+      }))
+      await owner.world.settle(40, 20_000)
+      const launch = owner.world.launches.at(-1)!
+      assert.equal(launch.account, "old")
+      children.push({ child: fin.child!, conversation: launch.conversation })
+    }
+    started(await lead.world.agents.start(apex.caller, {
+      brief: { objective: "Check the layout" }, harness: "codex", name: "layout", cwd: lead.world.root, clientKey: "layout",
+    }))
+    await lead.world.settle(40, 20_000)
+    logins.shift()
+    const move = (clientKey: string) => lead.world.agents.move(apex.caller, { all: true, harness: "claude", account: "replacement", clientKey })
+    const before = owner.world.launches.length
+    // The lead no longer offers Claude. Only the owner needs it to change these pins.
+    harnesses.pop()
+    const answer = await move("replace")
+    assert.ok("moved" in answer, JSON.stringify(answer))
+    assert.deepEqual(answer.moved.map(row => row.child).sort(), children.map(row => row.child).sort())
+    assert.deepEqual(answer.left?.map(row => [row.name, row.refused]), [["layout", "unknown-harness"]])
+    for (const { conversation } of children) assert.equal(owner.world.live.pinnedAccount(conversation, "claude"), "replacement")
+    const repeated = await move("replace")
+    assert.deepEqual(repeated, { ...answer, deduped: true })
+    assert.equal(owner.world.launches.length, before, "changing idle Fins launches no work")
+  } finally {
+    await lead.close()
+    await owner.close()
+  }
+}
+
 async function placedFinAccounts(): Promise<void> {
   const cloud = account()
   let saved = "login:" + "a".repeat(64)
@@ -2677,6 +2722,7 @@ const CASES = {
   "two-sessions": aPlacedFinsNewestSessionOnItsDevice,
   "api-run": apiRunTreeKeepsToItsPlaces,
   "placed-account": placedFinAccounts,
+  "placed-replacement": placedFinReplacement,
   "lead-model": placedFinRunsOnItsLeadsModel,
   peers: finsOnTwoDevicesTalk,
   "peer-intent": peerIntent,

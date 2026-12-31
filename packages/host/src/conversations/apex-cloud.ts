@@ -132,6 +132,8 @@ export function machinePlaceLink(link: () => NoticeLink | null, fetching: typeof
     self: async () => undefined,
     devices: async () => [],
     call: async (target, channel, args, how) => {
+      if (channel === "mako:agents-move")
+        throw new Error("From the cloud, you can’t change a Fin’s harness or account on another host. Ask the person to choose it in the Fin’s own Thread. Its work stays there.")
       if (target.kind === "cloud") return cloudCall(link, fetching, target.thread, channel, args, how?.child)
       const [caller, input] = args
       // From the cloud the account relays a list, a read, a message, an answer or a stop of a Fin on a device; anything
