@@ -703,7 +703,12 @@ assert.deepEqual({ ...settingsInput(["settings", "read", "--key", "k"]) }, { act
   const door = (await client.listTools()).tools.find((each) => each.name === "automation")
   assert.equal(z.object({ type: z.string() }).loose().parse(door?.inputSchema.properties?.definition).type, "object")
   assert.ok(!JSON.stringify(door?.inputSchema).includes("$ref"), "no recursive JSON union")
-  const definition = { id: "nightly", name: "Nightly", prompt: { objective: "Sweep", doneWhen: ["swept"] }, triggers: [{ kind: "schedule", cron: "0 3 * * *" }] }
+  const definition = {
+    id: "nightly", name: "Nightly", prompt: { objective: "Sweep", doneWhen: ["swept"] }, triggers: [{ kind: "schedule", cron: "0 3 * * *" }],
+    outputs: [{ name: "Daily report", file: "daily.html" }], thread: "new", to: "new", start: { place: "here", whenAway: ["wait"] },
+  }
+  assert.deepEqual(AutomationDefinitionSchema.parse(definition).outputs, definition.outputs)
+  assert.equal(AutomationDefinitionSchema.safeParse({ ...definition, start: { place: "here", whenAway: ["cloud", "wait"] } }).success, false)
   await client.callTool({ name: "automation", arguments: { action: "create", definition, why: "Sweeps nightly.", clientKey: "door" } })
   assert.deepEqual(handed, [{ action: "create", definition, why: "Sweeps nightly.", clientKey: "door" }])
   const refused = await client.callTool({ name: "automation", arguments: { action: "create", definition: "not one", clientKey: "door2" } })
