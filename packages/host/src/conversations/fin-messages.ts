@@ -304,6 +304,7 @@ export class FinMessages {
     if (pictures) text = `${text}\n\n${pictures}`
     const full = this.handoffs.fullNote(edge, input)
     const sent = await this.reach.withFiles(request, files, () => this.deliveries.deliver(edge, request, text, attachments, { kind: "agent", session: SessionIdSchema.parse(apex.session) }, deliver, false, {
+      fromParent: !apex.away,
       closes,
       ...(preserveQuestions && { preserveQuestions: true }),
       ...(passedOnGrants ? { passedOn: passedOnGrants } : { refs: attached }),

@@ -21,6 +21,7 @@ export interface StatusFinFacts {
   harness: string
   /** Its model, reasoning and fast lane in words, else its model's ID. */
   runsOn?: string
+  recovery?: string
   where?: string
   unconfirmed?: string
   /** A cloud Fin last known working whose machine a passive look found asleep, in words. */
@@ -92,7 +93,7 @@ function finRow(fin: StatusFinFacts, detail: boolean, now: number, oneRepository
     name: fin.name,
     state,
     ...(wait && { wait }),
-    ...(why && { why }),
+    ...((why || fin.recovery) && { why: [why, fin.recovery].filter(Boolean).join(" ") }),
     on: fin.runsOn ? `${fin.harness} · ${fin.runsOn}` : fin.harness,
     ...(fin.where && { where: fin.where }),
     age: age(now - fin.startedAt),

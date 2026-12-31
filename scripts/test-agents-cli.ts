@@ -55,10 +55,14 @@ esac
 echo "The agents stand-in for grok answers --version and agent stdio, not: $*" >&2
 exit 2
 `, { mode: 0o755 })
+  // The pinned CLI login must exist for the same-harness account check. The stand-in needs only its public identity.
+  const login = join(home, "grok.json")
+  await writeFile(login, JSON.stringify({ fixture: { email: "fixture@example.com" } }))
   const env: NodeJS.ProcessEnv = {
     ...withoutAccounts(process.env),
     ...pointNowhere("grok").env,
     HOME: home,
+    GROK_AUTH_PATH: login,
     MAKO_DATA_ROOT: dataRoot,
     MAKO_WEB_SOCKET: location.socket,
     // Use the scripted executable at the front of PATH, even on a host with pinned builds.

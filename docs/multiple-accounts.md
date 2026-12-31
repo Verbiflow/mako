@@ -761,6 +761,17 @@ account can have another name. A saved login ID resolves to exactly one local
 name and stays bound to that identity at launch. An account-only move keeps the
 model. Review a turn with an unknown sign-in outcome before moving the Fin.
 
+A saved login can still be refused by the provider. For a local Fin whose pinned
+login failed a plan, permission or sign-in check, `agents_status` gives the parent
+the exact `agents_move` call to list logins. A new `agents_send` still delivers
+normally and includes the same guidance in its receipt. Sending does not switch
+accounts. The lookup lists available alternatives with the exact call for each.
+Ask in the parent Thread so the person can choose from a phone. Use only the
+affected child IDs, leave stopped Fins alone and send fresh direction after
+the move. For example, if the person chooses the listed `default` login for
+the Fin named `build`, use `agents_move {"child":"build","harness":"claude","account":"default"}`.
+The harness can request approval for the lookup and the move.
+
 With `all: true`, each Fin’s host checks the requested harness and login independently.
 A device can move several Fins even if the device making the request lacks that harness.
 The result lists each Fin that stayed behind under `left` and says why.

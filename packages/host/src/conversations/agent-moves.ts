@@ -219,7 +219,7 @@ export class AgentMoves {
       return { refused: "unavailable", why: `The pinned login changed. ${await this.models.accountOptions(from, checkedModel)}` }
     const changing = input.account !== undefined && (account !== pinned || approvedLogin !== owner)
     if (same && !retunes && !changing) {
-      const detail = input.account === undefined ? await this.models.accountOptions(from, checkedModel, pinned) : ""
+      const detail = input.account === undefined ? await this.models.accountOptions(from, checkedModel, pinned, edge.child) : ""
       return { child: edge.child, name, from, harness: from, state: "here", hears: `${name} is on ${label} already. ${pinned ? "Its account stays pinned." : "It follows the active account."} ${detail}`.trim() }
     }
     if (account === undefined) {
