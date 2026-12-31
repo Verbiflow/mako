@@ -22,6 +22,7 @@ interface ThreadActToolDeps {
   /** A host call through the table every client calls: Rename, Archive and Part of an Apex as the app presses them. */
   invoke(channel: "mako:thread-rename" | "mako:thread-archive" | "mako:apex-file" | "mako:apex-unfile" | "mako:thread-mark", args: unknown[]): Promise<JsonValue | undefined>
   gate: AgentAskGate
+  proposeModel?(id: string, model: string): ThreadActResult
   /**
    * Keeps the binding of the public API run whose tree a conversation's Thread is in on that Thread itself, so it keeps
    * the key's limits wherever it's filed; nothing for the person's own Threads.
@@ -56,6 +57,10 @@ export class ThreadActTool {
     if (named && "why" in named) return { refused: "no-thread", why: named.why }
     const conversationId = own ?? named?.conversation
     if (!conversationId) return { refused: "no-thread", why: "Name the conversation (--conversation), or call it from a Thread's shell." }
+    if (input.action === "model") {
+      if (!own) return { refused: "not-yours", why: "Only the active agent can propose its own model." }
+      return this.#deps.proposeModel?.(own, input.model ?? "") ?? { refused: "unavailable", why: "This host cannot propose a model." }
+    }
     if (input.action === "rename" && !input.title?.trim()) return { refused: "no-title", why: "Rename needs a title." }
     const op = namedUuid(`thread act\0${caller.kind === "agent" ? caller.session : "person"}\0${input.clientKey}`)
     // Marks are the list's own bookkeeping, as the menu's Status and Mark as unread: they go at once, at any access.

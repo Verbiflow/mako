@@ -1,4 +1,4 @@
-import { AgentAskSchema } from "./agent-asks.js"
+import { AgentAskSchema, ModelProposalSchema } from "./agent-asks.js"
 import { LiveQuestionSchema } from "./live-questions.js"
 import { ApprovalResponseSchema, NativeApprovalDecisionSchema, NativeApprovalIdentitySchema, sameNativeApproval } from "./approval-response.js"
 import { SessionSettingsSchema } from "@mako/sessions/settings"
@@ -324,6 +324,7 @@ export const ConversationControlSchema = z.lazy(() => z.object({
   /** New episodes and phases use a new wire field so older hosts can still read the rest of the journal. */
   pendingCompactionRecovery: CompactionRecoverySchema.optional(),
   /** What its agent asked the person to let it do through Mako's tools, until they answer (`LiveAsks`). */
+  modelDecision: z.object({ proposal: ModelProposalSchema, allow: z.boolean() }).optional(),
   asks: z.array(AgentAskSchema).max(32).optional(),
   merges: z
     .array(

@@ -98,6 +98,16 @@ const html = (node: Parameters<typeof renderToStaticMarkup>[0]) => renderToStati
 const answersOf = (markup: string, attr: string) => [...markup.matchAll(new RegExp(`<button[^>]*${attr}="([^"]+)"[^>]*>(.*?)</button>`, "g"))].map((match) => [match[1]!, match[2]!.replace(/<kbd[^>]*>.*?<\/kbd>/g, "").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim()])
 const text = (markup: string) => markup.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim()
 
+{
+  const model = ask({ kind: "model", request: crypto.randomUUID(), binding: crypto.randomUUID(), model: "second", scope: "here" })
+  const card = agentAskCard(CONVERSATION, model, "Harness")
+  assert.equal(wantLine(card), "Wants to use second from the next message")
+  assert.equal(choice(card, "allow").label, "Use model")
+  assert.equal(choice(card, "keep").label, "Keep current model")
+  assert.equal(await choice(card, "keep").choose(), true)
+  assert.deepEqual(answers.at(-1), { conversation: CONVERSATION, ask: model.id, allow: false })
+}
+
 // 1. A move to the cloud: its words, Keep here and Move to the cloud reaching the host.
 {
   const move = ask({ kind: "move", move: "m-1", handsOff: false })

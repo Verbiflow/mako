@@ -156,8 +156,14 @@ export function openAgentTools({ late, live, projectVariables, config, fixtureDe
     tell: tellAgent,
     asked: join(environment.dataRoot, "thread-moves-asked.json"),
   })
-  // Rename, Archive and Restore for an agent's `thread` and `mako thread`, through the calls the app's menu makes.
+  // Discovery should never run just because an agent suggested a model. Approval verifies the login's catalog.
+  live.asks.models = (id, harness) => {
+    if (apiRunOfConversation(id)) return []
+    const profile = harnesses.profiles.held(harness)
+    return profile?.available && !profile.signInRequired && !profile.stale && !profile.listingFailed ? profile.models : []
+  }
   late.threadActs = new ThreadActTool({
+    proposeModel: (id, model) => live.asks.proposeModel(id, model, agentAsks),
     conversationOf: (session) => threads.store?.conversationsOf(session).at(-1),
     named: (ref) => (threads.store ? conversationNamed(threads.store, ref) : { conversation: ref }),
     threadOf: (id) => threads.store?.journalPlacement(id)?.thread,
@@ -406,6 +412,15 @@ export function openAgentTools({ late, live, projectVariables, config, fixtureDe
     else await proposalCards.decide(want.of, want.proposal, false, "ask")
   }
   late.agentAsks.runs = {
+    model: async (id, want) => {
+      const session = live.session(id)
+      const settings = live.asks.modelSettings(id, want)
+      if (!session || !settings) throw new Error("This proposal expired. Keep the current model and continue.")
+      const resolved = await harnesses.profiles.resolveLaunch(session.harness, session.cwd, settings, {
+        account: live.pinnedAccount(id, session.harness, "move"), exactModel: want.model,
+      })
+      if (resolved?.model !== want.model) throw new Error("This choice changed. Keep the current model and ask again.")
+    },
     command: async (id, want, ask) => {
       const agents = late.conversations?.agents
       if (!agents) throw new Error("This host's agents aren't open.")

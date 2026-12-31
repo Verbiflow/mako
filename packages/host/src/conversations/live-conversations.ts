@@ -1891,7 +1891,8 @@ export class LiveConversations {
     request.attachments = this.assets.retainPrompt(sources, request.id)
     bindAttachments(request, sources)
     const previousSnapshot = resident.snapshot
-    const control = request.continues?.auto || request.preserveQuestions ? conversationControl(resident) : retireQuestionsForInput(conversationControl(resident), request.id)
+    const pending = this.asks.takeModel(resident, conversationControl(resident), request)
+    const control = request.continues?.auto || request.preserveQuestions ? pending : retireQuestionsForInput(pending, request.id)
     // A fork's first request is the version of the prompt it was made before: kept with its ancestry, and indexed.
     const ancestry = control.ancestry
     const first = ancestry && ancestry.firstRequest === undefined && !request.continues?.auto && !resident.snapshot.requests.length ? { ...ancestry, firstRequest: request.id } : undefined
@@ -3167,6 +3168,12 @@ export class LiveConversations {
     const current = () => this.records.get(id) === resident && resident.generation === generation && resident.driver === driver &&
       resident.lastDispatch === attempt && conversationControl(resident).activeBindingId === binding
     const stop = async () => {
+      const control = conversationControl(resident)
+      const cleared = this.asks.takeModel(resident, control)
+      if (cleared !== control) {
+        resident.snapshot = { ...resident.snapshot, control: cleared }
+        this.flush(resident)
+      }
       if (why === "person") this.stopHolds(id)
       accepted?.(id)
       // Stop in the wait before Mako continues a dropped turn is the answer as it is pressed: the goal's pause below

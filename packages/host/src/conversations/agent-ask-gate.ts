@@ -61,7 +61,7 @@ export class AgentAskGate {
     }
     // Own this choice before its action starts; failure never removes and recreates a durable ask.
     const outcome = Promise.resolve().then(() => this.#run(conversationId, ask.want, ask.id)).then<AgentAskAnswer>(() => {
-      const settled = this.#asks.settle(conversationId, id)
+      const settled = this.#asks.settle(conversationId, id, allow)
       return settled ? { outcome: "answered", ask: id, allow: true, want: ask.want } : { outcome: "missing", ask: id }
     })
     this.#allowing.set(key, outcome)

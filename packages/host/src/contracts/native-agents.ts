@@ -58,6 +58,7 @@ export const FinAskSchema = z.lazy(() => z.object({
    * from this ask. Its options only decline; a surface offers a way to the change, or says where it is.
    */
   review: AskReviewSchema.optional(),
+  personOnly: z.literal(true).optional(),
   /** Values for environment variables (an agent's `variables` ask): its card takes each before its allow, which carries none. */
   provide: VariablesProvideSchema.optional(),
 }))

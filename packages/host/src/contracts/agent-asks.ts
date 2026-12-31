@@ -89,12 +89,22 @@ export type VariablesWant = z.infer<typeof VariablesWantSchema>
 export const VariablesProvideSchema = VariablesWantSchema.pick({ names: true, scope: true, cwd: true, thread: true, server: true, signIn: true, repository: true, machine: true })
 export type VariablesProvide = z.infer<typeof VariablesProvideSchema>
 
+export const ModelProposalSchema = z.object({
+  kind: z.literal("model"),
+  model: z.string().min(1).max(300),
+  request: z.string().uuid(),
+  binding: z.string().uuid(),
+  scope: z.string(),
+})
+export type ModelProposal = z.infer<typeof ModelProposalSchema>
+
 /**
  * What an agent below full access asks the person to let it do through Mako's tools, kept in its conversation's control
  * (`ConversationControl.asks`), so a restart keeps it and the desk, the web app and the phone read one fact. The person
  * answers on any of them (`mako:agent-ask-answer`, on the conversation's owner).
  */
 export const AgentAskWantSchema = z.lazy(() => z.union([LegacyProposalSchema, z.discriminatedUnion("kind", [
+  ModelProposalSchema,
   /**
    * Move to the cloud, or to another of the person's devices (`to`, by its ID and name). `handsOff`: its Thread works in
    * its own worktree; otherwise it goes onto its own branch first, once its turns end.
@@ -171,6 +181,8 @@ export function agentAskLine(want: AgentAskWant): string {
     case "back":
       if (want.kind === "back" && !want.to) return localWords("Wants to bring this Thread back to your Mac")
       return `Wants to move this Thread to ${want.to?.name ?? "the cloud"}`
+    case "model":
+      return `Wants to use ${want.model} from the next message`
     case "rename":
       return `Wants to rename this Thread to ${want.title}`
     case "archive":
@@ -211,7 +223,7 @@ export function namesWords(names: readonly string[]): string {
  */
 export function personOnlyAsk(want: AgentAskWant): boolean {
   if (want.kind === "command") return want.commands.some(({ command }) => commandWords(command) !== command.trim())
-  return want.kind === "proposal" || want.kind === "variables"
+  return want.kind === "model" || want.kind === "proposal" || want.kind === "variables"
 }
 
 const RUN_OUT_ASKS = { wait: "wait for the reset", ask: "ask you" } as const

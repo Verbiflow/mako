@@ -1,8 +1,15 @@
-import { AGENT_ASK_ALLOW, AGENT_ASK_KEEP, PROPOSAL_ELSEWHERE, personOnlyAsk, type AgentAsk } from "../contracts/agent-asks.js"
+import { isDeepStrictEqual } from "node:util"
+import { createHash } from "node:crypto"
+import { optionAccepts, type SessionModel } from "@mako/sessions/settings"
+import type { ConversationControl } from "../contracts/conversation-control.js"
+import type { LiveRequest } from "../contracts/live-conversations.js"
+import type { ThreadActResult } from "../contracts/thread-tools.js"
+import type { AgentAskGate } from "./agent-ask-gate.js"
+import { AGENT_ASK_ALLOW, AGENT_ASK_KEEP, PROPOSAL_ELSEWHERE, personOnlyAsk, type AgentAsk, type ModelProposal } from "../contracts/agent-asks.js"
 import { agentAskWords } from "../contracts/agent-ask-words.js"
 import type { PendingAsk } from "../contracts/live-questions.js"
 import type { LivePermissionResponse } from "../contracts/providers-acp.js"
-import type { LiveAccess } from "./live-runtime.js"
+import type { LiveAccess, Resident } from "./live-runtime.js"
 
 /** An agent's asks of the person, kept in its conversation's control: saved before the agent hears `asked`, gone once answered. */
 export class LiveAsks {
@@ -14,6 +21,62 @@ export class LiveAsks {
    */
   answering: ((conversationId: string, ask: string, allow: boolean) => Promise<void>) | undefined
   constructor(host: LiveAccess) { this.host = host }
+
+  /** Only exact, available choices on the current harness. An empty catalog grants nothing. */
+  models?: (id: string, harness: string) => readonly SessionModel[]
+
+  private choice(resident: Resident, model: string): ModelProposal | undefined {
+    const { session, requests } = resident.snapshot
+    const control = this.host.control(resident)
+    const binding = control.bindings.find(item => item.id === control.activeBindingId)
+    const source = requests.at(-1)
+    if (!binding || !source || source.pause || !["dispatching", "completed"].includes(source.status)) return undefined
+    if (requests.some(item => item.status === "held" || item.status === "queued" || item.status === "uncertain")) return undefined
+    const current = session.settings ?? binding.tuning
+    if (current?.model === model || !model || model.length > 300) return undefined
+    const target = this.models?.(session.id, session.harness).find(item => item.id === model)
+    if (!target || target.unavailable || target.variants?.length || (target.launchId && target.launchId !== model)) return undefined
+    for (const [id, value] of Object.entries(current?.options ?? {})) {
+      const option = target.options.find(item => item.id === id)
+      if (!option || option.disabledReason || option.change === "launch" || !optionAccepts(option, value)) return undefined
+    }
+    const scope = createHash("sha256").update(JSON.stringify([session.id, session.harness, binding.account, binding.approvedLogin, session.executionContext?.account, session.currentMode, current, binding.tuning])).digest("hex")
+    return { kind: "model", request: source.id, binding: binding.id, model, scope }
+  }
+
+  proposeModel(id: string, model: string, gate: AgentAskGate): ThreadActResult {
+    const resident = this.host.require(id)
+    const want = this.choice(resident, model)
+    if (!want || resident.snapshot.requests.at(-1)?.status !== "dispatching" || resident.stopping)
+      return { refused: "unavailable", why: "Propose an available model on this harness during a running turn with no waiting messages." }
+    const control = this.host.control(resident)
+    const open = control.asks?.find(item => item.want.kind === "model")
+    if (control.modelDecision || (open && !isDeepStrictEqual(open.want, want)))
+      return { refused: "failed", why: "This turn already proposed a model. Leave the choice to the person." }
+    const ask = gate.ask(id, want)
+    return { outcome: "asked", ask: ask.id, next: "Only the person can approve this. Finish your turn normally. Approval starts no work." }
+  }
+
+  /** The account, access mode and current settings must still be the ones the person saw. */
+  modelSettings(id: string, proposal: ModelProposal) {
+    const resident = this.host.require(id)
+    if (!isDeepStrictEqual(this.choice(resident, proposal.model), proposal)) return undefined
+    const binding = this.host.control(resident).bindings.find(item => item.id === proposal.binding)
+    return { ...(resident.snapshot.session.settings ?? binding?.tuning), model: proposal.model }
+  }
+
+  /** Consume with admission, after fingerprinting the caller's original input so a retry still finds its receipt. */
+  takeModel(resident: Resident, control: ConversationControl, request?: LiveRequest): ConversationControl {
+    const decision = control.modelDecision
+    if (!decision && !control.asks?.some(item => item.want.kind === "model")) return control
+    const next = decision?.allow ? decision.proposal : undefined
+    if (next && request?.status === "queued" && !request.tuning && !request.pause && !request.continues && !request.review && !request.wake &&
+        resident.snapshot.requests.at(-1)?.status === "completed") {
+      request.tuning = this.modelSettings(resident.snapshot.session.id, next)
+    }
+    const asks = control.asks?.filter(item => item.want.kind !== "model")
+    return { ...control, modelDecision: undefined, asks: asks?.length ? asks : undefined }
+  }
 
   /** An answer to the ask, as an approval's choice names it: `allow` lets it go. */
   async answer(id: string, ask: string, response: LivePermissionResponse): Promise<void> {
@@ -57,15 +120,22 @@ export class LiveAsks {
   }
 
   /** Takes the ask out, once: a repeat of an answer finds nothing. */
-  settle(id: string, ask: string): AgentAsk | undefined {
+  settle(id: string, ask: string, allow = false): AgentAsk | undefined {
     const resident = this.host.load(id)
     if (!resident) return undefined
     const control = this.host.control(resident)
     const found = control.asks?.find((item) => item.id === ask)
     if (!found) return undefined
     const asks = control.asks?.filter((item) => item !== found)
-    resident.snapshot = { ...resident.snapshot, control: { ...control, asks: asks?.length ? asks : undefined } }
-    this.host.flush(resident)
+    const previous = resident.snapshot
+    const modelDecision = found.want.kind === "model" ? { proposal: found.want, allow } : control.modelDecision
+    resident.snapshot = { ...previous, control: { ...control, modelDecision, asks: asks?.length ? asks : undefined } }
+    try {
+      this.host.flush(resident)
+    } catch (error) {
+      resident.snapshot = previous
+      throw error
+    }
     return found
   }
 }

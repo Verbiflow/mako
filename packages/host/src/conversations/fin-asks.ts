@@ -58,7 +58,7 @@ export function sameWords(a: string, b: string): boolean {
 
 /** What only the person answers, whatever its Apex's access: a proposal approved where it's shown, a value they type. */
 export function personOnly(ask: FinAsk | undefined): boolean {
-  return Boolean(ask?.review || ask?.provide)
+  return Boolean(ask?.personOnly || ask?.review || ask?.provide)
 }
 
 /**
@@ -67,7 +67,7 @@ export function personOnly(ask: FinAsk | undefined): boolean {
  * isn't on full access."). It once read "(yours to answer: only the person gives it)", which the person found clumsy.
  */
 export function theirsLine(ask: FinAsk | undefined, why: string): string {
-  if (personOnly(ask)) return ask?.review ? "Only you can approve this." : "Only you can provide this."
+  if (personOnly(ask)) return ask?.provide ? "Only you can provide this." : "Only you can approve this."
   return `It's yours to answer, since ${why}.`
 }
 
@@ -78,7 +78,7 @@ export function nativeAsk(pending: PendingAsk): FinAsk {
     : pending.questions.length === 1
       ? pending.questions[0].options.map((option) => ({ label: option.label.slice(0, 200), ...(option.description && { detail: option.description.slice(0, 600) }) }))
       : []
-  return { kind: pending.kind, id: pending.request, ...(options.length && { options: options.filter((option) => option.label).slice(0, ASK_OPTIONS) }), ...(pending.named && { named: true as const }), ...(pending.review && { review: pending.review }), ...(pending.provide && { provide: pending.provide }) }
+  return { kind: pending.kind, id: pending.request, ...(options.length && { options: options.filter((option) => option.label).slice(0, ASK_OPTIONS) }), ...(pending.personOnly && { personOnly: true as const }), ...(pending.named && { named: true as const }), ...(pending.review && { review: pending.review }), ...(pending.provide && { provide: pending.provide }) }
 }
 
 /**
