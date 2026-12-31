@@ -2251,6 +2251,8 @@ export class LiveJournal implements Sleeper {
     // for the host's life with its connection and its log (2026-11-12: 68 journals, 80 MB, after 60 opens).
     this.baseRows = []
     this.stagedBase = undefined
+    // The log also holds the paged requests by identity. Keeping it here would make close wait for its own references.
+    this.log = undefined
     const tidy = () => {
       if (this.untidy) return
       if (ahead && !compact && paged) dropRowsAhead(this.path)

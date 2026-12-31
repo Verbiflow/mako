@@ -238,6 +238,11 @@ const host = (conversationMemory: { bytes: number; recent: number; sweepMs: numb
     conversationMemory,
     dormantMs,
   })
+// The idle turn starts the sweep. It may still be waiting on the worker to hold journals for close.
+async function swept(live: LiveConversations) {
+  await idle()
+  await live["records"]["paging"]
+}
 const owner = host({ bytes: 0, recent: 1, sweepMs: 0 })
 let restarted: LiveConversations | undefined
 let asking: LiveConversations | undefined
@@ -253,7 +258,7 @@ try {
   await owner.close(ids[0]!)
   const left = owner.snapshot(ids[0]!)
   await owner.close(ids[1]!)
-  await idle()
+  await swept(owner)
   assert.deepEqual(
     pick(owner.residency().memory),
     { loaded: 2, unloaded: 1 },
@@ -261,7 +266,7 @@ try {
   )
   const plain = (value: LiveSnapshot | null) => JSON.parse(JSON.stringify(value))
   assert.deepEqual(plain(owner.snapshot(ids[0]!)), plain(left), "An unloaded conversation comes back exactly as it left")
-  await idle()
+  await swept(owner)
   assert.deepEqual(pick(owner.residency().memory), { loaded: 2, unloaded: 1 }, "Reading one makes it the most recent")
   assert.equal(owner.summaries().length, 3, "An unloaded conversation is still listed")
   assert.equal(owner.summaries().find((summary) => summary.session.id === ids[1])?.session.status, "closed")
@@ -269,7 +274,7 @@ try {
 
   restarted = host({ bytes: 1024 * 1024 * 1024, recent: 0, sweepMs: 0 })
   for (const id of ids) restarted.snapshot(id)
-  await idle()
+  await swept(restarted)
   assert.deepEqual(pick(restarted.residency().memory), { loaded: 3, unloaded: 0 }, "Under budget nothing goes, closed or ready")
   assert.equal(restarted.snapshot(ids[2]!)?.session.status, "ready")
   assert.ok(
@@ -303,7 +308,7 @@ try {
   asking = host({ bytes: 0, recent: 0, sweepMs: 0 })
   asking.asks.raise(ids[0]!, { id: "ask-1", at: 1, want: { kind: "back" } })
   for (const id of ids.slice(1)) asking.snapshot(id)
-  await idle()
+  await swept(asking)
   const records = asking["records"]
   assert.ok(records.has(ids[0]!), "a conversation with an open ask stays in memory")
   assert.ok(!records.has(ids[1]!) && !records.has(ids[2]!), "while the others go")
@@ -312,7 +317,7 @@ try {
   assert.ok(!records.has(ids[1]!))
   asking.asks.settle(ids[0]!, "ask-1")
   asking.snapshot(ids[1]!)
-  await idle()
+  await swept(asking)
   assert.ok(!records.has(ids[0]!), "answered, it goes as any other")
   console.log(
     "Live retention: lazy background history, fresh activation, window and host memory bounded by size and recency at idle, pinned work kept, and exact reload verified"

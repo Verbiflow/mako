@@ -60,6 +60,33 @@ for (const readBack of [false, true]) {
 // A journal whose history's entries were paged, closed with nothing else holding them, goes.
 const root = mkdtempSync(join(tmpdir(), "mako-pager-release-"))
 try {
+  // The log tracks requests by identity, including the paged copies substituted after a commit.
+  const id = randomUUID()
+  const folder = join(root, "requests")
+  for (const reopen of [false, true]) {
+    const journal = new LiveJournal(folder, id)
+    let released = false
+    const held = (() => {
+      const snapshot: LiveSnapshot = reopen ? journal.read()! : {
+        session: { id, harness: "test-provider", cwd: root, status: "ready", connection: "disconnected", modes: [], currentMode: null, configOptions: [] },
+        revision: 1, createdAt: 1, base: null, blocks: [], permissions: [],
+        requests: [{ id: randomUUID(), text, attachments: [], status: "completed", createdAt: 1 }],
+      }
+      if (!reopen) journal.commit(snapshot)
+      assert.equal(snapshot.requests[0]!.text, text)
+      journal.pageRequests(snapshot.requests, 0, 1, Infinity, () => true)
+      assert.ok(isPaged(snapshot.requests[0]!))
+      void journal.close().then(() => { released = true })
+      return snapshot.requests.slice()
+    })()
+    gc()
+    await new Promise<void>(resolve => setImmediate(resolve))
+    assert.equal(released, false, "a reader still holds the paged request")
+    assert.equal(held[0]!.text, text, "the request stays readable after close")
+    held.length = 0
+    assert.ok(await settles(() => released), "the closed journal's log must not keep its own paged requests alive")
+  }
+
   for (const restored of [false, true]) {
     const id = randomUUID()
     const journal = new LiveJournal(join(root, "journal"), id)
