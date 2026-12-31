@@ -3,6 +3,8 @@ import { randomUUID } from "node:crypto"
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { setFlagsFromString } from "node:v8"
+import { runInNewContext } from "node:vm"
 import type { ThreadPage } from "@mako/sessions"
 import type { Entry } from "@mako/sessions/entries"
 import { LiveConversations } from "@mako/host/conversations/live-conversations"
@@ -111,8 +113,13 @@ try {
   const readIn = live.readIn([working.id, letGo.id], "read in Fins to resume")
   await readIn
   assert.ok(live.loaded(working.id) && live.loaded(letGo.id), "both are read in")
+  const released = new WeakRef(live.held(letGo.id)!)
   assert.ok(live.letGo(letGo.id), "one is let go again, as the memory budget lets one go")
   await new Promise((resolve) => setTimeout(resolve, 100))
+  setFlagsFromString("--expose-gc")
+  const collect: () => void = runInNewContext("gc")
+  collect()
+  assert.equal(released.deref(), undefined, "a blocked window must not retain an unloaded conversation through the queue")
   assert.equal(working.native.reads, 0, "a conversation read in for its own work doesn't read its history while a window's is read")
   assert.equal(letGo.native.reads, 0, "nor does one let go")
 
