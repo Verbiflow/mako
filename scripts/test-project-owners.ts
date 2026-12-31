@@ -352,6 +352,20 @@ try {
       state = { ...confirmed, replacement: { ...confirmed.replacement, deviceId: crypto.randomUUID() } }
       await assert.rejects(loser.open().lookup(loser.folder, account))
       state = confirmed
+      // Reopen both journals from disk. Only the placement change above is simulated.
+      await winner.world.restart()
+      await loser.world.restart()
+      winner.store.here = winner.world.store
+      loser.store.here = loser.world.store
+      const restarted = winner.world.store
+      const originalExecution = restarted.execution.bind(restarted)
+      restarted.execution = key => key === placed.session ? { ...execution, generation: 3 } : originalExecution(key)
+      assert.equal((await winner.open().lookup(winner.folder, account)).thread, placed.thread)
+      assert.equal((await loser.open().lookup(loser.folder, account)).admission, stale)
+      assert.equal(await winner.open().localDraft(winner.folder, account), priorDraft)
+      assert.equal(await loser.open().localDraft(loser.folder, account), otherDraft)
+      assert.equal(peer.world.store.journalPlacement(draft.conversation)?.thread, old.thread)
+      assert.equal(owner.world.store.journalPlacement(id)?.thread, thread)
       assert.equal(a.world.prompts.length + b.world.prompts.length, before + 1)
     }
     if (cause === "release") {
