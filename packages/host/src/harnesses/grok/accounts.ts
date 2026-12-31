@@ -180,7 +180,7 @@ async function readGrokBilling(processes: DiscoveryProcesses, env: NodeJS.Proces
  * What would sign Grok in as someone else than the account's file: a key, a token, or an outside sign-in program and
  * the tokens it hands over (1.0.106's `GROK_AUTH_PROVIDER_*`). Grok takes any of them over its own sign-in.
  */
-const AUTH_ENV = ["XAI_API_KEY", "GROK_CODE_XAI_API_KEY", "GROK_AUTH", "GROK_AUTH_PROVIDER_COMMAND", "GROK_AUTH_PROVIDER_ACCESS_TOKEN", "GROK_AUTH_PROVIDER_REFRESH_TOKEN"]
+export const GROK_AUTH_ENV = ["XAI_API_KEY", "GROK_CODE_XAI_API_KEY", "GROK_AUTH", "GROK_AUTH_PROVIDER_COMMAND", "GROK_AUTH_PROVIDER_ACCESS_TOKEN", "GROK_AUTH_PROVIDER_REFRESH_TOKEN"] as const
 
 /**
  * Each account Mako keeps is one auth file in its own folder: Grok locks the
@@ -234,15 +234,15 @@ async function managedAccounts(root: AccountRoot, selection: string | null): Pro
   return accounts
 }
 
+/** The default login, billing and turns must all see the same Grok home and sign-in. */
+export function grokLoginEnvironment(base: NodeJS.ProcessEnv) {
+  const env: NodeJS.ProcessEnv & { GROK_HOME: string } = { ...base, GROK_HOME: grokHome(base) }
+  for (const key of GROK_AUTH_ENV) delete env[key]
+  return env
+}
+
 async function accountEnv(root: AccountRoot, selection: string | null, base: NodeJS.ProcessEnv): Promise<NodeJS.ProcessEnv> {
-  const env = { ...base }
-  // The default account is Grok's own sign-in, the one its row names: a key left in the environment would run every
-  // session as someone the person never chose. A key they mean is an account of its own (`withApiKeyAccounts`).
-  for (const key of AUTH_ENV) delete env[key]
-  // Every account shares the home Mako reads, named to Grok: left unset, a CLI that takes its home from the system's
-  // profile folder (on Windows the known folder, whatever USERPROFILE says) could run in another home than the one
-  // Mako lists and reads sessions from.
-  env.GROK_HOME = grokHome(base)
+  const env = grokLoginEnvironment(base)
   await mkdir(env.GROK_HOME, { recursive: true })
   if (!selection || selection === "default") return env
   if (!existsSync(root.dir("grok", selection)))
@@ -255,12 +255,11 @@ async function accountEnv(root: AccountRoot, selection: string | null, base: Nod
 
 /** Grok's own browser sign-in, written to the account's file; a new folder, or the file of an account whose login lapsed. */
 async function prepareAccountLogin(root: AccountRoot, { name, renew }: AccountLoginTarget): Promise<AccountLoginLaunch> {
-  const base = childProcessEnv(process.env)
+  const base = grokLoginEnvironment(childProcessEnv(process.env))
   const executable = grokExecutable(base)
   if (!executable) throw new Error("Grok isn't installed. Install it, then sign in.")
   const dir = renew ? await root.renewal("grok", name, "Grok") : await root.started("grok", name, async (made) => made)
   const env: NodeJS.ProcessEnv = { ...base, GROK_AUTH_PATH: join(dir, "auth.json"), GROK_DISABLE_AUTOUPDATER: "1" }
-  for (const key of AUTH_ENV) delete env[key]
   return { kind: "command", executable, args: ["login", "--oauth"], env, paste: "address" }
 }
 
@@ -277,14 +276,10 @@ async function accountUsage(root: AccountRoot, processes: DiscoveryProcesses, na
     if (claim) throw new ProbeDeferred()
     return { status: "unavailable", detail: "Install Grok to see its usage" }
   }
-  let env: NodeJS.ProcessEnv
   if (name === "default") {
     if ((await fileLogin(grokAuthPath(process.env)))?.email === undefined) return { status: "missing-credentials" }
-    env = base
-  } else {
-    if (!existsSync(accountAuthPath(root, name))) return { status: "missing-credentials" }
-    env = await accountEnv(root, name, base)
-  }
+  } else if (!existsSync(accountAuthPath(root, name))) return { status: "missing-credentials" }
+  const env = await accountEnv(root, name, base)
   try {
     return parseGrokBilling(await readGrokBilling(processes, env, claim))
   } catch (error) {
@@ -430,7 +425,7 @@ export function grokAccountCapability(root: AccountRoot, processes: DiscoveryPro
     provider: "grok",
     mode: "selectable",
     nativeLogin: true,
-    label: "Grok",
+    label: "Grok Build",
     keyName: "xAI API key",
     keyModels: { url: "https://api.x.ai/v1", auth: "bearer" },
     loginCommand: "grok login",
@@ -465,7 +460,7 @@ export function grokAccountCapability(root: AccountRoot, processes: DiscoveryPro
       },
     },
     refreshForExport: async name => { await read(name, true) },
-    shownReads: { everyMs: 5 * 60_000, reason: "Each read of its billing starts a Grok agent and opens a session on it." },
+    shownReads: { everyMs: 5 * 60_000, reason: "Each billing check starts a Grok agent." },
     deviceAccounts: {
       read: name => grokCloudSignIn.export(name === "default" ? process.env : { GROK_AUTH_PATH: accountAuthPath(root, name) }),
       identity(payload) {
@@ -489,8 +484,7 @@ export function grokAccountCapability(root: AccountRoot, processes: DiscoveryPro
 
 /** A key session cannot pick up the active Grok subscription's session token. */
 export async function grokKeyEnvironment(key: string, base: NodeJS.ProcessEnv, dir: string): Promise<NodeJS.ProcessEnv> {
-  const env = { ...base }
-  for (const variable of AUTH_ENV) delete env[variable]
+  const env = grokLoginEnvironment(base)
   await mkdir(dir, { mode: 0o700, recursive: true })
   return { ...env, XAI_API_KEY: key, GROK_AUTH_PATH: join(dir, "auth.json") }
 }

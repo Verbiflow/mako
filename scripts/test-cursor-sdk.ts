@@ -1,3 +1,4 @@
+import { AppKeySchema } from "@mako/host/contracts/thread-environments"
 import assert from "node:assert/strict"
 import {
   compactionSummary,
@@ -718,6 +719,7 @@ console.log("cursor sdk: steer and send outlive the request deadline, cancel doe
     stateRoot: () => root,
     home: root,
     client: (options) => {
+      assert.ok(options.env.CURSOR_API_KEY === "key_fixture_0123456789abcdef", "a project cannot replace the selected SDK account")
       childEvent = options.onEvent
       return client
     },
@@ -731,6 +733,10 @@ console.log("cursor sdk: steer and send outlive the request deadline, cancel doe
   let failureKind: string | undefined
   try {
     await driver.start(root, admitted("cursor", {
+      threadEnvironment: {
+        app: AppKeySchema.parse("folder-0000000000000000"), host: "example.localhost", port: 30920, ports: 10, dataDir: root,
+        variables: { CURSOR_API_KEY: "project" },
+      },
       conversationId: id,
       emit(event) {
         if (event.type === "live-update" && event.update.kind === "event") {

@@ -31,7 +31,7 @@ A harness is one definition (`HarnessDefinition`, `packages/host/src/harnesses/h
 
 Where each installed harness stands on the steps a check can read (a dash: only the enforcing test can tell):
 
-| Step | Claude Code | Codex | Cursor | OpenCode | Grok | Devin | Antigravity |
+| Step | Claude Code | Codex | Cursor | OpenCode | Grok Build | Devin | Antigravity |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | Vocabulary | yes | yes | yes | yes | yes | yes | yes |
 | Saved history | yes | yes | yes | yes | yes | yes | yes |
@@ -55,7 +55,7 @@ Where each installed harness stands on the steps a check can read (a dash: only 
 - Codex, versions: tested 0.180.0, oldest 0.142.0
 - Cursor, versions: tested 1.7.0, no oldest proven, bundled @cursor/sdk
 - OpenCode, versions: tested 2.6.7, oldest 2.0.0
-- Grok, versions: tested 1.0.116, oldest 0.2.97
+- Grok Build, versions: tested 1.0.116, oldest 0.2.97
 - Devin, versions: tested 3000.18.13, no oldest proven
 - Antigravity, versions: tested 1.6.4, oldest 1.5.15
 - Cursor, pinned build: none: it runs on the bundled @cursor/sdk
@@ -67,7 +67,7 @@ Each entry: what it asks, the field that declares it, and what proves it on the 
 
 ### Sessions
 
-| Entry | Asks | Declared in | Proven by | Claude Code | Codex | Cursor | OpenCode | Grok | Devin | Antigravity |
+| Entry | Asks | Declared in | Proven by | Claude Code | Codex | Cursor | OpenCode | Grok Build | Devin | Antigravity |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | Start | A new session in a folder, on the account admission chose, with the start's own work run ahead while a cloud machine boots. | `live.start`, `live.launchEnvironment`, `live.startPrefetch` | session flows `first-turn`; `test:seventh-harness` | proven | proven | proven | proven | proven | proven | proven |
 | Resume | Reopening its session in a new process, as the next message after Mako closed it does. | `live.resume` | session flows `restart`; decode pairs `resumed`, `resumed-turn` | proven | proven | proven | proven | proven | proven | proven |
@@ -78,7 +78,7 @@ Each entry: what it asks, the field that declares it, and what proves it on the 
 
 ### Turn control
 
-| Entry | Asks | Declared in | Proven by | Claude Code | Codex | Cursor | OpenCode | Grok | Devin | Antigravity |
+| Entry | Asks | Declared in | Proven by | Claude Code | Codex | Cursor | OpenCode | Grok Build | Devin | Antigravity |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | Queue | Messages sent while a turn runs, held and sent in order as the next prompts. | Mako's own for every harness: the live driver's `prompt` | `scripts/test-message-queue.ts` | proven | proven | proven | proven | proven | proven | proven |
 | Steer | A message sent into the running turn: how it reaches the agent, and when the agent hears it. | `live.steering` (`hears`) | session flows `steer`; decode pairs `steered-shell`; `scripts/probe-steer-semantics.ts` | proven | proven | proven | proven | proven | proven | proven |
@@ -92,7 +92,7 @@ Each entry: what it asks, the field that declares it, and what proves it on the 
 
 ### Streaming and rendering
 
-| Entry | Asks | Declared in | Proven by | Claude Code | Codex | Cursor | OpenCode | Grok | Devin | Antigravity |
+| Entry | Asks | Declared in | Proven by | Claude Code | Codex | Cursor | OpenCode | Grok Build | Devin | Antigravity |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | Text | The reply's text as it arrives. | `rendering.text` | every recording, replayed by `test-harness-definitions.ts` | proven | proven | proven | proven | proven | proven | proven |
 | Thinking | The model's thinking, where the harness hands it over. | `rendering.thinking` | the recordings that show it, replayed by `test-harness-definitions.ts` | proven | proven | proven | proven | proven | proven | proven |
@@ -102,7 +102,7 @@ Each entry: what it asks, the field that declares it, and what proves it on the 
 
 ### Plans and permissions
 
-| Entry | Asks | Declared in | Proven by | Claude Code | Codex | Cursor | OpenCode | Grok | Devin | Antigravity |
+| Entry | Asks | Declared in | Proven by | Claude Code | Codex | Cursor | OpenCode | Grok Build | Devin | Antigravity |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | Plans | Planning natively, the plan on Mako's plan card, and a reply to it reaching the harness. | `live.planning` | session flows `plan`, `plan-proposed`; decode pairs `plan-mode`; `npm run probe:plan-turn` | proven | proven | proven | proven | proven | proven | proven |
 | Approvals | Asking before acting, and reporting the decision applied. | `live.approvalEvidence`, `live.modes` | `scripts/test-approval-reconciliation.ts`; `test:full-access-questions` | proven | proven | none | declared | proven | proven | declared |
@@ -111,7 +111,7 @@ Each entry: what it asks, the field that declares it, and what proves it on the 
 
 ### Models
 
-| Entry | Asks | Declared in | Proven by | Claude Code | Codex | Cursor | OpenCode | Grok | Devin | Antigravity |
+| Entry | Asks | Declared in | Proven by | Claude Code | Codex | Cursor | OpenCode | Grok Build | Devin | Antigravity |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | Models | Its models through its own discovery, and the one Mako starts on until the person picks. | `profile`, `profile.defaults` | `npm run harness:catalogs`; `test-model-defaults.ts` | proven | proven | proven | default | proven | proven | proven |
 | Reasoning levels | A reasoning level per model. | `models.reasoning` | its recorded catalog (`scripts/fixtures/model-catalogs`) | proven | proven | proven | declared | proven | proven | proven |
@@ -120,7 +120,7 @@ Each entry: what it asks, the field that declares it, and what proves it on the 
 
 ### Usage and limits
 
-| Entry | Asks | Declared in | Proven by | Claude Code | Codex | Cursor | OpenCode | Grok | Devin | Antigravity |
+| Entry | Asks | Declared in | Proven by | Claude Code | Codex | Cursor | OpenCode | Grok Build | Devin | Antigravity |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | Context meter | How full its context window is, and how big. | `usage.context`, `usage.window` | `test-usage-declarations.ts`; `test-harness-usage.ts` | proven | proven | proven | proven | proven | proven | proven |
 | Tokens spent | The tokens a session spent. | `usage.tokens` | `test-usage-declarations.ts`; `test-session-usage.ts` | proven | proven | proven | proven | proven | proven | proven |
@@ -133,7 +133,7 @@ Each entry: what it asks, the field that declares it, and what proves it on the 
 
 ### Accounts and sign-in
 
-| Entry | Asks | Declared in | Proven by | Claude Code | Codex | Cursor | OpenCode | Grok | Devin | Antigravity |
+| Entry | Asks | Declared in | Proven by | Claude Code | Codex | Cursor | OpenCode | Grok Build | Devin | Antigravity |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | Accounts | Which of the person's accounts a session runs as. | `accounts` | `scripts/test-account-threads.ts` | proven | proven | proven | proven | proven | proven | proven |
 | Sign-in | Signing in from Mako: the harness's own login, a pasted key, another kind of account it signs in (`loginKinds`, each asking only for its own fields), or a connection Settings drives. | `accounts` (`prepareAccountLogin`, `loginKinds`, `addApiKey`, `keyModels`), `connection` | `scripts/test-sign-in-pause.ts`; the harness's account tests | proven | proven | proven | proven | proven | proven | proven |
@@ -144,7 +144,7 @@ Each entry: what it asks, the field that declares it, and what proves it on the 
 
 ### The Mako layer
 
-| Entry | Asks | Declared in | Proven by | Claude Code | Codex | Cursor | OpenCode | Grok | Devin | Antigravity |
+| Entry | Asks | Declared in | Proven by | Claude Code | Codex | Cursor | OpenCode | Grok Build | Devin | Antigravity |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | Mako's MCP servers | Mako's servers beside the person's own, so the agent has Mako's tools. | `live.layer.toolServing` | `npm run harness:layer`; `test-mako-layer.ts` | proven | proven | proven | proven | proven | proven | proven |
 | Mako's instructions | Mako's words in the harness's own slot, or Mako's note. | `live.layer.instructions` | `npm run harness:layer`; `test-mako-instructions.ts` | proven | proven | default | proven | default | default | proven |
@@ -156,14 +156,14 @@ Each entry: what it asks, the field that declares it, and what proves it on the 
 
 ### Skills and subagents
 
-| Entry | Asks | Declared in | Proven by | Claude Code | Codex | Cursor | OpenCode | Grok | Devin | Antigravity |
+| Entry | Asks | Declared in | Proven by | Claude Code | Codex | Cursor | OpenCode | Grok Build | Devin | Antigravity |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | Skills | The person's skills loaded as the harness loads them, imported and removed in its folders, and handed over in the prompt where it can't load one. | `skills`, `skillEditing` | session flows `universal-skill` | proven | proven | proven | proven | proven | proven | proven |
 | Subagents | The subagents the harness starts, observed with their progress, and its own agent-starting tools kept from starting any on every Thread with `agents_start`, an Apex's or not, as firmly as the harness allows: refused per call with words naming `agents_start` (a harness that decides each call declares every tool of its that can start an agent, `spawns`), else switched off at launch, else Mako's instructions, with the reason. | `live.nativeAgents`, `live.nativeRouting`, `live.layer.subagents` | session flows `subagent`; decode pairs `subagent`, `subagent-wake`; `test:native-routing`; `test:native-routing-live` | proven | proven | proven | proven | proven | proven | proven |
 
 ### Fork, rewind and attachments
 
-| Entry | Asks | Declared in | Proven by | Claude Code | Codex | Cursor | OpenCode | Grok | Devin | Antigravity |
+| Entry | Asks | Declared in | Proven by | Claude Code | Codex | Cursor | OpenCode | Grok Build | Devin | Antigravity |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | Fork | Forking a conversation at any answer. | `live.fork` | session flows `fork`, `steered-fork` | proven | proven | proven | proven | proven | proven | declared |
 | Rewind | Files put back as they were before a turn. | `features.fileRewind` | `scripts/test-native-rewind.ts`; decode pairs `rewound-turn` | proven | proven | proven | proven | proven | proven | proven |
@@ -172,7 +172,7 @@ Each entry: what it asks, the field that declares it, and what proves it on the 
 
 ### Records and versions
 
-| Entry | Asks | Declared in | Proven by | Claude Code | Codex | Cursor | OpenCode | Grok | Devin | Antigravity |
+| Entry | Asks | Declared in | Proven by | Claude Code | Codex | Cursor | OpenCode | Grok Build | Devin | Antigravity |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | Checkpoint | A digest of the session's source that moves when the session does, so a stale reopen is caught. | `live.resume.checkpoint` | `scripts/test-closed-record-handoff.ts` | proven | proven | proven | proven | proven | proven | proven |
 | Session store | Its saved sessions read into Mako's history and carried with a Thread, in every encoding and layout it writes. | the vocabulary's `storage` and the saved-history reader in `@mako/sessions` | `packages/sessions/test/record-storage.mjs`; decode pairs; `test-follow-convergence.ts` | proven | proven | proven | proven | proven | proven | proven |
@@ -181,7 +181,7 @@ Each entry: what it asks, the field that declares it, and what proves it on the 
 
 ### Install, local and cloud
 
-| Entry | Asks | Declared in | Proven by | Claude Code | Codex | Cursor | OpenCode | Grok | Devin | Antigravity |
+| Entry | Asks | Declared in | Proven by | Claude Code | Codex | Cursor | OpenCode | Grok Build | Devin | Antigravity |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | Install and availability | Finding the harness here, and installing the tested build where it's missing; the person's own install is never run, updated or changed. | `live.available`, `updates` (`pinned`, `install`, `versions.bundled`) | `scripts/test-own-harness-builds.ts`; `test-runtime-updates.ts` | proven | proven | proven | proven | proven | proven | proven |
 | Sealed launches | Where its model is, read from a launch's environment, command line and the files it reads, and what tells its launch apart (its command's names, its installs' files, its scripts, its folders and which a launch must name, its account variables, and `noAccount`: what else would put its sign-in outside its home, a folder derived from the home, a credential file, or a setting every launch gets), so a sealed host (a test's, a bench's or a development world's, `MAKO_SEALED=1`) and a script's launch guard start it only on a stand-in on this computer and outside the user's own home, and the guard's seal keeps every sign-in it reads in a test's own home (docs/development.md, "The seal"). | `runsAs` in `HARNESSES` (`harnesses/harness-list.ts`), and `modelEndpoint` in `harnesses/model-endpoints.ts`, keyed by that list; `npm run generate:host-inputs` writes the seal's copy | `test:real-model-guard`, `test:credential-seal` | proven | proven | proven | proven | proven | proven | proven |
@@ -194,7 +194,7 @@ Each entry: what it asks, the field that declares it, and what proves it on the 
 
 The definition's capability families, each registered with the host. `lacks(reason)`: the harness has none; `notBuilt(reason)`: a gap.
 
-| Family | What it is | Claude Code | Codex | Cursor | OpenCode | Grok | Devin | Antigravity |
+| Family | What it is | Claude Code | Codex | Cursor | OpenCode | Grok Build | Devin | Antigravity |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | `live` | Starts, streams, steers, answers and stops turns, and declares where it stands on each live capability. | yes | yes | yes | yes | yes | yes | yes |
 | `profile` | Its name, models, modes, settings and sign-in state, and the models Mako picks for it until the person does. | yes | yes | yes | yes | yes | yes | yes |
@@ -220,7 +220,7 @@ The definition's capability families, each registered with the host. `lacks(reas
 
 Every field of the definition's `usage`: `implemented(where)`, `harnessLacks(reason)` or `makoLacks(reason)`; after compaction, `byDefault(reason)` when the meter waits for the next reply. `test-usage-declarations.ts` replays every recording and fails on a reading a declaration rules out, or a declared one no recording shows.
 
-| Reading | Claude Code | Codex | Cursor | OpenCode | Grok | Devin | Antigravity |
+| Reading | Claude Code | Codex | Cursor | OpenCode | Grok Build | Devin | Antigravity |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | Context fill | yes | yes | yes | yes | yes | yes | yes |
 | Window size | yes | yes | yes | yes | yes | yes | yes |
@@ -239,7 +239,7 @@ Every field of the definition's `usage`: `implemented(where)`, `harnessLacks(rea
 
 Features more than one harness has, under Mako's one name (`HARNESS_FEATURES`, `packages/host/src/contracts/harness-features.ts`). Declare each in `features`: `native(name, where)` for the harness's own form; `shownAs(via)` shows it, `TOOL_ROWS` shows its tool rows, `makosOwn(note?)` runs Mako's own, `byDefault(reason)` leaves it to the harness, `makoLacks(reason)` is a gap, `harnessLacks(reason)` none. Bold is the harness's own, shown in Mako; "Mako's" runs Mako's own.
 
-| Feature | Mako's own | Claude Code | Codex | Cursor | OpenCode | Grok | Devin | Antigravity |
+| Feature | Mako's own | Claude Code | Codex | Cursor | OpenCode | Grok Build | Devin | Antigravity |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | Goals | Mako asks the agent to continue after each turn until it reports the goal met or says what it needs, or until the goal's tokens reach its budget. | **/goal** | **/goal** | Mako's (its own: goals) | Mako's | **/goal** | Mako's | Mako's |
 | Code review | Mako asks the agent to review the changes without editing them and to end its reply with the findings as data, which the transcript shows as the review's card. | **/code-review, /security-review, /ultrareview** | **/review** | Mako's | **/review** | Mako's | Mako's (its own: /loop) | Mako's |
@@ -266,6 +266,6 @@ What no other harness has, in `unique`: its name, what carries it natively, and 
 | Harness | Feature | Native | In Mako |
 | --- | --- | --- | --- |
 | Cursor | Screen recording | the `recordScreen` tool: start, save or discard a recording of the screen | tool rows: `recordScreen` |
-| Grok | X search | `x_search`, a server-side xAI search of X, reported by its title | tool rows: `x_search` |
-| Grok | Video generation | the `image_to_video` and `reference_to_video` tools; `/imagine-video` | tool rows: `image_to_video`, `reference_to_video` |
-| Grok | Announcements | `_x.ai/announcements/update` | nothing to show: They're xAI's product news for Grok's own pager, so Mako ignores them. |
+| Grok Build | X search | `x_search`, a server-side xAI search of X, reported by its title | tool rows: `x_search` |
+| Grok Build | Video generation | the `image_to_video` and `reference_to_video` tools; `/imagine-video` | tool rows: `image_to_video`, `reference_to_video` |
+| Grok Build | Announcements | `_x.ai/announcements/update` | nothing to show: They're xAI's product news for Grok's own pager, so Mako ignores them. |

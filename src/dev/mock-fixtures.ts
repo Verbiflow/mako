@@ -348,7 +348,7 @@ export const MCP: McpRegistrySnapshot = {
     },
     {
       id: "grok",
-      label: "Grok",
+      label: "Grok Build",
       account: "default",
       available: true,
       source: "grok mcp list --json",

@@ -72,6 +72,10 @@ try {
   let closes = 0
   host.liveDrivers.register({
     ...prototype, provider,
+    steering: { kind: "supported", lands: "step", hears: "next step", via: "fixture", steer: async () => {
+      identities.push("steer")
+      return { kind: "accepted" }
+    } },
     start: async (_cwd, options) => {
       assert.ok(options.accountLaunch, "registry prepares the launch before reaching the adapter")
       identities.push(options.accountLaunch.env.FIXTURE_IDENTITY!)
@@ -95,6 +99,8 @@ try {
   await accounts.select(provider, "two")
   await assert.rejects(accounts.assertLaunch(provider, first), /selected account changed/)
   await assert.rejects(guarded.prompt("binding", "must not spend", [], undefined, dispatch()), /selected account changed/)
+  assert.ok(guarded.steering.kind === "supported")
+  await assert.rejects(guarded.steering.steer("binding", { id: "later", expectedRunId: "running", text: "follow up", attachments: [] }), /selected account changed/)
   assert.deepEqual(identities, ["one", "prompt"], "a warm process cannot spend after the selection changes")
   assert.equal(evidence.at(-1), "not-accepted", "this is definite preflight refusal, not uncertain native delivery")
   assert.equal(running, true, "switching accounts never cancels admitted work")

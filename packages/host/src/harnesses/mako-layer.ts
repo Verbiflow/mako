@@ -1,3 +1,4 @@
+import { onWindows } from "../base/platform.js"
 import type { ToolDelivery } from "./tool-delivery.js"
 import { applyControlEnvironment } from "../base/control-launch.js"
 import { hostLog } from "../base/host-log.js"
@@ -59,7 +60,18 @@ export function bearerServers(layer: MakoLayer): Array<LayerServer & { authoriza
  * Control's CLI on `PATH` and its session, and the Thread's values with the attribution hooks Git reads from
  * `GIT_CONFIG_*`. Each clears what a Mako that started this host from a Thread left there.
  */
-export function applyLayerEnvironment(env: NodeJS.ProcessEnv, options: Pick<ProviderStartOptions, "conversationTools" | "threadEnvironment">): void {
+export function applyLayerEnvironment(env: NodeJS.ProcessEnv, options: Pick<ProviderStartOptions, "conversationTools" | "threadEnvironment">, protectedNames: readonly string[] = []): void {
+  // Setup can supply a key for the app. Keep the agent on its selected account even when it uses no key.
+  const held = protectedNames.map(name => [name, env[name]] as const)
   applyControlEnvironment(env, options.conversationTools?.control)
   applyThreadEnvironment(env, options.threadEnvironment)
+  if (held.length && onWindows()) {
+    // Windows folds names when spawning, even though this environment is a plain object.
+    const names = new Set(protectedNames.map(name => name.toUpperCase()))
+    for (const name of Object.keys(env)) if (names.has(name.toUpperCase())) delete env[name]
+  }
+  for (const [name, value] of held) {
+    if (value === undefined) delete env[name]
+    else env[name] = value
+  }
 }

@@ -10,7 +10,7 @@ What each harness reads, emits and does on its own, as its concepts declare. `np
 | Codex | 2026-12-25 | 0.180.0 | its own listing (skills) |
 | Cursor | 2026-12-25 | SDK 1.7.0 | its own listing (skills, MCP) |
 | OpenCode | 2026-12-25 | 2.6.7 | its own listing (skills, MCP) |
-| Grok | 2026-12-25 | 1.0.116 | its own listing (skills, MCP) |
+| Grok Build | 2026-12-25 | 1.0.116 | its own listing (skills, MCP) |
 | Devin | 2026-12-25 | 3000.18.13 | its own listing (skills, MCP) |
 | Antigravity | 2026-12-25 | 1.6.4 | the build searched only |
 
@@ -20,7 +20,7 @@ What each harness reads, emits and does on its own, as its concepts declare. `np
 - **Codex**: `AGENTS.override.md`, `AGENTS.md`; rules none; for every project `~/.codex/AGENTS.override.md`, `~/.codex/AGENTS.md`. The global file, then one file per directory from the project root down to the working directory (override first, then AGENTS.md, then project_doc_fallback_filenames), joined root first and capped at project_doc_max_bytes, 32 KiB. Never a folder below the working directory, nor @path imports.
 - **Cursor**: `AGENTS.md`, `CLAUDE.md`, `CLAUDE.local.md`, `.cursorrules`; rules `.cursor/rules`; for every project none. With settingSources project: the workspace root and every folder below it, all at the start, each file always applied; no folder above the root and no @path imports (SDK 1.5.3, as the request it sends Cursor's service carries them). A .cursor/rules/*.mdc applies always, by globs, by description or manually, from its frontmatter. User Rules aren't on disk.
 - **OpenCode**: `AGENTS.md`, `CLAUDE.md`; rules none; for every project `~/.config/opencode/AGENTS.md`. The global file, then every AGENTS.md from the working directory up to the project directory; watched. A folder's AGENTS.md below the working directory loads once the agent reads a file there (2.4.4). CLAUDE.md is read instead where no AGENTS.md is found from the working directory up (2.4.4, against what its 2.x docs say), and no @path imports.
-- **Grok**: `Agents.md`, `Claude.md`, `CLAUDE.md`, `CLAUDE.local.md`, `AGENT.md`, `AGENTS.md`, `.claude/CLAUDE.md`, `.claude/CLAUDE.local.md`; rules `.grok/rules`, `.claude/rules`, `.cursor/rules`; for every project `~/.grok/rules`, `~/.claude/CLAUDE.md`, `~/.claude/rules`, `~/.cursor/rules`. Home first (Grok, Claude, Cursor), then the repo root down to the working directory, every match loaded and deeper ones winning; project files need folder trust. Files .gitignore ignores are skipped, so a personal CLAUDE.local.md isn't read; never a folder below the working directory, nor @path imports. A project's .cursor/rules/*.mdc too from 1.0.104; 1.0.100 read none, though its docs listed them.
+- **Grok Build**: `Agents.md`, `Claude.md`, `CLAUDE.md`, `CLAUDE.local.md`, `AGENT.md`, `AGENTS.md`, `.claude/CLAUDE.md`, `.claude/CLAUDE.local.md`; rules `.grok/rules`, `.claude/rules`, `.cursor/rules`; for every project `~/.grok/rules`, `~/.claude/CLAUDE.md`, `~/.claude/rules`, `~/.cursor/rules`. Home first (Grok, Claude, Cursor), then the repo root down to the working directory, every match loaded and deeper ones winning; project files need folder trust. Files .gitignore ignores are skipped, so a personal CLAUDE.local.md isn't read; never a folder below the working directory, nor @path imports. A project's .cursor/rules/*.mdc too from 1.0.104; 1.0.100 read none, though its docs listed them.
 - **Devin**: `AGENTS.md`, `agents.md`, `AGENTS.local.md`, `AGENT.md`, `.windsurfrules`, `CLAUDE.md`; rules `.devin/rules`, `.windsurf/rules`, `.cursor/rules`; for every project `~/.config/devin/AGENTS.md`, `~/.devin/rules`, `~/.devin/global_rules.md`, `~/.claude/CLAUDE.md`. The workspace root down to the working directory, a subdirectory's files when the agent touches it; .devin/global_rules.md over .windsurf's; each always-on rule capped at 32 KiB. read_config_from turns off each other tool's files. Not CLAUDE.local.md, .claude/rules, ~/.claude/rules or @path imports (3000.16.11).
 - **Antigravity**: `GEMINI.md`, `AGENTS.md`; rules `.agents/rules`; for every project `~/.gemini/GEMINI.md`. The global file, then GEMINI.md and AGENTS.md in every directory from the working directory up to the repository's root, deduplicated; never a folder below it. Each file is cut at 24,000 bytes, and rules past a 20,000-token budget become paths. Its includes are `@[label](path)`, so a CLAUDE.md's @path imports aren't (1.5.22).
 
@@ -30,7 +30,7 @@ What each harness reads, emits and does on its own, as its concepts declare. `np
 - **Codex**: configured in `~/.codex/hooks.json`, `~/.codex/config.toml`, `.codex/hooks.json`, `.codex/config.toml`. 12 events: `PreToolUse`, `PermissionRequest`, `PostToolUse`, `PreCompact`, `PostCompact`, `SessionStart`, `SessionEnd`, `UserPromptSubmit`, `SubagentStart`, `SubagentStop`, `Stop`, `Interrupt`. Layers merge; project hooks load once the project is trusted, and non-managed hooks need trust by hash (/hooks). Exit 2 or permissionDecision deny blocks a tool; decision block on Stop continues the turn. Handlers: command, mcp_tool. The app-server reports runs as hook/started and hook/completed.
 - **Cursor**: configured in `~/.cursor/hooks.json`, `.cursor/hooks.json`, `~/.claude/settings.json`, `.claude/settings.json`, `.claude/settings.local.json`. 21 events: `beforeShellExecution`, `beforeMCPExecution`, `afterShellExecution`, `afterMCPExecution`, `beforeReadFile`, `afterFileEdit`, `beforeTabFileRead`, `afterTabFileEdit`, `stop`, `beforeSubmitPrompt`, `afterAgentResponse`, `afterAgentThought`, `sessionStart`, `sessionEnd`, `preCompact`, `subagentStart`, `subagentStop`, `preToolUse`, `postToolUse`, `postToolUseFailure`, `workspaceOpen`. { version: 1, hooks } per source; Claude settings map onto these names. permission allow|deny|ask, deny over ask over allow; exit 2 denies, other failures pass unless failClosed. In the SDK a denied shell call throws.
 - **OpenCode**: configured in `~/.config/opencode/plugins`, `~/.config/opencode/plugin`, `.opencode/plugins`, `.opencode/plugin`. 13 events (names built at run time): `tool.execute.before`, `tool.execute.after`, `session.prompt`, `session.title`, `session.context`, `session.compaction`, `session.generate`, `session.model.request`, `session.http.request`, `session.http.response`, `session.retry`, `permission.evaluate`, `shell.create.before`. Plugins, not shell hooks: a module exporting { id, effect | setup } that mutates the payload of tool execute.before/after, session prompt…retry, permission evaluate and shell create.before. Also the plugins config key.
-- **Grok**: configured in `~/.grok/hooks`, `.grok/hooks`, `~/.grok/config.toml`, `~/.grok/disabled-hooks`, `~/.claude/settings.json`, `~/.claude/settings.local.json`, `.claude/settings.json`, `.claude/settings.local.json`, `~/.cursor/hooks.json`, `.cursor/hooks.json`. 15 events: `SessionStart`, `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `PostToolUseFailure`, `PermissionDenied`, `Stop`, `StopFailure`, `StopCancelled`, `Notification`, `SubagentStart`, `SubagentStop`, `PreCompact`, `PostCompact`, `SessionEnd`. UserPromptSubmit, PreToolUse and Stop block: decision allow|deny|ask|defer, exit 2 denies, other failures pass. Claude tool names map to Grok's in matchers. An ACP client registers its own through _x.ai/hooks.
+- **Grok Build**: configured in `~/.grok/hooks`, `.grok/hooks`, `~/.grok/config.toml`, `~/.grok/disabled-hooks`, `~/.claude/settings.json`, `~/.claude/settings.local.json`, `.claude/settings.json`, `.claude/settings.local.json`, `~/.cursor/hooks.json`, `.cursor/hooks.json`. 15 events: `SessionStart`, `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `PostToolUseFailure`, `PermissionDenied`, `Stop`, `StopFailure`, `StopCancelled`, `Notification`, `SubagentStart`, `SubagentStop`, `PreCompact`, `PostCompact`, `SessionEnd`. UserPromptSubmit, PreToolUse and Stop block: decision allow|deny|ask|defer, exit 2 denies, other failures pass. Claude tool names map to Grok's in matchers. An ACP client registers its own through _x.ai/hooks.
 - **Devin**: configured in `.devin/hooks.v1.json`, `.devin/config.json`, `.devin/config.local.json`, `.claude/settings.json`, `.claude/settings.local.json`, `~/.config/devin/config.json`, `~/.claude.json`, `~/.claude/settings.json`, `~/.claude/settings.local.json`. 8 events: `PreToolUse`, `PostToolUse`, `PermissionRequest`, `UserPromptSubmit`, `Stop`, `PostCompaction`, `SessionStart`, `SessionEnd`. Exit 2 blocks; stdout decision approve|block, hookSpecificOutput additionalContext and updatedInput; a blocking Stop makes the agent continue. Handlers: command, prompt.
 - **Antigravity**: configured in `~/.gemini/antigravity-cli/hooks.json`, `.agents/hooks.json`, `.agent/hooks.json`, `_agents/hooks.json`, `_agent/hooks.json`. 6 events: `SessionStart`, `PreToolUse`, `PostToolUse`, `PreInvocation`, `PostInvocation`, `Stop`. JSON in and out. PreToolUse decision allow|deny|ask|force_ask with overwrite; no output leaves the call to its permissions, `{}` denies, a failure or timeout lets it go (1.5.25; denied before). PostToolUse overwriteResult; Pre/PostInvocation injectSteps; Stop decision continue, ten times a turn at most.
 
@@ -40,7 +40,7 @@ What each harness reads, emits and does on its own, as its concepts declare. `np
 - **Codex**: `~/.codex/skills`, `~/.agents/skills`, `.codex/skills`, `.agents/skills`
 - **Cursor**: `.cursor/skills`, `.agents/skills`, `.claude/skills`, `.codex/skills`, `.grok/skills`, `~/.cursor/skills`, `~/.agents/skills`, `~/.claude/skills`, `~/.codex/skills`, `~/.grok/skills`
 - **OpenCode**: `~/.config/opencode/skills`, `~/.config/opencode/skill`, `.opencode/skills`, `.opencode/skill`, `~/.claude/skills`, `.claude/skills`, `~/.agents/skills`, `.agents/skills`
-- **Grok**: `.grok/skills`, `.claude/skills`, `.cursor/skills`, `.agents/skills`, `~/.grok/skills`, `~/.agents/skills`, `~/.claude/skills`, `~/.cursor/skills`
+- **Grok Build**: `.grok/skills`, `.claude/skills`, `.cursor/skills`, `.agents/skills`, `~/.grok/skills`, `~/.agents/skills`, `~/.claude/skills`, `~/.cursor/skills`
 - **Devin**: `.agents/skills`, `.devin/skills`, `.cognition/skills`, `.windsurf/skills`, `.claude/skills`, `~/.agents/skills`, `~/.config/devin/skills`, `~/.config/cognition/skills`
 - **Antigravity**: `~/.gemini/config/skills`, `.gemini/skills`, `~/.gemini/antigravity-cli/skills`, `.agents/skills`, `.agent/skills`
 
@@ -50,7 +50,7 @@ What each harness reads, emits and does on its own, as its concepts declare. `np
 - **Codex**: none. 0.159 reads no prompt files: ~/.codex/prompts is retired and the binary has no /prompts: route; commands are skills, and a Claude or Cursor command is imported as a source-command-<name> skill.
 - **Cursor**: none. The SDK loads no command folder; Cursor moved commands into skills (disable-model-invocation).
 - **OpenCode**: `~/.config/opencode/commands`, `~/.config/opencode/command`, `.opencode/commands`, `.opencode/command`. Also the commands config key; $1…$N, $ARGUMENTS and !`cmd`.
-- **Grok**: `.grok/commands`, `.agents/commands`, `.claude/commands`, `.cursor/commands`, `~/.grok/commands`, `~/.agents/commands`, `~/.claude/commands`, `~/.cursor/commands`
+- **Grok Build**: `.grok/commands`, `.agents/commands`, `.claude/commands`, `.cursor/commands`, `~/.grok/commands`, `~/.agents/commands`, `~/.claude/commands`, `~/.cursor/commands`
 - **Devin**: none. Skills are its slash commands. 3000.10.23 imported no .claude/commands file, though its docs say it does, and reads no .devin/commands.
 - **Antigravity**: `.agents/workflows`
 
@@ -60,7 +60,7 @@ What each harness reads, emits and does on its own, as its concepts declare. `np
 - **Codex**: `~/.codex/agents`, `.codex/agents`
 - **Cursor**: `.cursor/agents`, `.claude/agents`
 - **OpenCode**: `~/.config/opencode/agents`, `~/.config/opencode/agent`, `.opencode/agents`, `.opencode/agent`
-- **Grok**: `.grok/agents`, `.claude/agents`, `~/.grok/agents`, `~/.claude/agents`
+- **Grok Build**: `.grok/agents`, `.claude/agents`, `~/.grok/agents`, `~/.claude/agents`
 - **Devin**: `.devin/agents`, `.agents/agents`, `~/.config/devin/agents`
 - **Antigravity**: none
 
@@ -70,7 +70,7 @@ What each harness reads, emits and does on its own, as its concepts declare. `np
 - **Codex**: `~/.codex/config.toml`, `.codex/config.toml`
 - **Cursor**: `~/.cursor/mcp.json`, `.cursor/mcp.json`
 - **OpenCode**: `~/.config/opencode/opencode.json`, `~/.config/opencode/opencode.jsonc`, `opencode.json`, `opencode.jsonc`, `.opencode/opencode.json`, `.opencode/opencode.jsonc`
-- **Grok**: `~/.grok/config.toml`, `.grok/config.toml`, `~/.claude.json`, `~/.cursor/mcp.json`, `.cursor/mcp.json`, `.mcp.json`
+- **Grok Build**: `~/.grok/config.toml`, `.grok/config.toml`, `~/.claude.json`, `~/.cursor/mcp.json`, `.cursor/mcp.json`, `.mcp.json`
 - **Devin**: `~/.config/devin/mcp_config.json`, `.devin/mcp_config.json`, `.devin/mcp_config.local.json`
 - **Antigravity**: `~/.gemini/config/mcp_config.json`
 
@@ -80,7 +80,7 @@ What each harness reads, emits and does on its own, as its concepts declare. `np
 - **Codex**: live: app-server JSON-RPC over stdio; one-shot: `exec --json`
 - **Cursor**: live: @cursor/sdk run stream and deltas, in a Mako-owned child; one-shot: `text`, `json`, `stream-json`
 - **OpenCode**: live: opencode serve HTTP API under /api with SSE /api/event, through @opencode/client; one-shot: `run --format json`
-- **Grok**: live: ACP over stdio, with _x.ai extensions; one-shot: `plain`, `json`, `streaming-json`, `streaming-messages-json`
+- **Grok Build**: live: ACP over stdio, with _x.ai extensions; one-shot: `plain`, `json`, `streaming-json`, `streaming-messages-json`
 - **Devin**: live: ACP over stdio, with cognition.ai extensions; one-shot: `print (plain text)`, `export (ATIF)`
 - **Antigravity**: live: ACP over stdio; one-shot: `text`, `json`, `stream-json`
 
@@ -90,7 +90,7 @@ What each harness reads, emits and does on its own, as its concepts declare. `np
 - **Codex**: ~/.codex/sessions/YYYY/MM/DD/rollout-<time>-<thread>[_<rollout>].jsonl, flattened into ~/.codex/archived_sessions when archived, compressed in place after a week untouched and restored on resume; named in ~/.codex/session_index.jsonl and state_5.sqlite. Encodings: `plain`, `zstd`. continues: session_meta.history_base: a revert's new rollout, or a fork, continues the rollout it names up to end_byte_offset; rewinds: event_msg thread_rolled_back: the latest turns, whole; copies: session_meta.forked_from_id on a fork that copied its source's rollout. Checked against 0.159.3 on 2026-10-13.
 - **Cursor**: SQLite index.db and agents/<agent>/store.db under the SDK state root (Mako's: cursor-sdk in its user root, ~/.mako/cursor-sdk); cursor-agent keeps ~/.cursor/chats/<hash>/<id>/store.db, content-addressed blobs and a meta row. Encodings: `plain`. branches: meta.latestRootBlobId (an SDK agent's in index.db's agents.latest_checkpoint_ref_json): the root blob whose turns are the conversation; older roots are earlier states, each run's last in runs.latest_checkpoint_ref_json. A fork is a new agent indexed at one of them in a clone of its source's store; nothing in it names the source. Checked against cursor-agent 2026.10.01 on 2026-10-13.
 - **OpenCode**: ~/.local/share/opencode/opencode.db (SQLite: session_v2 and session_message, and from 2.4 session_part for an assistant message's parts; a store migrated from v1 keeps session, message and part beside them). Encodings: `plain`. holds-undo: session_v2.revert (session.revert in v1): messages from its messageID on, from its partID on in v1, until the next prompt commits it; copies: session_v2.fork_session_id; a v1 fork only by its "(fork #n)" title; generations: session (v1) beside session_v2: OpenCode 2 writes only session_v2. Checked against 2.4.3 on 2026-12-02.
-- **Grok**: ~/.grok/sessions/<encoded working directory>/<id>/updates.jsonl, one ACP update per line, with summary.json and plan.md. Encodings: `plain`. rewinds: rewind_marker: back to before its target-th counted turn; copies: summary.json parent_session_id and forked_at. Checked against 1.0.46 on 2026-10-13.
+- **Grok Build**: ~/.grok/sessions/<encoded working directory>/<id>/updates.jsonl, one ACP update per line, with summary.json and plan.md. Encodings: `plain`. rewinds: rewind_marker: back to before its target-th counted turn; copies: summary.json parent_session_id and forked_at. Checked against 1.0.46 on 2026-10-13.
 - **Devin**: ~/.local/share/devin/cli/sessions.db (SQLite: sessions, messages, message_nodes, tool_call_state). Encodings: `plain`. branches: sessions.main_chain_id: the node the conversation ends at, by parent_node_id; a node past it is a call cut off before its result, which Devin resumes without; continues: a compaction's summary row's summarized_from: the node the earlier chain ends at. Checked against 3000.10.23 on 2026-10-13.
 - **Antigravity**: A SQLite file per conversation under the agent's data directory, and one row in conversation_summaries.db.. Encodings: `plain`. history in order. Checked against 1.6.4 on 2026-12-25.
 
@@ -100,7 +100,7 @@ What each harness reads, emits and does on its own, as its concepts declare. `np
 - **Codex**: app-server model/list
 - **Cursor**: Cursor.models.list(), parameters per model
 - **OpenCode**: GET /api/model (opencode models)
-- **Grok**: grok models; the ACP initialize model list
+- **Grok Build**: grok models; the ACP initialize model list
 - **Devin**: devin models list --format json
 - **Antigravity**: The model and thinking-level config options in ACP session/new.
 
@@ -108,7 +108,7 @@ What each harness reads, emits and does on its own, as its concepts declare. `np
 
 One name in Mako for what the harnesses call differently, from each definition's `features`. Bold is the harness's own, shown in Mako; "Mako's" is Mako's own running for every harness, with the harness's own form in parentheses; "none here" means nothing Mako can drive, with the nearest thing the harness has.
 
-| Feature | Claude Code | Codex | Cursor | OpenCode | Grok | Devin | Antigravity |
+| Feature | Claude Code | Codex | Cursor | OpenCode | Grok Build | Devin | Antigravity |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | Goals | **/goal** | **/goal** | Mako's (its own: goals) | Mako's | **/goal** | Mako's | Mako's |
 | Code review | **/code-review, /security-review, /ultrareview** | **/review** | Mako's | **/review** | Mako's | Mako's (its own: /loop) | Mako's |
@@ -135,9 +135,9 @@ From each harness definition's `unique`: what carries it natively, and where Mak
 | Harness | Feature | Native | In Mako |
 | --- | --- | --- | --- |
 | Cursor | Screen recording | the `recordScreen` tool: start, save or discard a recording of the screen | tool rows: `recordScreen` |
-| Grok | X search | `x_search`, a server-side xAI search of X, reported by its title | tool rows: `x_search` |
-| Grok | Video generation | the `image_to_video` and `reference_to_video` tools; `/imagine-video` | tool rows: `image_to_video`, `reference_to_video` |
-| Grok | Announcements | `_x.ai/announcements/update` | nothing to show: They're xAI's product news for Grok's own pager, so Mako ignores them. |
+| Grok Build | X search | `x_search`, a server-side xAI search of X, reported by its title | tool rows: `x_search` |
+| Grok Build | Video generation | the `image_to_video` and `reference_to_video` tools; `/imagine-video` | tool rows: `image_to_video`, `reference_to_video` |
+| Grok Build | Announcements | `_x.ai/announcements/update` | nothing to show: They're xAI's product news for Grok's own pager, so Mako ignores them. |
 
 ## Tool definitions
 
@@ -149,7 +149,7 @@ Each harness's tools as it defines them, recorded per version by `npm run harnes
 | Codex | 0.180.0 | 2026-12-25 | 23 (9 called from a script) | 36 | 20 | the tools in the model request of Codex's app-server with Mako's thread config (codexInteractiveConfig, codexCollaborationMode), per listed model, with and without plan, and as a lead (codexRoutingConfig) |
 | Cursor | 1.7.0 | 2026-12-25 | 17 | 1 | 8 | the tool-call schema in @cursor/sdk (ConversationStepSchema's toolCall message): the arguments Cursor reports each tool with, not its model's definitions |
 | OpenCode | 2.6.7 | 2026-12-25 | 13 | 4 | 4 | the tools in the model request of OpenCode's native API as Mako starts it (startOpenCodeApi), per agent Mako's modes use, on an Anthropic and an OpenAI model |
-| Grok | 1.0.116 | 2026-12-25 | 27 | 8 | 2 | the tools in the model request of grok agent stdio as Mako's ACP source launches it, once per Mako mode, and as a lead (nativeSpawnsOff) |
+| Grok Build | 1.0.116 | 2026-12-25 | 27 | 8 | 2 | the tools in the model request of grok agent stdio as Mako's ACP source launches it, once per Mako mode, and as a lead (nativeSpawnsOff) |
 | Devin | 3000.18.13 | 2026-12-25 | 27 | 5 | 3 | the tools in Devin's GetChatMessage request to a stand-in Windsurf API, devin acp launched as Mako's ACP source launches it, once per Mako mode |
 | Antigravity | 1.6.4 | 2026-12-25 | 15 | 1 | 0 | The official agy ACP worker's Gemini functionDeclarations, collected at a local Gemini-compatible test endpoint. |
 
@@ -161,7 +161,7 @@ Each harness's tools as it defines them, recorded per version by `npm run harnes
 | Codex | setting `plan` | none | `request_user_input`, `request_user_input_async` | `spawn_agent` |
 | Cursor | setting `plan` | none | `askQuestion` | `task` |
 | OpenCode | mode `plan` | none | `question` | `subagent` |
-| Grok | mode `plan` | `exit_plan_mode` | `ask_user_question` | `spawn_subagent`, `workflow` |
+| Grok Build | mode `plan` | `exit_plan_mode` | `ask_user_question` | `spawn_subagent`, `workflow` |
 | Devin | mode `plan` | `exit_plan_mode` | `ask_user_question` | `run_subagent` |
 | Antigravity | mode `plan` | none | `ask_question` | `invoke_subagent` |
 
@@ -169,7 +169,7 @@ Each harness's tools as it defines them, recorded per version by `npm run harnes
 
 Projected from each live driver (`packages/host/src/harnesses/live-capabilities.ts`); `npm run harness:doctor -- <harness>` prints the reasons.
 
-| Capability | Claude Code | Codex | Cursor | OpenCode | Grok | Devin | Antigravity |
+| Capability | Claude Code | Codex | Cursor | OpenCode | Grok Build | Devin | Antigravity |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | Resume | implemented | implemented | implemented | implemented | implemented | implemented | implemented |
 | Idle process | implemented | implemented | implemented | implemented | implemented | implemented | implemented |

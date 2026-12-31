@@ -296,10 +296,7 @@ export function createAcpEngine(source: ProviderAcpSource, dependencies: AcpEngi
     delete env.CLAUDECODE
     delete env.CLAUDE_CODE_ENTRYPOINT
     spec.configureEnvironment(env)
-    const accountHeld = (spec.accountVariables ?? []).map((name) => [name, env[name]] as const)
-    applyLayerEnvironment(env, options)
-    // A project's own GEMINI_API_KEY is for its app; the agent keeps the account its launch was decided for.
-    for (const [name, value] of accountHeld) if (value === undefined) delete env[name]; else env[name] = value
+    applyLayerEnvironment(env, options, spec.accountVariables)
     const executable = await dependencies.processes.executables.find(spec.command, env)
     if (!executable) throw new Error(`${harness} is not installed`)
     // Before MCP preparation: a native fork only copies the session, so it starts none of the conversation's servers.
@@ -1132,8 +1129,9 @@ export function createAcpEngine(source: ProviderAcpSource, dependencies: AcpEngi
     if (steering !== "concurrent-prompt" && steering !== "interrupting-prompt") {
       if (input.attachments.length) return { kind: "not-accepted", reason: "This agent takes only text in the middle of a turn" }
       const reply = await providerCall(connection.extMethod(steering.extension, { sessionId, text: input.text }))
-      if (!steering.taken.safeParse(reply).success)
-        return { kind: "not-accepted", reason: `The agent did not take the message: ${JSON.stringify(reply)?.slice(0, 200)}` }
+      const outcome = steering.outcome.safeParse(reply)
+      if (!outcome.success) throw new Error("The agent did not confirm whether it took the message.")
+      if (outcome.data.kind === "not-accepted") return outcome.data
       live.stream?.steered(input.text, input.shown)
       live.waitingSteers.push({ text: input.text, attachments: input.attachments })
       live.stall?.progress()

@@ -542,7 +542,7 @@ export class GrokProvider implements SessionProvider {
   }
 
   harness = "grok" as const
-  displayName = "Grok"
+  displayName = "Grok Build"
   /** How a session is written again as its own fork (`grok-fork.ts`). */
   readonly fork = grokFork
   private root: string
