@@ -29,7 +29,10 @@ Two worker threads do the work, so the host's loop only masks and forwards:
   message and commit as one transaction; searches run between them.
 - **The reader** (`thread-index-reader-worker.ts`) opens the Thread store and journals read-only. It reads the store's
   Threads, titles, parents and which journals and session files are each Thread's, and posts only rows that changed.
-  It reads a journal's excerpt only when its size or modification time differs from the version the index holds.
+  During backfill it skips journals whose size and modification time match the stored version.
+  A turn starting or ending requests a fresh excerpt. When the masked text and owning Thread are unchanged,
+  the index saves only a changed source version. A move rebuilds the search rows for both Threads, even when
+  the text stays the same.
 
 The sources:
 
