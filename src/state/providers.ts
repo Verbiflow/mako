@@ -359,6 +359,15 @@ export const providers = {
     if (updates) admitRuntimeUpdates(updates)
   },
 
+  async removeDownload(provider: string, version: string): Promise<void> {
+    try {
+      const next = await getMako().removeHarnessDownload(provider, version)
+      admitRuntimeUpdates({ ...providerStore.get().runtimeUpdates, [provider]: next })
+    } finally {
+      await Promise.all([providers.loadRuntimeUpdates(), providers.loadStatus()]).catch(() => undefined)
+    }
+  },
+
   /** Runs the runtime's update on the host, which reports progress as events and settles with the receipt. */
   async runRuntimeUpdate(provider: string): Promise<HarnessUpdateInfo> {
     const next = await getMako().runHarnessUpdate(provider)
@@ -377,7 +386,9 @@ export const providers = {
     admitRuntimeUpdates({ ...providerStore.get().runtimeUpdates, [provider]: working })
     let next: HarnessUpdateInfo
     try {
-      next = await getMako().runHarnessInstall(provider)
+      next = working.download === "removed"
+        ? await getMako().reinstallHarnessDownload(provider)
+        : await getMako().runHarnessInstall(provider)
     } catch (error) {
       next = { ...providerStore.get().runtimeUpdates?.[provider] ?? working }
       delete next.phase

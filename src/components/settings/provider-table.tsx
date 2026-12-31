@@ -19,7 +19,7 @@ import {
 } from "./provider-connections"
 import { ProviderAccounts } from "./provider-accounts"
 import { HarnessCapabilities } from "./harness-capabilities"
-import { InstallRow, RuntimeRow, RuntimeStatus, RuntimeVersion, InstallationDetails } from "./harness-updates"
+import { RemoveDownload, InstallRow, RuntimeRow, RuntimeStatus, RuntimeVersion, InstallationDetails } from "./harness-updates"
 import { Collapse } from "@/components/ui/collapse"
 import { runtimeBusy, runtimeRows, runtimeSpeaks } from "@/lib/runtime-updates"
 import { cn } from "@/lib/utils"
@@ -266,6 +266,9 @@ function ProviderRow({
       {/* Details: the other installations beside Mako's, what works in Mako, and where this one is. */}
       <Collapse open={details}>
         <div id={detailsId} className="flex flex-col gap-3 px-4 pt-1 pb-3">
+          {details && primary?.[1].download === "removable" && primary[1].installed && !primary[1].phase ? (
+            <RemoveDownload key={primary[1].installed} provider={agent.id} name={agent.name} version={primary[1].installed} />
+          ) : null}
           {others.length ? (
             // Two copies is when a path helps: it says which one new conversations run.
             <div className="space-y-2">

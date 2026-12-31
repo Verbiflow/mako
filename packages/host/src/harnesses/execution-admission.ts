@@ -62,6 +62,7 @@ interface Owner {
   pinned?: () => string | undefined
   approvedLogin?: () => string | undefined
   opening: Promise<LiveSessionState>
+  releaseBuild?: () => void
   launch?: AccountLaunch
   closing?: Promise<void>
   lingering?: Lingering
@@ -99,11 +100,12 @@ function confirmed(owner: Owner, session: LiveSessionState): LiveSessionState {
  * reads it here rather than keeping its own copy (2026-12-10: a close judged
  * a process still running while the host's loop was held, and its Thread
  * refused every message until the host restarted). */
-export function withExecutionAdmission(driver: ProviderLiveDriver, admission: AccountAdmission, work: HostWork = unwatchedWork, floor?: RuntimeFloor): AdmittedLiveDriver {
+export function withExecutionAdmission(driver: ProviderLiveDriver, admission: AccountAdmission, work: HostWork = unwatchedWork, floor?: RuntimeFloor, holdBuild?: () => (() => void) | undefined): AdmittedLiveDriver {
   const owners = new Map<string, Owner>()
   const release = (id: string, owner: Owner): void => {
     if (owners.get(id) !== owner) return
     owners.delete(id)
+    owner.releaseBuild?.()
     owner.launch?.hold?.release()
     const lent = owner.launch?.lent
     if (lent) void (async () => {
@@ -174,6 +176,7 @@ export function withExecutionAdmission(driver: ProviderLiveDriver, admission: Ac
       catch (cleanup) { linger(id, owner, { error: cleanup }) }
     }
     const owner: Owner = { pinned: options.pinnedAccount, approvedLogin: options.approvedLogin, opening: Promise.resolve().then(() => traceProviderLaunch(driver.provider, id, async (trace) => {
+      owner.releaseBuild = holdBuild?.()
       // An installation already read as below its harness's oldest version starts nothing.
       const tooOld = floor && await trace.step("runtime-discovery", () => floor.before(driver.provider))
       if (tooOld) throw new Error(tooOld)

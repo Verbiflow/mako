@@ -243,7 +243,7 @@ export function openUsage({ providerHost, finDefaults, environment, late, shell,
   // else after the download under way, else after one it begins (`RuntimeUpdates.ready`), so a start never finds no
   // copy and the harness counts as startable while its copy comes (`LiveDrivers.startable`). On the Mac and on a cloud
   // machine alike: a machine runs what a Mac on the same release runs.
-  if (pinnedBuilds) harnesses.host.liveDrivers.fetchOwnCopies((provider) => harnesses.updates.fetchesOwnCopy(provider))
+  if (pinnedBuilds) harnesses.host.liveDrivers.fetchOwnCopies((provider) => harnesses.updates.fetchesOwnCopy(provider), (provider) => pinnedBuilds.hold(provider))
   harnesses.host.accounts.launchOwnCopies(async (provider, env, starting) => {
     if (!pinnedBuilds) return env
     if (starting) await harnesses.updates.ready(provider)

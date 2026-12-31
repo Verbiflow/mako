@@ -8,6 +8,7 @@ import { harnessLabel } from "@/lib/harness-label"
 import { ACTION_TOAST_MS } from "@/lib/toast-duration"
 import type { HarnessDescriptor, PromptAttachment } from "@/lib/types"
 import { descriptorFor } from "@/state/descriptors"
+import { providerStore } from "./providers"
 import { installHarness } from "@/state/harness-install"
 import { cloudBlockWords, cloudHarnessBlock, type CloudHarnessBlock } from "@/state/cloud-harness"
 import { currentHarnessOrder } from "@/state/harness-order"
@@ -24,11 +25,12 @@ import { personActed } from "@/state/open-when-listed"
 /** The one notice a send to a harness that can't start here leaves, and the one action that fixes it. */
 export function sayUnavailable(harness: string): void {
   const label = harnessLabel(harness)
+  const action = providerStore.get().runtimeUpdates?.[harness]?.download === "removed" ? "Reinstall" : "Install"
   // One id per harness: a second send says it again in place of a second notice.
   toast.error(localWords(`${label} isn't installed on this Mac. Your message is kept.`), {
     id: `new-thread-unavailable:${harness}`,
     duration: ACTION_TOAST_MS,
-    action: { label: `Install ${label}`, onClick: () => void installHarness(harness) },
+    action: { label: `${action} ${label}`, onClick: () => void installHarness(harness) },
   })
 }
 

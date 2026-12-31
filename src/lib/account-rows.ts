@@ -167,6 +167,7 @@ export function setUpSteps(input: {
 }): SetUpStep[] {
   return input.harnesses.flatMap((harness) => {
     const reading = input.updates?.[harness]
+    if (reading?.download === "removed") return []
     const install = input.availability?.[harness] === false && reading?.install !== undefined && !reading.binary
     const provider = input.providers.find((entry) => entry.provider === harness)
     const signIn = provider?.mode === "selectable" && provider.nativeLogin === true &&

@@ -984,6 +984,10 @@ export function createMakoBridge(transport: BridgeTransport) {
       invokeTrustedHost<Record<string, HarnessUpdateInfo>>("mako:harness-updates", refresh),
     runHarnessUpdate: (provider: string) =>
       invokeTrustedHost<HarnessUpdateInfo>("mako:harness-update", provider),
+    removeHarnessDownload: (provider: string, version: string) =>
+      invokeTrustedHost<HarnessUpdateInfo>("mako:harness-remove-download", provider, version),
+    reinstallHarnessDownload: (provider: string) =>
+      invokeTrustedHost<HarnessUpdateInfo>("mako:harness-reinstall-download", provider),
     runHarnessInstall: (provider: string) =>
       invokeTrustedHost<HarnessUpdateInfo>("mako:harness-install", provider),
     daemonStatus: () =>

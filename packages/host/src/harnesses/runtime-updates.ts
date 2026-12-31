@@ -301,7 +301,7 @@ export class RuntimeUpdates {
 
   /** Whether a start of `provider` fetches Mako's copy of it first (`ready`): this host runs its own copy of it. */
   fetchesOwnCopy(provider: string): boolean {
-    return this.builds?.version(provider) !== undefined
+    return this.builds?.version(provider) !== undefined && !this.builds.removed(provider)
   }
 
   /**
@@ -316,6 +316,10 @@ export class RuntimeUpdates {
     // What the harness launches is found already: one Mako ships that comes first (Claude Code on the Agent SDK's
     // bundled build), or an explicit path. Nothing is fetched for it.
     if (await this.launchable(provider)) return
+    if (builds.removed(provider)) {
+      await this.reread(provider)
+      throw new Error(`Reinstall ${this.label(provider)} on this device to continue this Thread.`)
+    }
     // A download `fetchOwnCopies` began outside an install (a prefetch) is waited out first.
     await builds.settled(provider)
     if (builds.placed(provider)) return
@@ -548,6 +552,18 @@ export class RuntimeUpdates {
         !held?.checkedAt || now - held.checkedAt > this.options.installedTtlMs
       )
     })
+    // Other profiles share downloads but publish their own readings. Recheck just the
+    // local installation, without a registry lookup or trusting cached removal rights.
+    const builds = this.builds
+    if (builds) {
+      const changed = builds.harnesses().filter((id) => {
+        const row = this.updates[id]
+        if (!row || this.updating.has(id)) return false
+        if (row.binary) return (!row.download && isPinnedBuild(row.binary, this.options.env?.() ?? process.env)) || (row.download === "removable" && !builds.placed(id))
+        return (row.download === "removed") !== builds.removed(id) || Boolean(builds.placed(id))
+      })
+      await Promise.all(changed.map((id) => this.reread(id)))
+    }
     if (stale) void this.refresh().catch(() => undefined)
     return this.snapshot()
   }
@@ -659,6 +675,8 @@ export class RuntimeUpdates {
           next.managedBy = "Mako"
           delete next.update
         }
+        if (source.install.some((plan) => plan.command === PINNED_INSTALL) && installed.version === this.builds?.version(provider) && this.builds?.removable(provider, binary))
+          next.download = "removable"
         if (npmRoot) this.npmRoots.set(provider, npmRoot)
         else this.npmRoots.delete(provider)
         // Never offer an update when its executable could not identify itself.
@@ -670,6 +688,10 @@ export class RuntimeUpdates {
         next.install = source.install.find(
           (plan) => plan.command === PINNED_INSTALL || resolveExecutable(plan.command, env) !== null
         )
+        if (next.install?.command === PINNED_INSTALL && this.builds?.removed(provider)) {
+          next.download = "removed"
+          if (previous?.binary) delete next.result
+        }
         const installs = pinnedInstall(next.install, source.versions)
         if (installs) next.installs = installs
       }
@@ -1084,19 +1106,32 @@ export class RuntimeUpdates {
     return `${label} does not update through Mako`
   }
 
+  async removeDownload(provider: string, version: string): Promise<HarnessUpdateInfo> {
+    const current = await this.readAfter(provider, { installedOnly: true })
+    if (!this.builds || !current.binary || current.download !== "removable" || current.installed !== version)
+      throw new Error("The installation changed. Check the agent again.")
+    if (this.updating.has(provider) || this.installs.has(provider)) throw new Error("Finish the download and try again.")
+    try {
+      await this.builds.remove(provider, current.binary)
+    } finally {
+      await this.reread(provider)
+    }
+    return this.updates[provider]!
+  }
+
   /**
    * Installs a missing runtime with the plan its reading offers, then reads
    * it again. Package-manager installs share the channel lock with updates,
    * and a runtime is never installed and updated at once.
    */
-  install(provider: string): Promise<HarnessUpdateInfo> {
+  install(provider: string, reinstall = false): Promise<HarnessUpdateInfo> {
     if (this.installs.has(provider)) return Promise.reject(new Error(`${provider} is already installing`))
-    const installing = this.installOnce(provider).finally(() => this.installs.delete(provider))
+    const installing = this.installOnce(provider, reinstall).finally(() => this.installs.delete(provider))
     this.installs.set(provider, installing)
     return installing
   }
 
-  private async installOnce(provider: string): Promise<HarnessUpdateInfo> {
+  private async installOnce(provider: string, reinstall: boolean): Promise<HarnessUpdateInfo> {
     await this.load()
     const source = this.sources().find((entry) => entry.key === provider)
     if (!source || source.install.length === 0)
@@ -1109,6 +1144,8 @@ export class RuntimeUpdates {
     const label = current.label ?? provider
     if (current.binary)
       throw new Error(`${label} is already installed at ${current.binary}`)
+    if ((current.download === "removed") !== reinstall)
+      throw new Error("The download changed. Check the agent in Settings before reinstalling.")
     const plan = current.install
     if (!plan)
       throw new Error(
@@ -1121,7 +1158,7 @@ export class RuntimeUpdates {
     try {
       const builds = this.builds
       const failure = plan.command === PINNED_INSTALL && builds
-        ? await builds.install(provider).then(() => null, (error: Error) => {
+        ? await builds.install(provider, undefined, reinstall).then(() => null, (error: Error) => {
             // The person reads why in a sentence where one fits; the log has the download's own words.
             const words = updateFailureWords(error.message)
             throw new Error(words === updateFailureWords("") ? error.message : words)
@@ -1305,6 +1342,7 @@ export class RuntimeUpdates {
     for (const [provider, info] of Object.entries(this.updates)) {
       // The standing is derived from the declaration the next host has, never kept.
       const kept = withoutPhase(info)
+      delete kept.download
       delete kept.versions
       updates[provider] = { ...this.carried.updates[provider], ...kept }
     }

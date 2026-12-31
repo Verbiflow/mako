@@ -25,7 +25,8 @@ export class LiveDrivers {
   private readonly work: HostWork
   private readonly floor: RuntimeFloor | undefined
   private readonly instructions = new InstructionFiles()
-  /** Whether a start fetches Mako's own copy of a harness before it launches (`fetchOwnCopies`); none until bound. */
+  /** Launches keep a download in use through the last close attempt. */
+  private holdBuild?: (provider: string) => (() => void) | undefined
   private fetchesOwnCopy: (provider: string) => boolean = () => false
 
   constructor(admission: AccountAdmission, work: HostWork = unwatchedWork, floor?: RuntimeFloor) {
@@ -36,7 +37,7 @@ export class LiveDrivers {
 
   register(driver: ProviderLiveDriver): () => void {
     validateLiveDriver(driver)
-    const admitted = withExecutionAdmission(withNativeExclusion(driver), this.admission, this.work, this.floor)
+    const admitted = withExecutionAdmission(withNativeExclusion(driver), this.admission, this.work, this.floor, () => this.holdBuild?.(driver.provider))
     return this.drivers.register({
       ...admitted,
       start: async (cwd, options) => {
@@ -90,7 +91,8 @@ export class LiveDrivers {
    * Binds what a start does where Mako runs its own copy of a harness: it fetches that copy first, or waits for a fetch
    * under way (`RuntimeUpdates.ready`), so a copy that isn't in place yet never stops a start.
    */
-  fetchOwnCopies(fetches: (provider: string) => boolean): void {
+  fetchOwnCopies(fetches: (provider: string) => boolean, hold?: (provider: string) => (() => void) | undefined): void {
+    this.holdBuild = hold
     this.fetchesOwnCopy = fetches
   }
 

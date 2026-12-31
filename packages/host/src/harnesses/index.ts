@@ -298,6 +298,8 @@ export function declareHarnessMethods(methods: MethodTable, { harnesses, workspa
   // included, and answers with that reading.
   methods.handle("mako:harness-updates", (refresh?: boolean) => harnesses.updates.read(refresh === true))
   methods.handle("mako:harness-update", (provider: string) => harnesses.updates.update(provider))
+  methods.handle("mako:harness-remove-download", (provider: string, version: string) => harnesses.updates.removeDownload(provider, version))
+  methods.handle("mako:harness-reinstall-download", (provider: string) => harnesses.updates.install(provider, true))
   methods.handle("mako:harness-install", (provider: string) => harnesses.updates.install(provider))
   methods.handle("mako:harness-descriptors", () => harnesses.descriptors())
   methods.handle("mako:harness-tuning", async (harness: string, cwd?: string, force?: boolean, account?: string) =>

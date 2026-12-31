@@ -193,6 +193,44 @@ export function RuntimeRow({
   )
 }
 
+export function RemoveDownload({ provider, name, version }: { provider: string; name: string; version: string }) {
+  const [confirming, setConfirming] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [failure, setFailure] = useState<string>()
+  const remove = async () => {
+    setBusy(true)
+    setFailure(undefined)
+    try {
+      await providers.removeDownload(provider, version)
+    } catch (error) {
+      setFailure(error instanceof Error ? error.message : String(error))
+    } finally {
+      setBusy(false)
+    }
+  }
+  if (!confirming) return (
+    <Action size="xs" tone="ghost" className="self-start" onClick={() => setConfirming(true)}>
+      Remove download…
+    </Action>
+  )
+  return (
+    <div className="space-y-2 text-label" role="group" aria-label={`Remove ${name} download`}>
+      <p className="font-medium">Remove Mako’s copy of {name} {version} from this device?</p>
+      <p className="text-muted-foreground">
+        All Mako profiles here will need to reinstall it before starting or resuming a session.
+        Your accounts, settings, Threads, sessions, own installations and other devices stay as they are.
+      </p>
+      {failure ? <p role="alert" className="text-negative">{failure}</p> : null}
+      <div className="flex gap-2">
+        <Action size="xs" disabled={busy} onClick={() => { setFailure(undefined); setConfirming(false) }}>Cancel</Action>
+        <Action size="xs" tone="danger" disabled={busy} onClick={() => void remove()}>
+          {busy ? "Removing…" : "Remove download"}
+        </Action>
+      </div>
+    </div>
+  )
+}
+
 /**
  * A missing runtime: the installer the host found on this machine and the version it puts in place, shown before
  * it runs. Progress and a failure come from the host's reading, so an install started from the harness picker or
@@ -209,6 +247,7 @@ export function InstallRow({
   info: HarnessUpdateInfo
   onInstalled(): void
 }) {
+  const installWord = info.download === "removed" ? "Reinstall" : "Install"
   const installing = info.phase === "installing"
   const failed =
     info.result?.outcome === "failed" ? info.result.message : undefined
@@ -240,10 +279,10 @@ export function InstallRow({
             size="xs"
             tone="solid"
             disabled={installing}
-            aria-label={`Install ${name}`}
+            aria-label={`${installWord} ${name}`}
             onClick={() => void runInstall()}
           >
-            {installing ? "Installing…" : failed ? "Retry" : "Install"}
+            {installing ? "Installing…" : failed ? "Retry" : installWord}
           </Action>
         ) : null}
       </div>
