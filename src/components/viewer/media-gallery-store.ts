@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useId } from "react"
+import { createContext, useContext, useLayoutEffect, useId } from "react"
 import type { FileContents } from "@/lib/types"
 
 /** One picture or video a gallery can show, as its owner on the page knows it. */
@@ -47,9 +47,9 @@ export class MediaGallery {
   }
 
   delete(id: string): void {
-    if (!this.items.delete(id)) return
+    if (!this.items.delete(id) || this.openId === null) return
     if (this.openId === id) this.openId = null
-    if (this.openId !== null || !this.items.size) this.changed()
+    this.changed()
   }
 
   /** In page order; an item whose element left the page is skipped. */
@@ -63,7 +63,7 @@ export class MediaGallery {
   }
 
   open(id: string | null): void {
-    if (this.openId === id) return
+    if (this.openId === id || (id !== null && !this.items.has(id))) return
     this.openId = id
     if (id) {
       const item = this.items.get(id)
@@ -92,11 +92,11 @@ export function useMediaGallery(): MediaGallery | null {
 export function useGalleryItem(item: GalleryItem | null): (() => void) | null {
   const gallery = useMediaGallery()
   const id = useId()
-  useEffect(() => {
-    if (!gallery || !item) return
-    gallery.set(id, item)
+  useLayoutEffect(() => {
+    if (item) gallery?.set(id, item)
+    else gallery?.delete(id)
   }, [gallery, id, item])
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!gallery) return
     return () => gallery.delete(id)
   }, [gallery, id])

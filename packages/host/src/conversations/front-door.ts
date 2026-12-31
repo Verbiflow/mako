@@ -178,7 +178,7 @@ export class FrontDoor {
     // The roster goes before the person's words, and once before anything else after its harness compacted or rewound
     // its history: a digest after a compaction otherwise reaches an Apex that no longer holds its Fins' picture.
     const roster = person || (forgot && open.length > 0)
-    const acting = roster ? store.pendingActionThreads() : undefined
+    const acting = roster && open.length ? store.pendingActionThreads(thread) : undefined
     const door = acting ? frontDoorNote(open.map((edge) => this.engine.frontDoorChild(edge, false, acting)), now, person && includeGuidance, whole ? undefined : this.doorSaid.get(conversation)) : []
     // On the marks' own clock: every change this note read came before it.
     if (roster && open.length) this.doorSaid.set(conversation, this.changes.tick(now))

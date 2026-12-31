@@ -525,7 +525,10 @@ export function threadCatalog(deps: ThreadCatalogDeps): ThreadCatalog {
   }
 
   function annotated(ref: ThreadRef): ThreadRef {
-    const known = sessionMemory ? sessionMemory.annotate(ref) : ref
+    return withCatalogFacts(sessionMemory ? sessionMemory.annotate(ref) : ref)
+  }
+
+  function withCatalogFacts(known: ThreadRef): ThreadRef {
     // A title a harness took from the first prompt carries Mako's context
     // markers; every surface reads the person's words instead.
     const title = contextFreeTitle(known.title)
@@ -557,9 +560,9 @@ export function threadCatalog(deps: ThreadCatalogDeps): ThreadCatalog {
     return withParent(placed, threadEdges())
   }
 
-  function annotateAll(refs: readonly ThreadRef[]): ThreadRef[] {
+  function annotateAll(refs: readonly ThreadRef[], overlay = annotated): ThreadRef[] {
     const edges = threadEdges()
-    const placed = withThreadPlacements(refs.map(annotated))
+    const placed = withThreadPlacements(refs.map(overlay))
     return edges && (edges.all.length || edges.internalRuns.length) ? placed.map((ref) => withParent(ref, edges)) : placed
   }
 
@@ -1633,7 +1636,9 @@ export function threadCatalog(deps: ThreadCatalogDeps): ThreadCatalog {
       if (Date.parse(ref.updatedAt ?? "") >= cutoff || status === "active" || status === "needs-input") recent.push(ref)
       else older.push(ref)
     }
-    const listed = annotateAll(recent)
+    const holds = sessionMemory?.reportHolds()
+    const reportRow = (ref: ThreadRef) => withCatalogFacts(holds ? holds(ref) : ref)
+    const listed = annotateAll(recent, reportRow)
     if (!threadStore || !older.length) return listed
     // Keep the index usable when only a journal moves. Placing a large cold catalog waits for the rail's slices.
     const groups = new Set<string>(threadStore.groups().map(group => group.id))
@@ -1647,7 +1652,7 @@ export function threadCatalog(deps: ThreadCatalogDeps): ThreadCatalog {
         if (!paths.has(key)) paths.set(key, ref.path)
       }
     }
-    return [...listed, ...annotateAll(companions)]
+    return [...listed, ...annotateAll(companions, reportRow)]
   }
 
   async function sendRecords(link: RecordsLink, paths: string[]): Promise<SentRecords[]> {

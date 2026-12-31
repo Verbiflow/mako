@@ -637,10 +637,10 @@ A compaction or harness change updates the Thread's notes (`KeptNotes`, `convers
 
 - **Kept**: what the person or its lead told it since the last one (secrets out, 400 characters each, none under 24),
   and its branches' pull requests. A Fin's report adds the ones it names to its lead's.
-- **Given back** (`notesAfterLoss`): what the notes held before this compaction, newest first within 1,500 characters
-  and read oldest first, then the last eight pull requests with how each stands now, and the file's path. A first
-  compaction gives back only pull requests, since its summary still holds the rest. A Thread that goes on in another
-  harness gets them all with its first message there.
+- **Given back** (`notesAfterLoss`). All lines share 1,500 characters, including pull request labels and state.
+  The latest eligible request, decision, learning and pull request get first consideration. Remaining space goes to
+  recent notes and then older pulls. The Thread reads the selected notes oldest first, followed by up to eight pulls
+  and the file path. Newly compacted requests wait until the next compaction. A switch considers them immediately.
 - **When**: once, with its next tool call that Mako's hook hears, any on Claude Code and mostly shell commands elsewhere;
   otherwise, as on Cursor, with its next message (`Agents.frontDoor`). Claude Code's hook reads `ProviderStartOptions.keptNotes`, Grok's
   goes over ACP, and the others post to the call gate.
@@ -779,8 +779,13 @@ acceptance. The enclosing turn ending does not establish that the model acted on
 Only an explicitly linked report counts as an answered receipt. An ordinary result can
 still settle the lead's reminder. Peer replies and placed sends have no such local link.
 
+On a person’s turn, the note reads pending actions only for reports to that Thread.
+It skips that query when there are no open Fins. The full custody check still applies when closing a Fin.
+
 While a steer awaits confirmation, the send returns `queued` with `continuity: "pending"`.
-The action owns the saved row. Acceptance consumes it once. A confirmed refusal restores
+A harness that can hold the steer until turn end gets a chance to answer immediately.
+If the saved action still owns the row on the next event loop turn, the sender gets
+the pending receipt then. Acceptance consumes it once. A confirmed refusal restores
 its original queue position and the receipt shows `fallback: "queue"` even after dispatch.
 An unknown outcome is never a reason to repeat a message. This also applies when the
 lead receives a question by steer. An unconfirmed steer closes the report outbox without
@@ -844,6 +849,11 @@ another harness restores detail from the store. Reading a reminder never answers
 On the next real need to check children, tree or all, pass the last `agents_list` mark as `since`
 with the same scope and filters. The host counts unchanged Fins and still lists open decisions.
 Omit `since` for a complete refresh. Shiver, Apex and Thread searches have no change mark.
+
+To find a sibling without reading every report, use `scope: shiver` with `query`. A query matches
+part of a name or displayed topic regardless of case. Use `fin:billing` for the exact name.
+Only matching siblings count toward the usual fold. Use `ended: true` to include older matches.
+Omit the query to check the whole Shiver for overlap. Older hosts return the whole view either way.
 
 The host reads a local Fin once for its row and its wait mark before asking other devices. If a wait
 starts while another device answers, the next list shows that change. Status uses the same reading

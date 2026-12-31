@@ -37,6 +37,7 @@ import {
   requestsDelta,
   compactLiveBatch,
   rosteredLiveBatch,
+  actionPatchedLiveBatch,
   basePatchedLiveBatch,
   type BatchPageLimit,
   sessionDelta,
@@ -79,6 +80,7 @@ import { LiveAccounts } from "./live-accounts.js"
 import { LiveCompactions } from "./live-compactions.js"
 import { LiveActions, type SteerInput, type SteerSender } from "./live-actions.js"
 import { LiveApprovals } from "./live-approvals.js"
+import { LiveModels } from "./live-models.js"
 import { LiveAsks } from "./live-asks.js"
 import { toolImageMime } from "./tool-images.js"
 import { LiveAssets, promptFingerprint } from "./live-assets.js"
@@ -263,6 +265,7 @@ export class LiveConversations {
   private readonly questions: LiveQuestions
   private readonly approvals: LiveApprovals
   /** What its agents ask the person through Mako's tools (`ThreadMoveTool`). */
+  readonly models: LiveModels
   readonly asks: LiveAsks
   private readonly compactions: LiveCompactions
   private readonly actions: LiveActions
@@ -350,6 +353,7 @@ export class LiveConversations {
       compact: (path) => this.reclaims.reclaim(path),
       paged: (id, unchanged) => this.dependencies.historyPaged?.(id, unchanged),
       released: (id) => {
+        this.sources.cancelLaterRead(id)
         // Let go of: its work is read again, from memory, when it's next loaded.
         this.workSaid.delete(id)
         this.dependencies.historyReleased?.(id)
@@ -499,6 +503,7 @@ export class LiveConversations {
       },
     })
     this.approvals = new LiveApprovals(access)
+    this.models = new LiveModels(access)
     this.asks = new LiveAsks(access)
     this.questions = new LiveQuestions(access, {
       // An answer goes to the session that asked, on the binding it read as active with nothing awaited since: never a switch.
@@ -531,7 +536,7 @@ export class LiveConversations {
     this.sideQuestions = new LiveSideQuestions(access)
     const { actions, approvals, questions, checkpoints, assets, transfers, records } = this
     this.events = new LiveEvents(access, { compactions: this.compactions, actions, approvals, questions, checkpoints, assets })
-    this.dispatch = new LiveDispatch(access, { actions, checkpoints, transfers })
+    this.dispatch = new LiveDispatch(access, { actions, checkpoints, transfers, models: this.models })
     this.closing = new LiveClosing(access, { records, actions, approvals, transfers, restarts: this.restarts })
     this.threads.registerJournals(records.open())
     this.stopSignInEvents = dependencies.signInEvents?.(receipt => this.recoverSignedIn(receipt))
@@ -1891,6 +1896,7 @@ export class LiveConversations {
     request.attachments = this.assets.retainPrompt(sources, request.id)
     bindAttachments(request, sources)
     const previousSnapshot = resident.snapshot
+    this.models.admit(resident, request)
     const control = request.continues?.auto || request.preserveQuestions ? conversationControl(resident) : retireQuestionsForInput(conversationControl(resident), request.id)
     // A fork's first request is the version of the prompt it was made before: kept with its ancestry, and indexed.
     const ancestry = control.ancestry
@@ -2255,7 +2261,10 @@ export class LiveConversations {
       resident.retuned = retune
       hostLog("transfer", "a Thread is retuned on its harness", { conversation: id, harness: to.harness, model: retune.model ?? "" })
     }
-    this.release(resident)
+    // Changing a pin alone must not reopen an idle session. A queued message still
+    // starts it here, including one freed from a hold by arriving above.
+    if (!to.account || nextQueued(resident.snapshot) || this.transfers.pending(resident) || compactionRecovering(control.compactionRecovery))
+      this.release(resident)
     return resident.snapshot
   }
 
@@ -3164,6 +3173,7 @@ export class LiveConversations {
     const current = () => this.records.get(id) === resident && resident.generation === generation && resident.driver === driver &&
       resident.lastDispatch === attempt && conversationControl(resident).activeBindingId === binding
     const stop = async () => {
+      this.models.cancel(resident)
       if (why === "person") this.stopHolds(id)
       accepted?.(id)
       // Stop in the wait before Mako continues a dropped turn is the answer as it is pressed: the goal's pause below
@@ -3577,8 +3587,9 @@ export class LiveConversations {
     // and its every reader read the conversation again each time a read of its record moved it.
     const patched = basePatchedLiveBatch(rostered ?? compact, previous.base,
       batch.historyChanged && snapshot.base ? { page: snapshot.base, carried: BATCH_PAGE_LIMIT } : undefined)
+    const actionPatched = actionPatchedLiveBatch(patched ?? rostered ?? compact, previous.control)
     emittedBatches.publish(batch)
-    this.dependencies.emit({ type: "live-batch", batch, compact, ...(rostered && { rostered }), ...(patched && { patched }) })
+    this.dependencies.emit({ type: "live-batch", batch, compact, ...(rostered && { rostered }), ...(patched && { patched }), ...(actionPatched && { actionPatched }) })
     this.relocations.changed(resident)
     if (resident.relaunch) this.relaunchAtRest(resident)
     // A permission, question or edit can end between turns. Restore the idle deadline on that change alone.

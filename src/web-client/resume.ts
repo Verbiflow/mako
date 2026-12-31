@@ -40,20 +40,25 @@ interface ReturnHandlers {
  */
 export function watchReturns(handlers: ReturnHandlers): () => void {
   let hiddenAt: number | undefined = document.visibilityState === "hidden" ? Date.now() : undefined
-  let lastReturn = 0
+  let lastReturn = -Infinity
+  let lastKind: ReturnKind | undefined
   const hide = () => {
-    hiddenAt ??= Date.now()
+    if (hiddenAt !== undefined) return
+    hiddenAt = Date.now()
     handlers.hidden()
   }
   const back = (restored = false) => {
     if (document.visibilityState !== "visible") return
-    repaint()
     const now = Date.now()
+    const wasHidden = hiddenAt !== undefined
     const away = hiddenAt === undefined ? 0 : now - hiddenAt
     const kind = restored ? "long" : returnKind(hiddenAt, now)
     hiddenAt = undefined
-    // Focus right behind a visibilitychange is the same return: one check, unless this one found the page away long.
-    if (kind === "probe" && now - lastReturn < ONE_RETURN_MS) return
+    // Even a quick second switch parked the list again. Only coalesce signals with no intervening hide,
+    // and let a persisted pageshow upgrade a probe to a full read.
+    if (!wasHidden && now - lastReturn < ONE_RETURN_MS && (kind === "probe" || lastKind === "long")) return
+    repaint()
+    lastKind = kind
     lastReturn = now
     handlers.returned(kind, away)
   }
@@ -92,7 +97,7 @@ export function repaint(): void {
   })
 }
 
-/** Said on `window` once the page is back in front, for screens that meet a return themselves (the transcript's end). */
+/** Said on `window` once the page is back in front, for screens that meet a return themselves. */
 export const RETURNED_EVENT = "mako:returned"
 /** What `RETURNED_EVENT` carries: how the return was met, and how long the page was hidden (0 for a focus or the network). */
 export type Returned = { kind: ReturnKind; away: number }

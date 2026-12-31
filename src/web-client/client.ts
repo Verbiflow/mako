@@ -50,6 +50,7 @@ export class WebClient {
   #conversations: Promise<WebConversations> | undefined
   /** The conversations once read: what a return wakes, and what hiding lets go of. */
   #loaded: WebConversations | undefined
+  #ended = false
   readonly push: WebPush
   readonly #stops: Array<() => void> = []
 
@@ -63,7 +64,10 @@ export class WebClient {
     this.appViews = new RemoteAppViews(this)
     this.list = new AccountList(gateway, who.account.id)
     this.preferences = new WebPreferences(gateway, who.account.id)
-    this.#stops.push(gateway.onSignedOut(() => this.preferences.stop()))
+    this.#stops.push(gateway.onSignedOut(() => {
+      this.preferences.stop()
+      void this.#forgetPreviews()
+    }))
     this.list.followPreferences(this.preferences)
     loadReadState(who.account.id)
     loadDismissed(who.account.id)
@@ -115,6 +119,7 @@ export class WebClient {
   conversations(): Promise<WebConversations> {
     this.#conversations ??= import("./conversations").then(({ WebConversations }) => {
       const conversations = new WebConversations({ gateway: this.gateway, deviceId: this.deviceId, account: this.account.id, row: (conversation) => this.list.byConversation(conversation), appHint: (owner, hint) => this.appViews.heard(owner, hint), appsReconnected: (owner) => this.appViews.reconnected(owner) })
+      if (this.#ended) conversations.stopKeeping()
       window.mako = conversations.bridge
       this.#loaded = conversations
       return conversations
@@ -143,16 +148,24 @@ export class WebClient {
     window.dispatchEvent(new CustomEvent<Returned>(RETURNED_EVENT, { detail: { kind, away } }))
   }
 
+  async #forgetPreviews(): Promise<void> {
+    this.#ended = true
+    this.list.forget()
+    this.#loaded?.stopKeeping()
+    await forgetPages(this.account.id).catch(() => undefined)
+  }
+
   /** Ends this browser's sign-in everywhere, and forgets what it kept to paint the next visit. */
   async signOut(): Promise<void> {
-    this.list.forget()
-    await forgetPages(this.account.id).catch(() => undefined)
+    await this.#forgetPreviews()
     await import("./files-client").then(({ forgetSentFiles }) => forgetSentFiles(this.account.id)).catch(() => undefined)
     this.stop()
     await this.options.signOut()
   }
 
   stop(): void {
+    this.#ended = true
+    this.#loaded?.stopKeeping()
     this.appViews.close()
     this.preferences.stop()
     for (const stop of this.#stops.splice(0)) stop()

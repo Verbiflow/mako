@@ -1,4 +1,4 @@
-import { lazy, Suspense, useState, type CSSProperties, type ReactNode, type RefObject } from "react"
+import { lazy, Suspense, useId, useState, type CSSProperties, type ReactNode, type RefObject } from "react"
 import { ArrowUpRightIcon, CodeIcon, ExpandIcon } from "lucide-react"
 import { PAGE_MIN_HEIGHT } from "@mako/host/contracts/page-frame"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -20,7 +20,7 @@ const PAGE_WHOLE_MAX = 12_000
 const PAGE_UNMEASURED: CSSProperties = { aspectRatio: "16 / 10", maxHeight: PAGE_CAP }
 
 /**
- * What pages last reported, by path: a page drawn again (scrolled back into
+ * What pages last reported, by conversation, path and viewport width: a page drawn again (scrolled back into
  * view, its conversation reopened) holds its place from the first frame
  * instead of growing into it.
  */
@@ -49,7 +49,8 @@ function remember(path: string, report: PageReport) {
  * with it (its source, full screen, a tab of its own) wait on hover, like a
  * picture's.
  */
-export function InlinePage({ hostRef, path, name, file, error, waiting, openPath, onExpand, onOpen, onRetry }: {
+export function InlinePage({ reportKey, hostRef, path, name, file, error, waiting, openPath, onExpand, onOpen, onRetry }: {
+  reportKey: string
   hostRef: RefObject<HTMLDivElement | null>
   /** What `data-inline-file-preview` names: the spelling the answer used. */
   path: string
@@ -61,11 +62,16 @@ export function InlinePage({ hostRef, path, name, file, error, waiting, openPath
   waiting?: boolean
   /** A path a tab can open; absent for a page that came as bytes. */
   openPath?: string
-  onExpand(): void
-  onOpen(): void
+  onExpand(origin: string): void
+  onOpen(origin: string): void
   onRetry(): void
 }) {
-  const [report, setReport] = useState(() => reports.get(path))
+  const origin = useId()
+  // A previous layout reserves space only. It must never suppress a report
+  // from new content at the same path, or cover it with an old empty state.
+  const [previous] = useState(() => reports.get(reportKey))
+  const [current, setReport] = useState<PageReport>()
+  const report = current ?? previous
   const [whole, setWhole] = useState(false)
   const [source, setSource] = useState(false)
   if (error)
@@ -74,19 +80,18 @@ export function InlinePage({ hostRef, path, name, file, error, waiting, openPath
         {waiting ? <MediaWaiting name={name} reason={error} /> : <MediaUnavailable name={name} reason={error} onRetry={onRetry} />}
       </div>
     )
-  const empty = report !== undefined && !report.drawn && report.settled
+  const empty = current !== undefined && !current.drawn && current.settled
   const content = report?.drawn ? Math.max(report.height, PAGE_MIN_HEIGHT) : undefined
   // A page that fills its viewport keeps the height it was given, and scrolls inside it as it would in a window.
   const long = content !== undefined && content > PAGE_CAP && !report?.fills
   const size: CSSProperties = empty ? { height: PAGE_MIN_HEIGHT } : content === undefined ? PAGE_UNMEASURED : { height: Math.min(content, whole ? PAGE_WHOLE_MAX : PAGE_CAP) }
   const heard = (next: PageReport) => {
-    // A page drawn again that filled its viewport before keeps the height it had, rather than growing to find out again.
-    if (report?.fills && !next.fills) return
+    if (current?.fills && !next.fills) return
     // One that finds it fills its viewport keeps the height it's drawn at, whatever viewport it measured on the way:
     // the height its frame holds (`HtmlFrame` reports it), within the bounds it's drawn in. Never this render's own
     // size, which can be a report behind: a frame that had taken 468 went back to the 365 it held before (CI, 2026-12-03).
     const kept = next.fills ? { ...next, height: Math.min(Math.max(next.height, PAGE_MIN_HEIGHT), whole ? PAGE_WHOLE_MAX : PAGE_CAP) } : next
-    remember(path, kept)
+    remember(reportKey, kept)
     setReport(kept)
   }
   return (
@@ -99,36 +104,35 @@ export function InlinePage({ hostRef, path, name, file, error, waiting, openPath
             </Suspense>
           </LazyBoundary>
         </div>
-      ) : (
-        <div data-page-frame className={cn("media-surface relative box-content overflow-hidden border border-hairline", long && !whole && "page-fade")} style={size}>
-          {file?.previewUrl ? (
-            <HtmlFrame url={file.previewUrl} name={name} fill onReport={heard} />
-          ) : (
-            <Skeleton className="block size-full rounded-none" />
-          )}
-          {empty ? (
-            <div data-page-empty className="absolute inset-0 flex flex-col items-center justify-center gap-1 bg-shell px-6 text-center">
-              <span className="max-w-full truncate text-ui text-muted-foreground">{name} shows nothing on its own</span>
-              <span className="max-w-full truncate text-label text-faint">It may need the app or server it was made for.</span>
-            </div>
-          ) : null}
-        </div>
-      )}
+      ) : null}
+      <div hidden={source} data-page-frame className={cn("media-surface relative box-content overflow-hidden border border-hairline", long && !whole && "page-fade")} style={size}>
+        {file?.previewUrl ? (
+          <HtmlFrame origin={origin} url={file.previewUrl} name={name} fill onReport={heard} />
+        ) : (
+          <Skeleton className="block size-full rounded-none" />
+        )}
+        {empty ? (
+          <div data-page-empty className="absolute inset-0 flex flex-col items-center justify-center gap-1 bg-shell px-6 text-center">
+            <span className="max-w-full truncate text-ui text-muted-foreground">{name} shows nothing on its own</span>
+            <span className="max-w-full truncate text-label text-faint">It may need the app or server it was made for.</span>
+          </div>
+        ) : null}
+      </div>
       {empty && !source ? null : (
         <span className="media-control pointer-events-none absolute top-2 left-2 max-w-[calc(100%-8rem)] truncate px-2 py-1 text-label opacity-0 transition-opacity duration-150 group-hover/page:opacity-100">{name}</span>
       )}
       {file ? (
-        <div className="absolute top-2 right-2 flex gap-1 opacity-0 transition-opacity duration-150 group-hover/page:opacity-100 focus-within:opacity-100">
+        <div className="absolute top-2 right-2 flex gap-1 opacity-0 transition-opacity duration-150 group-hover/page:opacity-100 focus-within:opacity-100 pointer-coarse:opacity-100">
           {file.contents ? (
             <PageButton label={source ? `Show ${name} as a page` : `Show the source of ${name}`} title={source ? "Page" : "Source"} pressed={source} onClick={() => setSource(!source)}>
               <CodeIcon className="size-3.5" />
             </PageButton>
           ) : null}
-          <PageButton label={`Show ${name} full screen`} title="Full screen" onClick={onExpand}>
+          <PageButton label={`Show ${name} full screen`} title="Full screen" onClick={() => onExpand(origin)}>
             <ExpandIcon className="size-3.5" />
           </PageButton>
           {openPath ? (
-            <PageButton label={`Open ${name} in a tab`} title="Open" onClick={onOpen}>
+            <PageButton label={`Open ${name} in a tab`} title="Open" onClick={() => onOpen(origin)}>
               <ArrowUpRightIcon className="size-3.5" />
             </PageButton>
           ) : null}
@@ -145,7 +149,7 @@ export function InlinePage({ hostRef, path, name, file, error, waiting, openPath
 
 function PageButton({ label, title, pressed, onClick, children }: { label: string; title: string; pressed?: boolean; onClick(): void; children: ReactNode }) {
   return (
-    <button type="button" aria-label={label} title={title} aria-pressed={pressed} onClick={onClick} className="media-control pressable grid size-7 place-items-center aria-pressed:bg-popover">
+    <button type="button" aria-label={label} title={title} aria-pressed={pressed} onClick={onClick} className="media-control pressable grid size-7 place-items-center pointer-coarse:size-10 aria-pressed:bg-popover">
       {children}
     </button>
   )

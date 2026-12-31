@@ -42,6 +42,11 @@ for (const wrapper of scriptWrappers) {
     if (wrapper.wraps.callsShown) assert.deepEqual([identity.kind, identity.target], ["code", "Computer"], where)
     else assert.deepEqual([identity.kind, identity.tool, identity.server, identity.via, identity.target], ["computer", "js", "mako-computer", wrapper.name, "Check the session"], where)
   }
+  for (const call of ["tools.mako.thread", 'tools.mako["thread"]']) {
+    const code = `await ${call}({action:"model",model:"Deep Two",clientKey:"switch"})`
+    const identity = identifyTool({ harness: wrapper.harness, name: wrapper.name, input: wrapper.wraps.key ? JSON.stringify({ [wrapper.wraps.key]: code }) : code })
+    assert.equal(wrapper.wraps.callsShown ? identity.target : identity.label, "Select Deep Two for the next message")
+  }
   // An MCP tool of a server named as an identifier, in brackets and dotted alike.
   for (const spelling of [`tools.mako["app_status"]()`, `tools.mako.app_status()`]) {
     const code = `return await ${spelling}`

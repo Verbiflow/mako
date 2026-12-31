@@ -246,6 +246,8 @@ try {
       return "Reported."
     } })
     assert.equal(f.world.store.pendingActionThreads().has(f.child), true)
+    assert.equal(f.world.store.pendingActionThreads(f.edge().parent).get(f.child)?.reported.get(f.edge().parent), 1)
+    assert.equal(f.world.store.pendingActionThreads(f.child).size, 0)
     await staysOpen("a pending action it reported", f)
     await f.world.close()
   }

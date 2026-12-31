@@ -1,3 +1,4 @@
+import { ReaderEvidence } from "../base/worker-evidence.js"
 import { StoppableWorker } from "../base/worker-stop.js"
 import { z } from "zod"
 import { ThreadFileHistorySchema, type ThreadFileHistory } from "@mako/protocol/attribution"
@@ -371,10 +372,11 @@ const COLLECT_TIMEOUT_MS = 10 * 60_000
 /** What collecting the journal at `path` drops (`collectPlan`), read on a worker of its own (`journal-collect-worker.ts`). */
 export function collectPlanOffThread(path: string, retainAfter: number, budget: number): Promise<CollectPlan> {
   return new Promise((resolve, reject) => {
-    const worker = new StoppableWorker(new URL("./journal-collect-worker.js", import.meta.url), {
-      workerData: { path, retainAfter, budget },
+    const evidence = new ReaderEvidence("journal-collection")
+    const worker = evidence.track(new StoppableWorker(new URL("./journal-collect-worker.js", import.meta.url), {
+      workerData: { path, retainAfter, budget, readerState: evidence.state },
       resourceLimits: { maxOldGenerationSizeMb: 128 },
-    })
+    }))
     let done = false
     const finish = (outcome: CollectPlan | Error) => {
       if (done) return

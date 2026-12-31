@@ -1,6 +1,6 @@
 import { assetDigest, PEER_IMAGE } from "@mako/host/contracts/retained-image"
 import type { FileContents } from "@/lib/types"
-import type { FileReadPurpose } from "@mako/host/contracts/git-workspace-search"
+import { INLINE_OUTPUT_BYTES, type FileReadPurpose } from "@mako/host/contracts/git-workspace-search"
 import { getMako } from "@/lib/bridge"
 import { peerFile, readAgainCount, readBegins, resolveBatches, transcriptOwner, whenReadAgain } from "./transcript-owner"
 import { cloudAccountStore } from "./cloud-account"
@@ -49,7 +49,7 @@ const RUNNING_KEPT_MS = 5_000
 const READS_KEPT = 400
 const MAX_PENDING_READS = 128
 /** Text longer than this is read again rather than held: a few previews of 2 MB files would hold the window's memory. */
-const TEXT_KEPT_CHARS = 256_000
+const TEXT_KEPT_CHARS = INLINE_OUTPUT_BYTES
 /**
  * All the text held at once. Counted only by reads, 400 previews of files just under `TEXT_KEPT_CHARS` were 100 million
  * characters, 200 MB of the window's heap; this is a few large files' worth, or a long session's small ones.
@@ -93,7 +93,11 @@ hostConnectionStore.subscribe(() => {
   if (hostConnectionStore.get().kind === "disconnected") forgetTranscriptFiles()
 })
 
-const keyOf = (read: TranscriptFileRead) => JSON.stringify([transcriptOwner(read.liveId).generation, read.liveId ?? null, read.liveId ? null : read.threadPath ?? null, read.path, read.purpose ?? null])
+function keyOf(read: TranscriptFileRead): string {
+  const purpose = peerFile(read.liveId) ? "preview" : read.purpose
+  return JSON.stringify([transcriptOwner(read.liveId).generation, read.liveId ?? null,
+    read.liveId ? null : read.threadPath ?? null, read.path, purpose ?? null, !!read.settled])
+}
 
 function revisionOf(read: TranscriptFileRead): Revision | undefined {
   if (read.settled || !read.liveId) return undefined
@@ -198,10 +202,12 @@ export function readTranscriptFile(read: TranscriptFileRead, options: ReadOption
   const wanted = () => [...readers].some(signal => !signal?.aborted)
   const request = Promise.withResolvers<FileContents>()
   const asked = request.promise.then((file) => {
+    if (reading.get(key)?.answer !== asked || key !== keyOf(read))
+      throw new DOMException("Preview replaced", "AbortError")
     // Small peer images can travel inside a URL. Charge those bytes to the same budget as documents.
     const text = (file.contents?.length ?? 0) + (file.artifactPreview?.kind === "html" ? file.artifactPreview.html.length : 0)
     const chars = text + (file.previewUrl?.length ?? 0) + (file.thumbnailUrl?.length ?? 0) + (file.posterUrl?.length ?? 0)
-    if (!file.withheld && text <= TEXT_KEPT_CHARS && chars <= KEPT_CHARS && reading.get(key)?.answer === asked && key === keyOf(read))
+    if (!file.withheld && text <= TEXT_KEPT_CHARS && chars <= KEPT_CHARS)
       keep(key, { file, at: Date.now(), revision, chars })
     return file
   })

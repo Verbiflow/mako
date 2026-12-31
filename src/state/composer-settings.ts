@@ -326,6 +326,12 @@ export function composerModelName(target: ComposerTarget): string | undefined {
   return model?.label ?? resolved.settings.model
 }
 
+/** The owner may have changed models since the last snapshot arrived. Send only explicit edits in that case. */
+export async function promptSettingsForSend(target: ComposerTarget, selected: boolean): Promise<SessionSettings | undefined> {
+  if ((selected || target.kind === "live" && target.elsewhere) && !prefsStore.get().settingsOverrides[settingsTargetKey(target)]) return
+  return settingsForSend(target)
+}
+
 /** Snapshot the user's intent before awaiting discovery. */
 export async function settingsForSend(
   target: ComposerTarget

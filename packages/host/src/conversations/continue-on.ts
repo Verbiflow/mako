@@ -30,6 +30,7 @@ export interface ThreadMove {
   unlessStopped?: true
   recoverSignIn?: true
   exactModel?: string
+  modelMismatch?(): void
   recheck?(): Promise<boolean>
 }
 
@@ -54,7 +55,7 @@ interface ContinueOnDeps {
   /** Whether `harness`'s session goes on under another account (`ProviderLiveDriver.accountContinuation`); without it, another account is a hand-over. */
   resumesUnderAccount?(harness: string): boolean
   /** The selection as the harness takes it (`HarnessProfiles.resolveLaunch`). */
-  resolveLaunch(provider: string, cwd: string | undefined, tuning: SessionSettings | undefined, changedModel: boolean, account?: string): Promise<SessionSettings | undefined>
+  resolveLaunch(provider: string, cwd: string | undefined, tuning: SessionSettings | undefined, changedModel: boolean, target: { account?: string; exactModel?: string }): Promise<SessionSettings | undefined>
   /**
    * A selection carried onto another harness as that harness lists it (`HarnessProfiles.carried`): never a model it
    * doesn't list, nor another harness's encoding of one, which it would refuse at every send.
@@ -102,7 +103,8 @@ export function continueOn(deps: ContinueOnDeps): ContinueOn {
       : undefined
     const fitted = !account && before && before.harness !== provider && deps.carried ? deps.carried(provider, before.cwd, asked) : Promise.resolve(asked)
     const changedModel = before?.harness === provider && asked?.model !== undefined && asked.model !== before.settings?.model
-    const ready = Promise.all([fitted.then((tuning) => deps.resolveLaunch(provider, before?.cwd, tuning, changedModel, account)), history]).then(async ([tuning]) => {
+    const exactModel = continuation.kind === "move" ? continuation.move.exactModel : undefined
+    const ready = Promise.all([fitted.then((tuning) => deps.resolveLaunch(provider, before?.cwd, tuning, changedModel, { account, exactModel })), history]).then(async ([tuning]) => {
       if (continuation.kind === "move" && continuation.move.recheck && !await continuation.move.recheck())
         throw new Error("A login changed while preparing the move. Choose an account to continue.")
       return tuning
@@ -112,7 +114,10 @@ export function continueOn(deps: ContinueOnDeps): ContinueOn {
       const withTuning = { tuning }
       if (continuation.kind === "move") {
         const { move } = continuation
-        if (move.exactModel && tuning?.model !== move.exactModel) return undefined
+        if (move.exactModel && tuning?.model !== move.exactModel) {
+          move.modelMismatch?.()
+          return undefined
+        }
         return live.moveOn(id, { ...move, to: { ...move.to, ...withTuning } }, stays(before?.harness, move.to), actor, () => !stoppedSince() && (stillDecided?.() ?? true))
       }
       // What Mako decided yields to the Stop. What someone asked for was asked first: it's accepted, and the Stop holds it.

@@ -8,6 +8,7 @@
  * - 3, rosters: form 2, with a roster as the entries that changed (`ROSTER_LIVE_FORM`), which a reader of form 2 would
  *   miss and go on showing the old one.
  * - 4, page patches: form 3, with a history page as what changed of it (`BASE_PATCH_LIVE_FORM`).
+ * - 5, action patches: form 4 with a checked prefix of unchanged actions left out (link version 48).
  *
  * A window says `WINDOW_LIVE_FORM`, a host over a direct route `DIRECT_LIVE_FORM` (`direct-routes.ts`), a gateway
  * client its own on its connection's URL (`LIVE_FORM_PARAM`); one that says nothing reads form 1. From link version 13
@@ -21,24 +22,27 @@
  *
  * Imports no code, so a window's preload reads it without bundling zod.
  */
-export type LiveForm = 1 | 2 | 3 | 4
+export type LiveForm = 1 | 2 | 3 | 4 | 5
 
 export const WHOLE_LIVE_FORM = 1 satisfies LiveForm
 export const COMPACT_LIVE_FORM = 2 satisfies LiveForm
 export const ROSTER_LIVE_FORM = 3 satisfies LiveForm
 export const BASE_PATCH_LIVE_FORM = 4 satisfies LiveForm
+export const ACTION_PATCH_LIVE_FORM = 5 satisfies LiveForm
+export const ACTION_PATCH_LIVE_VERSION = 48
 
 /** The newest form this build reads and writes, which a client of the gateway says it reads. */
-export const LIVE_FORM: LiveForm = BASE_PATCH_LIVE_FORM
+export const LIVE_FORM: LiveForm = ACTION_PATCH_LIVE_FORM
 
 /** The newest form a window reads from its own host. */
-export const WINDOW_LIVE_FORM: LiveForm = BASE_PATCH_LIVE_FORM
+export const WINDOW_LIVE_FORM: LiveForm = ACTION_PATCH_LIVE_FORM
 
 /** The first link version whose gateway may tell a runtime, and take from it, forms 3 and 4 (`version.ts`). */
 export const BASE_PATCH_LIVE_VERSION = 45
 
-/** What a runtime on a link at `version` is told its readers of `form` read: 2 at most before 45, 4 from it. */
+/** What a runtime on a link at `version` is told its readers of `form` read: 2 at most before 45, 4 through 47. */
 export function linkLiveForm(form: LiveForm, version: number): LiveForm {
+  if (version >= ACTION_PATCH_LIVE_VERSION) return form <= ACTION_PATCH_LIVE_FORM ? form : ACTION_PATCH_LIVE_FORM
   const most = version >= BASE_PATCH_LIVE_VERSION ? BASE_PATCH_LIVE_FORM : COMPACT_LIVE_FORM
   return form <= most ? form : most
 }
@@ -62,6 +66,7 @@ export function declaredEphemeral(url: URL): boolean {
 export function saidLiveForm(said: string | null | undefined): LiveForm {
   const form = Number(said)
   if (!said || !Number.isInteger(form) || form <= WHOLE_LIVE_FORM) return WHOLE_LIVE_FORM
+  if (form >= ACTION_PATCH_LIVE_FORM) return ACTION_PATCH_LIVE_FORM
   return form >= BASE_PATCH_LIVE_FORM ? BASE_PATCH_LIVE_FORM : form === ROSTER_LIVE_FORM ? ROSTER_LIVE_FORM : COMPACT_LIVE_FORM
 }
 

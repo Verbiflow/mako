@@ -358,6 +358,13 @@ async function check() {
       const half = from + (step + 1) * by
       return ["touchMove", [[centre.x - half, centre.y], [centre.x + half, centre.y]]]
     })
+    // A single tap opens the same viewer and leaves the thumbnail available for another gesture.
+    const tap = async ({ x, y }) => gesture([["touchStart", [[x, y]]], ["touchEnd", []]])
+    await tap(await middleOf(LONE))
+    await opened()
+    await resting("fit")
+    await tap(await middleOf('[aria-label="Close preview"]'))
+    await until(`!document.querySelector("[data-expanded-file-preview]")`, "the phone viewer closed after a tap")
     // Two fingers spread on the screenshot in the transcript: Chrome on a phone sends no gesture event and no ⌃-wheel
     // for them, only touches, and without the thumbnail's own hold on them they zoomed the whole page.
     const thumb = await middleOf(LONE)

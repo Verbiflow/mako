@@ -345,6 +345,7 @@ export const AUTOMATION_DEFINITION_GUIDE = [
   "gate?: {command: exit 0 runs, 1 skips; timeoutS = 60}",
   "limits?: {overlap = skip (skip|queue), maxRunsPerDay?, timeoutMin = 60, tokenBudget?}",
   "notificationDelivery?: silent|inbox|desktop for findings and failures. Omit for the usual Thread notices.",
+  'outputs?: [{name: "Daily report", file: "daily.html"}] for private account storage. Propose 1–4 unique names (1–80 characters) for the person to approve. Requires sign-in and shared project identity. Set thread = new, to = new (even from an Apex), start.place = here, start.whenAway = [wait] (no fallback). Omit execution. Write nonempty, self-contained files up to 4 MiB each directly in MAKO_THREAD_DATA_DIR. Use simple filenames up to 120 characters (ASCII letters, digits, dots, underscores, hyphens). Start with a letter or digit. Avoid trailing dots and reserved device names.',
   "result = report (report|pull-request|act)",
   "address?: {service: github|linear|slack, installation, scope: repository, team or channel ID, actors: [sender IDs], apex: its Thread ID, delegates?: [Apex Thread IDs]}: takes a github issue_comment, linear comment or slack message|mention for that Apex; with it, to = apex:<apex>, thread = new, place = here, whenAway = [wait], access plan|chat|ask|deny, no gate, overlap = skip. Stable IDs only, never a credential",
   "A create turns on when the person approves it: don't propose an enable after it. startOff: true leaves it off once approved (a template, or one they turn on later).",

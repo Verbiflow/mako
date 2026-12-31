@@ -11,11 +11,11 @@ import { createStore } from "@/state/store"
  * Each live conversation's prompt index (`contracts/prompt-index.ts`) as this window read it from its owner: the
  * prompts before the window it held then, which the turn navigator draws beside the prompts on its loaded pages.
  *
- * What lies before a window's start doesn't change while its owner's start stands (a journal only grows at its end),
+ * What lies before the window's start is fixed for a particular history token,
  * so the index is read once and kept while the window holds at least as much (`covers`), however often the window's
  * view is read again. A window that drops pages, a new start of the owner (`epoch`, which a move to another device
- * changes too) or a rewritten history reads it again. An owner from before the index refuses the read; the navigator
- * then draws the prompts its pages hold, as it did, until the owner's next start.
+ * changes too) or a rewritten history reads it again. An owner from before the index refuses the read. The navigator
+ * then draws the prompts its pages hold, as it did, until the next view.
  */
 interface HeldPromptIndex {
   /** The window's start it was read against: it lists the prompts before this. */
@@ -25,6 +25,8 @@ interface HeldPromptIndex {
 }
 
 interface Held {
+  token: string
+  partialReads?: number
   epoch?: string
   index?: HeldPromptIndex
   refused?: true
@@ -33,7 +35,7 @@ interface Held {
 }
 
 export const promptIndexes = createStore<{ held: Readonly<Record<string, Held>> }>({ held: {} })
-const reading = new Map<string, { epoch?: string }>()
+const reading = new Map<string, { epoch?: string; token: string }>()
 
 function remember(id: string, held: Held) {
   promptIndexes.set(state => ({ held: { ...state.held, [id]: held } }))
@@ -56,22 +58,23 @@ function covers(before: LiveHistoryCursor, start: LiveHistoryCursor): boolean {
 export function wantPromptIndex(id: string): void {
   const window = promptWindow(acpStore.get().conversations[id])
   if (!window) return
-  const { epoch } = window
+  const { epoch, token } = window
   const pending = reading.get(id)
-  if (pending && pending.epoch === epoch) return
-  const held = promptIndexes.get().held[id]
-  const index = held?.epoch === epoch ? held?.index : undefined
-  if (held?.epoch === epoch && (held?.refused || (held?.retryAt ?? 0) > Date.now())) return
-  if (index && covers(index.before, window.start)) return
+  if (pending && pending.epoch === epoch && pending.token === token) return
+  const saved = promptIndexes.get().held[id]
+  const held = saved?.epoch === epoch && saved?.token === token ? saved : undefined
+  const index = held?.index
+  if (held?.refused || (held?.retryAt ?? 0) > Date.now()) return
+  if (index?.complete && covers(index.before, window.start)) return
 
   // A new owner can answer before the old one finishes. Neither a late failure nor a late cursor belongs to it.
   reasking.get(id)?.()
   reasking.delete(id)
-  const read = { epoch }
+  const read = { epoch, token }
   reading.set(id, read)
   const current = () => {
     const view = promptWindow(acpStore.get().conversations[id])
-    return reading.get(id) === read && view?.epoch === epoch ? view : undefined
+    return reading.get(id) === read && view?.epoch === epoch && view?.token === token ? view : undefined
   }
   const release = transcriptReaders.protect(liveReadingSource(id), "*")
   const askedAt = readAgainCount(id)
@@ -84,17 +87,21 @@ export function wantPromptIndex(id: string): void {
         return readLiveValue<PromptIndex>(id, { kind: "prompts", token: view.token, before: view.start })
       })
       if (!current()) return
-      if (!answer?.before) throw new Error("The prompt index did not name its page.")
-      remember(id, { epoch, index: { before: answer.before, prompts: answer.prompts, complete: answer.complete } })
+      if (!answer?.before || answer.token !== token) throw new Error("The prompt index did not name its page.")
+      // A native record can be temporarily unreadable even when the journal succeeded. Keep its
+      // usable questions and back off while mounted if that record is permanently gone.
+      const partialReads = answer.complete ? 0 : (held?.partialReads ?? 0) + 1
+      remember(id, { ...read, index: { before: answer.before, prompts: answer.prompts, complete: answer.complete },
+        ...(partialReads && { partialReads, retryAt: Date.now() + RETRY_MS * 2 ** Math.min(6, partialReads - 1) }) })
     } catch (error) {
       if (!current()) return
-      // An owner from before the index doesn't know the read. Ask it again only once it starts again.
+      // An owner from before the index doesn't know the read. Wait for a different view.
       if (error instanceof Error && /Invalid (?:input|discriminator)|Unknown Mako host method|newer shared host/i.test(error.message)) {
-        remember(id, { epoch, refused: true })
+        remember(id, { ...read, refused: true })
         return
       }
       const repairing = error instanceof Error && unrepairedRead(error.message)
-      remember(id, { epoch, index, retryAt: Date.now() + RETRY_MS, repairing })
+      remember(id, { ...read, index, retryAt: Date.now() + RETRY_MS, repairing })
       if (repairing) {
         reasking.set(id, whenReadAgain(id, askedAt, () => {
           reasking.delete(id)
@@ -106,7 +113,7 @@ export function wantPromptIndex(id: string): void {
       if (reading.get(id) === read) {
         reading.delete(id)
         const latest = promptWindow(acpStore.get().conversations[id])
-        if (latest && (latest.epoch !== epoch || !covers(window.start, latest.start))) wantPromptIndex(id)
+        if (latest && (latest.epoch !== epoch || latest.token !== token || !covers(window.start, latest.start))) wantPromptIndex(id)
       }
     }
   })()
@@ -132,7 +139,7 @@ export function promptIndexWaits() {
  */
 function askWhenHeld(id: string): void {
   const held = promptIndexes.get().held[id]
-  if (held?.repairing) remember(id, { epoch: held.epoch, index: held.index })
+  if (held?.repairing) remember(id, { epoch: held.epoch, token: held.token, index: held.index })
   askAgain.add(id)
   stopAsking ??= acpStore.subscribe(askHeld)
   askHeld()

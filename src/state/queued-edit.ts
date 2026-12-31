@@ -1,3 +1,4 @@
+import { createHook, createStore } from "@/state/store"
 import { draftsStore, rememberDraft, replaceDraftPlans, useDrafts, type QueuedEditRecord } from "@/state/drafts"
 import { editQueuedPrompt, type QueueTarget } from "@/state/acp-queue"
 import { acpStore, useAcp } from "@/state/acp-state"
@@ -41,14 +42,29 @@ export function useQueuedEdit(key: string | undefined): QueuedEdit | undefined {
   return useDrafts((state) => (key === undefined ? undefined : state.queueEdits.find((edit) => edit.key === key)))
 }
 
-/** Whether this device is editing the message: its row in the queue says so, and holds its own actions back. */
-export function useEditingHere(target: QueueTarget, requestId: string): boolean {
-  return useDrafts((state) => state.queueEdits.some((edit) => edit.requestId === requestId && sameTarget(edit.target, target)))
+// A push can announce the hold before the pause answers. Reserve the composer across row remounts,
+// but never restore an unanswered command as an acknowledged edit after a reload.
+interface Transition {
+  key: string
+  target: QueueTarget
+  requestId: string
+  label: "Opening…" | "Canceling…"
 }
 
-/** Whether this device is editing another of the queue's messages: one edit at a time, so its pencil waits. */
-export function useEditingInQueue(target: QueueTarget): boolean {
-  return useDrafts((state) => state.queueEdits.some((edit) => sameTarget(edit.target, target)))
+const transitions = createStore<{ pending: Transition[] }>({ pending: [] })
+const useTransitions = createHook(transitions)
+
+function reserve(entry: Transition): () => void {
+  transitions.set(({ pending }) => ({ pending: [...pending, entry] }))
+  return () => transitions.set(({ pending }) => ({ pending: pending.filter(each => each !== entry) }))
+}
+
+export function useQueueEditLabel(target: QueueTarget, requestId: string) {
+  const pending = useTransitions(state => state.pending.find(each => sameTarget(each.target, target)))
+  const edit = useDrafts(state => state.queueEdits.find(each => sameTarget(each.target, target)))
+  const current = pending ?? edit
+  if (!current) return undefined
+  return current.requestId === requestId ? pending?.label ?? "Editing" : "another"
 }
 
 function sameTarget(left: QueueTarget, right: QueueTarget): boolean {
@@ -79,6 +95,7 @@ export interface HeldMessage {
   displayText?: string
   attachments: PromptAttachment[]
   status: LiveRequest["status"] | NativeRequest["status"]
+  editing?: boolean
   gone?: "sent" | "removed"
 }
 
@@ -92,7 +109,7 @@ export function heldMessage(
     if (!request) return undefined
     // Canceled because it went with another message's turn, or with its Thread to another machine, it was sent.
     const gone = request.status === "queued" || request.status === "held" ? undefined : request.status === "canceled" && !request.joinedInto && !request.carried ? "removed" : "sent"
-    return { text: request.text, displayText: request.displayText, attachments: request.attachments, status: request.status, gone }
+    return { text: request.text, displayText: request.displayText, editing: request.editing, attachments: request.attachments, status: request.status, gone }
   }
   const path = edit.target.path
   const request = heard.native.find((each) => each.input.id === edit.requestId && each.input.path === path)
@@ -134,10 +151,23 @@ export async function beginQueuedEdit(input: {
   caret?: number
 }): Promise<void> {
   const { key, target, request, caret } = input
-  if (queuedEditOf(key)) return
+  const occupied = (edit: Transition | QueuedEdit) => edit.key === key || sameTarget(edit.target, target)
+  if (transitions.get().pending.some(occupied) || draftsStore.get().queueEdits.some(occupied)) return
   const waiting = target.kind === "live" && acpStore.get().conversations[target.id]?.copy
-  await editQueuedPrompt(target, request, { kind: "pause" })
-  putEdit({ key, target, ...(waiting && { waiting: true }), requestId: request.id, expectedText: request.text, ...(caret !== undefined && { caret }) })
+  const requestId = request.id
+  const held = heldMessage({ target, requestId })
+  const release = reserve({ key, target, requestId, label: "Opening…" })
+  try {
+    await editQueuedPrompt(target, request, { kind: "pause" })
+    putEdit({
+      key, target, requestId, expectedText: request.text,
+      ...(waiting && { waiting: true }),
+      ...(held?.editing && { alreadyEditing: true }),
+      ...(caret !== undefined && { caret }),
+    })
+  } finally {
+    release()
+  }
 }
 
 /** The composer put the message's words, files and chips in the edit's draft: a reload keeps what was changed since. */
@@ -165,16 +195,20 @@ export function endQueuedEdit(key: string): QueuedEdit | undefined {
  * meanwhile has nothing to release.
  */
 export async function cancelQueuedEdit(key: string): Promise<QueuedEdit | undefined> {
-  const edit = endQueuedEdit(key)
+  const edit = queuedEditOf(key)
   if (!edit) return undefined
   const held = heldMessage(edit)
-  if (held && held.gone === undefined && held.status === "held") {
-    try {
-      await editQueuedPrompt(edit.target, { id: edit.requestId, text: held.text }, { kind: "resume" })
-    } catch (error) {
-      // Gone meanwhile, or edited elsewhere: either way not this edit's to release. The log keeps why.
-      console.warn(`A canceled queued edit didn't release its message ${JSON.stringify({ request: edit.requestId, error: causeText(error) })}`)
-    }
+  // Opening an existing hold doesn't give Cancel permission to release it, or a later edit.
+  if (edit.alreadyEditing || held?.status !== "held" || held.text !== edit.expectedText ||
+      (edit.target.kind === "live" && !held.editing)) return endQueuedEdit(key)
+  const release = reserve({ ...edit, label: "Canceling…" })
+  endQueuedEdit(key)
+  try {
+    await editQueuedPrompt(edit.target, { id: edit.requestId, text: edit.expectedText }, { kind: "resume" }, edit.waiting)
+  } catch (error) {
+    console.warn(`A canceled queued edit didn't release its message ${JSON.stringify({ request: edit.requestId, error: causeText(error) })}`)
+  } finally {
+    release()
   }
   return edit
 }

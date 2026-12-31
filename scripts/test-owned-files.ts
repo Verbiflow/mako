@@ -8,6 +8,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { after, test } from "node:test"
 import { z } from "zod"
+import { FileOrigins } from "@mako/host/contracts/file-origins"
 import { PAGE_FIT_SCRIPT } from "@mako/host/contracts/page-frame"
 import { deskPreviewFile, resolveDeskPreviewUrl } from "@mako/host/contracts/desk-url"
 import { encodeRuntimeValue, decodeRuntimeValue } from "@mako/host/contracts/runtime-value"
@@ -155,6 +156,41 @@ test("another host's page loads with its assets, fitted once, by the owner", asy
   await outside.body?.cancel()
 })
 
+test("a new page grant reads changed assets even when its entry is unchanged", async () => {
+  const { owned, fetched } = ownedFiles("assets")
+  const chart = (revision: string) => `<svg xmlns="http://www.w3.org/2000/svg"><text>REV-${revision}</text></svg>`
+  const entry = '<img src="./chart.svg"><button onclick="this.textContent++">0</button>'
+  await writeFile(join(files, "report.html"), entry)
+  const load = async (url: string) => {
+    const response = await readSignedFile(new Request(new URL("./chart.svg", url)), renditions, owned)
+    assert.equal(response.status, 200)
+    return response.text()
+  }
+  await writeFile(join(files, "chart.svg"), chart("A"))
+  const first = read(await signed("report.html")).previewUrl
+  assert.deepEqual(await Promise.all([load(first), load(first)]), [chart("A"), chart("A")])
+  assert.equal(fetched.length, 1)
+  await writeFile(join(files, "chart.svg"), chart("B"))
+  const next = read(await signed("report.html")).previewUrl
+  assert.notEqual(first, next)
+  assert.equal(await load(next), chart("B"))
+  assert.equal(await load(next), chart("B"))
+  assert.equal(fetched.length, 2)
+  // Reopening a live page may give it a new URL. Its unchanged entry is still the same fitted bytes.
+  const page = async (url: string) => {
+    const answer = await readWindowFile(new Request(url), async () => assert.fail("no workspace access"), renditions, owned)
+    assert.equal(answer.status, 200)
+    return answer.text()
+  }
+  const inline = await page(first)
+  assert.ok(inline.includes(entry))
+  assert.equal(inline.split(PAGE_FIT_SCRIPT).length, 2)
+  const desk = resolveDeskPreviewUrl(first, "mako-app://desk/index.html", "00000000-0000-4000-8000-000000000000")
+  assert.equal(await page(deskPreviewFile(desk)!), inline)
+  assert.equal(await page(next), inline)
+  assert.equal(fetched.length, 3)
+})
+
 test("a thumbnail is asked of the owner as asked here, and kept apart from the picture", async () => {
   const { owned, fetched } = ownedFiles("thumbs")
   const theirs = await signed("other.png")
@@ -222,6 +258,57 @@ test("a cloud Thread's and another device's files come through the address the g
   const unreachable = await readSignedFile(new Request(ownedFilePreviewUrl(thread, await signed("shot.png"))!), renditions, signedOut)
   assert.equal(unreachable.status, 502)
   assert.match(await unreachable.text(), /couldn't be reached/)
+})
+
+test("file addresses share a pending grant and respect its expiry and late refusals", async t => {
+  const origins = new FileOrigins()
+  const grant = async () => ({ url: "https://files.example.com", expiresAt: Date.now() + 100 })
+  t.mock.timers.enable({ apis: ["Date"], now: 1000 })
+  const first = origins.get("device", grant)
+  assert.equal(origins.get("device", grant), first)
+  assert.equal(await first, "https://files.example.com/")
+  t.mock.timers.tick(100)
+  const next = origins.get("device", grant)
+  assert.notEqual(next, first)
+  origins.forget("device", first)
+  assert.equal(origins.get("device", grant), next)
+  await next
+  await assert.rejects(origins.get("expired", async () => ({ url: "https://files.example.com", expiresAt: 1000 })), /expired/)
+  for (let i = 0; i < 128; i++) await origins.get(String(i), grant)
+  assert.notEqual(origins.get("device", grant), next)
+})
+
+test("a revoked address is forgotten and an enrollment change cannot reuse a copy or address", async () => {
+  const owner: FileOwner = { kind: "thread", threadId: "t-0123456789abcdef" }
+  const url = ownedFilePreviewUrl(owner, await signed("shot.png"))!
+  let viewer: string | undefined = "first"
+  let grants = 0
+  let status = 403
+  const remote = new OwnerFiles({
+    gateway: () => new URL("https://gateway.test"),
+    token: async () => viewer,
+    fetch: async input => {
+      if (String(input).endsWith("/v1/previews")) return Response.json({ url: `https://grant-${++grants}.example.com/` })
+      return new Response(PNG_1x1, { status })
+    },
+  })
+  const owned = new OwnedFiles({ folder: join(root, "accounts"), viewer: async () => viewer, fetch: (who, address, init) => remote.fetch(who, address, init) })
+  const load = async (expected: number) => {
+    const response = await readSignedFile(new Request(url), renditions, owned)
+    assert.equal(response.status, expected)
+    await response.body?.cancel()
+  }
+  await load(403)
+  status = 200
+  await load(200)
+  await load(200)
+  assert.equal(grants, 2)
+  viewer = undefined
+  await load(403)
+  viewer = "second"
+  status = 410
+  await load(410)
+  assert.equal(grants, 3)
 })
 
 test("the copies stay under their bound, the least recently loaded going first", async () => {

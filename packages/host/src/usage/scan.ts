@@ -1,3 +1,4 @@
+import { readerPhase } from "../base/worker-evidence.js"
 import { open, readdir, stat } from "node:fs/promises"
 import { join } from "node:path"
 import { oneFilePerRecord, plainRecordPath, recordChunks, recordEncoding, statRecord } from "@mako/sessions/record-files"
@@ -222,7 +223,12 @@ class LongLine {
   }
 
   text(): string {
-    return Buffer.concat(this.pieces, this.bytes).toString("utf8")
+    readerPhase("join", this.bytes)
+    const joined = Buffer.concat(this.pieces, this.bytes)
+    readerPhase("decode", this.bytes)
+    const text = joined.toString("utf8")
+    readerPhase("parse", this.bytes)
+    return text
   }
 }
 

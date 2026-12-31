@@ -1,5 +1,6 @@
 import assert from "node:assert/strict"
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { createHash } from "node:crypto"
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { AgentsWorld, type Script } from "./lib/agents-world.ts"
@@ -24,19 +25,31 @@ try {
   const thread = world.store.journalPlacement(lead.conversation)!.thread
   const folderOf = (thread: string) => join(root, "user", "apexes", thread)
 
-  // Leading Fins keeps no notes: the Thread stays a Thread, and the tools say an Apex keeps them.
+  // The local reminder journal records a harness even when the Thread has no plan or rules.
+  const journal = (conversation: string) => `.kept-${createHash("sha256").update(conversation).digest("hex")}.json`
+  const local = journal(lead.conversation)
+  const legacyFiles = [local, "FIN-RULES.md", "PLAN.md", "RULES.md"]
+
+  // Leading Fins alone gives the Thread no Apex role or plan.
   const started = await world.agents.start(lead.caller, { brief: { objective: "Measure the Simulator baseline under load" }, harness: "codex", name: "baselines", clientKey: "b", cwd: world.root })
   assert.ok(!("refused" in started) && started.conversation)
   await world.settle(300)
-  assert.equal(world.apexes.keeperOf(thread), undefined)
-  assert.deepEqual(world.apexes.turnLines(lead.conversation), [])
-  assert.equal(world.apexes.standing(lead.conversation, new Set())["apex-role"], undefined, "no notes role line")
-  const refused = world.apexes.planAct(lead.caller, { action: "write", text: "# Plan\n", clientKey: "early" })
-  assert.ok("refused" in refused && /an Apex keeps them\. apex promote makes this one an Apex, when the person asks\./.test(refused.why), JSON.stringify(refused))
-  assert.equal(existsSync(folderOf(thread)), false, "and nothing was written")
+  const assertOrdinary = (clientKey: string) => {
+    assert.equal(world.store.apex(thread), undefined)
+    assert.equal(world.apexes.keeperOf(thread), undefined)
+    assert.deepEqual(world.apexes.turnLines(lead.conversation), [])
+    assert.equal(world.apexes.standing(lead.conversation, new Set())["apex-role"], undefined)
+    const result = world.apexes.planAct(lead.caller, { action: "write", text: "# Plan\n", clientKey })
+    assert.ok("refused" in result && result.refused === "not-apex", JSON.stringify(result))
+    assert.match(result.why, /an Apex keeps them\. apex promote makes this one an Apex, when the person asks\./)
+    assert.deepEqual(readdirSync(folderOf(thread)), [local])
+    assert.equal(world.apexes.carriedNotes(thread), undefined)
+  }
+  assertOrdinary("early")
+  await world.restart()
+  assertOrdinary("after-restart")
 
   // Notes an earlier build kept for it are still its own, read as the host opens.
-  mkdirSync(folderOf(thread), { recursive: true })
   writeFileSync(join(folderOf(thread), "PLAN.md"), "# Baselines\n\n## Now\n\n- [ ] fin:baselines measure the Simulator baseline under load\n")
   await world.restart()
   const apexes = world.apexes
@@ -78,19 +91,23 @@ try {
   const finLines = apexes.standing(started.conversation!, new Set())
   assert.match(Object.values(finLines).join("\n"), /Run one heavy suite or simulator at a time\./)
   assert.equal(finLines["apex-fin-role"], undefined)
-  // Only the notes in the folder the person opens: no placement lock beside each file, which read as empty files.
-  assert.deepEqual(readdirSync(folderOf(thread)).sort(), ["FIN-RULES.md", "PLAN.md", "RULES.md"])
+  // The journal stays beside the legacy files. No placement lock remains.
+  assert.deepEqual(readdirSync(folderOf(thread)).sort(), legacyFiles)
 
-  // A Fin that leads Fins of its own keeps none either, and still follows the Fin rules of the Thread above it.
+  // A Fin can keep a shared decision for its own Fins without gaining a plan or rules.
   const finThread = world.store.journalPlacement(started.conversation!)!.thread
   const fin = { conversation: started.conversation!, caller: world.caller(started.conversation!) }
-  const sub = await world.agents.start(fin.caller, { brief: { objective: "Count the Simulator runtimes" }, harness: "claude", name: "runtimes", clientKey: "r", cwd: world.root })
+  const sub = await world.agents.start(fin.caller, { brief: { objective: "Count the Simulator runtimes", packet: { decisions: ["Count only installed runtimes."] } }, harness: "claude", name: "runtimes", clientKey: "r", cwd: world.root })
   assert.ok(!("refused" in sub) && sub.conversation)
   await world.settle(300)
-  assert.equal(apexes.keeperOf(finThread), undefined, "a lead Fin keeps no notes")
+  assert.equal(apexes.keeperOf(finThread), undefined, "a shared decision grants no plan")
   assert.ok("refused" in apexes.planAct(fin.caller, { action: "write", text: "## Now\n", clientKey: "fin-plan" }))
   assert.match(Object.values(apexes.standing(fin.conversation, new Set())).join("\n"), /Run one heavy suite or simulator at a time\./, "it still follows its lead's Fin rules")
-  assert.equal(existsSync(folderOf(finThread)), false)
+  assert.deepEqual(readdirSync(folderOf(finThread)).sort(), [journal(fin.conversation), "NOTES.md", "NOTES.md.lock"])
+  const shared = apexes.carriedNotes(finThread)!
+  assert.deepEqual(Object.keys(shared.files), ["NOTES.md"])
+  assert.match(shared.files["NOTES.md"]!, /Count only installed runtimes/)
+  assert.equal(shared.apex, undefined)
 
   // Learned stays last and holds only lessons. A real model folded its first correction into the file's first rule, so
   // the heading landed between that rule and the next two, which then read as lessons: they go back above it.
@@ -105,7 +122,7 @@ try {
   writeFileSync(join(folderOf(thread), "PLAN.md.mako-place-lock"), "")
   writeFileSync(join(folderOf(thread), "RULES.md.mako-place-lock"), "")
   apexes.migrate()
-  assert.deepEqual(readdirSync(folderOf(thread)).sort(), ["FIN-RULES.md", "PLAN.md", "RULES.md"])
+  assert.deepEqual(readdirSync(folderOf(thread)).sort(), legacyFiles)
   assert.equal(readFileSync(join(folderOf(thread), "RULES.md"), "utf8"), placed)
 
   // A move carries the notes and the Apex's profile (`carriedNotes`), and where it lands they are its notes (`adoptNotes`):
@@ -134,8 +151,14 @@ try {
   apexes.adoptNotes(thread, { files: { "PLAN.md": carried.files["PLAN.md"]! } })
   assert.deepEqual(readdirSync(folderOf(thread)), ["PLAN.md"])
 
+  await world.restart()
+  assert.deepEqual(world.apexes.carriedNotes(finThread), { ...shared, apiRun: bound })
+  assert.equal(world.apexes.keeperOf(finThread), undefined)
+  assert.equal(world.store.apex(finThread), undefined)
+  const denied = world.apexes.planAct(fin.caller, { action: "write", text: "## Now\n", clientKey: "fin-restart" })
+  assert.ok("refused" in denied && denied.refused === "not-apex", JSON.stringify(denied))
   await world.close()
-  console.log("led Thread notes: none kept from leading alone; an earlier build's read, kept up and adopted by Make this an Apex; no empty files: ok")
+  console.log("led Thread notes: no Apex plan or role from leading alone; an earlier build's read, kept up and adopted by Make this an Apex; no empty files: ok")
 } finally {
   rmSync(root, { recursive: true, force: true })
 }

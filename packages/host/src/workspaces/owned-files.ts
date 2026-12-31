@@ -28,7 +28,9 @@ interface OwnedFilesOptions {
   /** Where the copies are kept. */
   folder: string
   /** The owner's answer to its own signed URL, as that host serves it to this one; `range` asks for part of it. */
-  fetch(owner: FileOwner, url: string, init: { signal: AbortSignal; range?: string }): Promise<Response>
+  fetch(owner: FileOwner, url: string, init: { signal: AbortSignal; range?: string; viewer?: string }): Promise<Response>
+  /** The viewing enrollment scopes both copies and addresses across account changes. */
+  viewer?(): Promise<string | undefined>
   keptBytes?: number
   blockBytes?: number
 }
@@ -57,12 +59,22 @@ export class OwnedFiles {
   }
 
   async serve(grant: Owned, request: Request): Promise<Response> {
-    const key = keyOf(grant)
+    if (grant.owner.kind === "socket" || !this.#options.viewer) return this.#serve(grant, request)
+    const viewer = await this.#options.viewer()
+    if (!viewer) return new Response("Signed out", { status: 403 })
+    const answer = await this.#serve(grant, request, viewer)
+    if (viewer === await this.#options.viewer()) return answer
+    await answer.body?.cancel()
+    return new Response("Account changed", { status: 403 })
+  }
+
+  async #serve(grant: Owned, request: Request, viewer?: string): Promise<Response> {
+    const key = keyOf(grant, viewer)
     const blocks = this.#blocks.get(key)
     if (blocks && !blocks.whole) return blocks.serve(request, !grant.entry)
     let opening = this.#opening.get(key)
     if (!opening) {
-      opening = this.#open(key, grant).finally(() => this.#opening.delete(key))
+      opening = this.#open(key, grant, viewer).finally(() => this.#opening.delete(key))
       this.#opening.set(key, opening)
     }
     const opened = await opening
@@ -70,12 +82,12 @@ export class OwnedFiles {
     if (opened.kind === "blocks") return opened.blocks.serve(request, !grant.entry)
     if (opened.kind === "large") {
       const range = request.headers.get("range")
-      return this.#options.fetch(grant.owner, grant.url, { signal: request.signal, ...range && { range } })
+      return this.#options.fetch(grant.owner, grant.url, { viewer, signal: request.signal, ...range && { range } })
     }
     return fileResponse(await localFile(opened.path, request.signal), opened.path, request, { cacheable: true, crossOrigin: !grant.entry, fitted: true })
   }
 
-  async #open(key: string, grant: Owned): Promise<Opened> {
+  async #open(key: string, grant: Owned, viewer?: string): Promise<Opened> {
     const folder = join(this.#options.folder, key)
     const path = join(folder, safeName(new URL(grant.url).pathname.split("/").at(-1)))
     const digest = contentDigest(grant)
@@ -88,15 +100,15 @@ export class OwnedFiles {
     }
     const block = this.#options.blockBytes ?? BLOCK_BYTES
     const known = await readFile(join(folder, META), "utf8").then((text) => MetaSchema.parse(JSON.parse(text)), () => undefined)
-    if (known) return this.#blocked(key, new Blocks({ folder, path, digest, block, ...known, filled: await filled(folder), fetch: this.#ranged(grant) }))
+    if (known) return this.#blocked(key, new Blocks({ folder, path, digest, block, ...known, filled: await filled(folder), fetch: this.#ranged(grant, viewer) }))
     const abort = new AbortController()
     let answer: Response
     try {
-      answer = await this.#options.fetch(grant.owner, grant.url, { signal: abort.signal, range: `bytes=0-${block - 1}` })
+      answer = await this.#options.fetch(grant.owner, grant.url, { viewer, signal: abort.signal, range: `bytes=0-${block - 1}` })
       // An empty file has no first block to ask for.
       if (answer.status === 416) {
         await answer.body?.cancel()
-        answer = await this.#options.fetch(grant.owner, grant.url, { signal: abort.signal })
+        answer = await this.#options.fetch(grant.owner, grant.url, { viewer, signal: abort.signal })
       }
     } catch (error) {
       hostWarn("owned-files", "another host's file couldn't be fetched", { owner: grant.owner.kind, error: error instanceof Error ? error.message : String(error) })
@@ -115,7 +127,7 @@ export class OwnedFiles {
       const mime = await fileContentType(path, first.subarray(0, 4096))
       await mkdir(join(folder, BLOCKS), { recursive: true, mode: 0o700 })
       await writeFileAtomically(join(folder, META), JSON.stringify({ size: part.size, ...mime && { mime } }))
-      const blocks = new Blocks({ folder, path, digest, block, size: part.size, mime, filled: new Set(), fetch: this.#ranged(grant) })
+      const blocks = new Blocks({ folder, path, digest, block, size: part.size, mime, filled: new Set(), fetch: this.#ranged(grant, viewer) })
       await blocks.put(0, first)
       return this.#blocked(key, blocks)
     }
@@ -155,8 +167,8 @@ export class OwnedFiles {
   }
 
   /** Asks the owner for some of its file's bytes, as one fetch. */
-  #ranged(grant: Owned) {
-    return (range: string, signal: AbortSignal) => this.#options.fetch(grant.owner, grant.url, { signal, range })
+  #ranged(grant: Owned, viewer?: string) {
+    return (range: string, signal: AbortSignal) => this.#options.fetch(grant.owner, grant.url, { viewer, signal, range })
   }
 
   #trim(): void {
@@ -426,13 +438,14 @@ export function ownerFileRead(owner: FileOwner, value: EncodedValue): EncodedVal
  * What a copy is kept by: its owner, the file as the owner signed it but for when that signature ends, the asset of
  * its page asked for, and the rendition. A file replaced since has another identity, so another copy.
  */
-function keyOf(grant: Owned): string {
+function keyOf(grant: Owned, viewer?: string): string {
   const url = new URL(grant.url)
   const [payload = "", , ...rest] = url.pathname.slice(1).split("/")
   const where = grant.owner.kind === "thread" ? grant.owner.threadId : grant.owner.kind === "device" ? grant.owner.deviceId : grant.owner.socket
   const digest = contentDigest(grant)
-  const identity = digest ? `sha256:${digest}` : signedIdentity(payload)
-  return createHash("sha256").update(JSON.stringify([grant.owner.kind, where, identity, rest, url.searchParams.get("rendition")])).digest("hex").slice(0, 40)
+  // The entry signs only its own identity. A sibling can change without touching the page.
+  const identity = !grant.entry ? url.pathname : digest ? `sha256:${digest}` : signedIdentity(payload)
+  return createHash("sha256").update(JSON.stringify([grant.owner.kind, where, identity, rest, url.searchParams.get("rendition"), ...(viewer ? [viewer] : [])])).digest("hex").slice(0, 40)
 }
 
 /**

@@ -67,6 +67,7 @@ export function InlineFilePreview({
   const [requested, setRequested] = useState(false)
   const [mediaFailed, setMediaFailed] = useState<{ attempt: number; final: boolean }>()
   const galleryOpen = useContext(AssetPreviewContext)?.enlarged || requested
+  const [pageId, setPageId] = useState<string>()
   const host = useRef<HTMLDivElement>(null)
   const body = useRef<HTMLDivElement>(null)
   const [inlineHeight, setInlineHeight] = useState(0)
@@ -236,6 +237,8 @@ export function InlineFilePreview({
     return (
       <>
         <InlinePage
+          key={JSON.stringify([key, page?.previewUrl, query])}
+          reportKey={JSON.stringify([key, query, window.innerWidth])}
           hostRef={host}
           path={spelled}
           name={name}
@@ -243,11 +246,17 @@ export function InlineFilePreview({
           error={result?.error}
           waiting={waiting}
           openPath={openPath}
-          onExpand={() => changeEnlarged(true)}
-          onOpen={() => void viewer.open(personNow(), path, undefined, context.threadPath, context.liveId, undefined, query)}
+          onExpand={(origin) => {
+            if (collection) collection.setEnlarged(true, origin)
+            else {
+              setPageId(origin)
+              setEnlarged(true)
+            }
+          }}
+          onOpen={(id) => void viewer.open(personNow(), path, undefined, context.threadPath, context.liveId, undefined, query, file && { id, file })}
           onRetry={() => setAttempt(attempt + 1)}
         />
-        {page && !collection ? <ExpandedFilePreview file={page} name={name} mode="preview" open={enlarged} onOpenChange={changeEnlarged} focusTarget={() => host.current?.querySelector<HTMLButtonElement>('button[title="Full screen"]') ?? null} /> : null}
+        {page && !collection ? <ExpandedFilePreview pageOrigin={pageId} file={page} name={name} mode="preview" open={enlarged} onOpenChange={changeEnlarged} focusTarget={() => host.current?.querySelector<HTMLButtonElement>('button[title="Full screen"]') ?? null} /> : null}
       </>
     )
   }

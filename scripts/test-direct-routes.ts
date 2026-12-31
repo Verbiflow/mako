@@ -11,6 +11,7 @@ import { after, beforeEach, test } from "node:test"
 import WebSocket from "ws"
 import {
   CLOSE_CODES,
+  ACTION_PATCH_LIVE_FORM,
   BASE_PATCH_LIVE_FORM,
   COMPACT_LIVE_FORM,
   ROSTER_LIVE_FORM,
@@ -382,15 +383,15 @@ test("another host watching directly hears a history page as what changed only w
   const got: Array<[string, string]> = []
   const forms = new Map<string, LiveForm>([["mac", DIRECT_LIVE_FORM], ["older", ROSTER_LIVE_FORM]])
   const watchers = new DirectWatchers<string>(runtimeId, (watcher, frame) => void (frame.type === "event" && got.push([watcher, frame.event.event.text])), (watcher) => ({ form: forms.get(watcher) ?? WHOLE_LIVE_FORM, numbered: false }), () => 1_000)
-  assert.equal(DIRECT_LIVE_FORM, BASE_PATCH_LIVE_FORM)
+  assert.equal(DIRECT_LIVE_FORM, ACTION_PATCH_LIVE_FORM)
   watchers.watch("c", "mac", 0)
-  watchers.live("c", "whole 1", { n: 1, compact: "compact 1", rostered: "rostered 1", patched: "patched 1" })
+  watchers.live("c", "whole 1", { n: 1, compact: "compact 1", rostered: "rostered 1", patched: "patched 1", actionPatched: "actions 1" })
   watchers.live("c", "whole 2", { n: 2, compact: "compact 2", patched: "patched 2" })
   // A host from before page patches says it reads rosters: from then on every watcher hears the page whole.
   watchers.watch("c", "older", 0)
-  watchers.live("c", "whole 3", { n: 3, compact: "compact 3", rostered: "rostered 3", patched: "patched 3" })
+  watchers.live("c", "whole 3", { n: 3, compact: "compact 3", rostered: "rostered 3", patched: "patched 3", actionPatched: "actions 3" })
   watchers.live("c", "whole 4", { n: 4, compact: "compact 4", patched: "patched 4" })
-  assert.deepEqual(got, [["mac", "patched 1"], ["mac", "patched 2"], ["mac", "rostered 3"], ["older", "rostered 3"], ["mac", "compact 4"], ["older", "compact 4"]])
+  assert.deepEqual(got, [["mac", "actions 1"], ["mac", "patched 2"], ["mac", "rostered 3"], ["older", "rostered 3"], ["mac", "compact 4"], ["older", "compact 4"]])
   watchers.close()
 })
 

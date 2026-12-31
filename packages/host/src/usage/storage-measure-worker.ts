@@ -1,3 +1,4 @@
+import { readerPhase } from "../base/worker-evidence.js"
 import { join } from "node:path"
 import { parentPort, workerData } from "node:worker_threads"
 import { z } from "zod"
@@ -101,6 +102,7 @@ function answer() {
   return { ok: true as const, total, entries, partial, timedOut }
 }
 
+readerPhase("walk")
 parentPort?.postMessage((() => {
   try {
     return answer()

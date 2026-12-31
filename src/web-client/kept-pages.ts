@@ -1,3 +1,4 @@
+import { z } from "zod"
 import type { LiveSnapshot } from "@mako/host/contracts/live-conversations"
 import { asked, databaseOpener, done } from "./indexed-db"
 
@@ -12,10 +13,11 @@ const STORED = { name: "mako-pages", version: 1, pages: "pages" } as const
 /** How many Threads' pages are kept per account: the ones read last. */
 const PAGES_KEPT = 8
 
+const PageKey = z.tuple([z.string(), z.string(), z.string(), z.number()])
+
 interface KeptPage {
-  key: string
+  key: z.infer<typeof PageKey>
   account: string
-  at: number
   page: LiveSnapshot
 }
 
@@ -24,25 +26,37 @@ const open = databaseOpener(STORED.name, STORED.version, (db) => {
   if (!db.objectStoreNames.contains(STORED.pages)) db.createObjectStore(STORED.pages, { keyPath: "key" }).createIndex("account", "account")
 })
 
-const keyOf = (account: string, conversation: string) => `${account}:${conversation}`
+/** Only the timestamp varies. A legacy string key has no owner, so it can never supply a preview. */
+function pageRange(account: string, conversation: string, owner: string): IDBKeyRange {
+  return IDBKeyRange.bound([account, conversation, owner, 0], [account, conversation, owner, Infinity])
+}
 
-/** The page kept of `conversation` for `account`, if any. */
-export async function keptPage(account: string, conversation: string): Promise<LiveSnapshot | undefined> {
+export async function keptPage(account: string, conversation: string, owner: string): Promise<LiveSnapshot | undefined> {
   const db = await open()
   if (!db) return undefined
-  const kept = await asked<KeptPage | undefined>(db.transaction(STORED.pages).objectStore(STORED.pages).get(keyOf(account, conversation))).catch(() => undefined)
+  const store = db.transaction(STORED.pages).objectStore(STORED.pages)
+  const kept = await asked<KeptPage | undefined>(store.get(pageRange(account, conversation, owner)))
   return kept?.page.session.id === conversation ? kept.page : undefined
 }
 
-/** Keeps `page` as its conversation's newest for `account`, and lets go of the oldest past `PAGES_KEPT`. */
-export async function keepPage(account: string, page: LiveSnapshot): Promise<void> {
+/** Prune by key in the same transaction. Reading the values here used to clone eight transcripts on every save. */
+export async function keepPage(account: string, page: LiveSnapshot, owner: string): Promise<void> {
   const db = await open()
   if (!db) return
   const write = db.transaction(STORED.pages, "readwrite")
   const store = write.objectStore(STORED.pages)
-  store.put({ key: keyOf(account, page.session.id), account, at: Date.now(), page } satisfies KeptPage)
-  const all = await asked<KeptPage[]>(store.index("account").getAll(account))
-  for (const old of all.sort((left, right) => right.at - left.at).slice(PAGES_KEPT)) store.delete(old.key)
+  store.delete(pageRange(account, page.session.id, owner))
+  const keys = await asked(store.index("account").getAllKeys(account))
+  const others: { key: IDBValidKey; at: number }[] = []
+  for (const key of keys) {
+    const parsed = PageKey.safeParse(key)
+    if (parsed.success) others.push({ key, at: parsed.data[3] })
+    else store.delete(key)
+  }
+  others.sort((left, right) => right.at - left.at)
+  for (const old of others.slice(PAGES_KEPT - 1)) store.delete(old.key)
+  const at = Math.max(Date.now(), (others[0]?.at ?? 0) + 1)
+  store.put({ key: [account, page.session.id, owner, at], account, page } satisfies KeptPage)
   await done(write)
 }
 

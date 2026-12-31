@@ -1,3 +1,4 @@
+import { mapLimit } from "@mako/protocol/map-limit"
 import { hostCommand } from "../base/host-command.js"
 import { hostStopping, type HostStopping } from "../base/host-stopping.js"
 import { hostFetch } from "../base/host-fetch.js"
@@ -1144,7 +1145,7 @@ const settledChecks = new WeakMap<HostStopping, Map<string, "passed" | "failed">
  * Recent pull requests in any state, newest first, with the head commit and one word for their checks. Null when `gh`
  * can't answer here. Checks are read only for an open pull request whose head a worktree has out (`liveHeads`).
  */
-export async function listBranchPulls(cwd: string, liveHeads: readonly string[] = [], liveBranches: ReadonlyMap<string, string> = new Map()): Promise<WorktreeBranchPull[] | null> {
+export async function listBranchPulls(cwd: string, liveHeads: readonly string[] = [], liveBranches: ReadonlyMap<string, string> = new Map(), include?: (pull: WorktreeBranchPull) => boolean): Promise<WorktreeBranchPull[] | null> {
   const listed = await ghJson(
     cwd,
     ["pr", "list", "--state", "all", "--limit", "60", "--json", "number,title,url,headRefName,headRefOid,state,isDraft"],
@@ -1186,7 +1187,9 @@ export async function listBranchPulls(cwd: string, liveHeads: readonly string[] 
   const host = hostStopping()
   let settled = host && settledChecks.get(host)
   if (host && !settled) settledChecks.set(host, settled = new Map())
-  return Promise.all(listed.map(async pull => {
+  // The login sends one request at a time. Keep room in its queue for a foreground
+  // read even while the dashboard refreshes a repository full of open pull requests.
+  return mapLimit(include ? listed.filter(include) : listed, 3, async pull => {
     const expected = liveBranches.get(pull.branch)
     const staleBranch = expected && expected !== pull.head && (pull.state === "open" || pull.state === "draft")
     // A merged or closed pull request's checks are over: a worktree kept after its merge had them asked for every
@@ -1209,7 +1212,7 @@ export async function listBranchPulls(cwd: string, liveHeads: readonly string[] 
       while (settled.size > SETTLED_CHECKS) settled.delete(settled.keys().next().value!)
     }
     return { ...pull, head: reading.head, state: reading.state === "MERGED" ? "merged" as const : reading.state === "CLOSED" ? "closed" as const : reading.draft ? "draft" as const : "open" as const, checks: word }
-  }))
+  })
 }
 
 export async function listRemoteBranches(git: Git, cwd: string): Promise<string[]> {
