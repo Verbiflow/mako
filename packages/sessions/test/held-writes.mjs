@@ -150,11 +150,11 @@ try {
 
   // An agent run watches its session: told of each write by a watch of its file, which hears a write to a file held
   // open on every platform, with nothing decoded or followed for it, while its row and capture keep the pace of a
-  // session nobody reads. Nothing looks at its file between writes.
+  // session nobody reads. Windows also checks the file stamp while the run watches it.
   const told = []
   const unwatch = catalog.watchWrites(rollout(run), () => told.push(Date.now()))
   assert.equal(catalog["follows"].has(rollout(run)), false, "a watch is no follow: nothing is decoded for it")
-  assert.equal(catalog["observations"].size, 0, "and no timer looks at its files")
+  assert.equal(catalog.metrics.observations, process.platform === "win32" ? 1 : 0, "only Windows needs a file stamp check")
   await delay(PACE_MS + 50)
   const runStart = moves.get(rollout(run))?.length ?? 0
   const runAsked = asked.length
@@ -175,7 +175,7 @@ try {
   const runAsks = asked.slice(runAsked).filter((each) => each.path === rollout(run)).length
   const runBound = Math.ceil(runSpan / PACE_MS) + 1
   measured.push(`a watched run told of each burst ${toldAfter.join(", ")} ms after it; ${runMoves} row moves and ${runAsks} captures over ${runSpan} ms (a pace allows ${runBound})`)
-  // Within the run's own read interval (500 ms), which is what it waits for; no timer looks at its files (above).
+  // Within the run's own read interval (500 ms), which is what it waits for.
   assert.ok(toldAfter.every((ms) => ms <= 500), `a watched run was told late: ${toldAfter.join(", ")} ms`)
   assert.ok(runMoves <= runBound, `a watched run's row moved ${runMoves} times in ${runSpan} ms, more than once a pace (${runBound})`)
   assert.ok(runAsks <= runBound, `a watched run's capture was asked for ${runAsks} times, more than once a pace`)

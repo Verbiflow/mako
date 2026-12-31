@@ -159,7 +159,7 @@ itself, so its number can't be given to another file while the view is open.
 The cross-platform workflow checks uploads, view replacement and cleanup with synthetic Sessions in
 `packages/sessions/test/session-files.mjs`.
 
-Windows reports every write to a file whose writer holds it open: Codex's rollout and Mako's own driver stream each
+Windows can report repeated writes to a file whose writer holds it open. Codex's rollout and Mako's own driver stream each
 write many times a turn. macOS reports such a write only when the file is closed. Each write heard moved the Session's
 row, asked for a capture, and pushed that capture to the account. A Windows owner did that about seven times as often
 as a Mac for the same turns, because the Mac picked these files up at its 15 s look at active Sessions. The catalog
@@ -175,10 +175,11 @@ platform.
 
 A new Session, a sidecar and a shared store are still read at each write. So is the Session open in the viewer, which
 follows it. An agent run doesn't follow its Session: it watches each of its files (`watchWrites`), is told when they
-change, and reads its own tail. A watch of the file itself hears a write to a file held open on every platform: kqueue
-on macOS, where the folder's watch hears none until the file closes, inotify on Linux, and the folder's change notices
-on Windows. Nothing looks at the files between writes. Its row, capture and push keep the pace, as for a Session nobody
-reads. The watch stays on the file that's there: a file replaced, gone or back is watched again when its watch or the
+change, and reads its own tail. A file watch uses kqueue on macOS, inotify on Linux and directory notifications
+on Windows. On Windows an append can change the size reported by stat without a notification while the writer
+stays open. Each watched file there shares the viewer's 500 ms stat check, even across multiple runs. A change
+wakes the run without requesting a viewer refresh. A quiet file costs one stat per interval and no tail read.
+The last viewer or run releases the check. The row, capture and push keep their ordinary pace. The watch stays on the file that's there: a file replaced, gone or back is watched again when its watch or the
 root's hears it and at the 15 s active look. A file whose watch couldn't be made (out of file handles, inotify's watches
 used up) has no watch to hear it: the root's renames, each 15 s look and another run's watch of it try again. Its runs
 are told once the watch is made, or when the file moved (its size or modification time) since they were last told: a
@@ -186,8 +187,7 @@ refusal goes on from that telling, so a write is never taken as told by a look t
 is made again and its runs told once, for a write it may have missed before it failed. The refusal is logged once a
 streak, which a made watch ends, as does every run of the file stopping. A file is also looked at once after its watch
 is made, as macOS registers it only when the event loop next waits: a file replaced before that left the watch on one
-nobody writes, and a write before that, even one at the same size, went unheard. Those looks are the only places a
-file's size and modification time stand in for a watch, and a rewrite at the same size within one tick of the clock the
+nobody writes, and a write before that, even one at the same size, went unheard. When file stamps stand in for a watch, a rewrite at the same size within one tick of the clock the
 system stamps files with moves neither. That tick is the file system's on FAT (2 s), HFS+ (1 s) and exFAT (10 ms), and
 the kernel's elsewhere: about 15.6 ms on Windows, 1 to 10 ms on Linux before 6.13, about a microsecond on APFS. Its
 change time comes from the same clock and an in-place rewrite keeps its inode, so neither would close it; the run reads
@@ -201,7 +201,8 @@ header in `-shm` with ReadFile, for a commit written but not yet indexed. SQLite
 view, and Windows doesn't promise a ReadFile of the file agrees with the view, so a read that isn't consistent (the two
 header copies differing, the index not built, salts other than the WAL's, a WAL shorter than its header) counts as a
 commit pending: it's checked again, less often each time, until the read changes, then looked at. A torn read costs a
-check more, never a missed write (`packages/sessions/test/pending-commit.mjs`); it's not yet been run on Windows.
+check more. The cross-platform Session file suite exercises these header states (`packages/sessions/test/pending-commit.mjs`)
+and appends before close on both sides of a file replacement.
 `packages/sessions/test/held-writes.mjs` feeds the catalog the sequences a Windows watch and a macOS watch report,
 `packages/sessions/test/write-watches.mjs` drives the watch through replaced, missing and failed files, and
 `scripts/test-followed-run-writes.ts` drives a run's watch end to end.

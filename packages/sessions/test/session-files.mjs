@@ -254,7 +254,7 @@ try {
   await rm(root, { recursive: true, force: true })
 }
 
-// No root watcher or periodic reconciliation can rescue a missed file event here. The writer stays open
+// No root watcher or discovery sweep can rescue a missed file event here. The writer stays open
 // across notifications, including after an atomic replacement puts a different file under the same name.
 async function checkWatchedFile(file, size) {
   const original = "first".padEnd(size, "x") + "\n"
@@ -293,6 +293,9 @@ async function checkWatchedFile(file, size) {
     }
   }
   try {
+    const other = catalog.watchWrites(file, () => {})
+    assert.equal(catalog.metrics.observations, process.platform === "win32" ? 1 : 0, "one Windows check per file")
+    other()
     await appendWhileOpen("original", original)
     await writeFile(file + ".next", replacement)
     await expectWrite("replace", replacement, () => files.rename(file + ".next", file))
@@ -300,6 +303,7 @@ async function checkWatchedFile(file, size) {
     console.log("PASS: a Session watch reported two writes before close, replacement and two more before close on", process.platform, { size })
   } finally {
     stop()
+    assert.equal(catalog.metrics.observations, 0, "the last run releases the file check")
     await catalog.stop()
   }
 }

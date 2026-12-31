@@ -79,7 +79,7 @@ import { isJournalPath, journalCopySource, journalStamp } from "./journal-copies
 import { FAILURES_SAID, HISTORY_PACE, HistoryLane, LASTING_MS, ScopedUploads, uploadRemote, countTiers, longestFailing, type CatalogSyncStatus, type ColdOutcome, type HeldQuery, type HeldVerdict, type SyncFailure, type SyncScope } from "./scoped-uploads.js"
 import { otherWorkBusy } from "./machine-busy.js"
 import { namedWork, type WorkUnderWay } from "./loop-watch.js"
-import { onLinux } from "./platform.js"
+import { onLinux, onWindows } from "./platform.js"
 import { sessionPathBelow, underRoots } from "./linked-paths.js"
 import { UploadBudget } from "./upload-budget.js"
 import { moveRecords, MOVE_RECORD_BASE } from "./move-records.js"
@@ -503,8 +503,8 @@ export class SessionCatalog {
   private watching = false
   private stopped = false
   /**
-   * The files followed sessions are kept in, each with the stamp it had when last seen (`fileStamp`): taken at once
-   * when its first follow starts, so a write that lands before the first look is a change, never the baseline.
+   * Files followed by a viewer or watched by a run on Windows, each with the stamp it had when last seen (`fileStamp`): taken at once
+   * when its first observer starts, so a write that lands before the first look is a change, never the baseline.
    */
   private observations = new Map<string, { targets: Set<string>; seen: string }>()
   private observeTimer: NodeJS.Timeout | null = null
@@ -1938,7 +1938,8 @@ export class SessionCatalog {
    * Tells `onWrite` that a session's files changed, until the returned stop: for an agent run, which reads its own tail
    * when told. Each file is watched on its own (`fs.watch` of the file: kqueue on macOS, inotify on Linux, the folder's
    * change notices on Windows), which hears a write to a file its writer holds open where macOS's watch of a folder
-   * doesn't, and nothing looks at a file nobody writes. Nothing is decoded or sent for it, and the session's row, capture
+   * doesn't. Windows can miss an append until close, so a run there shares the viewer's file checks.
+   * Nothing is decoded or sent for it, and the session's row, capture
    * and push keep the pace of one nobody reads (`WRITE_PACE_MS`). A follow made each write a decode whose entries went
    * nowhere, and a row move, a capture and a push.
    */
@@ -1957,8 +1958,10 @@ export class SessionCatalog {
         this.writeFiles.set(file, held)
         // A file other runs watch already but whose watch couldn't be made is looked at as at the active look: they're
         // told once the watch is made, or when it moved since they were last told.
-        if (!had) this.rewatchFile(file)
-        else if (!held.watcher) this.checkWatched(file)
+        if (!had) {
+          if (onWindows()) this.observeFile(file)
+          this.rewatchFile(file)
+        } else if (!held.watcher) this.checkWatched(file)
       }
     }
     const watched = watch
@@ -1987,6 +1990,7 @@ export class SessionCatalog {
         if (!held || held.sessions.size > 0) continue
         held.watcher?.close()
         this.writeFiles.delete(file)
+        if (this.observations.get(file)?.targets.size === 0) this.observations.delete(file)
       }
     }
   }
@@ -2093,8 +2097,8 @@ export class SessionCatalog {
   /**
    * A write heard in a shared store: its watched sessions' stamps are read on the loop's next turn, or, when the last
    * look ended within `WRITE_TELL_MS` (`SLOW_LOOK_PACE_MS` after a slow one), at that window's end, once for every
-   * write heard meanwhile; a write heard while they're read is looked at again after. Only a write heard starts a look:
-   * nothing polls. Never inside the watch's own callback: macOS watches a file once at a time and watches it again only
+   * write heard meanwhile; a write heard while they're read is looked at again after. Only a change starts a query.
+   * Never inside the watch's own callback: macOS watches a file once at a time and watches it again only
    * when the callback returns, so a write made while the look's query ran there would raise no event.
    */
   private lookShared(store: SharedStore): void {
@@ -2213,7 +2217,7 @@ export class SessionCatalog {
 
   /**
    * Each followed file looked at every `OBSERVE_MS`, one look at a time, against the stamp it was last seen with; a
-   * change notices each session kept there. Runs only while something is followed.
+   * change notices each session kept there. A run needs only a write notification, never a viewer refresh.
    */
   private observeLater(): void {
     if (this.observeTimer || this.stopped || this.observations.size === 0) return
@@ -2231,11 +2235,23 @@ export class SessionCatalog {
           const now = await stat(file).then(stampOf, () => MISSING)
           if (this.stopped || this.observations.get(file) !== observation || now === observation.seen) continue
           observation.seen = now
+          if (onWindows() && this.writeFiles.has(file)) this.fileWritten(file)
           for (const target of observation.targets) this.noticed(file, target)
         }
       })().finally(() => { this.observing = false })
     }, OBSERVE_MS)
     this.observeTimer.unref?.()
+  }
+
+  /** One stat per physical file per interval, shared by all viewers and Windows runs. A synchronous baseline
+   * catches an append made before the first asynchronous stat, even if Windows sends no event until close. */
+  private observeFile(file: string) {
+    const known = this.observations.get(file)
+    if (known) return known
+    const observation = { targets: new Set<string>(), seen: fileStamp(file) }
+    this.observations.set(file, observation)
+    this.observeLater()
+    return observation
   }
 
   /** Directory notifications can silently stop arriving. Reconcile only
@@ -2246,23 +2262,13 @@ export class SessionCatalog {
     const provider = this.ownerOf(path)
     if (!provider) return
     const files = new Set(provider.observationPaths?.(path) ?? [path])
-    for (const file of files) {
-      let observation = this.observations.get(file)
-      if (!observation) {
-        // Synchronous: `fs.watchFile` took its first stat on the thread pool, later, and a write that landed first was
-        // in that stat, so never a change; a Devin message written as its session was opened waited for the 15 s sweep.
-        observation = { targets: new Set(), seen: fileStamp(file) }
-        this.observations.set(file, observation)
-      }
-      observation.targets.add(path)
-    }
-    this.observeLater()
+    for (const file of files) this.observeFile(file).targets.add(path)
     follow.unobserve = () => {
       for (const file of files) {
         const observation = this.observations.get(file)
         if (!observation) continue
         observation.targets.delete(path)
-        if (observation.targets.size === 0) this.observations.delete(file)
+        if (observation.targets.size === 0 && !(onWindows() && this.writeFiles.has(file))) this.observations.delete(file)
       }
       follow.unobserve = undefined
     }

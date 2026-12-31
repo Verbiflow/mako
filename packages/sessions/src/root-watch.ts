@@ -9,7 +9,7 @@ export interface RootWatch {
 
 /**
  * What a watch heard at a path, as `fs.watch` names it: `rename` for a file or folder that appeared or went, `change`
- * for one written in place. Windows and Linux report every write to a file as a `change`; macOS reports a write to a
+ * for one written in place. Windows can delay a change until close. On macOS the folder watch reports a write to a
  * file its writer holds open only when the writer closes it.
  */
 export type HeardChange = "rename" | "change"
