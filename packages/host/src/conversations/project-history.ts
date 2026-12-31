@@ -184,7 +184,9 @@ export async function peerHistory(deps: ThreadHistoryDeps, caller: string, origi
   }
   const needsFiles = { error: "Reading this attached conversation requires a current file grant for this Thread or its Apex. Ask the person to review file access on the other device before retrying." }
   const selected = await resolve()
-  if (!selected) return
+  // Give the same answer for every unresolved placement, including incomplete trust data.
+  const unresolved = { error: "Mako couldn't verify this attachment against the current project and device access. Retry the exact attachment after sync. If it still fails, ask for a fresh attachment." }
+  if (!selected) return unresolved
   if (!selected.readable) return needsFiles
   // No native ID means historySlice cannot fall through to a record copy.
   const page = await historySlice(project.local, project.places, { ...selected.row, nativeId: undefined }, selected.permission).catch(error => {
@@ -192,15 +194,17 @@ export async function peerHistory(deps: ThreadHistoryDeps, caller: string, origi
     return refusal ? { error: PEER_REFUSALS[refusal] } : null
   })
   const current = await resolve()
-  if (!current || current.identity !== selected.identity || current.source !== selected.source) return
+  if (!current || current.identity !== selected.identity || current.source !== selected.source) return unresolved
   if (!current.readable) return needsFiles
   if (page && "error" in page) return page
-  if (page?.source !== "device") return
+  if (page?.source !== "device")
+    return { error: "Mako couldn't read this attachment from the other device. Retry when the device is reachable. This device link cannot use a saved copy." }
   const lines: HistoryLine[] = []
   for (const entry of page.entries) {
     if (entry.type === "user" || entry.type === "text")
       lines.push({ type: entry.type, text: maskWritten(project.hide(entry.text)) })
   }
+  if (!lines.length) return { error: "This page has no user or assistant messages. Ask for the relevant excerpt." }
   return { lines, title: current.row.title }
 }
 

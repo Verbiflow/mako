@@ -444,7 +444,10 @@ write it; `12.7-14` still reads from entry 7 of turn 12 to turn 14. A `ref` nami
 A person can attach a conversation listed by another desktop without granting the agent file access.
 For an exact attachment in the same project, `thread_read` explains when the Thread or its Apex needs
 a current file grant. It checks access again before returning any text. An unresolved project or placement
-stays ambiguous. The attachment never reads a sibling or a backup.
+gets the same retry advice as incomplete access information. Only after verifying the attachment and
+access again does the host distinguish a failed device read from a page without messages. The attachment
+never reads a sibling or a backup. A separate project Session read can return a copy, but it does not
+verify the placement named by the attachment.
 
 The owner serves a retained history page (up to 80 entries, normally 192 Ki characters, at most four 256 Ki
 character frames). A passive read never wakes a sleeping machine. A paired device needs a current file grant for
