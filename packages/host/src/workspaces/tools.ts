@@ -1,3 +1,4 @@
+import { mapLimit } from "@mako/protocol/map-limit"
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { realpath } from "node:fs/promises"
 import { basename, dirname, isAbsolute, relative } from "node:path"
@@ -5,7 +6,7 @@ import { z } from "zod"
 import { toolListInput } from "./tool-list-input.js"
 import { locateCheckout } from "../base/checkout-location.js"
 import { checkoutStatuses, discoverRepositories, projectRepositories, type ReachableRepository, type RepositoryPlace } from "../git/index.js"
-import type { ThreadCheckout, ThreadWorktreeService, WorktreeWanted } from "./thread-worktrees.js"
+import type { PullsOf, ThreadCheckout, ThreadWorktreeService, WorktreeWanted } from "./thread-worktrees.js"
 import { toolText } from "../base/tool-text.js"
 import type { WorkspaceMoves } from "./moves.js"
 import type { WorktreeLeaves } from "./worktree-leaves.js"
@@ -32,7 +33,7 @@ interface Deps {
   /** The agent brought what its move left, or put files back: the card above its composer shows the move as it is now. */
   adjusted?(conversationId: string, outcome: MoveOutcome): void
   /** A repository's recent pull requests, for the worktree's own. */
-  pullsOf?: (repoRoot: string) => Promise<WorktreeBranchPull[] | null>
+  pullsOf?: PullsOf
   recipesRoot?: string
   /** The person's approvals of committed recipes: an unapproved one carries nothing. */
   approvals?: RecipeApprovalCheck
@@ -164,7 +165,8 @@ const plural = (count: number, one: string) => `${count} ${one}${count === 1 ? "
 
 /** Whether `path` is `folder` or inside it, symlinks resolved. */
 export async function within(folder: string, path: string): Promise<boolean> {
-  const inside = relative(await realpath(folder).catch(() => folder), await realpath(path).catch(() => path))
+  const [root, resolved] = await Promise.all([realpath(folder).catch(() => folder), realpath(path).catch(() => path)])
+  const inside = relative(root, resolved)
   return !inside.startsWith("..") && !isAbsolute(inside)
 }
 
@@ -395,12 +397,25 @@ export function workspaceTools(deps: Deps): WorkspaceTools {
     }
     return state
   }
+  const checkoutState = async (current: ThreadCheckout): Promise<WorkspaceStatus["threadWorktree"]> => {
+    const [first] = current.worktrees
+    if (current.path === first?.path) {
+      return { folder: first.path, branch: first.branch, mainCheckout: first.repoRoot, ...await branchState(first.path) }
+    }
+    return {
+      folder: current.path,
+      branch: current.branch,
+      mainCheckout: current.project,
+      repositories: await mapLimit(current.worktrees, 4, async (worktree) => ({
+        repository: named(current, worktree), folder: worktree.path, mainCheckout: worktree.repoRoot, ...await branchState(worktree.path),
+      })),
+    }
+  }
   return {
     async status(conversationId, options = {}) {
       const cwd = cwdOf(conversationId)
       const current = deps.worktrees?.threadCheckout(conversationId)
       const onIt = current ? await within(current.path, cwd) : false
-      const several = current && current.path !== current.worktrees[0]?.path ? current : undefined
       const [project, branch, inRepository, checkout] = await Promise.all([
         deps.git.output(cwd, ["rev-parse", "--show-toplevel"]).catch(() => ""),
         deps.git.output(cwd, ["branch", "--show-current"]).catch(() => ""),
@@ -421,26 +436,19 @@ export function workspaceTools(deps: Deps): WorkspaceTools {
       else if (checkout?.linked) status.outsideWorktree = { folder: checkout.linked.path, mainCheckout: checkout.linked.repoRoot }
       if (branch) status.branch = branch
       const main = onIt && current ? current.project : project ? checkout?.linked?.repoRoot ?? project : projectFolder
-      if (main) {
-        const ignored = await ignoredInMain(git, main, onIt && current ? current.path : undefined, options.ignored === true, deps.recipesRoot, deps.approvals)
-        if (ignored) status.ignoredInMain = ignored
-      }
+      // After the fresh file count, the main checkout's ignored files and the
+      // worktree's branch can be read independently, including any remote checks.
+      const [ignored, worktree] = await Promise.all([
+        main ? ignoredInMain(git, main, onIt && current ? current.path : undefined, options.ignored === true, deps.recipesRoot, deps.approvals) : undefined,
+        current && checkoutState(current),
+      ])
+      if (ignored) status.ignoredInMain = ignored
       if (changed !== undefined) status.uncommittedFiles = changed
       if (changed && !onIt && (!checkout?.linked || borrowed) && (project || projectFolder)) {
         const shares = await deps.worktrees?.shares(conversationId, project || projectFolder).catch(() => undefined)
         if (shares) status.changes = changesOf(shares)
       }
-      if (several) {
-        status.threadWorktree = {
-          folder: several.path,
-          branch: several.branch,
-          mainCheckout: several.project,
-          repositories: await Promise.all(several.worktrees.map(async (worktree) => ({ repository: named(several, worktree), folder: worktree.path, mainCheckout: worktree.repoRoot, ...await branchState(worktree.path) }))),
-        }
-      } else if (current?.worktrees[0]) {
-        const [worktree] = current.worktrees
-        status.threadWorktree = { folder: worktree.path, branch: worktree.branch, mainCheckout: worktree.repoRoot, ...await branchState(worktree.path) }
-      }
+      if (worktree) status.threadWorktree = worktree
       const move = deps.moves.answerFor(conversationId)
       if (move) status.move = move
       if (onIt) {
