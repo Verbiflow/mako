@@ -178,6 +178,14 @@ transcript grants no access to the current file. The owner answers `mako:read-li
 without searching the checkout, Git root or Thread data folder. A remote attachment preview
 covers only that file. A saved gallery page can also load the assets kept in its own folder.
 
+A page in an answer keeps its running document when opened full screen or in a tab in the same pane
+on browsers with `moveBefore`. Its inline box holds the reading position. The tab still asks the owner
+for the file and only reuses the frame when both the complete page and its grant match. A fresh grant
+can serve different assets even when the HTML is identical, so it reloads the page. A truncated
+read, a retired inline frame, another pane or a browser without that operation uses the tab's own
+preview. Re-read from disk reloads the page even when only an asset beside it changed. Returning the
+frame leaves its sandbox and original grant intact. No page state is copied between devices.
+
 A visible answer waits for its owner's media check before asking for the linked image. An
 answer without a completion time cannot grant its copy yet. Its check stays pending until
 the answer lands. If a preview misses, the window drops the result and asks again when

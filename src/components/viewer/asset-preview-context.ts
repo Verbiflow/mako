@@ -4,7 +4,7 @@ import type { FileContents } from "@/lib/types"
 export type AssetView = "preview" | "source"
 interface AssetPreviewOwner {
   enlarged: boolean
-  setEnlarged(open: boolean): void
+  setEnlarged(open: boolean, pageOrigin?: string): void
   resolved(file: FileContents | undefined, mode: AssetView, error?: string): void
 }
 export const AssetPreviewContext = createContext<AssetPreviewOwner | null>(null)

@@ -1,3 +1,4 @@
+import { PageDestination } from "./page-destination"
 import { personNow } from "@/state/screen-origin"
 import { LazyBoundary } from "@/components/ui/lazy-boundary"
 import { LazyFailed } from "@/components/ui/lazy-failed"
@@ -443,21 +444,23 @@ export function DocumentView({ document }: { document: ViewerDocument }) {
         ) : document.kind === "diff" && document.diff ? (
           <CenterDiff diff={document.diff} />
         ) : (document.kind === "file" || document.kind === "transcript") && document.file ? (
-          <LazyBoundary fallback={() => <LazyFailed what="The file" />}>
-            <Suspense fallback={<PatientFallback what="the file"><GitLoading kind="diff" label={`Opening ${document.title}`} /></PatientFallback>}>
-              <TranscriptSourceContext value={source}>
-                <PreviewRecoveryContext value={{ retry }}>
-                  <View
-                    file={document.file}
-                    line={document.line}
-                    mode={document.renderMode}
-                    query={document.query}
-                    commentPath={document.kind === "file" ? document.path : undefined}
-                  />
-                </PreviewRecoveryContext>
-              </TranscriptSourceContext>
-            </Suspense>
-          </LazyBoundary>
+          <PageDestination origin={document.renderMode === "preview" ? document.pageOrigin : undefined}>
+            <LazyBoundary fallback={() => <LazyFailed what="The file" />}>
+              <Suspense fallback={<PatientFallback what="the file"><GitLoading kind="diff" label={`Opening ${document.title}`} /></PatientFallback>}>
+                <TranscriptSourceContext value={source}>
+                  <PreviewRecoveryContext value={{ retry }}>
+                    <View
+                      file={document.file}
+                      line={document.line}
+                      mode={document.renderMode}
+                      query={document.query}
+                      commentPath={document.kind === "file" ? document.path : undefined}
+                    />
+                  </PreviewRecoveryContext>
+                </TranscriptSourceContext>
+              </Suspense>
+            </LazyBoundary>
+          </PageDestination>
         ) : (
           <GitLoading kind="diff" label={`Reading ${document.path}`} />
         )}

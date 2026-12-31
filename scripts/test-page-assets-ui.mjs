@@ -23,7 +23,8 @@ import { atSize, capturedPage, navigate } from "./lib/test-window.mjs"
  * - Nothing outside the project is served: a link beside the page to a folder outside it is refused.
  * - The frame's right edge is the page's own dark, not white, with the window's scrollbars drawn as a Mac set to always
  *   show them draws them.
- * - Open in a tab shows the same page, with its link's query, loading what it did inline.
+ * - Full screen and a tab under the same grant keep the running document. A fresh grant can change
+ *   just the chart. Check its painted pixels through the local reader and the relay's owner cache.
  *
  * Screenshots, light and dark, go to `MAKO_PAGE_ASSETS_SHOTS` (default: the scratch folder, which a pass removes).
  */
@@ -93,10 +94,14 @@ const VIEWER = `<!doctype html>
 <script type="importmap">{"imports":{"three":"./lib/three/three.webgpu.js"}}</script>
 </head><body>
 <canvas id="view"></canvas>
+<img style="position:absolute;left:16px;top:64px" width="90" height="32" src="./chart.svg" alt="Revision">
+<button style="position:absolute;left:14px;bottom:14px" id="count">REV-A 0</button>
 <div id="panel"><h1 id="title">Loading…</h1><ul id="list"></ul><img id="wood" src="textures/wood.png" alt=""></div>
 <script type="module">
 import { label } from "./panel.js"
 import * as THREE from "three"
+const count = document.getElementById("count")
+count.addEventListener("click", () => count.textContent = "REV-A 1")
 const results = { query: location.search.includes("model=chair.json") && location.search.includes("backend=webgpu") }
 const list = document.getElementById("list")
 const said = (name, ok, detail) => { results[name] = ok; const item = document.createElement("li"); item.className = ok ? "ok" : "bad"; item.textContent = (ok ? "✓ " : "✗ ") + label(name) + (detail ? " · " + detail : ""); list.append(item) }
@@ -132,6 +137,8 @@ async function check() {
   const { ArtifactPreviews } = await import("@mako/host/workspaces/artifact-previews")
   const { ConversationFiles } = await import("@mako/host/workspaces/files")
   const { readSignedFile, readWindowFile } = await import("@mako/host/workspaces/file-readers")
+  const { ownedFilePreviewUrl } = await import("@mako/host/workspaces/file-previews")
+  const { OwnedFiles } = await import("@mako/host/workspaces/owned-files")
   const { MediaRenditions } = await import("@mako/host/workspaces/media-renditions")
   const { filePolicyHeaders } = await import("@mako/host/base/file-policy")
   const { deskFileHandler, pageFileHandler } = await import("../dist-electron/desk-protocol.js")
@@ -146,7 +153,6 @@ async function check() {
   for (const folder of ["data", "models", "textures"]) await mkdir(join(walk, folder), { recursive: true })
   await mkdir(join(project, "shared", "lib", "three"), { recursive: true })
   await mkdir(join(root, "home", "elsewhere"), { recursive: true })
-  await writeFile(join(walk, "viewer.html"), VIEWER)
   await writeFile(join(walk, "panel.js"), `const names = { query: "Its query", module: "three.js", fetch: "The chair", model: "Its model", wasm: "WebAssembly", image: "Its texture", gpu: "WebGPU" }\nexport const label = (name) => names[name] ?? name\n`)
   await writeFile(join(project, "shared", "lib", "three", "three.webgpu.js"), `export const REVISION = "170"\n`)
   await symlink("../shared/lib", join(walk, "lib"))
@@ -159,6 +165,10 @@ async function check() {
   const page = join(walk, "viewer.html")
   const query = "?model=chair.json&backend=webgpu"
 
+  const chart = async (revision) => {
+    const color = revision === "A" ? "#ff00ff" : "#00ff00"
+    await writeFile(join(walk, "chart.svg"), `<svg xmlns="http://www.w3.org/2000/svg" width="90" height="32"><rect width="90" height="32" fill="${color}"/><text x="20" y="22">REV-${revision}</text></svg>`)
+  }
   const read = new ConversationFiles(new Git(), new ArtifactPreviews(() => []))
   const renditions = new MediaRenditions({ folder: join(root, "renditions"), helper: async () => undefined })
   /** Every file request, by route, with its answer: `<route> <status> <name> <type>`. */
@@ -172,16 +182,28 @@ async function check() {
     return new Response(answer.body, { status: answer.status, headers })
   }
 
+  // Simulate an owner serving a still-current grant across reads, then minting
+  // a new one. The relay wraps the owner's grant and caches actual responses.
+  const owned = new OwnedFiles({
+    folder: join(root, "owned"),
+    fetch: (_owner, url, init) => readSignedFile(new Request(url, { signal: init.signal }), renditions),
+  })
+  let grant
+  let relay
   // The check's own server: the transcript's reads, and the gateway's file route, which reads signed URLs alone.
   const server = createServer((request, response) => {
     const url = new URL(request.url, "http://127.0.0.1")
     const answer = async () => {
       if (url.pathname === "/read") {
         const file = await read.read(project, url.searchParams.get("path"), undefined, url.searchParams.get("purpose") || undefined)
+        if (file.previewUrl) {
+          grant ??= relay ? ownedFilePreviewUrl({ kind: "thread", threadId: "fixture" }, file.previewUrl) : file.previewUrl
+          file.previewUrl = grant
+        }
         return new Response(JSON.stringify(file), { headers: { "content-type": "application/json", "access-control-allow-origin": "*" } })
       }
       if (!url.pathname.startsWith("/file/asset/")) return new Response("Not found", { status: 404 })
-      const signed = await readSignedFile(new Request(`mako-file://${url.pathname.slice("/file/".length)}${url.search}`), renditions)
+      const signed = await readSignedFile(new Request(`mako-file://${url.pathname.slice("/file/".length)}${url.search}`), renditions, owned)
       noted("relay", `http://relay${url.pathname}`, signed)
       return signed
     }
@@ -219,8 +241,12 @@ async function check() {
 
   for (const [route, theme] of [["desk", "light"], ["desk", "dark"], ["relay", "dark"]]) {
     const what = `${route}, ${theme}`
+    relay = route === "relay"
+    grant = undefined
+    await chart("A")
+    await writeFile(page, VIEWER)
     served.length = 0
-    await navigate(window, new URL(`scripts/page-assets-browser.html?${new URLSearchParams({ theme, route, server: origin, page, query })}`, process.env.MAKO_PAGE_ASSETS_URL).href)
+    await navigate(window, new URL(`scripts/page-assets-browser.html?${new URLSearchParams({ style: theme === "light" ? "console" : "reader", theme, route, server: origin, page, query })}`, process.env.MAKO_PAGE_ASSETS_URL).href)
     await until(`document.querySelector('[data-inline-page] iframe') !== null`, `${what}: the page is drawn inline`)
     const src = await evaluate(`document.querySelector('[data-inline-page] iframe').src`)
     assert.ok(src.startsWith(route === "desk" ? "mako-page://asset/" : `${origin}/file/asset/`), `${what}: the page loads from ${src}`)
@@ -256,23 +282,84 @@ async function check() {
     assert.ok(brightest < 96, `${what}: the frame's right edge is the page's dark, not a light strip (brightest ${brightest})`)
     if (route === "desk") await writeFile(join(shots, `${theme}-page-assets.png`), (await capturedPage(contents)).toPNG())
 
-    // Open in a tab shows the same page, asked the same thing, and it loads all it did inline.
-    await evaluate(`document.querySelector('[data-inline-page] button[aria-label="Open viewer.html in a tab"]').click()`)
-    const tab = `[data-html-frame]:not([data-inline-page] [data-html-frame]) iframe`
-    await until(`document.querySelector(${JSON.stringify(tab)}) !== null`, `${what}: the page opens in a tab`)
-    const opened = new URL(await evaluate(`document.querySelector(${JSON.stringify(tab)}).src`))
-    assert.ok(opened.search.startsWith(query), `${what}: the tab's page is asked what its link asked: ${opened.href}`)
-    const loaded = async () => {
-      const frames = contents.mainFrame.framesInSubtree.filter((frame) => frame !== contents.mainFrame)
-      const all = await Promise.all(frames.map((frame) => frame.executeJavaScript("window.__pageAssets ?? null").catch(() => null)))
-      return all.some((results) => results?.done && results.query && results.fetch && results.module && results.wasm)
+    const click = (selector) => evaluate(`document.querySelector(${JSON.stringify(selector)}).click()`)
+    const visible = (selector) => until(`document.querySelector(${JSON.stringify(selector)})?.clientWidth > 0`, `${what}: ${selector} is visible`)
+    const inline = "[data-inline-page] iframe"
+    const tab = "[data-html-frame]:not([data-inline-page] [data-html-frame]) iframe"
+    const open = '[data-inline-page] button[aria-label="Open viewer.html in a tab"]'
+    const back = '[data-tab-id="agent"]'
+    // Read the visible SVG's background, away from its label. The hidden
+    // transcript still contains the first revision while a fresh tab is open.
+    const painted = async (selector, revision) => {
+      await until(selector, `${what}: visible chart REV-${revision}`, async () => {
+        const rect = await evaluate(`(() => {
+          const box = document.querySelector(${JSON.stringify(selector)})?.getBoundingClientRect()
+          return box?.width ? { x: Math.round(box.x) + 22, y: Math.round(box.y) + 76, width: 3, height: 3 } : null
+        })()`)
+        if (!rect) return false
+        const [blue, green, red] = (await capturedPage(contents, rect)).toBitmap()
+        return revision === "A" ? green < 60 && red > 190 && blue > 190 : green > 190 && red < 60 && blue < 60
+      })
     }
-    const deadline = Date.now() + 30_000
-    while (!(await loaded())) {
-      if (Date.now() > deadline) throw new Error(`${what}: the tab's page didn't load everything`)
-      await new Promise((done) => setTimeout(done, 100))
+    await painted(inline, "A")
+    const requests = served.length
+    await inside("document.getElementById('count').click()")
+    const running = async (selector) => {
+      await visible(selector)
+      // inside() also insists there is exactly one child frame. A loaded but
+      // hidden inline page used to satisfy the tab check even if the tab failed.
+      assert.equal(await inside("document.getElementById('count')?.textContent"), "REV-A 1", what)
+      assert.equal(await evaluate(`document.querySelector(${JSON.stringify(selector)}).src`), src, what)
+      assert.equal(served.length, requests, `${what}: no repeated page or asset requests`)
     }
-    if (route === "desk" && theme === "dark") await writeFile(join(shots, "dark-page-assets-tab.png"), (await capturedPage(contents)).toPNG())
+    for (let pass = 0; pass < 2; pass++) {
+      await click('[data-inline-page] button[title="Full screen"]')
+      await running('[role="dialog"] iframe')
+      await click('[aria-label="Close preview"]')
+      await running(inline)
+      await click(open)
+      await running(tab)
+      if (route === "desk" && theme === "dark" && !pass)
+        await writeFile(join(shots, "dark-page-assets-tab.png"), (await capturedPage(contents)).toPNG())
+      await click(back)
+      await running(inline)
+    }
+    await click('[data-tab-id]:not([data-tab-id="agent"])')
+    await running(tab)
+    await click(back)
+    await running(inline)
+    // The HTML is byte-for-byte unchanged. The owner changes only a
+    // same-length sibling before reopen and before an explicit re-read.
+    const tabSource = `document.querySelector(${JSON.stringify(tab)})?.src`
+    for (let pass = 0; pass < 2; pass++) {
+      await chart("B")
+      grant = undefined
+      await click(open)
+      await visible(tab)
+      const reopened = await evaluate(tabSource)
+      assert.notEqual(reopened, src, what)
+      await painted(tab, "B")
+      if (!pass) await writeFile(join(shots, `${route}-chart-B.png`), (await capturedPage(contents)).toPNG())
+      await chart("A")
+      grant = undefined
+      await click('[aria-label="Re-read from disk"]')
+      await until(`${tabSource} && ${tabSource} !== ${JSON.stringify(reopened)}`, `${what}: refreshed tab`)
+      await painted(tab, "A")
+      await click(back)
+      await visible(inline)
+      await until("", `${what}: only the original frame remains`, async () => contents.mainFrame.framesInSubtree.length === 2)
+      assert.equal(await inside("document.getElementById('count')?.textContent"), "REV-A 1", what)
+    }
+    grant = undefined
+    // Same path and byte count, different document. Only the new tab may
+    // satisfy this assertion, even with the original page still mounted.
+    await writeFile(page, VIEWER.replaceAll("REV-A", "REV-B"))
+    await click(open)
+    await visible(tab)
+    const revised = await evaluate(`document.querySelector(${JSON.stringify(tab)}).src`)
+    assert.notEqual(revised, src, what)
+    await until("document.getElementById('count')?.textContent === 'REV-B 0' && window.__pageAssets?.done", `${what}: the tab loaded the new revision`, async code =>
+      contents.mainFrame.framesInSubtree.find(frame => frame.url === revised)?.executeJavaScript(code) ?? false)
   }
   server.close()
   console.log(`Page assets: a page linked with a query loads its JSON, model, modules (one through a link into its project), picture and WebAssembly inline, through a window and through the gateway, with WebGPU there, nothing outside its project, no light strip at its edge, and the same page in a tab (shots in ${shots})`)

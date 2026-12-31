@@ -27,7 +27,7 @@ import "../index.css"
  */
 installMockBridge()
 const params = new URL(location.href).searchParams
-prefsStore.set({ theme: params.get("theme") === "light" ? "light" : "dark" })
+prefsStore.set({ chatStyle: params.get("style") === "console" ? "console" : "reader", theme: params.get("theme") === "light" ? "light" : "dark" })
 bindTheme()
 
 const server = params.get("server") ?? ""
