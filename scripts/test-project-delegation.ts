@@ -1,3 +1,5 @@
+import { z } from "zod"
+import { ThreadIdSchema } from "@mako/host/contracts/thread-identity"
 import assert from "node:assert/strict"
 import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
@@ -12,6 +14,8 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { AgentsWorld } from "./lib/agents-world.ts"
+
+const MessageText = z.string()
 
 const root = await mkdtemp(join(process.env.MAKO_THREAD_SCRATCH_DIR ?? tmpdir(), "project-delegation-"))
 const world = new AgentsWorld({ root, inStartedFolder: true, publicationOwner: "owner", script: () => "Checked." })
@@ -93,8 +97,7 @@ try {
   const inspect = async (input: ApexActInput) => {
     const result = await client.callTool({ name: "apex", arguments: { ...input } })
     assert.ok(Array.isArray(result.content))
-    const message = result.content[0]?.text
-    assert.equal(typeof message, "string")
+    const message = MessageText.parse(result.content[0]?.text)
     return ThreadMoveAnswerSchema.parse(JSON.parse(message.replace(/^refused: [^\n]+\n/, "")))
   }
   const lost = { action: "coordinate", name: "Review", text: "Review statement", clientKey: "lost" } as const
@@ -105,7 +108,7 @@ try {
   await world.settle()
   const empty = await inspect(lost)
   assert.equal(empty.status, "launched", JSON.stringify(empty))
-  assert.equal(typeof empty.thread, "string")
+  ThreadIdSchema.parse(empty.thread)
   assert.equal(world.live.listed().length, rows)
   assert.equal(world.prompts.length, beforeRefusal)
   const accepted = { ...lost, name: "Ledger", text: "Check the ledger", clientKey: "ledger" }
@@ -133,7 +136,7 @@ try {
   world.live.submit = submit
   const unknown = await inspect(interrupted)
   assert.equal(unknown.status, "unconfirmed", JSON.stringify(unknown))
-  assert.equal(typeof unknown.thread, "string")
+  ThreadIdSchema.parse(unknown.thread)
   const create = { name: "Receipts", text: "Verify receipts", clientKey: "receipts" }
   const answers = await Promise.all([delegate(create), delegate(create)])
   assert.equal(answers.filter(row => "outcome" in row && row.outcome === "coordinated").length, 1)

@@ -1641,9 +1641,9 @@ const inputs = {
       sharedInput1(),
       z.object({
         action: z.union([
-          z.literal("coordinate"),
           z.literal("plan"),
           z.literal("rules"),
+          z.literal("coordinate"),
           z.literal("list"),
           z.literal("update"),
           z.literal("create"),
