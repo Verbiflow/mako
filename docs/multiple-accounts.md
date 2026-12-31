@@ -753,6 +753,14 @@ never its credentials. To change only the account, move to the same harness and 
 the model. A model change alone keeps the current pin. Open a Fin’s Thread to switch it
 directly in the composer.
 
+To check a Fin’s account, pass only its `child` and current `harness` to `agents_move`.
+The reply distinguishes its pin from the active account and lists destination names.
+A missing pin or a wrong name leaves the Fin in place. After the person chooses,
+pass the exact name, including `default` for the CLI login if listed. An active
+account can have another name. A saved login ID resolves to exactly one local
+name and stays bound to that identity at launch. An account-only move keeps the
+model. Review a turn with an unknown sign-in outcome before moving the Fin.
+
 With `all: true`, each Fin’s host checks the requested harness and login independently.
 A device can move several Fins even if the device making the request lacks that harness.
 The result lists each Fin that stayed behind under `left` and says why.
