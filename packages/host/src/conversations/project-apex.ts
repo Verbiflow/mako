@@ -201,16 +201,17 @@ export class ProjectApexes {
     const account = options.projectApexAccount
     if (account === undefined || !options.initialRequest || options.resume || options.session || options.parent || options.apiRun ||
         options.apex || options.cloud || options.device || options.threadPath || options.webSource || options.purpose) throw new Error(changed)
-    const { store, conversation, shared } = await this.key(folder, account)
-    if (conversation !== options.conversationId || this.starting.has(conversation) || store.journalPlacement(conversation)) throw new Error(changed)
+    const { store, conversation: draft, shared } = await this.key(folder, account)
+    const conversation = options.conversationId
+    if ((!shared && conversation !== draft) || this.starting.has(conversation) || store.journalPlacement(conversation)) throw new Error(changed)
     this.starting.add(conversation)
     try {
       const name = (basename(folder) || "Project").slice(0, APEX_NAME_CHARS)
       return await launch({ ...options, title: name, placeholderTitle: false, apex: { name, from: "new", by: "person" } }, async () => {
         const next = await this.key(folder, account)
-        if (store !== next.store || conversation !== next.conversation || next.store.journalPlacement(conversation)) throw new Error(changed)
+        if (store !== next.store || draft !== next.conversation || shared?.project !== next.shared?.project || next.store.journalPlacement(conversation)) throw new Error(changed)
         if (shared) {
-          await this.owners.reserve(shared)
+          await this.owners.reserve(shared, conversation)
           if (store.journalPlacement(conversation) || !shared.current() || !shared.account.current()) throw new Error(changed)
         }
       })

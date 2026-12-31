@@ -453,6 +453,40 @@ async function checkWindow() {
     await until('document.querySelector("[data-project-owner-controls]").innerText.includes("Apex released")')
     assert.deepEqual(await evaluate("window.releaseCalls"), ["read", "current", "read"])
     await capture("released.png")
+    await evaluate(`(() => {
+      const start = window.mako.liveStart
+      window.nextApex = crypto.randomUUID()
+      window.replacements = []
+      const local = crypto.randomUUID()
+      window.mako.projectApex = async () => ({ conversation: local, replacement: window.nextApex })
+      window.mako.liveStart = async (...args) => {
+        window.replacements.push(args[2].conversationId)
+        return start(...args)
+      }
+    })()`)
+    const replace = async () => {
+      await click(project)
+      const button = '[data-sonner-toast] button'
+      const action = `[...document.querySelectorAll('${button}')].find(b => b.innerText.trim() === "New Apex")`
+      await until(`Boolean(${action})`)
+      await capture("replace-offer.png")
+      await evaluate(`${action}.click()`)
+      await until('document.querySelector("[data-project-chat]") && document.querySelector(".composer-input")')
+      assert.deepEqual(await evaluate("window.replacements"), [])
+    }
+    await replace()
+    await compose("Keep this after another release")
+    await evaluate("window.nextApex = crypto.randomUUID()")
+    await click('button[aria-label="Send"]')
+    await until('document.body.innerText.includes("Reopen this project to continue")')
+    assert.deepEqual(await evaluate("window.replacements"), [])
+    await replace()
+    await until('document.querySelector("[data-rejected-drafts]")')
+    await evaluate(`[...document.querySelectorAll("button")].find(button => button.innerText.trim() === "Restore").click()`)
+    await until('document.querySelector(".composer-input").value.includes("Keep this after another release")')
+    await click('button[aria-label="Send"]')
+    await until('window.replacements.length === 1')
+    assert.deepEqual(await evaluate("window.replacements"), [await evaluate("window.nextApex")])
     console.log("PASS: project Apex first send, draft return, direct New Thread, follow-up, decisions and failures")
     clearTimeout(watchdog)
     window.destroy()

@@ -48,6 +48,11 @@ function placement(scope: Scope, conversation: string) {
     : undefined
 }
 
+/** A release can be replaced once. The losing device keeps its own request and draft. */
+function replacement(scope: Scope, generation: number, device = scope.account.device) {
+  return namedUuid(JSON.stringify(["replace-project-apex", scope.project, device, generation]))
+}
+
 function admission(scope: Scope, state: Confirmed) {
   return namedUuid(JSON.stringify([scope.project, state.deviceId, state.generation, state.conversationId, state.threadId, state.session, state.placement]))
 }
@@ -92,11 +97,23 @@ export class ProjectOwners {
     if (this.opened.size > 128) this.opened.delete(this.opened.keys().next().value!)
   }
 
+  private invalidate(project: string) {
+    for (const [key, held] of this.opened) {
+      if (held.scope.project === project) this.opened.delete(key)
+    }
+    for (const [key, held] of this.pending) {
+      if (held.scope.project === project) this.pending.delete(key)
+    }
+  }
+
   /** Preview and confirmation both read authority. Never infer release from disappearance or retry a lost write. */
   async release(scope: Scope, listing: (session: string) => ListedSession | undefined, choice?: string): Promise<ProjectRelease> {
     const read = () => exchange(scope, { kind: "read", project: scope.project })
     const state = await read()
-    if (state.kind === "released") return { kind: "released" }
+    if (state.kind === "released") {
+      this.invalidate(scope.project)
+      return { kind: "released" }
+    }
     if (state.kind !== "confirmed" || state.deviceId !== scope.account.device) {
       if (choice !== undefined || state.kind === "reserved") throw new Error(reconnect)
       return { kind: state.kind === "empty" ? "unlinked" : "elsewhere" }
@@ -111,12 +128,9 @@ export class ProjectOwners {
     const current = JSON.stringify([scope.project, state.deviceId, state.generation, state.conversationId, state.threadId, state.session, state.placement])
     if (choice === undefined) return { kind: "owner", choice: current }
     if (current !== choice || this.releasing.has(scope.project)) throw new Error(reconnect)
-    this.releasing.add(scope.project)
     this.revision++
-    for (const [key, held] of this.opened) {
-      if (held.scope.project === scope.project) this.opened.delete(key)
-    }
-    this.pending.delete(state.conversationId)
+    this.releasing.add(scope.project)
+    this.invalidate(scope.project)
     const result = await exchange(scope, {
       kind: "release", project: scope.project, generation: state.generation, conversationId: state.conversationId, op: randomUUID(),
     }).catch(read).finally(() => this.releasing.delete(scope.project))
@@ -124,13 +138,18 @@ export class ProjectOwners {
     return { kind: "released" }
   }
 
-  async reserve(scope: Scope) {
-    // Only generation zero can start work here. A released or stranded binding needs explicit recovery.
-    const state = await exchange(scope, { kind: "reserve", project: scope.project, op: randomUUID(), generation: 0, conversationId: scope.local })
-    if (state.kind !== "reserved" || state.deviceId !== scope.account.device || state.conversationId !== scope.local) throw new Error(reconnect)
+  async reserve(scope: Scope, conversationId: string) {
+    let generation = 0
+    if (conversationId !== scope.local) {
+      const current = await exchange(scope, { kind: "read", project: scope.project })
+      if (current.kind !== "released" || replacement(scope, current.generation) !== conversationId) throw new Error(reconnect)
+      generation = current.generation
+    }
+    const state = await exchange(scope, { kind: "reserve", project: scope.project, op: randomUUID(), generation, conversationId })
+    if (state.kind !== "reserved" || state.deviceId !== scope.account.device || state.conversationId !== conversationId || state.generation !== generation + 1) throw new Error(reconnect)
     this.remember(scope, state)
     if (this.pending.size >= 128) this.pending.delete(this.pending.keys().next().value!)
-    this.pending.set(scope.local, { scope, state })
+    this.pending.set(conversationId, { scope, state })
   }
 
   /** Publication may follow launch. Only a matching listing can finish that reservation. A lost answer waits for reopen. */
@@ -178,13 +197,20 @@ export class ProjectOwners {
       if (link !== choice) throw new Error(reconnect)
       state = await this.publish(scope, { ...state, conversationId: scope.local })
     }
-    if (state.kind === "released") throw new Error(reconnect)
+    if (state.kind === "released") {
+      if (expected) throw new Error(reconnect)
+      this.invalidate(scope.project)
+      return { conversation: scope.local, replacement: replacement(scope, state.generation) }
+    }
     const first = state.conversationId
     const prior = scope.store.journalPlacement(scope.local)
-    if (prior && scope.local !== first) throw new Error("Two project Apexes disagree. Open the original Thread from project details.")
+    // Only a replacement from a released generation can supersede an earlier local journal.
+    const released = state.generation - (state.kind === "reserved" ? 1 : 2)
+    const replaced = released > 0 && first === replacement(scope, released, state.deviceId)
+    if (prior && scope.local !== first && !replaced) throw new Error("Two project Apexes disagree. Open the original Thread from project details.")
     let local = placement(scope, first)
     if (state.kind === "reserved") {
-      if (state.deviceId !== scope.account.device || !local || first !== scope.local) throw new Error(reconnect)
+      if (state.deviceId !== scope.account.device || !local || (first !== scope.local && !replaced)) throw new Error(reconnect)
       if (expected && expected === first) return scope.binding(first)
       if (expected) throw new Error(reconnect)
       this.pending.delete(first)
@@ -197,7 +223,7 @@ export class ProjectOwners {
     let result: ProjectBinding
     if (state.deviceId === scope.account.device) {
       if (!local || local.threadId !== state.threadId || local.session !== state.session || local.placement !== state.placement) throw new Error(reconnect)
-      result = scope.binding(first)
+      result = { ...scope.binding(first), ...(replaced && { localDraft: scope.local }) }
     } else {
       const row = remote(first)
       if (local || !row || row.runsOn.kind !== "device" || row.runsOn.deviceId !== state.deviceId || row.thread !== state.threadId ||

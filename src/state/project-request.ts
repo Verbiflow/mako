@@ -64,7 +64,7 @@ function ready(conversation: string, thread: string, ownerSession?: string, open
     .some(row => row.available && row.thread === thread)
 }
 
-export async function openProjectChat(page: ProjectPage, link?: string) {
+export async function openProjectChat(page: ProjectPage, link?: string, replacement?: string) {
   const by = inboxView.pendingOpen()
   const account = accountId(cloudAccountStore.get())
   const current = () => by.mine() && account === accountId(cloudAccountStore.get())
@@ -72,6 +72,14 @@ export async function openProjectChat(page: ProjectPage, link?: string) {
     const target = await getMako().projectApex(page.cwd, account ?? null, undefined, link)
     const { thread, conversation, first, ownerSession } = target
     if (!current()) return
+    if (replacement && replacement !== target.replacement) throw new Error("The project changed. Reopen it before sending.")
+    if (target.replacement && !replacement) {
+      toast("This project’s Apex was released", { description: "Start a new Apex with your next message. The previous Thread stays separate.",
+        duration: ACTION_TOAST_MS, action: { label: "New Apex", onClick: () => {
+          if (current()) void openProjectChat(page, undefined, target.replacement)
+        } } })
+      return
+    }
     if (thread) {
       if (target.link) {
         toast("Use this Apex on your other devices?", { description: page.name, duration: ACTION_TOAST_MS,
@@ -93,8 +101,8 @@ export async function openProjectChat(page: ProjectPage, link?: string) {
     }
     const draft = projectApexDraft(conversation)
     const anchor = localProjectThreads(selectAcpPresence(acpStore.get()).filter(row => threadFolderKey(row) === page.cwd))[0]?.thread
-    const opened = await actions.resumeProjectDraft(by, { key: draft, account: account ?? null, folder: page.cwd, local: page.cwd, cloud: false })
-    if (opened && current()) chats.set({ current: { ...page, account, draft, anchor, conversation } })
+    const opened = await actions.resumeProjectDraft(by, { key: draft, account: account ?? null, folder: page.cwd, local: page.cwd, cloud: false }, replacement)
+    if (opened && current()) chats.set({ current: { ...page, account, draft, anchor, conversation: replacement ?? conversation } })
   } catch (error) {
     if (!current()) return
     toast.error("Project Apex unavailable", { description: error instanceof Error ? error.message : "Reconnect and open this project again.",

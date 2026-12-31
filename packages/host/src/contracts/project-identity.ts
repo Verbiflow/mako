@@ -122,6 +122,7 @@ export function projectKeyOf(identity: ProjectIdentity | undefined): ProjectKey 
 
 /** An existing conversation opens at its listed Session. A first send uses the local draft. */
 export interface ProjectBinding {
+  replacement?: string
   admission?: string
   localDraft?: string
   link?: string

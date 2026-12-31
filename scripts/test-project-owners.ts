@@ -38,7 +38,7 @@ async function client(name: string, url: string) {
       if (ask.kind === "read") return ProjectApexReplySchema.parse({ state })
       if (state.generation !== ask.generation) return { applied: false, state }
       const base = { deviceId: device, conversationId: ask.conversationId, generation: state.generation + 1 }
-      if (ask.kind === "reserve" && state.kind === "empty") {
+      if (ask.kind === "reserve" && (state.kind === "empty" || state.kind === "released")) {
         state = { ...base, kind: "reserved" }
         if (loseReserve) throw new Error("Lost receipt")
       } else if (ask.kind === "release" && state.kind === "confirmed" && state.deviceId === device &&
@@ -221,7 +221,7 @@ try {
   await assert.rejects(peer.host.lookup(peer.folder, account, id))
   await assert.rejects(owner.host.lookup(owner.folder, account, id))
   assert.equal(calls.length, afterRelease)
-  await assert.rejects(peer.host.lookup(peer.folder, account))
+  assert.ok((await peer.host.lookup(peer.folder, account)).replacement)
   assert.equal(calls.at(-1), "read")
   owner.store.here = moved
   peer.store.here = peer.world.store
@@ -235,7 +235,7 @@ try {
   await assert.rejects(peer.launch(unknown.conversation))
   await assert.rejects(peer.open().lookup(peer.folder, account))
   state = { kind: "released", generation: 5 }
-  await assert.rejects(peer.open().lookup(peer.folder, account))
+  assert.ok((await peer.open().lookup(peer.folder, account)).replacement)
   assert.equal(owner.world.prompts.length, 3)
   assert.equal(peer.world.prompts.length, 0)
   // Recreate the original local path-based identity. Reading it must not link it automatically.
@@ -257,6 +257,42 @@ try {
   assert.equal(calls.filter(c => c === "adopt").length, 1)
   await assert.rejects(owner.host.lookup(owner.folder, account), /disagree/)
   assert.equal(peer.world.prompts.length, 1)
+  const choice = await peer.release()
+  assert.ok(choice.kind === "owner")
+  assert.equal((await peer.release(choice.choice)).kind, "released")
+  loseReserve = false
+  let previousOffer: string | undefined
+  for (const cause of ["release", "archive"]) {
+    const before = a.world.prompts.length + b.world.prompts.length
+    const preview = await Promise.all([a.host.lookup(a.folder, account), b.host.lookup(b.folder, account)])
+    const first = preview[0].replacement
+    const second = preview[1].replacement
+    assert.ok(first && second && first !== second)
+    assert.equal(states().kind, "released")
+    assert.equal(a.world.prompts.length + b.world.prompts.length, before)
+    if (previousOffer) await assert.rejects(a.launch(previousOffer))
+    previousOffer = first
+    const race = await Promise.allSettled([a.launch(first), b.launch(second)])
+    assert.equal(race.filter(result => result.status === "fulfilled").length, 1, cause)
+    const [winner, loser, replacement] = race[0].status === "fulfilled" ? [a, b, first] as const : [b, a, second] as const
+    await winner.world.settle()
+    assert.equal(a.world.prompts.length + b.world.prompts.length, before + 1)
+    const placed = winner.world.store.journalPlacement(replacement)!
+    row = { ...listed, ...placed, conversation: replacement, runsOn: { kind: "device", deviceId: winner.device } }
+    assert.equal((await winner.host.lookup(winner.folder, account)).thread, placed.thread)
+    const reopened = await loser.open().lookup(loser.folder, account)
+    assert.equal(reopened.thread, placed.thread)
+    assert.equal(reopened.localDraft, await loser.host.localDraft(loser.folder, account))
+    assert.equal(peer.world.store.journalPlacement(draft.conversation)?.thread, old.thread)
+    assert.equal(owner.world.store.journalPlacement(id)?.thread, thread)
+    assert.throws(() => winner.host.admit(id, proof))
+    if (cause === "release") {
+      state = { kind: "released", generation: states().generation + 1 }
+      winner.host.unlisted([placed.session])
+      assert.throws(() => winner.host.admit(replacement, reopened.admission))
+    }
+  }
+  console.log("Explicit replacement races after release and archive passed.")
   console.log("Two hosts, one race winner, remote reopen, transfer after placement advance, confirmed owner release with lost response before unlisting, mixed listing, offline, uncertain reservation and explicit legacy linking passed.")
 } finally {
   await a.world.close()

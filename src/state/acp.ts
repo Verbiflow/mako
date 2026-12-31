@@ -579,7 +579,7 @@ export const acp = {
       threadPath,
       placement,
       deviceTuning: loadout?.tuning,
-      ...(!placement && !threadPath && place.project && (listedProject || place.project.local === cwd) && { projectDraft: projectDestination(place) }),
+      ...(!placement && !threadPath && place.project && (listedProject || place.project.local === cwd) && { projectDraft: projectDestination(place), replacement: place.project.replacement }),
       ...listedProject && { settingsTarget: { kind: "new" as const, harness, cwd } },
       blocks: displayPrompt ? [{ type: "user", text: displayPrompt }] : [],
       hiddenUserPrompt: displayPrompt === prompt ? null : prompt,

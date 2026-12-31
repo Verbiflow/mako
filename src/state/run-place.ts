@@ -12,13 +12,13 @@ import { createHook, createStore } from "@/state/store"
  * `bring`: the cloud start brings the folder's uncommitted files and unpushed commits onto its clone
  * (`CloudPlacement.bring`); otherwise they stay here. Asked per start, never remembered past it.
  */
-export type ProjectTab = SyncedProject & { resume?: ProjectDraft }
+export type ProjectTab = SyncedProject & { resume?: ProjectDraft; replacement?: string }
 
 interface Place {
   cloud: boolean
   device?: string | undefined
   bring: boolean
-  project?: (SyncedProject & { tab: string; workspace: string; key: string; account: string | null }) | undefined
+  project?: (SyncedProject & { replacement?: string; tab: string; workspace: string; key: string; account: string | null }) | undefined
   /**
    * The chosen device's own folder of this folder's project (`identityOwners`), when it has one: the start goes there,
    * as a listed project's does, rather than to a checkout found or cloned there.

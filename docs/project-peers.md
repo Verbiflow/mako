@@ -172,9 +172,16 @@ the Thread directly for steering or changing harness. A changed placement requir
 reopening on the new owner after the same Thread and Session have a higher placement generation.
 To stop sharing the binding, open **Project details → Project Apex** on the current owner while
 its Session is still listed. Choose **Release Apex**, then **Confirm release**. The Thread remains
-available directly. This does not stop work, move files or start a replacement. A changed owner or
-placement invalidates the confirmation. After a lost reply, **Check current owner again** only reads
-the current state. Archiving, moving or removing a Session from the listing never releases it. A missing listing, offline owner, older service without
+available directly. This does not stop work, move files or start a replacement.
+
+After release or archive, open the project and choose **New Apex**. This opens the local draft.
+Check the text and attachments before sending. Only that send can reserve a replacement, against
+the exact release you saw. A later release or another device winning the reservation leaves your
+message unsent. Reopen the project to inspect the current owner. The former Thread keeps its own
+history. A reservation with an uncertain launch outcome never offers replacement.
+
+A changed owner or placement invalidates the confirmation. After a lost reply, **Check current owner again** only reads
+the current state. Only a confirmed release or archive of the bound Thread frees the binding. Moving or unlisting alone never does. A missing listing, offline owner, older service without
 the exchange or uncertain reservation cannot authorize a replacement launch. Only a matching
 local journal can finish an outstanding reservation. A reservation without a journal stays held.
 
