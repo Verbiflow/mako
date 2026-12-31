@@ -37,12 +37,13 @@ export interface PageReport {
  * requests can reach. Mounted only near
  * the viewport. Inline it fits the height its page reports, up to `max`;
  * expanded it fills the lightbox, and `fill` fills whatever box holds it.
- * Its first URL stays, so a re-signed URL for the same page doesn't reload it.
+ * A changed URL starts a new document and a fresh sizing history.
  * The iframe is the whole box, so the page's viewport is exactly the height
  * the box took, and a height the box took twice back and forth in a second
  * holds (`followPage`): a page is never chased by its own frame.
  */
-export function HtmlFrame({ url, name, expanded = false, fill = false, max = HTML_FRAME_INLINE_MAX, initial = HTML_FRAME_INITIAL, onReport }: {
+export function HtmlFrame({ url, name, expanded = false, fill = false, max = HTML_FRAME_INLINE_MAX, initial = HTML_FRAME_INITIAL, onReport, origin }: {
+  origin?: string
   url: string
   name: string
   expanded?: boolean
@@ -56,7 +57,11 @@ export function HtmlFrame({ url, name, expanded = false, fill = false, max = HTM
 }) {
   const { ref, visible } = useVisible()
   const frame = useRef<HTMLIFrameElement>(null)
-  const [source] = useState(url)
+  useLayoutEffect(() => {
+    const home = frame.current?.parentElement
+    if (!home || !origin) return
+    return () => { home.dispatchEvent(new Event("page-retired")) }
+  }, [origin, visible])
   const [height, setHeight] = useState<number>()
   const following = useRef<PageFollowing>({ taken: [] })
   const held = useRef<number>(undefined)
@@ -75,6 +80,7 @@ export function HtmlFrame({ url, name, expanded = false, fill = false, max = HTM
     const listener = (event: MessageEvent) => {
       if (event.source !== frame.current?.contentWindow) return
       if (ThemeAsk.safeParse(event.data).success) return theme()
+      if (origin && frame.current?.parentElement?.id !== origin) return
       const message = HeightMessage.safeParse(event.data)
       // A report from a page not laid out yet would shrink the frame to its minimum, and a page that follows its
       // viewport then chases the frame from there (`measuredNothing`).
@@ -92,15 +98,15 @@ export function HtmlFrame({ url, name, expanded = false, fill = false, max = HTM
       window.removeEventListener("message", listener)
       document.removeEventListener(THEME_PAINTED, theme)
     }
-  }, [visible])
+  }, [visible, origin])
   const fitted = Math.max(PAGE_MIN_HEIGHT, Math.min(height ?? initial, max))
   return (
-    <div ref={ref} data-html-frame className={expanded ? "h-full min-h-96" : fill ? "size-full" : "w-full"} style={expanded || fill ? undefined : { height: fitted }}>
+    <div id={origin} ref={ref} data-html-frame className={expanded ? "h-full" : fill ? "size-full" : "w-full"} style={expanded || fill ? undefined : { height: fitted }}>
       {visible ? (
         <iframe
           ref={frame}
           title={`Page ${name}`}
-          src={pageFrameUrl(source)}
+          src={pageFrameUrl(url)}
           sandbox="allow-scripts allow-forms allow-popups"
           referrerPolicy="no-referrer"
           className="html-frame block size-full border-0"

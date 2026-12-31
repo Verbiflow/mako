@@ -1,3 +1,4 @@
+import { PageDestination } from "./page-destination"
 import { lazy, Suspense, useEffect, useMemo, useState, useRef, type ReactNode } from "react"
 import { ChevronLeftIcon, ChevronRightIcon, XIcon } from "lucide-react"
 import { Dialog, DialogClose, DialogContent, DialogTitle } from "@/components/ui/dialog"
@@ -16,7 +17,8 @@ const RichFilePreview = lazy(() => import("./rich-file-preview"))
  * A single expanded renderer; callers suspend the inline body while it is open. On a phone it's the whole screen, as
  * Photos' viewer is: a picture in it is pulled down to close it, the viewer fading as it goes (`ZoomPullContext`).
  */
-export function ExpandedFilePreview({ file, name, mode, open, onOpenChange, focusTarget, navigation, error, identity = name, actions }: {
+export function ExpandedFilePreview({ pageOrigin, file, name, mode, open, onOpenChange, focusTarget, navigation, error, identity = name, actions }: {
+  pageOrigin?: string
   file?: FileContents
   name: string
   identity?: string
@@ -87,9 +89,9 @@ export function ExpandedFilePreview({ file, name, mode, open, onOpenChange, focu
         </DialogClose>
       </div>
       <div className="min-h-0 flex-1 overflow-auto">
-        {open ? <LazyBoundary fallback={() => <LazyFailed what="The preview" />}><Suspense fallback={<PatientFallback what="the preview"><p role="status" className="p-4 text-ui text-faint">Loading preview…</p></PatientFallback>}>
+        {open ? <PageDestination origin={selectedMode === "preview" ? pageOrigin : undefined}><LazyBoundary fallback={() => <LazyFailed what="The preview" />}><Suspense fallback={<PatientFallback what="the preview"><p role="status" className="p-4 text-ui text-faint">Loading preview…</p></PatientFallback>}>
           {file ? <ZoomPullContext value={phone ? pull : null}><RichFilePreview key={identity} file={file} name={name} mode={selectedMode} expanded /></ZoomPullContext> : error ? <PreviewFailure what="file" reason={error} /> : <p role="status" className="p-4 text-ui text-faint">{`Reading ${name}…`}</p>}
-        </Suspense></LazyBoundary> : null}
+        </Suspense></LazyBoundary></PageDestination> : null}
       </div>
     </DialogContent>
   </Dialog>

@@ -119,7 +119,7 @@ export default function RichFilePreview({
     )
   // A page on disk loads by URL, beside its own files; one held in memory (an attachment's bytes) draws from them.
   if (format === "html" && file.previewUrl && !file.previewUrl.startsWith("data:"))
-    return <HtmlFrame url={file.previewUrl} name={name} expanded={expanded} />
+    return <HtmlFrame key={file.previewUrl} url={file.previewUrl} name={name} expanded={expanded} />
   if (format === "html")
     return file.truncated ? (
       <p className="p-4 text-ui text-faint">
