@@ -41,7 +41,7 @@ const reader = new ViewCache(folder, build)
 try {
   await mkdir(home)
   await checkSessionPaths(home)
-  await checkWatchedFile(join(root, "watched.jsonl"))
+  for (const size of [16384, 16]) await checkWatchedFile(join(root, "watched.jsonl"), size)
   await writeFile(path, JSON.stringify(first) + "\n")
   const store = new RecordStore(join(root, "store"), new NativeStores(false))
   try {
@@ -256,37 +256,48 @@ try {
 
 // No root watcher or periodic reconciliation can rescue a missed file event here. The writer stays open
 // across notifications, including after an atomic replacement puts a different file under the same name.
-async function checkWatchedFile(file) {
-  await writeFile(file, "first\n")
+async function checkWatchedFile(file, size) {
+  const original = "first".padEnd(size, "x") + "\n"
+  const replacement = "other".padEnd(size, "y") + "\n"
+  await writeFile(file, original)
   const catalog = new SessionCatalog([])
   const events = new EventEmitter()
   const stop = catalog.watchWrites(file, () => events.emit("written", fs.readFileSync(file, "utf8")))
-  const expectWrite = async (expected, write) => {
+  const expectWrite = async (step, expected, write) => {
     const controller = new AbortController()
     const deadline = setTimeout(() => controller.abort(), 5000)
     try {
       const heard = nextEvent(events, "written", { signal: controller.signal })
       const [[contents]] = await Promise.all([heard, write()])
-      assert.equal(contents, expected)
+      assert.ok(contents === expected, step + " saw unexpected contents")
+    } catch (error) {
+      const info = fs.statSync(file)
+      const fd = fs.openSync(file, "r")
+      try {
+        console.error({ step, size, expected: expected.length, pathBytes: info.size, handleBytes: fs.fstatSync(fd).size })
+      } finally {
+        fs.closeSync(fd)
+      }
+      throw error
     } finally {
       clearTimeout(deadline)
     }
   }
-  const appendWhileOpen = async (prefix) => {
+  const appendWhileOpen = async (stage, prefix) => {
     const handle = await open(file, "a")
     try {
-      await expectWrite(prefix + "one\n", () => handle.write("one\n"))
-      await expectWrite(prefix + "one\ntwo\n", () => handle.write("two\n"))
+      await expectWrite(stage + " first append", prefix + "one\n", () => handle.write("one\n"))
+      await expectWrite(stage + " second append", prefix + "one\ntwo\n", () => handle.write("two\n"))
     } finally {
       await handle.close()
     }
   }
   try {
-    await appendWhileOpen("first\n")
-    await writeFile(file + ".next", "second\n")
-    await expectWrite("second\n", () => files.rename(file + ".next", file))
-    await appendWhileOpen("second\n")
-    console.log("PASS: a Session watch reported two writes before close, replacement and two more before close on", process.platform)
+    await appendWhileOpen("original", original)
+    await writeFile(file + ".next", replacement)
+    await expectWrite("replace", replacement, () => files.rename(file + ".next", file))
+    await appendWhileOpen("replacement", replacement)
+    console.log("PASS: a Session watch reported two writes before close, replacement and two more before close on", process.platform, { size })
   } finally {
     stop()
     await catalog.stop()
