@@ -637,10 +637,10 @@ A compaction or harness change updates the Thread's notes (`KeptNotes`, `convers
 
 - **Kept**: what the person or its lead told it since the last one (secrets out, 400 characters each, none under 24),
   and its branches' pull requests. A Fin's report adds the ones it names to its lead's.
-- **Given back** (`notesAfterLoss`): what the notes held before this compaction, newest first within 1,500 characters
-  and read oldest first, then the last eight pull requests with how each stands now, and the file's path. A first
-  compaction gives back only pull requests, since its summary still holds the rest. A Thread that goes on in another
-  harness gets them all with its first message there.
+- **Given back** (`notesAfterLoss`). All lines share 1,500 characters, including pull request labels and state.
+  The latest eligible request, decision, learning and pull request get first consideration. Remaining space goes to
+  recent notes and then older pulls. The Thread reads the selected notes oldest first, followed by up to eight pulls
+  and the file path. Newly compacted requests wait until the next compaction. A switch considers them immediately.
 - **When**: once, with its next tool call that Mako's hook hears, any on Claude Code and mostly shell commands elsewhere;
   otherwise, as on Cursor, with its next message (`Agents.frontDoor`). Claude Code's hook reads `ProviderStartOptions.keptNotes`, Grok's
   goes over ACP, and the others post to the call gate.
