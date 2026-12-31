@@ -82,3 +82,23 @@ test("shared queue results name the change without exposing a batch identifier",
   assert.deepEqual(read("Alpha%20blending"), { label: "Alpha blending · release/next", queue: true })
   assert.equal(read("%").label, "Source unavailable")
 })
+
+test("project details keeps failed runs out of requests and shows recent failures first", async () => {
+  const { createElement } = await import("react")
+  const { renderToStaticMarkup } = await import("react-dom/server")
+  const { ProjectView } = await import("../src/components/project/project-view")
+  const title = "Compare the latest build with the previous release across every supported device"
+  const page = renderToStaticMarkup(createElement(ProjectView, {
+    name: "Tools", onThread() {}, onBack() {}, onNew() {},
+    work: [
+      ...[1, 2, 3, 4].map(day => ({
+        id: String(day), title: `Run ${day}`, status: "failed" as const, failure: "Missing fixture", activityAt: Date.UTC(2025, 1, day),
+      })),
+      { id: "active", title, status: "working", fin: true },
+      { id: "ask", title: "Release", status: "waiting", request: "Which platform?" },
+    ],
+  }))
+  assert.match(page, /Needs you.*Which platform\?.*In progress.*Fin · Working.*Failed runs.*Run 4.*Missing fixture.*Run 3.*Run 2.*Show 1 more/s)
+  assert.ok(page.includes(title))
+  assert.doesNotMatch(page, /Run 1/)
+})

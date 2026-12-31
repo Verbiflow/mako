@@ -1,3 +1,5 @@
+import { MessagesSquareIcon } from "lucide-react"
+import { ProjectControl } from "./project-control"
 import { useRef, useState } from "react"
 import { Action, Toggle } from "@/components/ui/kit"
 import { projectMail } from "@/state/project-coordination"
@@ -25,11 +27,11 @@ export function ProjectMail({ anchor }: { anchor: string }) {
     }
   }
   const refresh = () => void run({ action: "read", threadId: anchor })
-  return <details className="space-y-3 px-2 [overflow-wrap:anywhere]" onToggle={event => {
+  return <details className="group/control space-y-3 px-2 [overflow-wrap:anywhere]" onToggle={event => {
     // A read can be superseded by reopening. A pending change must never be replayed.
     if (event.currentTarget.open && (!pending.current || pending.current.action === "read")) refresh()
   }}>
-    <summary className="cursor-pointer py-1 font-semibold">Thread messaging</summary>
+    <ProjectControl icon={MessagesSquareIcon} label="Thread messaging" />
     {failed ? <Action disabled={busy} onClick={refresh}>Retry loading permissions</Action> : view ? <>
       <div className="flex items-center justify-between gap-4">
         Allow messages in this project

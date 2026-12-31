@@ -1,3 +1,5 @@
+import { NetworkIcon } from "lucide-react"
+import { ProjectControl } from "./project-control"
 import { useRef, useState } from "react"
 import type { ProjectRelease } from "@mako/host/contracts/project-identity"
 import { Action } from "@/components/ui/kit"
@@ -28,13 +30,13 @@ export function ProjectOwner({ folder, name, account }: { folder: string; name: 
     }
   }
 
-  return <details data-project-owner-controls className="space-y-2 px-2" onToggle={event => {
+  return <details data-project-owner-controls className="group/control space-y-2 px-2" onToggle={event => {
     if (event.currentTarget.open) {
       void localDraftKey(folder, account).then(setLocalDraft)
       void check()
     }
   }}>
-    <summary className="cursor-pointer py-1 font-semibold">Project Apex</summary>
+    <ProjectControl icon={NetworkIcon} label="Project Apex" />
     {saved && <Action data-open-local-draft onClick={() => void openLocalProjectDraft(chat)}>Open local draft</Action>}
     {failed ? <Action onClick={() => void check()}>Check current owner again</Action>
       : !view ? <p role="status">Checking current owner…</p>
