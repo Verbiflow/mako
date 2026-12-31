@@ -176,6 +176,26 @@ away. The areas wired so far:
 
 An area added by its own work registers here the same way and adds a row to this table.
 
+## Worker failures
+
+Match a native report's process ID, timestamp and thread number to the `worker` lines in the host log.
+`startedAt` is the host's time origin in epoch milliseconds, so a reused process ID can be separated from its
+previous run. `worker` is Node's number within that process. `limitMiB` is the initial V8 heap limit observed
+during startup, which can differ from the configured old generation and the limit in a fatal report.
+
+The native question reader and usage scanner remember the last join, UTF-8 decode or parse of a split JSONL
+line at least 1 MiB long. `inputMiBAtLeast` rounds the input bytes down to a power of two in MiB. It measures
+the line, not the allocation. Small lines leave the previous observation intact. Journal collection and the
+Windows storage walk record their operation only, since they inspect metadata. Other workers retain the existing
+aggregate census. Startup before registration, module loading, reply serialization and other allocations can
+have no phase or a stale one. A phase alone cannot establish the cause of a crash.
+
+Each covered reader shares two 32-bit words with its parent. The parent logs startup when the heap probe
+answers, at most one large input sample during an existing memory census, and the final snapshot on worker exit.
+The worker sends no log per record. There is no file name, request correlation or input text in these lines.
+An abrupt worker exit leaves the words readable by the parent. If the whole process dies, only lines already
+written may survive. A failure before the first write may leave no mapping.
+
 ## Tests
 
 `scripts/test-log-retention.ts` covers rotation under load (20,000 lines, none lost or doubled), days, the cap, legacy
