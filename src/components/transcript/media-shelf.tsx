@@ -9,6 +9,7 @@ import { TranscriptAttachments } from "./attachment-collection"
 import { useViewOnly } from "./view-only"
 import { PageBundle } from "./page-bundle"
 import { ShownVersion } from "./shown-version"
+import { usePhoneViewer } from "@/components/viewer/use-phone-viewer"
 import { useVisible } from "./use-visible"
 
 /**
@@ -20,6 +21,7 @@ import { useVisible } from "./use-visible"
  */
 export const TurnMedia = memo(function TurnMedia({ media, shown }: { media: readonly MediaCandidate[]; shown?: boolean }) {
   const { ref, visible } = useVisible()
+  const phone = usePhoneViewer()
   const checks = useMemo(() => media.map(mediaCheck), [media])
   const source = useTranscriptSource()
   const viewOnly = useViewOnly()
@@ -33,8 +35,8 @@ export const TurnMedia = memo(function TurnMedia({ media, shown }: { media: read
     }
     // `show`'s heading reads as the caption of what it showed when nothing has its own.
     const title = shown && !drawn.some((each) => each.caption) ? media.find((candidate) => candidate.title)?.title : undefined
-    return drawnGroups(drawn, title)
-  }, [media, answers, shown])
+    return drawnGroups(drawn, title, phone)
+  }, [media, answers, shown, phone])
   const named = shown ? media.find((candidate) => candidate.name) : undefined
   return (
     // Its label is for a screen reader only: on screen it reads as part of the answer.
@@ -92,14 +94,17 @@ interface DrawnGroup {
  * person would see none of what the turn made without a click. `caption`
  * goes under the first group.
  */
-function drawnGroups(drawn: readonly Drawn[], caption: string | undefined): DrawnGroup[] {
+function drawnGroups(drawn: readonly Drawn[], caption: string | undefined, phone: boolean): DrawnGroup[] {
   const groups: DrawnGroup[] = []
   let visual: DrawnGroup | undefined
   for (const each of drawn) {
     const { attachment } = each
     const asset = { id: attachment.id ?? attachment.name, name: attachment.name, mimeType: attachment.mimeType, path: attachment.source.kind === "file" ? attachment.source.path : undefined }
-    if (!visualAsset(asset)) groups.push({ items: [each] })
-    else if (visual) visual.items.push(each)
+    if (!visualAsset(asset)) {
+      groups.push({ items: [each] })
+      // On a narrow screen a picture must not jump over a document.
+      if (phone) visual = undefined
+    } else if (visual) visual.items.push(each)
     else groups.push((visual = { items: [each] }))
   }
   if (groups[0] && caption) groups[0].caption = caption

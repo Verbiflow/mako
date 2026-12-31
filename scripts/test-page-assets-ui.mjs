@@ -189,6 +189,7 @@ async function check() {
     folder: join(root, "owned"),
     fetch: (_owner, url, init) => readSignedFile(new Request(url, { signal: init.signal }), renditions),
   })
+  let pageReads = 0
   let grant
   let relay
   // The check's own server: the transcript's reads, and the gateway's file route, which reads signed URLs alone.
@@ -196,6 +197,7 @@ async function check() {
     const url = new URL(request.url, "http://127.0.0.1")
     const answer = async () => {
       if (url.pathname === "/read") {
+        if (url.searchParams.get("path") === page) pageReads++
         const file = await read.read(project, url.searchParams.get("path"), undefined, url.searchParams.get("purpose") || undefined)
         if (relay) {
           for (const key of ["previewUrl", "thumbnailUrl", "posterUrl"]) {
@@ -391,6 +393,29 @@ async function check() {
       await press(contents, back)
     }
   }
+  // Reading past a page on a phone should cost no owner read or frame.
+  await contents.debugger.sendCommand("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 2, mobile: true })
+  await contents.debugger.sendCommand("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 })
+  grant = undefined
+  const before = pageReads
+  const params = new URLSearchParams({ theme: "dark", route: "relay", server: origin, page, query })
+  await navigate(window, new URL(`scripts/page-assets-browser.html?${params}`, process.env.MAKO_PAGE_ASSETS_URL).href)
+  await until('document.querySelector("[data-page-toggle]")?.offsetHeight >= 44', "a phone preview button")
+  await evaluate("new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done(true))))")
+  assert.equal(pageReads, before)
+  assert.equal(contents.mainFrame.framesInSubtree.length, 1)
+  const tap = (selector) => press(contents, selector, { touch: true })
+  await tap("[data-page-toggle]")
+  await until("window.__pageAssets?.done", "the requested phone page loads", inside)
+  assert.equal(pageReads, before + 1)
+  await inside("document.getElementById('count').click()")
+  await tap('[data-inline-page] button[title="Full screen"]')
+  await until('!!document.querySelector("[data-phone-viewer] iframe")', "full screen on a phone")
+  await tap('[aria-label="Close preview"]')
+  await until('!!document.querySelector("[data-inline-page] iframe")', "the page returns inline")
+  assert.equal(await inside("document.getElementById('count').textContent"), "REV-B 1")
+  await tap("[data-page-toggle]")
+  await until('!document.querySelector("iframe")', "Hide retires the page")
   server.close()
   console.log(`Page assets: a page linked with a query loads its JSON, model, modules (one through a link into its project), picture and WebAssembly inline, through a window and through the gateway, with WebGPU there, nothing outside its project, no light strip at its edge, and the same page in a tab (shots in ${shots})`)
 }

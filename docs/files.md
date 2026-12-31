@@ -178,6 +178,14 @@ transcript grants no access to the current file. The owner answers `mako:read-li
 without searching the checkout, Git root or Thread data folder. A remote attachment preview
 covers only that file. A saved gallery page can also load the assets kept in its own folder.
 
+On a phone, a standalone HTML link in an answer waits for Preview before it reads or runs.
+Hide closes that document. A collection already waits for a tap on its file. Page controls sit
+outside the content so they leave its own buttons usable. Portrait previews take at most 40%
+of the small viewport height. Inline videos wait for play before requesting metadata and
+video tiles without a poster show a play control instead of decoding a frame. Small sets of
+captioned photos pair thumbnails with their own captions. Pictures stay on their side of an
+intervening document, and a group heading stays with the group.
+
 A page in an answer keeps its running document when opened full screen or in a tab in the same pane
 on browsers with `moveBefore`. Its inline box holds the reading position. The tab still asks the owner
 for the file and only reuses the frame when both the complete page and its grant match. A fresh grant

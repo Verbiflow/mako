@@ -61,11 +61,13 @@ const INLINE_MAX_REM = 30
  * taller than 30rem. Without a size yet, a screenshot's usual shape holds
  * the place.
  */
-export function mediaBox(width?: number, height?: number, ratio = 1): CSSProperties {
+export function mediaBox(width?: number, height?: number, ratio = 1, phone = false): CSSProperties {
   if (!width || !height) return { width: `min(100%, ${INLINE_MAX_REM}rem)`, aspectRatio: "16 / 10" }
   const aspect = width / height
+  // Keep a portrait screenshot and the text around it together on a phone.
+  const limit = phone ? `, ${(40 * aspect).toFixed(3)}svh` : ""
   return {
-    width: `min(100%, ${INLINE_MAX_REM}rem, ${(INLINE_MAX_REM * aspect).toFixed(3)}rem, ${cssPixels(width, ratio)}px)`,
+    width: `min(100%, ${INLINE_MAX_REM}rem, ${(INLINE_MAX_REM * aspect).toFixed(3)}rem, ${cssPixels(width, ratio)}px${limit})`,
     aspectRatio: `${width} / ${height}`,
   }
 }

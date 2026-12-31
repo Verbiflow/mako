@@ -1,6 +1,9 @@
 import type { AttachmentContent } from "@mako/sessions"
 import { AssetPreviewCollection } from "@/components/viewer/asset-preview-collection"
-import type { MediaSize } from "@/components/viewer/media-tile-layout"
+import { usePhoneViewer } from "@/components/viewer/use-phone-viewer"
+import { OwnMediaGallery } from "@/components/viewer/media-gallery"
+import { MediaTileContext } from "@/components/viewer/media-tile-context"
+import { MEDIA_GRID_TILES, type MediaSize } from "@/components/viewer/media-tile-layout"
 import { TranscriptAttachment } from "./attachment"
 import { InlineFilePreview } from "./file-preview"
 import { pageLink } from "@/lib/inline-file-links"
@@ -13,6 +16,29 @@ import { pageLink } from "@/lib/inline-file-links"
  * each drawn open from the start (`TranscriptAttachment`).
  */
 export function TranscriptAttachments({ attachments, captions, sizes, caption, open = false }: { attachments: AttachmentContent[]; captions?: readonly (string | undefined)[]; sizes?: readonly (MediaSize | undefined)[]; caption?: string; open?: boolean }) {
+  const phone = usePhoneViewer()
+  // Only an explicit caption belongs beside a picture. A heading for
+  // several pictures or the paragraph next to them says nothing about one.
+  if (phone && attachments.length > 0 && attachments.length <= MEDIA_GRID_TILES && attachments.every((item, index) =>
+    item.source.kind === "file" && item.mimeType.startsWith("image/") && (captions?.[index] || (attachments.length === 1 && caption))
+  )) {
+    return <OwnMediaGallery>
+      <div className="not-prose min-w-0 divide-y divide-hairline">
+        {attachments.map((item, index) => (
+          <figure key={item.id ?? `${index}:${item.name}`} data-copy-file={item.source.kind === "file" ? item.source.path : undefined}
+            className="m-0 grid grid-cols-[min(34%,8rem)_minmax(0,1fr)] items-start gap-3 py-3">
+            <MediaTileContext value={{ kind: "tile", aspect: 1.25 }}>
+              <TranscriptAttachment attachment={item} size={sizes?.[index]} open={open} />
+            </MediaTileContext>
+            <figcaption className="min-w-0 text-ui wrap-anywhere">
+              <span className="block font-medium">{item.name}</span>
+              {captions?.[index] || caption}
+            </figcaption>
+          </figure>
+        ))}
+      </div>
+    </OwnMediaGallery>
+  }
   const below = caption ? <figcaption className="text-ui text-muted-foreground">{caption}</figcaption> : null
   if (attachments.length === 1) {
     const words = captions?.[0] ?? caption

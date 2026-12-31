@@ -22,7 +22,8 @@ import { MediaUnavailable, MediaWaiting } from "./media-preview"
  * than its own pixels, one to a device pixel: a small one sits at its size
  * in the middle of its tile or box.
  */
-export function InlineMedia({ hostRef, path, name, format, file, error, waiting, tile, size, onOpen, onRetry, onMediaError, openPath }: {
+export function InlineMedia({ phone, hostRef, path, name, format, file, error, waiting, tile, size, onOpen, onRetry, onMediaError, openPath }: {
+  phone: boolean
   hostRef: RefObject<HTMLDivElement | null>
   /** What `data-inline-file-preview` names: the spelling the answer used. */
   path: string
@@ -85,7 +86,7 @@ export function InlineMedia({ hostRef, path, name, format, file, error, waiting,
               style={pixels && { maxWidth: pixels.width, maxHeight: pixels.height }}
               className="block size-full object-cover"
             />
-          ) : format === "video" && url ? (
+          ) : format === "video" && url && !phone ? (
             // No poster where the host has no video helper to take one: the video's own frame half a second in, as a poster
             // would be, decoded here once the tile is near.
             <video
@@ -123,7 +124,7 @@ export function InlineMedia({ hostRef, path, name, format, file, error, waiting,
         {waiting ? <MediaWaiting name={name} reason={error} /> : <MediaUnavailable name={name} reason={error} path={openPath ?? path} onRetry={onRetry} />}
       </div>
     )
-  const box = mediaBox(known?.width, known?.height, ratio)
+  const box = mediaBox(known?.width, known?.height, ratio, phone)
   return (
     <div ref={hostRef} data-inline-file-preview={path} data-inline-media={format} className="not-prose my-3 w-full">
       <div className="group/media relative max-w-full" style={box}>
@@ -147,7 +148,7 @@ export function InlineMedia({ hostRef, path, name, format, file, error, waiting,
             )}
           </button>
         ) : url ? (
-          <MediaVideo url={url} poster={file?.posterUrl} name={name} onError={onMediaError} className="block size-full media-surface border border-hairline bg-shell object-contain" />
+          <MediaVideo preloadMetadata={!phone} url={url} poster={file?.posterUrl} name={name} onError={onMediaError} className="block size-full media-surface border border-hairline bg-shell object-contain" />
         ) : (
           <div className="size-full overflow-hidden media-surface border border-hairline bg-shell"><Skeleton className="block size-full rounded-none" /></div>
         )}
@@ -155,11 +156,11 @@ export function InlineMedia({ hostRef, path, name, format, file, error, waiting,
         {file ? (
           <div className="absolute top-1.5 right-1.5 flex gap-1 opacity-0 transition-opacity duration-150 group-hover/media:opacity-100 pointer-coarse:opacity-100 focus-within:opacity-100 has-[[data-state=open]]:opacity-100">
             {format === "video" && onOpen ? (
-              <button type="button" aria-label={`Expand ${name}`} title="Expand" onClick={onOpen} className="media-control pressable grid size-7 place-items-center">
+              <button type="button" aria-label={`Expand ${name}`} title="Expand" onClick={onOpen} className={cn("media-control pressable grid place-items-center", phone ? "size-11" : "size-7")}>
                 <ExpandIcon className="size-3.5" />
               </button>
             ) : null}
-            <MediaActions file={file} name={name} path={openPath} className="media-control" />
+            <MediaActions file={file} name={name} path={openPath} className={phone ? "media-control size-11" : "media-control"} />
           </div>
         ) : null}
       </div>

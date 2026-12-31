@@ -49,7 +49,8 @@ function remember(path: string, report: PageReport) {
  * with it (its source, full screen, a tab of its own) wait on hover, like a
  * picture's.
  */
-export function InlinePage({ reportKey, hostRef, path, name, file, error, waiting, openPath, onExpand, onOpen, onRetry }: {
+export function InlinePage({ phone, reportKey, hostRef, path, name, file, error, waiting, openPath, onExpand, onOpen, onRetry }: {
+  phone: boolean
   reportKey: string
   hostRef: RefObject<HTMLDivElement | null>
   /** What `data-inline-file-preview` names: the spelling the answer used. */
@@ -95,7 +96,7 @@ export function InlinePage({ reportKey, hostRef, path, name, file, error, waitin
     setReport(kept)
   }
   return (
-    <div ref={hostRef} data-inline-file-preview={path} data-inline-page={empty ? "empty" : content === undefined ? "unmeasured" : "measured"} className="group/page not-prose relative my-3 w-full">
+    <div ref={hostRef} data-inline-file-preview={path} data-inline-page={empty ? "empty" : content === undefined ? "unmeasured" : "measured"} className={cn("group/page not-prose relative my-3 w-full", phone && "flex flex-col gap-1")}>
       {source && file ? (
         <div className="media-surface overflow-hidden border border-hairline bg-surface">
           <LazyBoundary fallback={() => <LazyFailed what="The page" />}>
@@ -122,7 +123,7 @@ export function InlinePage({ reportKey, hostRef, path, name, file, error, waitin
         <span className="media-control pointer-events-none absolute top-2 left-2 max-w-[calc(100%-8rem)] truncate px-2 py-1 text-label opacity-0 transition-opacity duration-150 group-hover/page:opacity-100">{name}</span>
       )}
       {file ? (
-        <div className="absolute top-2 right-2 flex gap-1 opacity-0 transition-opacity duration-150 group-hover/page:opacity-100 focus-within:opacity-100 pointer-coarse:opacity-100">
+        <div className={phone ? "order-first flex justify-end gap-1 [&_button]:size-11" : "absolute top-2 right-2 flex gap-1 opacity-0 transition-opacity duration-150 group-hover/page:opacity-100 focus-within:opacity-100 pointer-coarse:opacity-100"}>
           {file.contents ? (
             <PageButton label={source ? `Show ${name} as a page` : `Show the source of ${name}`} title={source ? "Page" : "Source"} pressed={source} onClick={() => setSource(!source)}>
               <CodeIcon className="size-3.5" />
