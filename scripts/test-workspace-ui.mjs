@@ -363,6 +363,32 @@ async function checkWindow() {
     await evaluate(`[...document.querySelectorAll("summary")].find(row => row.innerText.includes("Thread messaging")).click()`)
     await until('document.body.innerText.includes("Retry loading permissions")')
     await capture("details.png")
+    await evaluate(`import('/src/lib/bridge.ts').then(({getMako}) => {
+      window.releaseCalls = []
+      getMako().projectApexRelease = async (_folder, _account, choice) => {
+        window.releaseCalls.push(choice ?? "read")
+        if (choice) throw new Error("Reply lost")
+        return window.releaseCalls.length === 1 ? { kind:"owner", choice:"current" } : { kind:"released" }
+      }
+      const details = document.querySelector("[data-project-owner-controls]")
+      details.open = true
+      details.scrollIntoView({ block: "center" })
+    })`)
+    const ownerAction = async label => {
+      const find = `[...document.querySelectorAll("[data-project-owner-controls] button")].find(button => button.innerText.trim() === ${JSON.stringify(label)})`
+      await until(`Boolean(${find})`)
+      await evaluate(`${find}.click()`)
+    }
+    await ownerAction("Release Apex")
+    await ownerAction("Cancel")
+    assert.deepEqual(await evaluate("window.releaseCalls"), ["read"])
+    await ownerAction("Release Apex")
+    await capture("confirm-release.png")
+    await ownerAction("Confirm release")
+    await ownerAction("Check current owner again")
+    await until('document.querySelector("[data-project-owner-controls]").innerText.includes("Apex released")')
+    assert.deepEqual(await evaluate("window.releaseCalls"), ["read", "current", "read"])
+    await capture("released.png")
     console.log("PASS: project Apex first send, draft return, direct New Thread, follow-up, decisions and failures")
     clearTimeout(watchdog)
     window.destroy()

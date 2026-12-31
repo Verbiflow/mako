@@ -1624,6 +1624,7 @@ export function installMockBridge() {
       return (scene === "rail" && railProject(threadId)) || { projectId: "fixture", version: 0, threads: [], claims: [], decisions: [], evidence: [] }
     },
     projectCoordinate: async () => { throw new Error("Open a Thread on a host with project coordination.") },
+    projectApexRelease: async () => ({ kind: "unlinked" }),
     projectApex: async (folder, account) => {
       const key = JSON.stringify([account, folder])
       const conversation = projectChats.get(key) ?? crypto.randomUUID()

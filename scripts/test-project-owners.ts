@@ -4,6 +4,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { ProjectApexRequestSchema, ProjectApexReplySchema, type ProjectApexState } from "@mako/protocol/project-apex"
 import { ListedSessionSchema, type ListedSession } from "@mako/protocol/thread-listing"
+import { hostCallSchema } from "@mako/host/contracts/host-call-inputs"
 import { accessModeId } from "@mako/host/contracts/access"
 import { ProjectApexes } from "@mako/host/conversations/project-apex"
 import { ProjectIdentities } from "@mako/host/conversations/project-identities"
@@ -17,6 +18,7 @@ let state: ProjectApexState = { kind: "empty", generation: 0 }
 let row: ListedSession | undefined
 let offline = false
 let loseReserve = false
+let loseRelease = false
 const calls: string[] = []
 const states = (): ProjectApexState => state
 
@@ -43,6 +45,7 @@ async function client(name: string, url: string) {
           state.conversationId === ask.conversationId && row?.session === state.session && row.thread === state.threadId &&
           row.generation === state.placement && row.runsOn.kind === "device" && row.runsOn.deviceId === device) {
         state = { kind: "released", generation: state.generation + 1 }
+        if (loseRelease) throw new Error("Release response lost")
       } else if ("session" in ask && row?.session === ask.session && row.thread === ask.threadId && row.generation === ask.placement &&
           row.runsOn.kind === "device" && row.runsOn.deviceId === device) {
         if (ask.kind === "transfer") {
@@ -58,7 +61,7 @@ async function client(name: string, url: string) {
   const store = { here: world.store }
   const open = (book = identities()) => new ProjectApexes({
     store: () => store.here, account: () => account, project: path => path, identity: path => book.identity(path),
-    publicationOwner: () => account, authority: () => authority, recipient: () => row,
+    publicationOwner: () => account, authority: () => authority, recipient: () => row, listing: () => row,
   })
   const host = open()
   const launch = (conversationId: string, selected = host) => selected.start(folder, {
@@ -68,7 +71,11 @@ async function client(name: string, url: string) {
     await check()
     await world.live.start("codex", folder, input)
   })
-  return { world, host, launch, folder, device, open, store, authority }
+  const release = (choice?: string) => {
+    const [cwd, signedIn, picked] = hostCallSchema("mako:project-apex-release").parse([folder, account, choice])
+    return host.release(cwd, signedIn, picked)
+  }
+  return { world, host, launch, folder, device, open, store, release }
 }
 
 async function measure(label: string, read: () => Promise<unknown>) {
@@ -137,6 +144,9 @@ try {
   await measure("local reply guard", () => owner.host.lookup(owner.folder, account, id))
   assert.equal(calls.length, before)
   // Model the journal after a completed move. Only a newer listing of the same Session can transfer the binding.
+  const stale = await owner.release()
+  assert.ok(stale.kind === "owner")
+  assert.equal((await peer.release()).kind, "elsewhere")
   const moved = owner.store.here
   const previous = moved.execution.bind(moved)
   const here = previous(session)
@@ -155,12 +165,20 @@ try {
   // A move keeps the binding. An explicit release is a separate operation by the current owner,
   // while the account can still verify that owner's placement.
   assert.equal(calls.filter(c => c === "release").length, 0)
-  const transferred = states()
-  assert.equal(transferred.kind, "confirmed")
-  const release = { kind: "release", project, generation: transferred.generation, conversationId: id } as const
-  assert.equal((await owner.authority.apex({ ...release, op: crypto.randomUUID() })).applied, false)
-  const released = await peer.authority.apex({ ...release, op: crypto.randomUUID() })
-  assert.ok(released.applied && released.state.kind === "released")
+  await assert.rejects(owner.release(stale.choice))
+  await assert.rejects(peer.release(stale.choice))
+  const control = await peer.release()
+  assert.ok(control.kind === "owner")
+  const beforeUnlisting = row
+  row = undefined
+  await assert.rejects(peer.release(control.choice))
+  assert.equal(calls.filter(c => c === "release").length, 0)
+  row = beforeUnlisting
+  loseRelease = true
+  assert.equal((await peer.release(control.choice)).kind, "released")
+  assert.deepEqual(calls.slice(-3), ["read", "release", "read"])
+  assert.equal((await peer.release()).kind, "released")
+  assert.equal(calls.filter(c => c === "release").length, 1)
   row = undefined
   const afterRelease = calls.length
   peer.host.unlisted([session])
@@ -204,7 +222,7 @@ try {
   assert.equal(calls.filter(c => c === "adopt").length, 1)
   await assert.rejects(owner.host.lookup(owner.folder, account), /disagree/)
   assert.equal(peer.world.prompts.length, 1)
-  console.log("Two hosts, one race winner, remote reopen, transfer after placement advance, release before unlisting, mixed listing, offline, uncertain reservation and explicit legacy linking passed.")
+  console.log("Two hosts, one race winner, remote reopen, transfer after placement advance, confirmed owner release with lost response before unlisting, mixed listing, offline, uncertain reservation and explicit legacy linking passed.")
 } finally {
   await a.world.close()
   await b.world.close()

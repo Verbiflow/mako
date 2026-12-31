@@ -268,6 +268,7 @@ export async function openCoreConversations({ late, workspaces, controlSessions,
     // A person's own device reaches their others through the account; a fixture desk reaches none.
     ...(!fixtureDesk && {
       account: () => late.cloud,
+      projectListing: (session) => late.cloudConversations?.projectListing(session),
       projectRecipient: (conversation) => late.cloudConversations?.projectRecipient(conversation),
     }),
     // The person's Apexes on every device and in the cloud, as the account lists them, for mail between them. A cloud

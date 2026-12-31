@@ -129,3 +129,8 @@ export interface ProjectBinding {
   thread?: string
   ownerSession?: string
 }
+
+/** Only a verified local listing gives the desktop a choice it can confirm. */
+export type ProjectRelease =
+  | { kind: "owner"; choice: string }
+  | { kind: "elsewhere" | "unlinked" | "released" }

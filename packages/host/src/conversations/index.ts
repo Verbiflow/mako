@@ -430,6 +430,7 @@ export interface ConversationsDeps {
   finCapacity?: Pick<FinCapacity, "atOnce" | "observe" | "subscribe" | "read"> & Partial<Pick<FinCapacity, "warm" | "look" | "subscribeMemoryPressure" | "lowered">>
   /** Operations this device runs for another place's Threads (`LentHere`): each takes a Fin's place here. */
   lent?: () => number
+  projectListing?(session: string): import("@mako/protocol/thread-listing").ListedSession | undefined
   projectRecipient?(conversation: string): import("@mako/protocol/thread-listing").ListedSession | undefined
   /**
    * The Mako account this host is signed in to, through which it reaches the person's other devices: with it a Fin can
@@ -769,6 +770,7 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
     identity: folder => projectIdentities.identity(folder),
     authority: () => deps.account?.()?.projectAccount?.(),
     recipient: deps.projectRecipient,
+    listing: deps.projectListing,
   })
   const projectIdentities = new ProjectIdentities({
     project: projectFolder,
@@ -1844,6 +1846,10 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
     return desktopProjectSource(project, conversations.projectLinks, deps.peerHistory, threads.store, request, identity)
   })
   const desktopOnly = () => !hostClient().startsWith("gateway:") && !hostSocketCall()?.sessionProof
+  methods.handle("mako:project-apex-release", (folder: string, account: string | null, choice?: string) => {
+    if (!localHost || !desktopOnly()) throw new Error("Open project details on the device that owns this Apex.")
+    return conversations.projectApexes.release(folder, account, choice)
+  })
   methods.handle("mako:saved-worktree", async (request: SavedWorktreeRequest) => {
     const started = performance.now()
     const result = desktopOnly() && deps.savedWorktree ? await deps.savedWorktree(request) : null

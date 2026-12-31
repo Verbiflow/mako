@@ -1,4 +1,5 @@
 import { localProjectThreads } from "@/state/project-request"
+import { ProjectOwner } from "./project-owner"
 import { ProjectMail } from "./project-mail"
 import { canManageLocalProject } from "@/state/project-coordination"
 import { useCloudAccount } from "@/state/cloud-account"
@@ -60,6 +61,7 @@ function Project({ project }: { project: ProjectPage }) {
     }}
     onNew={() => void actions.newConversationIn(inboxView.beginOpen(), project.cwd, project.remote ? "remote" : "rail")}
   >
+    {!project.remote && canManageLocalProject() && <ProjectOwner key={account} folder={project.cwd} account={account} />}
     {!project.remote && anchor && canManageLocalProject() && <>
       <ProjectMail key={JSON.stringify([account, anchor])} anchor={anchor} />
       <ProjectStaging key={account ?? "local"} threads={[...work.values()].filter(row => !row.where)} />

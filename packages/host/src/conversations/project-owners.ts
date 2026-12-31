@@ -1,4 +1,4 @@
-import type { ProjectBinding } from "../contracts/project-identity.js"
+import type { ProjectBinding, ProjectRelease } from "../contracts/project-identity.js"
 import { randomUUID } from "node:crypto"
 import type { ProjectApexReply, ProjectApexRequest, ProjectApexState } from "@mako/protocol/project-apex"
 import type { ListedSession } from "@mako/protocol/thread-listing"
@@ -68,6 +68,36 @@ export class ProjectOwners {
     this.opened.delete(scope.local)
     this.opened.set(scope.local, { scope, state })
     if (this.opened.size > 128) this.opened.delete(this.opened.keys().next().value!)
+  }
+
+  /** Preview and confirmation both read authority. Never infer release from disappearance or retry a lost write. */
+  async release(scope: Scope, listing: (session: string) => ListedSession | undefined, choice?: string): Promise<ProjectRelease> {
+    const read = () => exchange(scope, { kind: "read", project: scope.project })
+    const state = await read()
+    if (state.kind === "released") return { kind: "released" }
+    if (state.kind !== "confirmed" || state.deviceId !== scope.account.device) {
+      if (choice !== undefined || state.kind === "reserved") throw new Error(reconnect)
+      return { kind: state.kind === "empty" ? "unlinked" : "elsewhere" }
+    }
+    const at = placement(scope, state.conversationId)
+    const row = listing(state.session)
+    if (!at || at.threadId !== state.threadId || at.session !== state.session || at.placement !== state.placement ||
+        scope.binding(state.conversationId).thread !== state.threadId || !row?.apex || row.move || row.continued || row.capture ||
+        row.state === "moving" || row.runsOn.kind !== "device" || row.runsOn.deviceId !== state.deviceId ||
+        row.session !== state.session || row.conversation !== state.conversationId || row.thread !== state.threadId ||
+        row.generation !== state.placement || row.project?.identity !== scope.project) throw new Error(reconnect)
+    const current = JSON.stringify([scope.project, state.deviceId, state.generation, state.conversationId, state.threadId, state.session, state.placement])
+    if (choice === undefined) return { kind: "owner", choice: current }
+    if (current !== choice) throw new Error(reconnect)
+    for (const [key, held] of this.opened) {
+      if (held.scope.project === scope.project) this.opened.delete(key)
+    }
+    this.pending.delete(state.conversationId)
+    const result = await exchange(scope, {
+      kind: "release", project: scope.project, generation: state.generation, conversationId: state.conversationId, op: randomUUID(),
+    }).catch(read)
+    if (result.kind !== "released" || result.generation !== state.generation + 1) throw new Error(reconnect)
+    return { kind: "released" }
   }
 
   async reserve(scope: Scope) {

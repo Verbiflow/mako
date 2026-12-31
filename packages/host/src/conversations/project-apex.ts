@@ -10,7 +10,7 @@ import type { LiveStartOptions } from "../contracts/live-conversations.js"
 import { checkoutKey } from "../contracts/worktree-paths.js"
 import type { ThreadStore } from "../threads/index.js"
 import type { ListedSession } from "@mako/protocol/thread-listing"
-import { projectKeyOf, type ProjectBinding } from "../contracts/project-identity.js"
+import { projectKeyOf, type ProjectBinding, type ProjectRelease } from "../contracts/project-identity.js"
 import { ProjectOwners, type ProjectAuthority } from "./project-owners.js"
 import { namedUuid } from "./cloud-moves.js"
 
@@ -21,6 +21,7 @@ interface Dependencies {
   project(folder: string): string
   identity?(folder: string): Promise<string | undefined>
   authority?(): ProjectAuthority | undefined
+  listing?(session: string): ListedSession | undefined
   recipient?(conversation: string): ListedSession | undefined
   archived?(id: string): boolean
 }
@@ -74,6 +75,15 @@ export class ProjectApexes {
     if (shared) return this.owners.resolve(shared, id => this.deps.recipient?.(id), expected, link)
     if (link) throw new Error(changed)
     return this.binding(store, conversation)
+  }
+
+  async release(folder: string, account: string | null, choice?: string): Promise<ProjectRelease> {
+    const { shared } = await this.key(folder, account)
+    if (!shared) {
+      if (choice !== undefined) throw new Error(changed)
+      return { kind: "unlinked" }
+    }
+    return this.owners.release(shared, session => this.deps.listing?.(session), choice)
   }
 
   private binding(store: ThreadStore, conversation: string): ProjectBinding {

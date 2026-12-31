@@ -3542,6 +3542,13 @@ export class CloudConversations {
       })
   }
 
+  /** A release needs the owner's own published Session, before it leaves the account list. */
+  projectListing(session: string): ListedSession | undefined {
+    const device = this.#listedFor()
+    const row = this.#list.sessions().get(session)
+    return device && row?.runsOn.kind === "device" && row.runsOn.deviceId === device ? row : undefined
+  }
+
   /** Use the same unambiguous address as the desktop. A quiet owner or a stale listing cannot take a project reply. */
   projectRecipient(conversation: string): ListedSession | undefined {
     if (!this.#listedFor()) return

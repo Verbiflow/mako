@@ -163,8 +163,11 @@ bindings disagree, open them directly from project details. Neither replaces the
 Opening a shared project reads the account once. Replies check the held binding and the existing
 Session route on this device. They use ordinary prompt delivery. A changed placement requires
 reopening on the new owner after the same Thread and Session have a higher placement generation.
-Moving a Thread never releases the binding. An explicit release must finish while the owner is still
-listed. Removing a Session from the listing only clears cached routes. A missing listing, offline owner, older service without
+To stop sharing the binding, open **Project details → Project Apex** on the current owner while
+its Session is still listed. Choose **Release Apex**, then **Confirm release**. The Thread remains
+available directly. This does not stop work, move files or start a replacement. A changed owner or
+placement invalidates the confirmation. After a lost reply, **Check current owner again** only reads
+the current state. Archiving, moving or removing a Session from the listing never releases it. A missing listing, offline owner, older service without
 the exchange or uncertain reservation cannot authorize a replacement launch. Only a matching
 local journal can finish an outstanding reservation. A reservation without a journal stays held.
 
