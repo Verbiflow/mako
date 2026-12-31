@@ -770,6 +770,10 @@ not authorize another login. Messages arriving while the host checks an account 
 wait for the result. If the move fails, the host refuses those messages too.
 A move keeps the Thread and checkout. The harness either
 resumes its session or takes the history on its next message. A stopped Fin stays stopped.
+If the previous turn failed and its process is still connected, a new message
+refused by the old account can reopen the session on the chosen account once.
+This requires proof that the provider never accepted that message. The previous
+turn stays in the history and is never sent again by this account change.
 Account-specific placements use version 2 so earlier hosts refuse them instead of dropping
 the choice. Placements without an account still use version 1.
 

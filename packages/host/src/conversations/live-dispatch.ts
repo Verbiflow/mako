@@ -28,7 +28,7 @@ import { heardBy, noteTarget, slotHeld, standingLines } from "./control-cadence.
 import type { LiveActions } from "./live-actions.js"
 import type { LiveCheckpoints } from "./live-checkpoints.js"
 import { contextConversation, contextPrompt } from "./live-context.js"
-import { activeBinding, letGoLingering, revokeTools, type LiveAccess, type Resident } from "./live-runtime.js"
+import { activeBinding, atRest, letGoLingering, revokeTools, type LiveAccess, type Resident } from "./live-runtime.js"
 import { liveStages } from "./live-stages.js"
 import { SendTiming } from "./send-timing.js"
 import { stagedCall, stagedWait } from "../base/live-steps.js"
@@ -795,7 +795,7 @@ export class LiveDispatch {
         const session = resident.snapshot.session
         const refused = target.nativeDelivery?.attemptId === attemptId && target.nativeDelivery.evidence.kind === "not-accepted"
         if (refused && error instanceof ExecutionAccountChanged && resident.accountRefreshRequest !== request.id &&
-          session.status === "ready" && session.connection === "connected") {
+          atRest(session) && session.connection === "connected") {
           resident.snapshot = { ...resident.snapshot, requests: resident.snapshot.requests.map(candidate =>
             candidate === target ? { ...candidate, status: "queued", error: undefined, snapshots: undefined } : candidate) }
           if (this.access.canHibernate(resident, false, true)) {
