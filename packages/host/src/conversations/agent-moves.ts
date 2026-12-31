@@ -7,6 +7,8 @@ import type { ContextTransfer } from "../contracts/conversation-control.js"
 import type { LiveSnapshot } from "../contracts/live-conversations.js"
 import { SessionIdSchema, ThreadIdSchema } from "../contracts/thread-identity.js"
 import type { ThreadStore } from "../threads/index.js"
+import { FIN_LOGIN_PREFIX } from "../contracts/fin-tuning.js"
+import { signInPause } from "../contracts/sign-in-hold.js"
 import { holdOf } from "../contracts/request-hold.js"
 import { namedUuid } from "./cloud-moves.js"
 import { settledWithin } from "./continue-on.js"
@@ -103,7 +105,7 @@ export class AgentMoves {
   private async moveAll(apex: Apex, input: AgentsMoveInput, op: string): Promise<AgentsMoveResult> {
     const named = input.all ? undefined : this.callers.resolve(apex, input.child!, true)
     // Owned from here, before anything is waited for: a Stop, a stop of the Fin or a turn that comes meanwhile declines it.
-    const edges = input.all ? this.store()!.edges().children(apex.thread) : [named].flatMap((edge) => edge ?? [])
+    const edges = input.all ? this.store()!.edges().children(apex.thread).filter(edge => this.callers.visibleToParent(apex, edge)) : [named].flatMap((edge) => edge ?? [])
     const intents = new Map(edges.map((edge) => [edge.child, this.intentOf(edge)]))
     if (!input.all) {
       const edge = edges[0]
@@ -204,23 +206,32 @@ export class AgentMoves {
     const retunes = input.model !== undefined || input.reasoning !== undefined || input.fast !== undefined
     const same = from === input.harness
     const pinned = same ? this.deps.live.pinnedAccount(conversation, from) : undefined
-    const account = input.account ?? pinned
-    // A request naming only the current harness has no launch to admit.
-    if (same && !retunes && input.account === undefined) return { child: edge.child, name, from, harness: from, state: "here", hears: `${name} is on ${label} already.` }
-    const checkedModel = input.model ?? (same && !retunes ? session.settings?.model : undefined)
-    if (account !== undefined) {
-      const chosen = await this.models.accountFor(input.harness, account, checkedModel)
-      if ("refused" in chosen) return chosen
-      if (chosen.account !== account) return { refused: "unavailable", why: "Name the account where the Fin runs." }
-    } else {
+    const control = pinned ? this.deps.live.snapshot(conversation)?.control : undefined
+    const owner = control?.bindings.find(binding => binding.id === control.activeBindingId)?.approvedLogin
+    const choice = input.account ?? owner ?? pinned
+    const currentSettings = same && !retunes ? session.settings ?? this.states.settingsOf(conversation) : undefined
+    const checkedModel = input.model ?? currentSettings?.model
+    const chosen = choice === undefined ? undefined : await this.models.accountFor(input.harness, choice, checkedModel)
+    if (chosen && "refused" in chosen) return chosen
+    const account = chosen?.account
+    const approvedLogin = input.account?.startsWith(FIN_LOGIN_PREFIX) ? input.account : undefined
+    if (input.account === undefined && account !== pinned)
+      return { refused: "unavailable", why: `The pinned login changed. ${await this.models.accountOptions(from, checkedModel)}` }
+    const changing = input.account !== undefined && (account !== pinned || approvedLogin !== owner)
+    if (same && !retunes && !changing) {
+      const detail = input.account === undefined ? await this.models.accountOptions(from, checkedModel, pinned) : ""
+      return { child: edge.child, name, from, harness: from, state: "here", hears: `${name} is on ${label} already. ${pinned ? "Its account stays pinned." : "It follows the active account."} ${detail}`.trim() }
+    }
+    if (account === undefined) {
       const limit = await this.models.limitOf(input.harness)
       if (limit) {
         const instead = limit.instead ? ` ${limit.instead}, another ${this.deps.harnessLabel(input.harness)} account, has room: the person can switch to it in Settings › Accounts.` : ""
         return { refused: "limited", why: `${this.models.spentWords(input.harness, limit)}, so a ${FIN_WORD} moved there would stop at once.${instead} Name another harness, or move it after the reset.` }
       }
     }
-    const changing = input.account !== undefined && input.account !== pinned
-    if (same && !retunes && !changing) return { child: edge.child, name, from, harness: from, state: "here", hears: `${name} is already on the chosen ${label} account.` }
+    const needsReview = () => changing && signInPause(this.deps.live.snapshot(conversation)?.requests ?? [])?.cut?.outcome === "review"
+    if (needsReview())
+      return { refused: "conflict", why: `Ask the person to review the uncertain turn in ${name} before moving it.` }
     if (this.states.inTurn(conversation)) return { refused: "conflict", why: `${name} is at work on ${this.deps.harnessLabel(from)}: it can move once its turn ends, or agents_stop stops it now.` }
     const asked = { harness: input.harness, ...(session.cwd && { cwd: session.cwd }), ...(account && { account }) }
     const own = this.states.tierOf(apex)
@@ -230,23 +241,38 @@ export class AgentMoves {
     const mode = same ? undefined : childMode(this.deps.modes(input.harness), fit.tier)
     if (!same && !mode) return { refused: "access", why: `${label} runs on ${offered(this.deps.modes(input.harness))}, each above ${fit.tier}, the most this ${FIN_WORD} may have. Move it to another harness.` }
     const decided = same && !retunes
-      ? { settings: session.settings, source: edge.tuned?.source ?? "harness", note: undefined }
+      ? { settings: currentSettings, source: edge.tuned?.source ?? "harness", note: undefined }
       : await this.models.tuningOf(apex, input.harness, { ...input, ...asked })
     if ("refused" in decided) return { refused: "unknown-model", why: decided.refused }
     if (same && retunes && !decided.settings) return { refused: "unknown-model", why: `${label} offers no model choice to change ${name} to.` }
-    if (account !== undefined && decided.settings?.model && decided.settings.model !== checkedModel) {
-      const resolved = await this.models.accountFor(input.harness, account, decided.settings.model)
+    if (choice !== undefined && decided.settings?.model && decided.settings.model !== checkedModel) {
+      const resolved = await this.models.accountFor(input.harness, choice, decided.settings.model)
       if ("refused" in resolved) return resolved
+      if (resolved.account !== account) return { refused: "unavailable", why: "The login changed. Choose the destination account again." }
     }
     const moveId = namedUuid(`${op}\n${edge.child}`)
     const note = ["note" in fit && fit.note, decided.note].filter(Boolean).join(" ")
     let snapshot: LiveSnapshot | undefined
     try {
-      snapshot = await this.deps.continueOn(conversation, { kind: "move", move: { id: moveId, to: { harness: input.harness, ...(mode && { modeId: mode.id }), ...(changing && { account: input.account }), ...(decided.settings && { tuning: decided.settings }) } } }, { kind: "agent", session: SessionIdSchema.parse(apex.session) }, wanted)
+      const recheck = async () => {
+        if (!input.account) return false
+        const current = await this.models.accountFor(input.harness, input.account, decided.settings?.model)
+        return !("refused" in current) && current.account === account
+      }
+      const valid = () => wanted() && (!same || this.deps.live.pinnedAccount(conversation, from, "move") === pinned) &&
+        !needsReview()
+      snapshot = await this.deps.continueOn(conversation, { kind: "move", move: {
+        id: moveId,
+        ...(changing && { recheck }),
+        ...(changing && same && !retunes && { exactModel: checkedModel }),
+        to: { harness: input.harness, ...(mode && { modeId: mode.id }), ...(changing && { account, approvedLogin }), ...(decided.settings && { tuning: decided.settings }) },
+      } }, { kind: "agent", session: SessionIdSchema.parse(apex.session) }, valid)
     } catch (error) {
       return { refused: "unavailable", why: `${name} stayed on ${this.deps.harnessLabel(from)}: ${errorMessage({ error })}` }
     }
-    if (!snapshot) return { refused: "conflict", why: `${name} stayed on ${this.deps.harnessLabel(from)}: a Stop or a turn came before it moved. Ask again to move it.` }
+    if (!snapshot) return { refused: "conflict", why: changing
+      ? `${name} stayed on ${this.deps.harnessLabel(from)}. Check its current turn, account and model before asking again.`
+      : `${name} stayed on ${this.deps.harnessLabel(from)}: a Stop or a turn came before it moved. Ask again to move it.` }
     const waiting = snapshot.requests.filter((request) => request.status === "queued" || holdOf(request)?.kind === "retry" || holdOf(request)?.kind === "sign-in").length
     const landed = (at?: ContextTransfer) => {
       if (at && at.state.kind !== "accepted") return
