@@ -240,13 +240,25 @@ export function* mergeStreamSteps(record: readonly Entry[], stream: readonly Ent
     }
     let end = start
     while (end < steps.length && steps[end]!.kind !== "same") end++
-    const streams: number[] = []
-    for (const step of steps.slice(start, end))
-      if (step.kind === "stream" && !taken.has(step.stream) && !declared(differences, "stream-only", stream[right[step.stream]!.from]!)) streams.push(step.stream)
-    for (const step of steps.slice(start, end)) {
+    // The first remaining item of each kind wins. Store them last to
+    // first so each pairing takes one pop instead of rescanning the run.
+    const streams = new Map<Entry["type"], number[]>()
+    for (let at = end - 1; at >= start; at--) {
+      if (++items % ITEMS_PER_STEP === 0) yield
+      const step = steps[at]!
+      if (step.kind !== "stream" || taken.has(step.stream)) continue
+      const unit = right[step.stream]!
+      if (!pairable(unit.type) || declared(differences, "stream-only", stream[unit.from]!)) continue
+      const pending = streams.get(unit.type)
+      if (pending) pending.push(step.stream)
+      else streams.set(unit.type, [step.stream])
+    }
+    for (let at = start; at < end; at++) {
+      if (++items % ITEMS_PER_STEP === 0) yield
+      const step = steps[at]!
       if (step.kind !== "record" || partner.has(step.record)) continue
       const unit = left[step.record]!
-      const candidate = streams.find((index) => !taken.has(index) && right[index]!.type === unit.type && pairable(unit.type))
+      const candidate = streams.get(unit.type)?.pop()
       if (candidate === undefined) continue
       partner.set(step.record, { stream: candidate, kind: unit.type === "user" ? "paired" : "changed" })
       taken.add(candidate)
