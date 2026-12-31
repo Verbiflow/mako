@@ -1,6 +1,17 @@
 import assert from "node:assert/strict"
 import { hostCallSchema, HostCallInputs } from "@mako/host/contracts/host-call-inputs"
 import { hostCallReplay } from "@mako/host/contracts/host-call-policy"
+import { DIRECT_LIVE_FORM } from "@mako/protocol/direct-routes"
+import { WHOLE_LIVE_FORM } from "@mako/protocol/live-form"
+
+// A follower asks for the tail in the form it read before leaving the direct route.
+const directTail = hostCallSchema("mako:direct-tail")
+for (let form: number = WHOLE_LIVE_FORM; form <= DIRECT_LIVE_FORM; form++) {
+  const args = ["conversation", 12, form]
+  assert.deepEqual(directTail.parse(args), args, `direct tail accepts live form ${form}`)
+}
+assert.throws(() => directTail.parse(["conversation", 12, 0]))
+assert.throws(() => directTail.parse(["conversation", 12, String(DIRECT_LIVE_FORM)]))
 
 assert.deepEqual(
   hostCallSchema("mako:thread-page").parse(["/real/session", undefined, 100]),
