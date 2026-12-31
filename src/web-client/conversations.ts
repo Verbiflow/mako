@@ -1,4 +1,4 @@
-import { FileOrigins } from "@mako/host/contracts/file-origins"
+import { FileGrantSchema, FileOrigins } from "@mako/host/contracts/file-origins"
 import { personNow } from "@/state/screen-origin"
 import { RemoteAppHintSchema, type RemoteAppHint } from "@mako/host/contracts/remote-app"
 import { macCall, type Owner } from "./start"
@@ -607,7 +607,10 @@ export class WebConversations {
   /** The address the gateway serves an owner's signed files from, asked once and kept a while: it lasts while it's used. */
   #filesOrigin(owner: ListedOwner): Promise<string> {
     const key = owner.kind === "cloud" ? `t:${owner.threadId}` : `d:${owner.deviceId}`
-    return this.#files.get(key, () => this.#gateway.rest("POST", "/v1/previews", owner.kind === "cloud" ? { threadId: owner.threadId, files: true } : { deviceId: owner.deviceId, files: true }))
+    return this.#files.get(key, async () => {
+      const target = owner.kind === "cloud" ? { threadId: owner.threadId } : { deviceId: owner.deviceId }
+      return FileGrantSchema.parse(await this.#gateway.rest("POST", "/v1/previews", { ...target, files: true }))
+    })
   }
 
   /**

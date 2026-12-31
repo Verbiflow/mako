@@ -1,6 +1,7 @@
 import { z } from "zod"
 
-const Grant = z.lazy(() => z.object({ url: z.url(), expiresAt: z.number().optional() }))
+export const FileGrantSchema = z.lazy(() => z.object({ url: z.url(), expiresAt: z.number().optional() }))
+export type FileGrant = z.infer<typeof FileGrantSchema>
 const MAX_AGE = 30 * 60_000
 const MAX_OWNERS = 128
 
@@ -8,12 +9,11 @@ const MAX_OWNERS = 128
 export class FileOrigins {
   readonly #held = new Map<string, { until: number; origin: Promise<string> }>()
 
-  get(key: string, ask: () => Promise<unknown>): Promise<string> {
+  get(key: string, ask: () => Promise<FileGrant>): Promise<string> {
     const now = Date.now()
     const held = this.#held.get(key)
     if (held && now < held.until) return held.origin
-    const origin = ask().then(answer => {
-      const { url, expiresAt } = Grant.parse(answer)
+    const origin = ask().then(({ url, expiresAt }) => {
       if (expiresAt !== undefined) {
         if (expiresAt <= Date.now()) throw new Error("The file address expired. Try again.")
         entry.until = Math.min(entry.until, expiresAt)

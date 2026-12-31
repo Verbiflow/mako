@@ -1,5 +1,5 @@
 import { hostFetch } from "../base/host-fetch.js"
-import { FileOrigins } from "../contracts/file-origins.js"
+import { FileGrantSchema, FileOrigins, type FileGrant } from "../contracts/file-origins.js"
 import type { FileOwner } from "../workspaces/index.js"
 import { runtimeFile } from "../transport/index.js"
 import { localWords } from "@mako/protocol/computer-words"
@@ -41,7 +41,7 @@ export class OwnerFiles {
     return answer
   }
 
-  async #ask(owner: Exclude<FileOwner, { kind: "socket" }>): Promise<unknown> {
+  async #ask(owner: Exclude<FileOwner, { kind: "socket" }>): Promise<FileGrant> {
     const gateway = this.#options.gateway()
     const token = await this.#options.token()
     if (!gateway || !token) throw new Error(localWords("This Mac isn't signed in to Mako, so another computer's files can't be reached"))
@@ -53,7 +53,7 @@ export class OwnerFiles {
       body: JSON.stringify(body),
     })
     if (!answer.ok) throw new Error(`The gateway gave no address for its files (${answer.status})`)
-    return answer.json()
+    return FileGrantSchema.parse(await answer.json())
   }
 }
 
