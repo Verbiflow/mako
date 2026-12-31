@@ -27,6 +27,19 @@ Settings › Models' "When a model runs out" keeps two choices: **Ask me** (the 
 hold the work and show the one-click line. Only Ask me also raises the notice in Needs you. "Continue with the next" is
 gone; how that is migrated is under [Migrations](#migrations).
 
+## Grok Build sign-ins
+
+The [terminal CLI](https://docs.grok.com/build/overview) and the
+[TypeScript SDK](https://docs.grok.com/build/agents-window/sdk/typescript) keep separate accounts.
+The CLI (`grok`) uses its own browser login by default. Each added login gets its own `GROK_AUTH_PATH`.
+Billing checks use the same home and credential filtering as turns, including for the default account.
+An explicit xAI key account gets its own auth path and supplies `XAI_API_KEY`. All share the CLI's
+`GROK_HOME` for session history, configuration and skills.
+
+The SDK (`cursor`) keeps its browser-issued or pasted keys. An added account takes precedence over the
+default `CURSOR_API_KEY`. If the selected key expires, sign in again or explicitly choose another account.
+A shared browser sign-in page does not make the two harnesses' keys interchangeable.
+
 ## Choosing a model in one Thread
 
 Say “change it to Deep Two” in the Thread. Its agent can call `thread({action: "model", model: "Deep Two", clientKey: "switch"})` directly. A named model can come from outside **Your models**, even with **Model routing** off. The agent interprets the request. The host checks for the name in the person's current message, excluding folded notes. The agent should clarify ambiguous names and report an unavailable choice without substituting a different one.
