@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { parseArgs } from "node:util"
-import { discoverSkillRecords, type RootSkills, type SkillRoot } from "@mako/host/tools/skill-registry"
+import { type SkillRoot } from "@mako/host/tools/skill-registry"
 import { SkillSnapshots } from "@mako/host/tools/skill-snapshots"
 
 /**
@@ -48,14 +48,15 @@ try {
   for (let run = 0; run < Number(values.runs); run++) {
     // As the host's registry reads a folder: the person's roots and the folder's project roots, through `read`.
     const registry = {
-      discover: async (cwd: string, read?: RootSkills) => ({ cwd, generatedAt: 0, skills: await discoverSkillRecords([...person, project(cwd)], values["every-root"] ? undefined : read), providers: [] }),
+      roots: async (cwd: string) => [...person, project(cwd)],
+      readers: () => [],
     }
     const snapshots = new SkillSnapshots(registry, () => 0)
     const first = performance.now()
     await snapshots.folder(join(base, "first"))
     firstMs = Math.max(firstMs, performance.now() - first)
     const start = performance.now()
-    const read = await Promise.all(folders.map((folder) => snapshots.folder(folder)))
+    const read = await Promise.all(folders.map((folder) => (values["every-root"] ? new SkillSnapshots(registry) : snapshots).folder(folder)))
     times.push(performance.now() - start)
     if (read.some((snapshot) => snapshot.skills.length !== skills + 1)) throw new Error("a folder missed a skill")
   }
