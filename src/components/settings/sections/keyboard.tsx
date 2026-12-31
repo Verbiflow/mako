@@ -15,6 +15,7 @@ export const section = {
   ],
   rows: [
     { title: "Appshot shortcut", keywords: ["appshot", "screenshot", "hotkey", "global shortcut"] },
+    { title: "Appshot keys", keywords: ["record shortcut", "modifier", "key combination"] },
     { title: "After an Appshot", keywords: ["appshot", "switch to mako", "stay"] },
     { title: "What macOS needs to allow", keywords: ["screen recording", "accessibility", "permission", "privacy"] },
     { title: "In Mako", shortcut: "In Mako", keywords: ["shortcuts", "keybindings", "keys", "rebind", "chord"] },
