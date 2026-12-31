@@ -4013,14 +4013,10 @@ button.ref-token:hover { --ref-bg: var(--ref-fill-hover); }
 [data-window-shell] > .window-backdrop[data-scene] {
   bottom: min(8vh, 82px);
 }
-[data-window-shell]:has(.companion-panel) > .window-backdrop[data-scene] {
-  left: var(--scene-offset, -15%);
-}
 /* Lower shorelines leave room above the composer. Keep their landmarks below a short exchange. */
 [data-window-shell] > .window-backdrop:is([data-scene="Muharraq"], [data-scene="Jeddah"], [data-scene="Staten Island"], [data-scene="Indianapolis"], [data-scene="San Jose"]) {
   top: 9%;
   bottom: min(5vh, 54px);
-  --scene-offset: -8%;
 }
 [data-window-shell]:has(> [data-scene][data-material="glass"]) :is([data-rail], .companion-panel) {
   position: relative;

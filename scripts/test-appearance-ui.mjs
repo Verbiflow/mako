@@ -352,6 +352,20 @@ async function checkWindows() {
       if (sidebar === "solid") assert.doesNotMatch(await colour(selector), /rgba|\//, `${selector} is opaque`)
     }
   }
+  // The image covers its box, so even a change of width alone can move the shoreline.
+  const bounds = () => evaluate(second, `document.querySelector("[data-window-shell] > [data-scene] img").getBoundingClientRect().toJSON()`)
+  const painted = await bounds()
+  for (const [name, selector] of [["sessions", "[data-rail]"], ["the right sidebar", ".companion-panel"]]) {
+    await press(second.webContents, `button[aria-label="Hide ${name}"]`)
+    await until(second, `!document.querySelector("${selector}")`, `hide ${name}`)
+    assert.deepEqual(await bounds(), painted, `hiding ${name} keeps the painting in place`)
+    await press(second.webContents, `button[aria-label="Show ${name}"]`)
+    await until(second, `!!document.querySelector("${selector}")`, `show ${name}`)
+    assert.deepEqual(await bounds(), painted, `showing ${name} keeps the painting in place`)
+  }
+  atSize(second, 1440, 920)
+  await until(second, "innerWidth === 1440", "resize the window")
+  assert.equal((await bounds()).width, 1440, "the painting follows the window")
   await second.webContents.debugger.sendCommand("Emulation.setEmulatedMedia", { features: [{ name: "prefers-contrast", value: "more" }] })
   await until(second, "!!document.querySelector('[data-scene][data-material=solid]')", "increased contrast makes the chrome opaque")
   assert.equal(await evaluate(second, frost), "none")

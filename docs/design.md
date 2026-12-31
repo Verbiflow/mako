@@ -215,6 +215,7 @@ selected style's small prints load for the Places gallery. A preview or selectio
 painting. Point or use the arrow keys to preview locally. Click or press Enter to apply a choice across windows.
 The check mark identifies the saved choice.
 
+The painting fits the window. Opening, closing or resizing either sidebar leaves the shoreline in place.
 Material controls the sidebars, title bar and raised controls independently. Glass filters the scene inside the
 window with feathered edges and light along the composer. A Shiver or virtualized transcript tints the shared
 painting so no bright strip appears between the reading column and the rails. Solid keeps the rails,
