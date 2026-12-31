@@ -1122,7 +1122,9 @@ function ComposerEditor({ here }: { here: ReturnType<typeof useOnScreen> }) {
         const editing = queuedEditOf(currentOwnKey)
         const currentDraftKey = editing ? queuedEditKey(editing) : currentOwnKey
         // This callback still owns the submitted attachment bucket, even after navigation.
-        const restored = restoreEmptyDraft(
+        // Another window may now own the first journal. Keep this message separately so the
+        // existing composer can offer Restore without replacing a newer draft or resending it.
+        const restored = !projectApexId(submittedDraftKey) && restoreEmptyDraft(
           submittedDraftKey,
           restorableDraft.text,
           restorableDraft.plans,

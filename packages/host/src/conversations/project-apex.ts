@@ -19,7 +19,11 @@ const changed = "Open the project again to check its Apex before sending."
 export class ProjectApexes {
   private readonly starting = new Set<string>()
 
-  constructor(private readonly deps: Dependencies) {}
+  private readonly deps: Dependencies
+
+  constructor(deps: Dependencies) {
+    this.deps = deps
+  }
 
   private async key(folder: string, account: string | null) {
     const store = this.deps.store()
@@ -32,7 +36,7 @@ export class ProjectApexes {
     return { store, conversation: namedUuid("project-apex:" + JSON.stringify(scope)) }
   }
 
-  async lookup(folder: string, account: string | null): Promise<{ conversation: string; thread?: string }> {
+  async lookup(folder: string, account: string | null): Promise<{ conversation: string; thread?: string; first?: string }> {
     const { store, conversation } = await this.key(folder, account)
     if (this.starting.has(conversation)) throw new Error("The project Apex is starting. Reopen the project when it finishes.")
     const thread = store.journalPlacement(conversation)?.thread
@@ -40,11 +44,12 @@ export class ProjectApexes {
     // The Fin index can still hold the last Session after the person adds a tab. Read just
     // this Thread against the store revision, skipping empty tabs but never a stopped journal.
     const sessions = store.threadConversations([thread]).get(thread)
-    const current = sessions?.findLast(rows => rows.length > 0)?.at(-1)
+    let current: string | undefined
+    if (sessions) for (let i = sessions.length - 1; i >= 0 && !current; i--) current = sessions[i]?.at(-1)
     if (sessions?.[0]?.[0] !== conversation || !store.apex(thread) || store.edges().of(thread) || !current || this.deps.archived?.(current) ||
         store.journalPlacement(current)?.thread !== thread)
       throw new Error("Open the original Thread from project details to check its status.")
-    return { thread, conversation: current }
+    return { thread, conversation: current, first: conversation }
   }
 
   async start<T>(folder: string, options: LiveStartOptions, launch: (input: LiveStartOptions, check: () => Promise<void>) => Promise<T>) {

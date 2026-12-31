@@ -30,7 +30,7 @@ try {
     await check()
     await world.live.start("codex", root, input)
   })
-  const outcomes = await Promise.allSettled([launch(), launch({ ...options, initialRequest: { ...options.initialRequest, id: crypto.randomUUID() } })])
+  const outcomes = await Promise.allSettled([launch(), launch({ ...options, initialRequest: { ...options.initialRequest, id: crypto.randomUUID(), text: "Review receipts" } })])
   assert.deepEqual(outcomes.map(row => row.status).sort(), ["fulfilled", "rejected"])
   await world.settle()
   const target = await bindings().lookup(root, account)
@@ -38,10 +38,16 @@ try {
   const thread = target.thread
   assert.ok(world.store.apex(thread))
   assert.equal(world.prompts.length, 1)
+  const acceptedText = outcomes[0]?.status === "fulfilled" ? "Check totals" : "Review receipts"
+  const rejectedText = acceptedText === "Check totals" ? "Review receipts" : "Check totals"
+  assert.ok(world.prompts[0]?.text.includes(acceptedText))
+  assert.ok(!world.prompts[0]?.text.includes(rejectedText))
   await assert.rejects(launch(), /Open the project/)
   await world.restart()
   assert.deepEqual(await bindings().lookup(root, account), target)
   await assert.rejects(launch(), /Open the project/)
+  const savedRequests = world.live.snapshot(target.conversation)?.requests
+  assert.deepEqual(savedRequests?.map(row => row.text), [acceptedText])
   const ordinary = await world.apex("codex")
   assert.notEqual(ordinary.conversation, target.conversation)
   assert.deepEqual(await bindings().lookup(root, account), target)
@@ -118,7 +124,7 @@ try {
   const next = world.store.createSession({ operationId: crypto.randomUUID(), thread: world.store.journalPlacement(target.conversation)!.thread, actor: world.store.person() })
   const conversation = crypto.randomUUID()
   await world.live.start("codex", root, { conversationId: conversation, session: next.session })
-  assert.deepEqual(await bindings().lookup(root, account), { thread, conversation })
+  assert.deepEqual(await bindings().lookup(root, account), { thread, conversation, first: target.conversation })
   // Lose the response after the journal was accepted. A fresh host must not start it again.
   const lost = { ...startOther, initialRequest: { id: crypto.randomUUID(), text: "Confirm source", attachments: [] } }
   await assert.rejects(projects.start(second, lost, async (input, check) => {

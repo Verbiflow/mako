@@ -1,5 +1,7 @@
 import { toast } from "sonner"
+import { ACTION_TOAST_MS } from "@/lib/toast-duration"
 import { getMako } from "@/lib/bridge"
+import { draftsStore } from "./drafts"
 import { projectApexDraft } from "./project-draft"
 import { threadFolderKey } from "@/lib/thread-folders"
 import { selectAcpPresence, type AcpPresence } from "./acp-presence"
@@ -54,10 +56,18 @@ export async function openProjectChat(page: ProjectPage) {
   const account = accountId(cloudAccountStore.get())
   const current = () => by.mine() && account === accountId(cloudAccountStore.get())
   try {
-    const { thread, conversation } = await getMako().projectApex(page.cwd, account ?? null)
+    const { thread, conversation, first } = await getMako().projectApex(page.cwd, account ?? null)
     if (!current()) return
     if (thread) {
       if (!ready(conversation, thread) || !acp.open(by, conversation)) throw new Error("Check the original Thread in project details before continuing.")
+      const draftKey = acpStore.get().conversations[conversation]?.draftKey
+      const original = projectApexDraft(first ?? conversation)
+      const { rejected } = draftsStore.get()
+      if (draftKey && rejected.some(item => item.key === original)) {
+        draftsStore.set({ rejected: rejected.map(item =>
+          item.key === original && item.project?.account === (account ?? null) && item.project.local === page.cwd &&
+            !item.attachments.some(file => file.feedback) ? { ...item, key: draftKey } : item) })
+      }
       chats.set({ current: { ...page, account, thread, conversation } })
       return
     }
@@ -68,6 +78,7 @@ export async function openProjectChat(page: ProjectPage) {
   } catch (error) {
     if (!current()) return
     toast.error("Project Apex unavailable", { description: error instanceof Error ? error.message : "Reconnect and open this project again.",
+      duration: ACTION_TOAST_MS,
       action: { label: "Project details", onClick: () => inboxView.project(page) } })
   }
 }

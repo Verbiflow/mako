@@ -1161,7 +1161,7 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
     folderSource: sourceOf,
     projectApexes: new ProjectApexes({
       store: () => threads.store ?? undefined,
-      account: () => deps.account?.()?.accountId(),
+      account: () => deps.account?.()?.accountId?.(),
       project: projectFolder,
       archived: deps.archived,
     }),

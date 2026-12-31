@@ -395,10 +395,11 @@ function adoptStart(starting: StartingAcpConversation, snapshot: LiveSnapshot, i
 }
 
 function deliverStart(starting: StartingAcpConversation, input: LiveStartOptions, check = false): Promise<boolean> {
-  const existing = startDeliveries.get(starting.key)
+  const deliveryKey = input.projectApexAccount !== undefined && input.initialRequest ? input.initialRequest.id : starting.key
+  const existing = startDeliveries.get(deliveryKey)
   if (existing) return existing
-  const delivery = attemptStart(starting, input, check).finally(() => startDeliveries.delete(starting.key))
-  startDeliveries.set(starting.key, delivery)
+  const delivery = attemptStart(starting, input, check).finally(() => startDeliveries.delete(deliveryKey))
+  startDeliveries.set(deliveryKey, delivery)
   return delivery
 }
 
@@ -485,7 +486,8 @@ function restoreStartDraft(starting: StartingAcpConversation, input: LiveStartOp
   const original = startRecovery(id)
   const draftKey = starting.projectDraft?.key ?? projectDraftKey(starting.cwd)
   let returned = true
-  failStart(starting.key)
+  // A sibling window's successful start can already have replaced this placeholder.
+  if (input.projectApexAccount === undefined || acpStore.get().conversations[starting.key]?.kind === "starting") failStart(starting.key)
   restorePendingPlan(starting.settingsTarget, starting.key)
   // A late refusal gives the original chips back exactly once. Never turn expanded notes into another draft.
   const { pending, interrupted } = sendRecoveryStore.get()
@@ -500,7 +502,7 @@ function restoreStartDraft(starting: StartingAcpConversation, input: LiveStartOp
     const key = project?.key ?? draftKey
     const text = original?.text ?? input.initialRequest?.text ?? ""
     // Files return through the unsent message notice. Never pin a newer draft occupying this slot.
-    returned = original?.attachments.length
+    returned = projectApexId(key) ? false : original?.attachments.length
       ? !draftsStore.get().drafts.some(draft => draft.key === key)
       : restoreEmptyDraft(key, text, original?.plans, project)
     if (project && (original?.attachments.length || !returned))

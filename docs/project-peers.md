@@ -146,7 +146,8 @@ recipient. An explicit address or a direct Thread reply keeps its own destinatio
 
 On this host the first conversation ID comes from the local principal, current account and canonical
 project folder. Its journal identifies the Thread, whose current Session opens on return. Two first
-sends cannot both start it. A competing draft stays unsent. The normal outbox checks a lost reply by
+sends cannot both start it. A competing message stays unsent. Reopen the project and choose **Restore** to append it to the
+current draft without replacing newer words. The normal outbox checks a lost reply by
 request ID. If the original Thread is unavailable, check project details before continuing. The
 project does not restore old Sessions, promote existing Threads or change parents. Another device
 cannot yet reserve or locate this binding through the account.

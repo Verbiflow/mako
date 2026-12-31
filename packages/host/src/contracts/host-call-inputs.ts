@@ -3870,6 +3870,7 @@ const inputs = {
       z.string(),
       z.string(),
       z.object({
+        projectApexAccount: z.union([z.null(), z.string()]).optional(),
         initialRequest: z
           .object({
             id: z.string(),
@@ -5358,6 +5359,8 @@ const inputs = {
       ),
       z.string(),
     ]),
+  "mako:project-apex": () =>
+    z.tuple([z.string(), z.union([z.null(), z.string()])]),
   "mako:project-app-setup": () => z.tuple([z.string()]),
   "mako:project-board": () =>
     z.tuple([
@@ -6457,9 +6460,9 @@ const inputs = {
         action: z
           .union([
             z.literal("start"),
+            z.literal("hold"),
             z.literal("list"),
             z.literal("cancel"),
-            z.literal("hold"),
           ])
           .optional(),
         description: z.string().optional(),
@@ -7169,6 +7172,7 @@ const domains = /* @__PURE__ */ new Map<HostChannel, HostMethodDomain>([
   ["mako:preferences", "harnesses"],
   ["mako:preferences-file", "harnesses"],
   ["mako:prepare-prompt-files", "conversations"],
+  ["mako:project-apex", "conversations"],
   ["mako:project-app-setup", "workspaces"],
   ["mako:project-board", "git"],
   ["mako:project-clone", "workspaces"],
