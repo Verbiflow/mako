@@ -4,6 +4,8 @@ import { useRailAcp } from "@/state/acp-state"
 import { composerMention, referenceName, useReferenceLabelKey } from "@/state/reference-names"
 import { GIT_CONFLICT_CONTEXT } from "@/lib/git-conflict-context"
 import { enterWaitsQuietly, openingHeldNotice, sendWaitingWords, sendWaitsForFreshRead } from "@/lib/opening-send"
+import { ProjectRequest } from "@/components/project/project-request"
+import { currentProjectOwner, rememberProjectChat, useProjectChat } from "@/state/project-request"
 import { addressApex, apexAddresseeStore, apexesStore, pickedApex, unaddressApex, useApexAddressee, useApexes } from "@/state/apexes"
 import { ApexAddresseeNote, ApexRouteNote } from "@/components/apexes/apex-addressee"
 import { remoteDestination, sendTo, takesSteer, type QueueTarget } from "@/state/acp-queue"
@@ -318,6 +320,8 @@ function ComposerEditor({ here }: { here: ReturnType<typeof useOnScreen> }) {
   const queuedEdit = useQueuedEdit(ownDraftKey)
   const editStand = useEditStanding(queuedEdit)
   const draftKey = queuedEdit ? queuedEditKey(queuedEdit) : ownDraftKey
+  const liveKey = useAcp((state) => activeAcp(state)?.key)
+  const chat = useProjectChat(here.thread, liveKey, ownDraftKey === blankKey)
   const draftReady = Boolean(liveDraftKey || viewingPath || newSessionKey || workspaceCwd)
   const status = useSession(
     useCallback(
@@ -1017,6 +1021,14 @@ function ComposerEditor({ here }: { here: ReturnType<typeof useOnScreen> }) {
           return
         }
       }
+      if (addressed?.projectId) {
+        const available = await currentProjectOwner(addressed, addressed.projectId)
+        if (!by.mine() || apexAddresseeStore.get().to[submittedDraftKey] !== addressed || draftText(submittedDraftKey) !== storedDraft) return
+        if (!available) {
+          toast.error("Choose the project owner again or remove the destination to start a new Thread.")
+          return
+        }
+      }
       const recoveryId = preserveSendingDraft({
         conversation: feedback && waitsInOutbox ? awayLive?.key : undefined,
         key: submittedDraftKey,
@@ -1091,6 +1103,7 @@ function ComposerEditor({ here }: { here: ReturnType<typeof useOnScreen> }) {
         return
       }
       if (ok) {
+        if (chat?.tab && by.mine()) rememberProjectChat(chat)
         attachments.discard(restorableDraft.attachments)
         skills.rememberHanded(skillKey, resolvedSkills.handed)
         recordSentPlanBuilds(text, draftPlans, continuesViewing
@@ -1137,7 +1150,7 @@ function ComposerEditor({ here }: { here: ReturnType<typeof useOnScreen> }) {
       else settleSendingDraft(recoveryId)
       return
     },
-    [attachments, draft, storedDraft, draftKey, draftPlans, cwd]
+    [attachments, draft, storedDraft, draftKey, draftPlans, cwd, chat]
   )
 
   /**
@@ -1483,7 +1496,6 @@ function ComposerEditor({ here }: { here: ReturnType<typeof useOnScreen> }) {
 
   const busy = status.streaming || status.compacting
   const liveHarness = useAcp((state) => activeAcp(state)?.harness ?? null)
-  const liveKey = useAcp((state) => activeAcp(state)?.key)
   const apexStop = useApexStop({ conversationKey: liveKey, onStopApex: () => void stopCurrentTurn() })
   // Another device's conversation read from its copy while that device is off: a message waits for it, words alone.
   const copyOn = useReadingCopy()
@@ -1840,8 +1852,10 @@ function ComposerEditor({ here }: { here: ReturnType<typeof useOnScreen> }) {
             <QueuedEditBar standing={editStand} canSteer={liveOwnsComposer && canSteer} onCancel={() => void cancelEdit()} onAct={() => void submit()} />
           ) : null}
           <ChildComposerNote />
+          {chat && !queuedEdit
+            ? <ProjectRequest key={`project-chat:${draftKey}`} chat={chat} draftKey={draftKey} draft={draft} update={update} />
+            : <ApexRouteNote draft={draft} draftKey={draftKey} folder={cwd} active={!liveDraftKey && !viewingPath} />}
           <ApexAddresseeNote draft={draftKey} text={draft} folder={cwd} />
-          <ApexRouteNote draft={draft} draftKey={draftKey} folder={cwd} active={!liveDraftKey && !viewingPath} />
           <PartOfApexNote running={turnRunning} />
           <StillComposerSendsTo />
           <PlanContextChips

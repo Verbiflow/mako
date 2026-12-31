@@ -397,6 +397,7 @@ export async function releaseFromApex(fin: { thread: string; title: string }, ap
  * Apex's conversation as theirs, and the Apex opens. Kept by the composer's draft until sent or cleared.
  */
 interface ApexAddressee {
+  projectId?: string
   thread: string
   name: string
   conversation: string
