@@ -1,11 +1,12 @@
 import { toast } from "sonner"
 import { ACTION_TOAST_MS } from "@/lib/toast-duration"
 import { getMako } from "@/lib/bridge"
-import { draftsStore } from "./drafts"
-import { projectApexDraft } from "./project-draft"
+import { draftsStore, useDrafts } from "./drafts"
+import { sendRecoveryStore, useSendRecovery } from "./send-recovery"
+import { projectApexDraft, type ProjectDraft } from "./project-draft"
 import { threadFolderKey } from "@/lib/thread-folders"
 import { selectAcpPresence, type AcpPresence } from "./acp-presence"
-import { acpStore, agentAccess } from "./acp-state"
+import { acpStore, agentAccess, useAcp } from "./acp-state"
 import { cloudAccountStore, useCloudAccount } from "./cloud-account"
 import { inboxView, type ProjectPage } from "./inbox-view"
 import { accountId } from "./run-place"
@@ -19,6 +20,10 @@ import { threadMarksStore } from "./thread-marks"
 
 export interface ProjectChat extends ProjectPage {
   account?: string
+  admission?: string
+  ownerSession?: string
+  localDraft?: string
+  recovering?: true
   anchor?: string
   draft?: string
   thread?: string
@@ -46,29 +51,44 @@ export function localProjectThreads(rows: readonly AcpPresence[]) {
   })
 }
 
-function ready(conversation: string, thread: string) {
+function ready(conversation: string, thread: string, ownerSession?: string, opening = false) {
+  if (ownerSession) {
+    const live = acpStore.get().conversations[conversation]
+    return live?.kind === "live" && !!live.elsewhere && live.accountListed && live.sessionId === ownerSession && live.threadId === thread &&
+      !live.parent && !live.copy && live.quietSince === undefined && !live.readRefusal && !live.permission && !live.canceling && !live.stop &&
+      !stoppedTurn(live.session.lastStop) && !live.requests?.some(request => request.status === "held") &&
+      (live.session.status === "ready" || live.session.status === "running") &&
+      (opening && !live.hydrated ? live.session.connection === "hibernated" : agentAccess(live) === "remote" && live.session.connection === "connected")
+  }
   return localProjectThreads(selectAcpPresence(acpStore.get()).filter(row => row.key === conversation))
     .some(row => row.available && row.thread === thread)
 }
 
-export async function openProjectChat(page: ProjectPage) {
+export async function openProjectChat(page: ProjectPage, link?: string) {
   const by = inboxView.pendingOpen()
   const account = accountId(cloudAccountStore.get())
   const current = () => by.mine() && account === accountId(cloudAccountStore.get())
   try {
-    const { thread, conversation, first } = await getMako().projectApex(page.cwd, account ?? null)
+    const target = await getMako().projectApex(page.cwd, account ?? null, undefined, link)
+    const { thread, conversation, first, ownerSession } = target
     if (!current()) return
     if (thread) {
-      if (!ready(conversation, thread) || !acp.open(by, conversation)) throw new Error("Check the original Thread in project details before continuing.")
+      if (target.link) {
+        toast("Use this Apex on your other devices?", { description: page.name, duration: ACTION_TOAST_MS,
+          action: { label: "Link Apex", onClick: () => { if (current()) void openProjectChat(page, target.link) } } })
+        return
+      }
+      if ((ownerSession && !target.admission) || !ready(conversation, thread, ownerSession, true) || !acp.open(by, conversation)) throw new Error("Check the original Thread in project details before continuing.")
       const draftKey = acpStore.get().conversations[conversation]?.draftKey
-      const original = projectApexDraft(first ?? conversation)
+      const original = projectApexDraft(target.localDraft ?? first ?? conversation)
       const { rejected } = draftsStore.get()
-      if (draftKey && rejected.some(item => item.key === original)) {
+      if (!ownerSession && draftKey && rejected.some(item => item.key === original)) {
         draftsStore.set({ rejected: rejected.map(item =>
           item.key === original && item.project?.account === (account ?? null) && item.project.local === page.cwd &&
             !item.attachments.some(file => file.feedback) ? { ...item, key: draftKey } : item) })
       }
-      chats.set({ current: { ...page, account, thread, conversation } })
+      acpStore.set({ projectView: conversation })
+      chats.set({ current: { ...page, account, thread, conversation, ownerSession, admission: target.admission, localDraft: ownerSession ? original : undefined } })
       return
     }
     const draft = projectApexDraft(conversation)
@@ -83,17 +103,51 @@ export async function openProjectChat(page: ProjectPage) {
   }
 }
 
+/** Never attach local files or a recovery copy to the winning device's conversation. */
+function matchesDraft(chat: ProjectChat) {
+  return ({ key, project }: { key: string; project?: ProjectDraft }) =>
+    key === chat.localDraft && project?.key === key && project.account === (chat.account ?? null) &&
+    project.local === chat.cwd && project.folder === chat.cwd && !project.cloud && !project.device && !project.owner
+}
+
+export function useLocalProjectDraft(chat: ProjectChat) {
+  const matches = matchesDraft(chat)
+  const saved = useDrafts(state => !!chat.localDraft && (state.rejected.some(matches) || state.drafts.some(matches)))
+  const interrupted = useSendRecovery(state => !!chat.localDraft && state.interrupted.some(matches))
+  return saved || interrupted
+}
+
+export async function localDraftKey(folder: string, account?: string) {
+  if (accountId(cloudAccountStore.get()) !== account) return
+  const id = await getMako().projectApexDraft?.(folder, account ?? null).catch(() => undefined)
+  if (id && accountId(cloudAccountStore.get()) === account) return projectApexDraft(id)
+}
+
+export async function openLocalProjectDraft(chat: ProjectChat) {
+  const { account, cwd, localDraft: key } = chat
+  if (!key) return
+  const by = inboxView.pendingOpen()
+  if (await localDraftKey(cwd, account) !== key || !by.mine()) return
+  const matches = matchesDraft(chat)
+  const { drafts, rejected } = draftsStore.get()
+  if (!rejected.some(matches) && !drafts.some(matches) && !sendRecoveryStore.get().interrupted.some(matches)) return
+  const opened = await actions.resumeProjectDraft(by, { key, account: account ?? null, local: cwd, folder: cwd, cloud: false })
+  if (opened && by.mine() && accountId(cloudAccountStore.get()) === account)
+    chats.set({ current: { name: chat.name, cwd, account, draft: key, recovering: true } })
+}
+
 export function useProjectChat(thread: string | undefined, conversation: string | undefined, draft: string | undefined) {
   const current = useChats(state => state.current)
   const account = useCloudAccount(accountId)
-  if (!current || account !== current.account) return
+  const view = useAcp(state => state.projectView)
+  if (!current || (current.thread ? view !== current.conversation : account !== current.account)) return
   if (draft ? current.draft === draft : conversation && conversation === current.conversation && (!current.thread || !thread || thread === current.thread)) return current
 }
 
 /** A reply stays in the Session the person saw, even if another window has changed the project. */
 export async function checkProjectReply(chat: ProjectChat) {
-  const target = await getMako().projectApex(chat.cwd, chat.account ?? null)
+  const target = await getMako().projectApex(chat.cwd, chat.account ?? null, chat.conversation)
   return chats.get().current === chat && chat.account === accountId(cloudAccountStore.get()) &&
     target.thread && target.conversation === chat.conversation && (!chat.thread || target.thread === chat.thread) &&
-    ready(target.conversation, target.thread)
+    target.admission === chat.admission && target.ownerSession === chat.ownerSession && ready(target.conversation, target.thread, target.ownerSession)
 }

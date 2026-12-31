@@ -174,12 +174,12 @@ function holdsBack(id: string, requestId: string): string | undefined {
  */
 export function sendTo(
   id: string, text: string, attachments: PromptAttachment[] = [],
-  requestId: string = messageRequestId(attachments), bindingId?: string, intent?: "queue" | "live"
+  requestId: string = messageRequestId(attachments), bindingId?: string, intent?: "queue" | "live", project?: string
 ): Promise<boolean> {
   if (cloudHold(id)) return Promise.resolve(false)
   // A switch may be waiting on its host or its binding event. A refused move keeps the draft here.
   const moving = pendingAccountSwitch(id)
-  if (moving) return moving.then((taken) => taken && sendTo(id, text, attachments, requestId, bindingId, intent))
+  if (moving) return moving.then((taken) => taken && sendTo(id, text, attachments, requestId, bindingId, intent, project))
   const existing = deliveries.get(requestId)
   if (existing) return existing
   if (dispatched.has(requestId) || deliveryState(requestId) === "checking") return Promise.resolve(true)
@@ -188,7 +188,7 @@ export function sendTo(
   if (current?.kind === "live") stagePrompt(id, { id: requestId, text, attachments: durableAttachments(attachments), bindingId })
   const destination = remoteDestination(id)
   const queueOnly = (intent ? intent === "queue" : current?.kind === "live" && !!current.copy) || undefined
-  const delivery = inLane(id, () => attemptSend(id, text, attachments, requestId, bindingId, destination, queueOnly))
+  const delivery = inLane(id, () => attemptSend(id, text, attachments, requestId, bindingId, destination, queueOnly, project))
     .finally(() => deliveries.delete(requestId))
   deliveries.set(requestId, delivery)
   return delivery
@@ -201,7 +201,8 @@ async function attemptSend(
   requestId: string,
   bindingId: string | undefined,
   destination: string | undefined,
-  queueOnly?: true
+  queueOnly?: true,
+  project?: string
 ): Promise<boolean> {
   const current = acpStore.get().conversations[id]
   if (!current || current.kind !== "live" || !hasBridge()) return false
@@ -226,8 +227,8 @@ async function attemptSend(
       pendingPrompts: conversation.pendingPrompts?.map((prompt) => prompt.id === requestId ? { ...prompt, delivery: { tuning } } : prompt),
     }))
     if (destination !== remoteDestination(id)) throw new Error(CHANGED_DESTINATION)
-    if (queueOnly && bindingId) throw new Error(CHANGED_DESTINATION)
-    saveMessage({ kind: "prompt", destination, queueOnly, conversationId: id, requestId, text, attachments, bindingId, tuning })
+    if ((queueOnly && bindingId) || (project && (queueOnly || current.copy))) throw new Error(CHANGED_DESTINATION)
+    saveMessage({ kind: "prompt", destination, queueOnly, project, conversationId: id, requestId, text, attachments, bindingId, tuning })
     const held = holdsBack(id, requestId)
     if (held) {
       markWaiting(id, requestId, held)
@@ -237,8 +238,8 @@ async function attemptSend(
     const refusal = refusedNarrowing(id, await modeSettled(id))
     if (refusal) throw new Error(refusal)
     await dispatch(id, requestId, "prompt", destination, attachments, async prepared => {
-      if (bindingId) await getMako().liveContinue(id, bindingId, requestId, text, prepared, tuning)
-      else await getMako().livePrompt(id, requestId, text, prepared, tuning, queueOnly ? "queue" : undefined)
+      if (bindingId && !project) await getMako().liveContinue(id, bindingId, requestId, text, prepared, tuning)
+      else await getMako().livePrompt(id, requestId, text, prepared, tuning, queueOnly ? "queue" : undefined, project, bindingId)
       settleMessage(requestId)
       updateAcpConversation(id, (conversation) => ({ ...conversation, pendingPrompts: conversation.pendingPrompts?.map((prompt) =>
         prompt.id === requestId ? { ...prompt, unconfirmed: false, checking: false, waiting: undefined } : prompt) }))
@@ -499,7 +500,7 @@ export async function resumeMessage(command: Extract<OutboxCommand, { kind: "ste
     refusedDelivery(requestId, "prompt", true)
     markWaiting(id, requestId, copyRefusals.returned)
   } else if (steer) await steerTo(id, text, attachments, requestId)
-  else await sendTo(id, text, attachments, requestId, command.bindingId, command.queueOnly ? "queue" : "live")
+  else await sendTo(id, text, attachments, requestId, command.bindingId, command.queueOnly ? "queue" : "live", command.project)
 }
 
 /** Read each conversation once. Only messages known to be unsent can leave the outbox. */

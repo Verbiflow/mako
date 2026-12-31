@@ -359,9 +359,9 @@ const reads = [
   "mako:cloud-start-plan",
   /** What another device would clone of a folder: its repositories' folders and remotes, read with Git; changes nothing. */
   "mako:folder-source",
-  /** Folders' project identities, read from their Git files; changes nothing. */
+  // Opening the project Apex can finish a reservation or a transfer. Only the coordination read belongs here.
   "mako:project-coordination",
-  "mako:project-apex",
+  /** Folders' project identities, read from their Git files; changes nothing. */
   "mako:project-identities",
   /** A device's harnesses as held there, read there or relayed to it; changes nothing. */
   "mako:place-harnesses",

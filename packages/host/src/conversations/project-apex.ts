@@ -9,6 +9,9 @@ import { APEX_NAME_CHARS, type ApexActInput, type ApexActResult } from "../contr
 import type { LiveStartOptions } from "../contracts/live-conversations.js"
 import { checkoutKey } from "../contracts/worktree-paths.js"
 import type { ThreadStore } from "../threads/index.js"
+import type { ListedSession } from "@mako/protocol/thread-listing"
+import { projectKeyOf, type ProjectBinding, type ProjectRelease } from "../contracts/project-identity.js"
+import { ProjectOwners, type ProjectAuthority } from "./project-owners.js"
 import { namedUuid } from "./cloud-moves.js"
 
 interface Dependencies {
@@ -16,6 +19,10 @@ interface Dependencies {
   account(): string | undefined
   publicationOwner?(): string | undefined
   project(folder: string): string
+  identity?(folder: string): Promise<string | undefined>
+  authority?(): ProjectAuthority | undefined
+  listing?(session: string): ListedSession | undefined
+  recipient?(conversation: string): ListedSession | undefined
   archived?(id: string): boolean
 }
 
@@ -23,6 +30,13 @@ const changed = "Open the project again to check its Apex before sending."
 
 /** The first journal is the binding. Follow its Thread through Session changes, even after a restart. */
 export class ProjectApexes {
+  private readonly owners = new ProjectOwners()
+
+  admit(id: string, proof?: string) { this.owners.admit(id, proof) }
+  reset() { this.owners.reset() }
+  unlisted(sessions: readonly string[]) { this.owners.unlisted(sessions) }
+  listed(rows: readonly ListedSession[]) { this.owners.listed(rows) }
+
   private readonly starting = new Set<string>()
 
   private readonly deps: Dependencies
@@ -31,7 +45,7 @@ export class ProjectApexes {
     this.deps = deps
   }
 
-  private async key(folder: string, account: string | null) {
+  private async localKey(folder: string, account: string | null) {
     const store = this.deps.store()
     if (!store || (this.deps.account() ?? null) !== account) throw new Error(changed)
     const project = this.deps.project(folder)
@@ -39,11 +53,50 @@ export class ProjectApexes {
     if (!canonical || !(await stat(canonical).catch(() => undefined))?.isDirectory()) throw new Error("Reconnect the project folder and reopen the project.")
     if (store !== this.deps.store() || (this.deps.account() ?? null) !== account) throw new Error(changed)
     const scope = [store.localPrincipal, account, checkoutKey(canonical)]
-    return { store, conversation: namedUuid("project-apex:" + JSON.stringify(scope)) }
+    const local = namedUuid("project-apex:" + JSON.stringify(scope))
+    const identity = account && this.deps.identity ? await this.deps.identity(project) : undefined
+    if (store !== this.deps.store() || (this.deps.account() ?? null) !== account) throw new Error(changed)
+    const portable = projectKeyOf(identity)
+    const conversation = !portable || store.journalPlacement(local) ? local : namedUuid(JSON.stringify(["project-owner", local, portable]))
+    return { store, conversation, portable }
   }
 
-  async lookup(folder: string, account: string | null): Promise<{ conversation: string; thread?: string; first?: string }> {
-    const { store, conversation } = await this.key(folder, account)
+  async localDraft(folder: string, account: string | null) {
+    return (await this.localKey(folder, account)).conversation
+  }
+
+  private async key(folder: string, account: string | null) {
+    const { store, conversation, portable } = await this.localKey(folder, account)
+    if (!portable) return { store, conversation }
+    const authority = this.deps.authority?.()
+    const owner = this.deps.publicationOwner?.()
+    if (!authority || !authority.current() || !owner || store !== this.deps.store() || this.deps.account() !== account) throw new Error(changed)
+    // Pin the draft to the exact project seen at open. Losing that identity must never turn its send into a local start.
+    const shared = {
+      project: portable, account: authority, owner, store, local: conversation,
+      current: () => store === this.deps.store() && this.deps.account() === account && this.deps.publicationOwner?.() === owner,
+      binding: (first: string) => this.binding(store, first),
+    }
+    return { store, conversation, shared }
+  }
+
+  async lookup(folder: string, account: string | null, expected?: string, link?: string): Promise<ProjectBinding> {
+    const { store, conversation, shared } = await this.key(folder, account)
+    if (shared) return this.owners.resolve(shared, id => this.deps.recipient?.(id), expected, link)
+    if (link) throw new Error(changed)
+    return this.binding(store, conversation)
+  }
+
+  async release(folder: string, account: string | null, choice?: string): Promise<ProjectRelease> {
+    const { shared } = await this.key(folder, account)
+    if (!shared) {
+      if (choice !== undefined) throw new Error(changed)
+      return { kind: "unlinked" }
+    }
+    return this.owners.release(shared, session => this.deps.listing?.(session), choice)
+  }
+
+  private binding(store: ThreadStore, conversation: string): ProjectBinding {
     if (this.starting.has(conversation)) throw new Error("The project Apex is starting. Reopen the project when it finishes.")
     const thread = store.journalPlacement(conversation)?.thread
     if (!thread) return { conversation }
@@ -76,7 +129,7 @@ export class ProjectApexes {
       return { refused: "invalid", why: "Give the task as text, a stable clientKey and either an existing Thread ID in to or a new name." }
     const folder = this.deps.project(source.cwd)
     const binding = await this.lookup(folder, account ?? null).catch(() => undefined)
-    if (binding?.thread !== own.thread || binding.conversation !== own.conversation) return unavailable
+    if (binding?.link || binding?.ownerSession || binding?.thread !== own.thread || binding.conversation !== own.conversation) return unavailable
     const canLead = () => !runtime.live.pauseAllState?.() && runtime.live.session(own.conversation)?.connection === "connected" &&
       store === this.deps.store() && account === this.deps.account() && owner === this.deps.publicationOwner?.() &&
       store.journalBelongsTo(own.conversation, owner) && store.liveSession(own.thread) === caller.session &&
@@ -148,14 +201,18 @@ export class ProjectApexes {
     const account = options.projectApexAccount
     if (account === undefined || !options.initialRequest || options.resume || options.session || options.parent || options.apiRun ||
         options.apex || options.cloud || options.device || options.threadPath || options.webSource || options.purpose) throw new Error(changed)
-    const { store, conversation } = await this.key(folder, account)
+    const { store, conversation, shared } = await this.key(folder, account)
     if (conversation !== options.conversationId || this.starting.has(conversation) || store.journalPlacement(conversation)) throw new Error(changed)
     this.starting.add(conversation)
     try {
       const name = (basename(folder) || "Project").slice(0, APEX_NAME_CHARS)
       return await launch({ ...options, title: name, placeholderTitle: false, apex: { name, from: "new", by: "person" } }, async () => {
         const next = await this.key(folder, account)
-        if (conversation !== next.conversation || next.store.journalPlacement(conversation)) throw new Error(changed)
+        if (store !== next.store || conversation !== next.conversation || next.store.journalPlacement(conversation)) throw new Error(changed)
+        if (shared) {
+          await this.owners.reserve(shared)
+          if (store.journalPlacement(conversation) || !shared.current() || !shared.account.current()) throw new Error(changed)
+        }
       })
     } finally {
       this.starting.delete(conversation)

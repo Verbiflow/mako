@@ -185,13 +185,42 @@ a normal Thread with an Apex profile. The plus beside the project still starts a
 Neither path calls the draft router. Claims, other Apexes and historical matches never choose the
 recipient. An explicit address or a direct Thread reply keeps its own destination.
 
-On this host the first conversation ID comes from the local principal, current account and canonical
-project folder. Its journal identifies the Thread, whose current Session opens on return. Two first
-sends cannot both start it. A competing message stays unsent. Reopen the project and choose **Restore** to append it to the
-current draft without replacing newer words. The normal outbox checks a lost reply by
+A local draft belongs to the current principal, account and canonical folder. For a signed-in
+project with an account project key, the draft also includes that key. The first send reserves it
+before launch. An account listing with the new Session lets the owner confirm the reservation.
+Two first sends cannot both start it. A competing message stays unsent. Reopen the project and choose **Restore** to append it to the
+current draft without replacing newer words. When another device wins, choose **Open local draft**
+and then **Restore**. If the owner is offline, **Project details → Project Apex → Open local draft**
+uses only this device’s verified account, project and folder key. The composer keeps the words
+and files here with sending disabled.
+**Back to project** returns to the other device’s conversation without sending anything or changing
+its reply draft. The normal outbox checks a lost reply by
 request ID. If the original Thread is unavailable, check project details before continuing. The
-project does not restore old Sessions, promote existing Threads or change parents. Another device
-cannot yet reserve or locate this binding through the account.
+project does not restore old Sessions, promote existing Threads or change parents.
+
+A folder without an account key stays local. For a shared project the same repository identity
+opens the same Thread across devices, even with different local paths. **Link Apex** explicitly
+links a preexisting local project Apex without changing its Thread or Session. If two existing
+bindings disagree, open them directly from project details. Neither replaces the other.
+
+Opening a shared project reads the account once. Replies check the held binding and the existing
+Session route on this device. A remote project reply carries the binding generation through the
+normal outbox. The receiving host checks it against the current placement before preparing the
+prompt and again before accepting it. Release invalidates that check even while the Session stays
+listed. This adds no account call per message. An offline copy cannot queue a project reply. After
+an owner restart or cache eviction, reopen the project on its device to restore that check. Open
+the Thread directly for steering or changing harness. A changed placement requires
+reopening on the new owner after the same Thread and Session have a higher placement generation.
+To stop sharing the binding, open **Project details → Project Apex** on the current owner while
+its Session is still listed. Choose **Release Apex**, then **Confirm release**. The Thread remains
+available directly. This does not stop work, move files or start a replacement. A changed owner or
+placement invalidates the confirmation. After a lost reply, **Check current owner again** only reads
+the current state. Archiving, moving or removing a Session from the listing never releases it. A missing listing, offline owner, older service without
+the exchange or uncertain reservation cannot authorize a replacement launch. Only a matching
+local journal can finish an outstanding reservation. A reservation without a journal stays held.
+
+Run `node_modules/.bin/tsx --tsconfig tsconfig.scripts.json scripts/test-project-owners.ts` for two
+scripted hosts, the account exchange fixture and host timing samples.
 
 The latest decision opens above the input. You can add it and up to three cited findings to an editable
 brief for a new conversation. These references grant no file access. Delegation guidance in a brief

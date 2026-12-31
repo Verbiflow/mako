@@ -19,7 +19,7 @@ const QueuedSchema = z.object({ kind: z.literal("queued"), startId: z.string(), 
   text: z.string(), attachments: z.array(PromptAttachmentSchema), tuning: SessionSettingsSchema.optional() })
 const CommandSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("prompt"), conversationId: z.string(), requestId: z.string(), destination: z.string().optional(),
-    queueOnly: z.literal(true).optional(), text: z.string(), attachments: z.array(PromptAttachmentSchema), bindingId: z.string().optional(),
+    project: z.string().optional(), queueOnly: z.literal(true).optional(), text: z.string(), attachments: z.array(PromptAttachmentSchema), bindingId: z.string().optional(),
     tuning: SessionSettingsSchema.optional() }),
   z.object({ kind: z.literal("start"), args: StartArgsSchema, draftKey: z.string(),
     projectDraft: ProjectDraftSchema.optional(), recovery: RecoverySchema.optional() }),

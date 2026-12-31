@@ -3657,6 +3657,7 @@ const inputs = {
         .optional(),
       z
         .union([
+          z.literal("project"),
           z.literal("queue"),
           z.object({
             actor: z
@@ -3670,6 +3671,8 @@ const inputs = {
         .optional(),
       z
         .object({
+          project: z.string().optional(),
+          bindingId: z.string().optional(),
           displayText: z.string().optional(),
           hold: z
             .union([
@@ -5361,7 +5364,20 @@ const inputs = {
       z.string(),
     ]),
   "mako:project-apex": () =>
+    z.tuple([
+      z.string(),
+      z.union([z.null(), z.string()]),
+      z.string().optional(),
+      z.string().optional(),
+    ]),
+  "mako:project-apex-draft": () =>
     z.tuple([z.string(), z.union([z.null(), z.string()])]),
+  "mako:project-apex-release": () =>
+    z.tuple([
+      z.string(),
+      z.union([z.null(), z.string()]),
+      z.string().optional(),
+    ]),
   "mako:project-app-setup": () => z.tuple([z.string()]),
   "mako:project-board": () =>
     z.tuple([
@@ -7176,6 +7192,8 @@ const domains = /* @__PURE__ */ new Map<HostChannel, HostMethodDomain>([
   ["mako:preferences-file", "harnesses"],
   ["mako:prepare-prompt-files", "conversations"],
   ["mako:project-apex", "conversations"],
+  ["mako:project-apex-draft", "conversations"],
+  ["mako:project-apex-release", "conversations"],
   ["mako:project-app-setup", "workspaces"],
   ["mako:project-board", "git"],
   ["mako:project-clone", "workspaces"],

@@ -324,6 +324,7 @@ function ComposerEditor({ here }: { here: ReturnType<typeof useOnScreen> }) {
   const draftKey = queuedEdit ? queuedEditKey(queuedEdit) : ownDraftKey
   const liveKey = useAcp((state) => activeAcp(state)?.key)
   const chat = useProjectChat(here.thread, liveKey, ownDraftKey === blankKey ? blankKey : undefined)
+  const localRecovery = !!projectApexId(ownDraftKey) && (!chat || !!chat.recovering)
   const draftReady = Boolean(liveDraftKey || viewingPath || newSessionKey || workspaceCwd)
   const status = useSession(
     useCallback(
@@ -1027,6 +1028,10 @@ function ComposerEditor({ here }: { here: ReturnType<typeof useOnScreen> }) {
       if (chat && !projectStart && !deliver && !addressee && !queuedEditOf(submittedDraftKey)) {
         const available = await checkProjectReply(chat)
         if (!by.mine() || draftText(submittedDraftKey) !== storedDraft) return
+        if (chat.ownerSession && (continuesViewing || harness !== activeConversation?.harness || mode === "interrupt" || (mode === "steer" && acp.canSteer()))) {
+          toast.error("Open the Thread directly to steer it or change its harness. Your draft is saved.")
+          return
+        }
         if (!available) {
           toast.error("Reopen the project to check its Apex. Your draft is saved.")
           return
@@ -1090,7 +1095,7 @@ function ComposerEditor({ here }: { here: ReturnType<typeof useOnScreen> }) {
             } else if (mode === "steer" && acp.canSteer()) {
               ok = await acp.steer(by, full, acpAttachments)
             } else {
-              ok = await acp.send(by, full, acpAttachments)
+              ok = await acp.send(by, full, acpAttachments, chat?.admission)
             }
           }
         } else if (sessionDraft) {
@@ -1189,6 +1194,10 @@ function ComposerEditor({ here }: { here: ReturnType<typeof useOnScreen> }) {
     const standing = editStanding(edit)
     if (standing.kind === "missing") return
     let done = false
+    if (chat?.ownerSession && (mode === "steer" || standing.kind === "sent" || standing.kind === "removed")) {
+      toast.error("Open the Thread directly to steer or resend this edit. Your draft is saved.")
+      return
+    }
     if (standing.kind === "sent" || standing.kind === "removed") {
       await submitDraft(by, mode, async (message, files) => {
         done = mode === "steer" && acp.canSteer() ? await acp.steer(by, message, files) : await sendAsNew(by, edit, message, files)
@@ -1211,13 +1220,13 @@ function ComposerEditor({ here }: { here: ReturnType<typeof useOnScreen> }) {
     if (!done) return
     caretAfterEdit.current = edit.caret ?? null
     endQueuedEdit(ownDraftKey)
-  }, [ownDraftKey, submitDraft])
+  }, [ownDraftKey, submitDraft, chat?.ownerSession])
 
   const planDecision = usePlanDecision()
   const submit = useCallback(async (mode?: SendMode, pick?: PickGuard) => {
     // The press, taken before anything awaits: every send and open below lands as it (`Origin`).
     const by = personNow()
-    if (preparingSends.current.has(draftKey)) return
+    if (localRecovery || preparingSends.current.has(draftKey)) return
     preparingSends.current.add(draftKey)
     try {
       if (pick) {
@@ -1265,7 +1274,7 @@ function ComposerEditor({ here }: { here: ReturnType<typeof useOnScreen> }) {
     } finally {
       preparingSends.current.delete(draftKey)
     }
-  }, [draftKey, ownDraftKey, saveEdit, submitDraft, planDecision, draft, attachments.items.length, cwd])
+  }, [draftKey, ownDraftKey, saveEdit, submitDraft, planDecision, draft, attachments.items.length, cwd, localRecovery])
   // An explicit confirmation to send here uses the current draft.
   useEffect(() => {
     const send = () => void submit()
@@ -2011,7 +2020,7 @@ function ComposerEditor({ here }: { here: ReturnType<typeof useOnScreen> }) {
                 action={primaryAction}
                 resumeLabel={resume?.resume.label}
                 onResume={() => void resume?.run()}
-                ready={hasContent && !held && hostConnected && !recovery && !(liveOwnsComposer && draftPlaceholder) && editStand?.kind !== "missing"}
+                ready={hasContent && !localRecovery && !held && hostConnected && !recovery && !(liveOwnsComposer && draftPlaceholder) && editStand?.kind !== "missing"}
                 waiting={sendWaitingWords(held, confirmingRoute)}
                 stopping={recovery ? "This Thread needs recovery" : liveOwnsComposer ? stopping : undefined}
                 steerTitle={steerTitle}
