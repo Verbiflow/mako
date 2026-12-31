@@ -718,7 +718,7 @@ async function reviewed(): Promise<void> {
     release()
     const answer = await asked
     assert.ok("refused" in answer, JSON.stringify(answer))
-    assert.match(answer.why, /a Stop or a turn came before it moved/)
+    assert.match(answer.why, /A Stop reached it before it moved|Its stopped state changed before it moved/)
     assert.equal(f.world.live.session(conversation)?.harness, "codex", "no binding comes after the Stop")
     assert.ok(f.world.store.edges().of(child)?.closedAt !== undefined)
     await f.world.close()

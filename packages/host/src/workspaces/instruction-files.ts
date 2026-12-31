@@ -1,3 +1,4 @@
+import { mapLimit } from "@mako/protocol/map-limit"
 import { createHash } from "node:crypto"
 import { readdir, readFile, realpath, stat } from "node:fs/promises"
 import { homedir } from "node:os"
@@ -61,38 +62,29 @@ export class InstructionFiles {
   async around(cwd: string): Promise<ProjectInstructions> {
     const at = await realpath(cwd)
     const root = await gitRoot(at) ?? undefined
+    // Read independent folders together. Their order still decides which import
+    // owns a file and which instructions fit in a bounded prompt.
     const files: InstructionFile[] = []
-    const add = async (folder: string, place: InstructionPlace, names: readonly string[], kind: InstructionFile["kind"]) => {
-      const found = await Promise.all(names.map((name) => this.file(join(folder, name))))
-      const keys = new Map<string, number>()
-      for (const [index, name] of names.entries()) {
-        const reading = found[index]
-        if (!reading) continue
-        // The same file under another name in one folder (a link, or a copy word for word) is one file, read by either.
-        const same = keys.get(reading.key)
-        if (same !== undefined) files[same] = { ...files[same]!, names: [...files[same]!.names, name] }
-        else keys.set(reading.key, files.push({ path: join(folder, name), folder, names: [name], place, kind, bytes: reading.size, imports: reading.imports, ...reading.text !== undefined && { text: reading.text } }) - 1)
-      }
-    }
-    const folder = async (each: string, place: InstructionPlace) => {
-      await add(each, place, FOLDER_FILES, "folder")
-      await add(each, place, LOCAL_FILES, "local")
-    }
-
     if (root) {
-      // Above the repository, up to the home; for a worktree, above its main checkout, so one under Mako's folder keeps them.
       const main = await mainCheckout(root)
-      for (const outer of parents(main ?? root, this.home).reverse()) await folder(outer, main ? "away" : "outer")
-      for (const scope of downTo(root, at)) await folder(scope, "scope")
-      await this.rules(root, "scope", add)
-      for (const path of await this.belowOf(root, at)) await add(dirname(path), "below", [path.slice(dirname(path).length + 1)], "folder")
+      const folders = [
+        ...parents(main ?? root, this.home).reverse().map(path => ({ path, place: main ? "away" as const : "outer" as const })),
+        ...downTo(root, at).map(path => ({ path, place: "scope" as const })),
+      ]
+      const [above, rules, paths] = await Promise.all([
+        mapLimit(folders, 4, ({ path, place }) => this.folder(path, place)),
+        this.rules(root, "scope"),
+        this.belowOf(root, at),
+      ])
+      for (const group of above) files.push(...group)
+      files.push(...rules)
+      const below = await mapLimit(paths, 4, path => this.named(dirname(path), "below", [path.slice(dirname(path).length + 1)], "folder"))
+      for (const group of below) files.push(...group)
     } else {
-      await folder(at, "scope")
-      await this.rules(at, "scope", add)
-      for (const member of await members(at)) {
-        await folder(member, "member")
-        await this.rules(member, "member", add)
-      }
+      const [scope, repositories] = await Promise.all([this.withRules(at, "scope"), members(at)])
+      files.push(...scope)
+      const groups = await mapLimit(repositories, 4, member => this.withRules(member, "member"))
+      for (const group of groups) files.push(...group)
     }
     for (const [index, file] of files.entries()) {
       const applies = file.kind === "rule" && file.text !== undefined ? ruleApplies(file.text) : undefined
@@ -139,14 +131,40 @@ export class InstructionFiles {
     }
   }
 
+  private async named(folder: string, place: InstructionPlace, names: readonly string[], kind: InstructionFile["kind"]): Promise<InstructionFile[]> {
+    const files: InstructionFile[] = []
+    const found = await mapLimit(names, 4, name => this.file(join(folder, name)))
+    const keys = new Map<string, number>()
+    for (const [index, name] of names.entries()) {
+      const reading = found[index]
+      if (!reading) continue
+      // The same file under another name in one folder (a link, or a copy word for word) is one file, read by either.
+      const same = keys.get(reading.key)
+      if (same !== undefined) files[same] = { ...files[same]!, names: [...files[same]!.names, name] }
+      else keys.set(reading.key, files.push({ path: join(folder, name), folder, names: [name], place, kind, bytes: reading.size, imports: reading.imports, ...reading.text !== undefined && { text: reading.text } }) - 1)
+    }
+    return files
+  }
+
+  private async folder(path: string, place: InstructionPlace): Promise<InstructionFile[]> {
+    const [usual, local] = await Promise.all([this.named(path, place, FOLDER_FILES, "folder"), this.named(path, place, LOCAL_FILES, "local")])
+    return [...usual, ...local]
+  }
+
+  private async withRules(path: string, place: InstructionPlace): Promise<InstructionFile[]> {
+    const [files, rules] = await Promise.all([this.folder(path, place), this.rules(path, place)])
+    return [...files, ...rules]
+  }
+
   /** A root's rule folders' files, each a rule, with what its frontmatter says it applies to. */
-  private async rules(root: string, place: InstructionPlace, add: (folder: string, place: InstructionPlace, names: readonly string[], kind: InstructionFile["kind"]) => Promise<void>): Promise<void> {
-    for (const folder of RULE_FOLDERS) {
+  private async rules(root: string, place: InstructionPlace): Promise<InstructionFile[]> {
+    const groups = await Promise.all(RULE_FOLDERS.map(async folder => {
       const entries = await readdir(join(root, folder), { recursive: true, withFileTypes: true }).catch(() => [])
       const names = entries.filter((entry) => entry.isFile() && /\.mdc?$/.test(entry.name)).slice(0, ENTRIES)
         .map((entry) => relative(root, join(entry.parentPath, entry.name)))
-      await add(root, place, names, "rule")
-    }
+      return this.named(root, place, names, "rule")
+    }))
+    return groups.flat()
   }
 
   /** The instruction files Git knows below `at`, asked again only when the index changed. */

@@ -122,9 +122,13 @@ const BRANCH_PULLS_EVERY_MS = 60_000
  * fork's pull request fetched as `pr-N`. An open one wins over a closed one;
  * otherwise the newest.
  */
-function branchPull(pulls: readonly WorktreeBranchPull[], branch: string): WorktreeBranchPull | null {
+function pullMatchesBranch(branch: string) {
   const number = /^pr-(\d+)$/.exec(branch)?.[1]
-  const mine = pulls.filter((pull) => pull.branch === branch || (number !== undefined && pull.number === Number(number)))
+  return (pull: WorktreeBranchPull) => pull.branch === branch || (number !== undefined && pull.number === Number(number))
+}
+
+function branchPull(pulls: readonly WorktreeBranchPull[], branch: string): WorktreeBranchPull | null {
+  const mine = pulls.filter(pullMatchesBranch(branch))
   return mine.find((pull) => pull.state === "open" || pull.state === "draft") ?? mine[0] ?? null
 }
 
@@ -143,7 +147,7 @@ export interface WorktreeWanted {
   base?: string
 }
 /** A repository's recent pull requests, newest first; null when GitHub can't answer. */
-type PullsOf = (repoRoot: string, liveHeads?: readonly string[], liveBranches?: ReadonlyMap<string, string>) => Promise<WorktreeBranchPull[] | null>
+export type PullsOf = (repoRoot: string, liveHeads?: readonly string[], liveBranches?: ReadonlyMap<string, string>, include?: (pull: WorktreeBranchPull) => boolean) => Promise<WorktreeBranchPull[] | null>
 
 interface PreparedWorktree {
   /** Where the conversation runs: the worktree, or the same subfolder in it the Thread was started from. */
@@ -580,7 +584,7 @@ export class ThreadWorktreeService {
   /** Each worktree's target branch, where a Thread named one (`worktree_update {base}`). */
   private readonly targets: WorktreeTargets
   private readonly skips = new Map<string, () => void>()
-  private readonly branchPulls = new Map<string, { at: number; heads: ReadonlySet<string>; branches: ReadonlyMap<string, string>; pulls: Promise<WorktreeBranchPull[] | null> }>()
+  private readonly branchPulls = new Map<string, { at: number; ready: boolean; heads: ReadonlySet<string>; branches: ReadonlyMap<string, string>; pulls: Promise<WorktreeBranchPull[] | null> }>()
   /** Each repository's pull requests as last read, kept past `forgetPulls`, for what a Fin's strip says (`heldPulls`). */
   private readonly pullsRead = new Map<string, WorktreeBranchPull[]>()
   /** Each of those pull requests' state by `pullKey`, worked out when first asked for since a read (`heldPullState`). */
@@ -2048,9 +2052,11 @@ export class ThreadWorktreeService {
     const worktree = worktrees.find(entry => entry.path === path)
     if (!worktree) return undefined
     await this.remember()
-    const facts = await this.repositoryFacts(worktree.repoRoot, false, worktrees)
-    const head = await worktreeHead(worktree.path, facts.tips)
-    const pulls = await this.pullsIn(worktree.repoRoot, pullsOf, await this.repositoryPoints(worktree.repoRoot, worktrees, facts))
+    const reads = new PassReads()
+    const facts = await this.repositoryFacts(worktree.repoRoot, false, worktrees, reads)
+    const head = await worktreeHead(worktree.path, facts.tips, reads)
+    const points = await this.repositoryPoints(worktree.repoRoot, worktrees, facts, reads)
+    const pulls = await this.pullsIn(worktree.repoRoot, pullsOf, points, worktree.branch)
     const summary = await this.branchSummary(worktree, pulls, facts, head, { idle: false })
     const target = await this.targets.get(path)
     if (target === undefined) return { ...summary, startedFrom: worktree.start?.from ?? null }
@@ -2141,7 +2147,7 @@ export class ThreadWorktreeService {
 
   private readonly pullsVisible: () => boolean
 
-  private pullsIn(repoRoot: string, pullsOf: PullsOf | undefined, { heads: liveHeads, branches: liveBranches }: RepositoryPoints) {
+  private pullsIn(repoRoot: string, pullsOf: PullsOf | undefined, { heads: liveHeads, branches: liveBranches }: RepositoryPoints, branch?: string) {
     // Local file and Thread events still update summaries with no window; GitHub waits for a viewer.
     if (!this.pullsVisible()) return Promise.resolve(this.pullsRead.get(repoRoot) ?? null)
     const now = Date.now()
@@ -2150,7 +2156,7 @@ export class ThreadWorktreeService {
     // while an unchanged HEAD still shares the minute cache and the broad list keeps its five-minute TTL.
     // A commit on a branch with no open pull request changes nothing GitHub would say of it: with a hundred
     // worktrees, every commit in any of them asked GitHub about all of them again.
-    if (cached && now - cached.at < BRANCH_PULLS_EVERY_MS) {
+    if (cached && (branch === undefined || cached.ready) && now - cached.at < BRANCH_PULLS_EVERY_MS) {
       const read = this.pullsRead.get(repoRoot)
       const moved = [...liveBranches].filter(([branch, head]) => cached.branches.get(branch) !== head)
       const movedHeads = new Set(moved.map(([, head]) => head))
@@ -2160,10 +2166,16 @@ export class ThreadWorktreeService {
       }
       if (liveHeads.every((head) => cached.heads.has(head) || movedHeads.has(head)) && !moved.some(pullOpen)) return cached.pulls
     }
-    const pulls = Promise.resolve(this.pullInvalidations.get(repoRoot)).then(() => pullsOf?.(repoRoot, liveHeads, liveBranches) ?? null).catch(() => null)
-    this.branchPulls.set(repoRoot, { at: now, heads: new Set(liveHeads), branches: new Map(liveBranches), pulls })
+    const include = branch === undefined ? undefined : pullMatchesBranch(branch)
+    const pulls = Promise.resolve(this.pullInvalidations.get(repoRoot)).then(() => pullsOf?.(repoRoot, liveHeads, liveBranches, include) ?? null).catch(() => null)
+    // A single status can take a completed snapshot or share the GitHub reader's per-PR
+    // cache. Never wait for a whole pass or publish a partial answer as the next snapshot.
+    if (include) return pulls
+    const snapshot = { at: now, ready: false, heads: new Set(liveHeads), branches: new Map(liveBranches), pulls }
+    this.branchPulls.set(repoRoot, snapshot)
     void pulls.then((read) => {
-      if (!read || this.branchPulls.get(repoRoot)?.pulls !== pulls) return
+      if (!read || this.branchPulls.get(repoRoot) !== snapshot) return
+      snapshot.ready = true
       this.pullsRead.set(repoRoot, read)
       this.pullStates = undefined
       this.keep()

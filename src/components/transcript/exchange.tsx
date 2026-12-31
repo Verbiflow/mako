@@ -22,6 +22,8 @@ import { ReviewFindings, ReviewRequest } from "./review-card"
 import { TranscriptAttachments } from "./attachment-collection"
 import { memo, useContext, useMemo, useState, type ReactNode } from "react"
 import { Prose, type AnswerMedia } from "@/components/transcript/markdown"
+import { PeerMessages } from "./peer-messages"
+import { peerMessages } from "@/lib/peer-messages"
 import { AgentWordsCard } from "@/components/transcript/agent-words"
 import { RoutedLine } from "@/components/transcript/routed-line"
 import { agentWords } from "@mako/host/contracts/children"
@@ -242,6 +244,9 @@ function TurnExchange({
   const began = (exchange.prompt ?? exchange.opener)?.timestamp
   const source = useTranscriptSource()
   const sourceKey = source.liveId ?? source.threadPath
+  const peerRequest = useAcpConversation(fromAgent && promptText?.startsWith("[mako · from fin:") ? source.liveId : undefined,
+    (conversation) => requestOf(conversation, exchange.prompt?.requestId))
+  const peers = useMemo(() => peerRequest && promptText ? peerMessages(peerRequest, promptText) : undefined, [peerRequest, promptText])
   // A settled turn folds what it did behind one row and keeps its answer in
   // view; a failed one keeps everything, since its failure is the answer.
   const foldable = !streaming && !failed && Boolean(exchange.prompt || exchange.opener) && !exchange.response.some((message) => message.error)
@@ -381,6 +386,8 @@ function TurnExchange({
         {exchange.prompt ? (
           continuedPrompt ? (
             <TurnWentOn continued={continuedPrompt} message={exchange.prompt} provider={provider} />
+          ) : peers && peerRequest ? (
+            <PeerMessages messages={peers} request={peerRequest} />
           ) : folded ? (
             // A message several went as: each part drawn as who wrote it, apart, never one block of mixed authors: the
             // person's words as their own message, Mako's notes as their lines, an agent's or the Fins' as their cards.

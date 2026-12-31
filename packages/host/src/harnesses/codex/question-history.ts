@@ -1,3 +1,4 @@
+import { readerPhase } from "../../base/worker-evidence.js"
 import { open, stat } from "node:fs/promises"
 import { z } from "zod"
 import { parseLine, readLineBatch } from "@mako/sessions/jsonl"
@@ -116,7 +117,7 @@ export function createCodexQuestionHistory() {
         const user = UserMessage.safeParse(record.payload)
         if (user.success) answer(userText(user.data.content))
       }
-    }, { identity, strict: true })
+    }, { identity, strict: true, beforeLargeLine: readerPhase })
     const after = await stat(path)
     // The file as it was stat'ed before the read, read to the plain end its stat gives.
     if (!verified || read.nextByte !== read.size || read.size !== (await statRecord(path, after))?.bytes || `${after.dev}:${after.ino}` !== identity ||

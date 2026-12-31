@@ -11,7 +11,7 @@ import { pathToFileURL } from "node:url"
 import { ensurePrivateDirectory } from "@mako/host/base/private-directory"
 import { windowsPowerShell } from "@mako/host/base/system-tools"
 import type { PromptAttachment } from "@mako/host/contracts/providers-acp"
-import { STAGED_PART_BYTES, type FileContents, type StagedFile } from "@mako/host/contracts/git-workspace-search"
+import { INLINE_OUTPUT_BYTES, STAGED_PART_BYTES, type FileContents, type StagedFile } from "@mako/host/contracts/git-workspace-search"
 import { LiveAssets, promptFingerprint, type AssetWork } from "@mako/host/conversations/live-assets"
 import { acpPromptBlocks } from "@mako/host/harnesses/acp-prompt"
 import { claudeInputContent } from "@mako/host/harnesses/claude/input"
@@ -502,7 +502,7 @@ try {
     const pending = media.readTranscriptMedia(kept, { fresh: true })
     acpStore.set({ conversations: { [conversation]: { ...here, elsewhere: "Studio", epoch: "studio" } } })
     assert.equal(media.heldTranscriptMedia(kept), undefined, "another owner cannot reuse a local preview")
-    await pending
+    await assert.rejects(pending, { name: "AbortError" })
     assert.equal(media.heldTranscriptMedia(kept), undefined, "a late local response cannot fill the owner's cache")
     const remote = await media.readTranscriptMedia(kept)
     assert.equal(media.heldTranscriptMedia(kept), remote)
@@ -525,6 +525,21 @@ try {
     hostConnectionStore.set({ kind: "disconnected", message: "gone", since: Date.now(), stage: "quiet" })
     assert.equal(media.heldTranscriptMedia(kept), undefined, "a URL doesn't outlive the host that signed it")
     hostConnectionStore.set({ kind: "connected" })
+
+    {
+      const page = { liveId: conversation, path: "report.html", purpose: "preview" as const }
+      const contents = '<img src="./chart.svg"><button onclick="this.textContent++">0</button>REV-A'.padEnd(INLINE_OUTPUT_BYTES)
+      let calls = 0
+      mock.method(bridge, "readLiveFile", async () => {
+        calls++
+        return { path: page.path, contents, size: contents.length, binary: false, truncated: false }
+      })
+      assert.equal((await media.readTranscriptFile(page)).contents, contents)
+      assert.equal((await media.readTranscriptFile({ ...page, purpose: undefined })).contents, contents)
+      assert.equal(calls, 1, "peer reads always ask for a preview and share one full-size inline page")
+      await media.readTranscriptFile({ ...page, settled: true })
+      assert.equal(calls, 2, "a settled copy cannot reuse a mutable read")
+    }
 
     // Text is held up to a total: a long session's previews of large files don't hold the window's memory.
     {

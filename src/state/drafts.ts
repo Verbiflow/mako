@@ -37,6 +37,8 @@ export interface QueuedEditRecord {
   expectedText: string
   /** A device queue can replace the ID on edit. Never attach this draft to the replacement. */
   waiting?: true
+  /** Cancel must leave an existing edit hold in place. */
+  alreadyEditing?: true
   /** Where the caret stood in the draft set aside, in the draft's own offsets. */
   caret?: number
   /** The message's words, files and chips are in the edit's draft; until then the composer puts them there. */
@@ -92,6 +94,7 @@ const StoredSchema = z.object({
         requestId: z.string(),
         expectedText: z.string(),
         waiting: z.literal(true).optional(),
+        alreadyEditing: z.literal(true).optional(),
         caret: z.number().int().nonnegative().optional(),
         loaded: z.literal(true).optional(),
       })

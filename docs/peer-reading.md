@@ -424,10 +424,15 @@ old head. The viewer checks its own contiguous span, the exact displacement of a
 most one full page and the current owner cursor. Both ends check that their masking
 rules still match. Normal access and roster checks still apply.
 
-A head page can hold fewer than 80 entries when long messages fill its 192 KiB
-character budget first. The store does its boundary arithmetic with the saved
-head's real entry count, so a short old head, a short new head or both keep the
-certified span. Displaced entries come from the old head and merge into the
+A head page can hold fewer than 80 entries when long messages fill its budget
+of 192 × 1,024 UTF-16 units of JSON. The reader counts escaped strings in
+bounded pieces and stops when an entry exceeds the remaining budget. The first
+entry always fits on its own page, even when it takes several frames. Tool
+previews use the same counting rule and keep the full detail available.
+
+The store does its boundary arithmetic with the saved head's real entry count,
+so a short old head, a short new head or both keep the certified span.
+Displaced entries come from the old head and merge into the
 page behind it when they fit, or form a page of their own. Before this, the store
 required both heads to hold exactly 80 entries. A Thread of long answers reset on
 nearly every append: one Thread re-read 381 earlier pages of a 36-page copy,

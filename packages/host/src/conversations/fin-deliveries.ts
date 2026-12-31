@@ -556,7 +556,14 @@ export class FinDeliveries {
     let timer: ReturnType<typeof setTimeout> | undefined
     const answered = await Promise.race([
       action.then((taken) => taken.state, (error) => ({ kind: "refused" as const, reason: errorMessage({ error }) })),
-      new Promise<undefined>((resolve) => { timer = setTimeout(() => resolve(undefined), STEER_ANSWER_MS) }),
+      new Promise<undefined>((resolve) => {
+        timer = setTimeout(() => resolve(undefined), STEER_ANSWER_MS)
+        // Give an immediate answer priority. A driver that may wait until turn end can keep the steer
+        // after the tool returns, once its persisted action owns the queue row.
+        if (steering.answersOnEnd) setImmediate(() => {
+          if (queuedSteer(this.deps.live.held(conversation), request)?.state.kind === "dispatching") resolve(undefined)
+        })
+      }),
     ]).finally(() => clearTimeout(timer))
     if (!answered || answered.kind === "dispatching") return pendingSteer(name)
     if (answered.kind === "refused") {

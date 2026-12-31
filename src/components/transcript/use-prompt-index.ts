@@ -12,7 +12,7 @@ export function usePromptIndex(id: string | undefined) {
     return { epoch: conversation?.epoch, token: window?.token, ...window?.start }
   }, shallowEqual)
   const saved = usePromptIndexes(state => id ? state.held[id] : undefined)
-  const held = saved?.epoch === view.epoch ? saved : undefined
+  const held = saved?.epoch === view.epoch && saved?.token === view.token ? saved : undefined
   useEffect(() => {
     if (!id || !view.token || held?.repairing || held?.refused) return
     if (!held?.retryAt || held.retryAt <= Date.now()) return wantPromptIndex(id)

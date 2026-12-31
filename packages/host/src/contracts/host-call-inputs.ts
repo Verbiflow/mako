@@ -6382,6 +6382,7 @@ const inputs = {
       z.object({
         action: z.union([
           z.literal("file"),
+          z.literal("model"),
           z.literal("status"),
           z.literal("unread"),
           z.literal("rename"),
@@ -6389,6 +6390,7 @@ const inputs = {
           z.literal("restore"),
           z.literal("unfile"),
         ]),
+        model: z.string().optional(),
         title: z.string().optional(),
         apex: z.string().optional(),
         status: z

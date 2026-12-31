@@ -14,14 +14,15 @@ delegate work or grant access. Each Fin still owes its own parent the result. Sm
 Where project retrieval is available, send the exact JSON serialization of a search hit’s
 `source` as the evidence text. It names the project, optional Thread, artifact, revision and
 kind. The recipient can request a range with `thread_read({sources: [{...source, start: 0, end: 120}]})`
-under its own grants. A missing or stale source remains unverified. The fixture checks the
-round trip of a synthetic pointer only. It has no transcript reader.
+under its own grants. A missing or stale source remains unverified. The history test in `scripts/lib/project-history.ts` carries a pointer through a notice and
+checks retrieval after a change of project, loss of connectivity and revocation.
 
 ## Desktop permissions
 
 Full-access Threads in the same project can exchange messages in either direction by default.
 A new Thread needs no setup. Project memory works independently. Opening a project and listing
-tools make no peer requests. Only an explicit tool call looks up members or opens an inbox.
+tools make no peer requests. A normal prompt checks the recipient index before looking up members.
+A desktop without a mailbox creates none for a prompt.
 
 Open **Thread messaging** in the desktop project view to turn messaging off for this project,
 account and desktop. This takes effect on open connections and survives restart. Turning it
@@ -32,6 +33,44 @@ A paired desktop also needs the same account, a portable project identity, curre
 placements and existing device permissions for the Threads. Both desktops check their own
 permissions on each exchange. Neither can enable messaging on the other. A project with only
 a local folder identity can use local mail. Direct messages never wake a Thread.
+
+## Quiet mail at the next turn
+
+A project Apex works in its own conversation. No router or extra turn is involved. Use
+`project_send` once for evidence, a blocker or a resolution another Thread needs when it next
+works. Keep progress in the inbox. Use `agents_send` when the current turn needs steering
+and `agents_report` for the result owed to a parent. Avoid sending the same finding twice.
+
+A prompt carrying Mako’s note can include up to three addressed local excerpts.
+Progress stays in the inbox. A line names its sender and topic and includes up to
+512 bytes of the message before an ellipsis. Peer claims give no instructions or permissions.
+A sender can include a short source reference. A stopped
+or idle recipient waits until its own next prompt. No notification or wake is scheduled.
+
+A remote sender requires current permission on both desktops. Ordinary prompts make no
+network request for mail. The host groups pending entries from outside the local roster into
+one reminder to use `project_inbox`. This signals that mail may need checking without sharing
+a sender, topic, count or excerpt. A local blocker can still appear alongside it. Only the
+explicit read checks both desktops and returns available messages.
+
+When a disconnected peer prevents that read, the mailbox marks one pending remote entry
+after the requested cursor. The mark survives restart and compaction. The account link
+opening or the affected desktop coming back online makes one generic reminder eligible
+on the next ordinary prompt. A successful read of the entry or an explicit checkpoint
+through it cancels the reminder. Reconnect events never fetch mail, wake a Thread or
+advance a checkpoint. The host schedules no retry and caches no remote permission.
+
+Local excerpts use the same access checks as an inbox read. At submission the host rechecks local
+access and reserves the whole batch in the existing mailbox before the provider can receive
+it. A stale batch is rebuilt. A preflight refusal consumes nothing. If the host stops after
+reservation or delivery is uncertain, the excerpts are never sent automatically again.
+The reservation survives compaction and restart. It does not advance the inbox checkpoint.
+The full messages remain available for explicit recovery and count toward unread limits
+until the recipient records the facts and checkpoints.
+
+Run `node_modules/.bin/tsx --tsconfig tsconfig.scripts.json scripts/test-project-notice.ts`
+for an isolated project conversation and a Fin in another tree. It reports excerpt bytes,
+local preparation time with a fixture roster, unrelated index lookup time and extra wakes.
 
 ## Host interface
 
@@ -57,7 +96,7 @@ by discovery, so an intervening revocation and reapproval cannot accept a delaye
   Changing the destination or contents conflicts. The journal records each key and message together.
 - Consecutive identical progress for one sender, recipient and topic shares one entry. A changed
   report, blocker, resolution or evidence breaks the run. A resolution is only the sender's assertion.
-- Read `project_inbox` at a work boundary. Pass its cursor as `after` while `more` is true, even on an
+- Read `project_inbox` for full details or recovery. Pass its cursor as `after` while `more` is true, even on an
   empty page if access changed. Every message has a stable ID for deduplication across rereads. The cursor belongs to one recipient in one project. After recording
   relevant facts and open blockers, save the cursor with `project_checkpoint`. After compaction
   the default read resumes there. Use `after: "start"` to recover earlier mail. Reading alone never
@@ -100,8 +139,7 @@ before MCP wrapping. The test also pages through 1,000 matches using the MCP cli
 
 The desktop stores permission changes under its own data root in `project-mail.json`. A revision guards edits
 against stale windows, including an approval arriving after revocation. The local desk method
-`mako:project-mail` is unavailable through the gateway and never replayed. The mailbox opens on
-demand and closes with the profile. API runs, machines and fixture hosts receive no grants.
+`mako:project-mail` is unavailable through the gateway and never replayed. The host reopens an existing mailbox at startup and closes it with the profile. API runs, machines and fixture hosts receive no grants.
 Each sender can use 4,096 distinct keys per enrollment on each host.
 When every message is unread, further keys return `full` and existing keys still settle.
 Direct mail observes the same byte limits and backpressure as local mail.
@@ -123,7 +161,10 @@ A move leaves existing mail on its original device. Cloud machines and local-onl
 have no cross-device grant. Older hosts without this call cannot accept a delivery.
 
 Run `node_modules/.bin/tsx --tsconfig tsconfig.scripts.json scripts/test-project-peer-link.ts`
-for two isolated host method tables with simulated account placement and trust. The
+for two isolated host method tables with simulated account placement, transport and trust.
+The test holds a direct call open and simulates disconnection. Both ordinary prompts must make
+zero direct calls and zero listing requests. It also measures CPU time and retained rows for a
+synthetic backlog of 1,000 remote messages followed by a local blocker. The
 `mako:project-peer` method uses the existing host operation envelope. No new link frame
 is needed. The optional recipient generation is inside the existing signed JSON body.
 A peer unable to confirm it cannot receive a send. An unknown method fails closed and its replay policy is `never`.

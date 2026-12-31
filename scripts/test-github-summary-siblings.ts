@@ -2,7 +2,7 @@ import "./lib/scratch-git.mjs"
 import assert from "node:assert/strict"
 import { execFile } from "node:child_process"
 import { randomUUID } from "node:crypto"
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { promisify } from "node:util"
@@ -23,8 +23,8 @@ const service = new ThreadWorktreeService({ git, root: join(root, "worktrees"), 
 } })
 const command = async (cwd: string, ...args: string[]) => (await promisify(execFile)("git", args, { cwd })).stdout.trim()
 const views: { heads: readonly string[]; branches: ReadonlyMap<string, string> }[] = []
-const pulls: typeof listBranchPulls = async (cwd, heads = [], branches = new Map()) => {
-  views.push({ heads, branches }); return listBranchPulls(cwd, heads, branches)
+const pulls: typeof listBranchPulls = async (cwd, heads = [], branches = new Map(), include) => {
+  views.push({ heads, branches }); return listBranchPulls(cwd, heads, branches, include)
 }
 const events: WorktreeSummary[][] = []
 const wait = async (ready: () => boolean) => {
@@ -49,9 +49,16 @@ try {
   await publish()
   await writeFile(binary, `#!${process.execPath}\nimport{readFileSync,appendFileSync}from'node:fs';const a=process.argv.slice(2),p=JSON.parse(readFileSync(${JSON.stringify(catalog)},'utf8')),n=a.find(x=>x.startsWith('number='));appendFileSync(${JSON.stringify(calls)},((a[0]==='api'&&a[1]==='repos/{owner}/{repo}')?'repo':n?'checks':'list')+'\\n');if((a[0]==='api'&&a[1]==='repos/{owner}/{repo}'))console.log('{"full_name":"fixture/project","html_url":"https://github.com/fixture/project"}');else console.log('HTTP/2.0 200 OK\\n\\n'+JSON.stringify({data:{repository:n?{pullRequest:{...p.find(x=>x.number===Number(n.slice(7))),commits:{nodes:[{commit:{statusCheckRollup:{contexts:{pageInfo:{hasNextPage:false},nodes:[{name:'fixture',status:'COMPLETED',conclusion:'SUCCESS'}]}}}}]}}}:{pullRequests:{nodes:p}}}}));\n`, { mode: 0o700 })
   process.env.GH_PATH = binary; Date.now = () => now
+  const checkCount = async () => (await readFile(calls, "utf8")).split("\n").filter(call => call === "checks").length
+  assert.equal((await host.run(() => service.summary(a.path, pulls)))?.pull?.checks, "passed")
+  assert.equal(await checkCount(), 1, "one cold status must not queue a sibling's check read")
   service.followSummaries(summaries => events.push(summaries))
   const initial = await host.run(() => service.summaries(pulls))
   assert.deepEqual(initial.map(summary => summary.pull?.checks), ["passed", "passed"])
+  assert.equal(await checkCount(), 2, "the full pass still fills the sibling and reuses the first check")
+  const completed = views.length
+  assert.equal((await host.run(() => service.summary(b.path, pulls)))?.pull?.checks, "passed")
+  assert.equal(views.length, completed, "a completed dashboard pass serves status without another mapping")
   const firstReads = views.length, firstInvalidations = invalidations
   now += 6_000
   await command(a.path, "commit", "-qm", "Next", "--allow-empty")
@@ -66,6 +73,7 @@ try {
   // Exercise the public one-worktree entry too, with no full-pass cache to hide a subset refill.
   service.forgetPulls(); const beforeSingle = views.length
   assert.equal((await host.run(() => service.summary(a.path, pulls)))?.pull?.checks, "passed")
+  assert.equal(service.heldPulls(await realpath(repo), b.branch)[0]?.checks, "passed", "a partial read must not erase a sibling's last checks")
   assert.ok(views.slice(beforeSingle).every(view => view.heads.includes(b.head) && view.branches.size === 2))
   now += 6_000
   await command(a.path, "push", "-q", "origin", `HEAD:refs/heads/${a.branch}`)

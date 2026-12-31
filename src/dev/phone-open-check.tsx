@@ -1,6 +1,13 @@
 /* eslint-disable react-refresh/only-export-components -- This isolated acceptance entry is never imported by the application. */
 // Explicit isolated fixture for opening a phone's live Session; never imported by the application entry point.
+import { AcpPanel } from "@/components/viewer/acp-panel"
+import { prefsStore } from "@/state/prefs"
 import { personNow } from "@/state/screen-origin"
+import { lazy, Suspense } from "react"
+import { appendFinReports } from "@mako/host/contracts/fin-reports"
+import { fromAgent, YOUR_FINS } from "@mako/host/contracts/children"
+import { accountListStore } from "@/web-client/account-list"
+import { goTo } from "@/web-client/route"
 import { createRoot } from "react-dom/client"
 import { createHook, createStore } from "@/state/store"
 import { TooltipProvider } from "@/components/ui/tooltip"
@@ -135,17 +142,23 @@ const listed: ListedSession = {
 const session: WebSession = { row: listed, owner: listedOwner(listed), summary: listedSummary(listed, WHERE, undefined), where: WHERE, waiting: [], facts: listedFacts(listed, false) }
 // A stand-in for the started client, without its constructor's gateway: its conversations open as the browser's do.
 const client: WebClient = Object.assign(Object.create(WebClient.prototype), {
-  account: { id: "account-check" },
+  account: { id: "account-check", name: "Ada", entitlements: [] },
+  options: { base: "/", origin: location.origin },
+  list: { refresh: async () => undefined },
+  push: { seen: async () => undefined },
   gateway: { wake: () => undefined, onSignedOut: () => () => undefined },
   conversations: async () => ({
-    open: () => {
-      listLive([session.summary])
-      acp.activate(personNow(), conversation, false)
+    open: (opened: WebSession) => {
+      const id = opened.row.conversation
+      listLive([opened.summary])
+      acp.activate(personNow(), id, false)
       // Read from its owner, "Syncing…" meanwhile, as `WebConversations.open` reads it.
-      syncingStore.set({ conversation })
-      void hydrateLive(conversation).finally(() => syncingStore.set({ conversation: undefined }))
+      syncingStore.set({ conversation: id })
+      void hydrateLive(id).finally(() => {
+        if (syncingStore.get().conversation === id) syncingStore.set({ conversation: undefined })
+      })
       return () => {
-        if (acpStore.get().activeKey === conversation) acp.deactivate(personNow())
+        if (acpStore.get().activeKey === id) acp.deactivate(personNow())
       }
     },
   }),
@@ -153,9 +166,40 @@ const client: WebClient = Object.assign(Object.create(WebClient.prototype), {
 // The started client's app follower, as its constructor makes it.
 Object.assign(client, { appViews: new RemoteAppViews(client) })
 
+// Exercise actual history and the screen stack alongside the isolated open timings.
+const Navigation = lazy(() => import("@/web-client/app").then(({ WebApp }) => ({ default: WebApp })))
+const other = { ...listed, thread: requestId(7001), session: requestId(7002), conversation: requestId(7003) }
+const style = search.get("burst")
+let burst: LiveSnapshot | undefined
+if (search.has("navigation") || style) {
+  const text = appendFinReports(fromAgent(YOUR_FINS), Array.from({ length: 48 }, (_, index) => ({
+    report: requestId(7100 + index), fin: requestId(7200 + index), name: `Review ${index + 1}`, status: index === 47 ? "failed" : "done",
+    line: index === 47 ? "The retry test failed on the last attempt." : paragraph(4),
+  })))
+  burst = {
+    ...snapshot, session: { ...snapshot.session, id: other.conversation, title: "Review the changes" },
+    requests: [{ id: requestId(7004), text, attachments: [], status: "completed" }],
+    blocks: [{ type: "user", text, requestId: requestId(7004) }, { type: "text", text: "Review complete." }],
+  }
+  mock.setLiveSnapshot(burst)
+  if (style) {
+    prefsStore.set({ chatStyle: style === "console" ? "console" : "reader" })
+    applyLiveSnapshot(burst)
+    acpStore.set({ activeKey: other.conversation })
+  }
+  accountListStore.set({ phase: "live", rows: [listed, other] })
+}
+
 const screenStore = createStore({ open: false })
 const useScreen = createHook(screenStore)
 const check = {
+  update: () => {
+    if (!burst) return
+    burst = { ...burst, revision: burst.revision + 1, blocks: [...burst.blocks, { type: "text", text: `Update ${burst.revision + 1}. ${paragraph(8)}` }] }
+    mock.setLiveSnapshot(burst)
+    applyLiveSnapshot(burst)
+  },
+  visit: (second: boolean) => goTo({ kind: "thread", thread: second ? other.thread : listed.thread }, "/"),
   close: () => screenStore.set({ open: false }),
   /** The transcript let go, as a reload leaves it: the next open reads it from its owner. */
   forget: () => unloadLive(conversation),
@@ -175,8 +219,7 @@ function Screen() {
         className="m-6 border border-hairline px-4 py-3 text-left"
         onClick={() => {
           screenStore.set({ open: true })
-          // As the app does: a Thread opened again lands on its newest message.
-          requestAnimationFrame(() => landTranscriptsAtEnd())
+          if (DESK) requestAnimationFrame(() => landTranscriptsAtEnd())
         }}
       >
         Retry backoff on slow runners
@@ -194,9 +237,13 @@ function Opened() {
 createRoot(document.getElementById("root")!).render(
   <TooltipProvider>
     <WebClientContext value={client}>
-      <div className="web-app flex flex-col bg-surface text-foreground">
-        <Screen />
-      </div>
+      {search.has("navigation") ? (
+        <Suspense><Navigation /></Suspense>
+      ) : (
+        <div className="web-app flex flex-col bg-surface text-foreground">
+          {style ? <AcpPanel /> : <Screen />}
+        </div>
+      )}
     </WebClientContext>
   </TooltipProvider>
 )

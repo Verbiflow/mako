@@ -153,7 +153,7 @@ export function InlineMedia({ hostRef, path, name, format, file, error, waiting,
         )}
         <span className={cn("media-control pointer-events-none absolute left-1.5 max-w-[calc(100%-6rem)] truncate px-2 py-1 text-label opacity-0 transition-opacity duration-150 group-hover/media:opacity-100", format === "image" ? "bottom-1.5" : "top-1.5")}>{name}</span>
         {file ? (
-          <div className="absolute top-1.5 right-1.5 flex gap-1 opacity-0 transition-opacity duration-150 group-hover/media:opacity-100 focus-within:opacity-100 has-[[data-state=open]]:opacity-100">
+          <div className="absolute top-1.5 right-1.5 flex gap-1 opacity-0 transition-opacity duration-150 group-hover/media:opacity-100 pointer-coarse:opacity-100 focus-within:opacity-100 has-[[data-state=open]]:opacity-100">
             {format === "video" && onOpen ? (
               <button type="button" aria-label={`Expand ${name}`} title="Expand" onClick={onOpen} className="media-control pressable grid size-7 place-items-center">
                 <ExpandIcon className="size-3.5" />

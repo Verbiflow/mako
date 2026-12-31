@@ -28,7 +28,7 @@ const SHOWN = 3
  * the account's list, so it stands while its Mac is off as the Mac last said it, nothing in it to act on until it's
  * back: the bar's moon already says the Mac is off.
  */
-export function PhoneApexDigest({ thread, session, onOpenFin }: { thread: WebThread; session: WebSession; onOpenFin: (agent: NativeAgent) => void }) {
+export function PhoneApexDigest({ thread, session, onOpenFin, compact = false }: { compact?: boolean; thread: WebThread; session: WebSession; onOpenFin: (agent: NativeAgent) => void }) {
   const client = useWebClient()
   const owner = ownerOf(session)
   const deviceId = owner.kind === "mac" ? owner.deviceId : undefined
@@ -50,7 +50,13 @@ export function PhoneApexDigest({ thread, session, onOpenFin }: { thread: WebThr
   // Needs you counts Fins, as the Shiver card under it does; the plan's lines for the person are counted apart.
   const { fins: finNeeds, list } = needsSplit(digest.needs)
   const finCount = new Set(finNeeds.map((item) => item.fin?.thread)).size
-  const rest = [list.length ? `${list.length} ${PLAN_NEEDS_HEADING.toLowerCase()}` : undefined, digest.new.length ? `${digest.new.length} new` : undefined, digest.progress.length ? `${digest.progress.length} in progress` : undefined, lastKnown && fins.length ? finsWord(fins.length) : undefined].filter(Boolean).join(" · ")
+  // The phone has room for the decisions. The expanded sections already count work in progress.
+  const planCount = list.length ? `${list.length} ${PLAN_NEEDS_HEADING.toLowerCase()}` : undefined
+  const news = digest.new.length ? `${digest.new.length} new` : undefined
+  const progress = digest.progress.length ? `${digest.progress.length} in progress` : undefined
+  const rest = compact
+    ? planCount ?? (finCount ? undefined : news ?? progress)
+    : [planCount, news, progress, lastKnown && fins.length ? finsWord(fins.length) : undefined].filter(Boolean).join(" · ")
   const check = (item: DigestItem) => {
     if (!deviceId || !plan) return
     const found = locate(plan, item.line)
@@ -60,9 +66,9 @@ export function PhoneApexDigest({ thread, session, onOpenFin }: { thread: WebThr
   return (
     <section data-phone-digest={apex.name} data-last-known={lastKnown} aria-label={`${apex.name}'s digest`} className="shrink-0 bg-raised/60">
       <button type="button" aria-expanded={shown} onClick={() => setOpen(!shown)} className="pressable flex min-h-11 w-full items-center gap-2 px-4 text-left">
-        <ApexMark className="size-3.5 shrink-0 text-muted-foreground" />
+        {compact ? null : <ApexMark className="size-3.5 shrink-0 text-muted-foreground" />}
         <span className="min-w-0 flex-1 truncate text-label">
-          {apex.purpose ? <span className="text-muted-foreground">{apex.purpose}</span> : <span className="text-muted-foreground">{apex.name}</span>}
+          <span className="text-muted-foreground">{compact ? "Digest" : apex.purpose || apex.name}</span>
         </span>
         <span className="shrink-0 text-label tabular">
           {finCount ? <span className="font-medium text-attention">{finCount} need{finCount === 1 ? "s" : ""} you</span> : null}
@@ -73,6 +79,7 @@ export function PhoneApexDigest({ thread, session, onOpenFin }: { thread: WebThr
       </button>
       <Collapse open={shown}>
         <div className="flex max-h-[45dvh] flex-col overflow-y-auto overscroll-contain pb-2">
+          {compact && apex.purpose ? <p className="px-4 py-2 text-label text-muted-foreground">{apex.purpose}</p> : null}
           <Part heading={DIGEST_HEADINGS.needs} items={finNeeds} count={finCount} shown={5} attention render={(item) => {
             const agent = fin(item)
             if (agent && lastKnown) return <FinLine key={item.key} item={item} onOpen={() => onOpenFin(agent)} needs />
@@ -111,7 +118,7 @@ function Part({ heading, items, count = items.length, render, attention = false,
   const shown = all ? items : items.slice(0, first)
   return (
     <div ref={exit} data-phone-digest-part={heading}>
-      <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className={cn("pressable flex h-9 w-full items-center px-4 text-left text-label font-medium", attention ? "text-attention" : "text-muted-foreground")}>
+      <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className={cn("pressable flex h-11 w-full items-center px-4 text-left text-label font-medium", attention ? "text-attention" : "text-muted-foreground")}>
         {heading} <span className="ml-1.5 font-normal tabular text-faint">{count}</span>
         <ChevronRightIcon className={cn("ml-auto size-3.5 text-faint transition-transform duration-150", open && "rotate-90")} />
       </button>
@@ -119,7 +126,7 @@ function Part({ heading, items, count = items.length, render, attention = false,
         {/* Showing the rest is another view of the part: what it hides again doesn't leave. */}
         <ExitScene scene={all ? "all" : "first"}>{shown.map(render)}</ExitScene>
         {items.length > first && !all ? (
-          <button type="button" onClick={() => setAll(true)} className="pressable flex h-9 w-full items-center px-4 text-label text-faint">
+          <button type="button" onClick={() => setAll(true)} className="pressable flex h-11 w-full items-center px-4 text-label text-faint">
             Show {items.length - first} more
           </button>
         ) : null}

@@ -71,6 +71,7 @@ config.project = {
   },
 }
 const replies = new Map()
+const notices = new Map()
 const calls = new Map()
 const model = await scriptedModel({
   port,
@@ -80,6 +81,7 @@ const model = await scriptedModel({
     if (!ask) return { text: "OK" }
     const [, tag, code] = ask
     calls.set(tag, (calls.get(tag) ?? 0) + 1)
+    if (!notices.has(tag)) notices.set(tag, text.split("· image — case413").length - 1)
     const id = "call_tool_" + tag
     if (!text.includes('"' + id + '"')) return { call: { id, name: "execute", arguments: { code: Buffer.from(code, "base64url").toString() } } }
     const answer = text.slice(text.lastIndexOf('"tool_use_id":"' + id + '"'))
@@ -182,7 +184,9 @@ try {
   await exercise(a, "discovery", discover, new RegExp(second))
   await exercise(a, "send", 'return await tools.mako.project_send(' + JSON.stringify({ to: second, topic: "image", kind: "evidence", text: "case413", clientKey: "once" }) + ')', /stored/)
   await exercise(b, "receive", 'return await tools.mako.project_inbox({})', /case413/)
+  assert.equal(notices.get("receive"), 1)
   await exercise(b, "search", 'return await tools.mako.thread_search({thread:"project",query:["gamma413"]})', /gamma413/)
+  assert.equal(notices.get("search"), 1, "the conversation retains only the original notice")
   await exercise(b, "reverse", 'return await tools.mako.project_peers({query:"Tester"})', /peers/)
   assert.ok(replies.get("reverse").includes(first))
   const beforeStaging = await staging()

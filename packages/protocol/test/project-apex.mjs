@@ -14,3 +14,16 @@ test("Project Apex creation has a portable key and a separate confirmation", () 
   assert.equal(ProjectApexReplySchema.safeParse({ state: { ...state, kind: "confirmed" } }).success, false)
   assert.equal(ProjectApexReplySchema.safeParse({ state: { kind: "released", generation: 0 } }).success, false)
 })
+
+test("only a confirmed owner may report a replacement origin", () => {
+  const owner = { deviceId: crypto.randomUUID(), conversationId: crypto.randomUUID(), generation: 5 }
+  const placement = { session: crypto.randomUUID(), threadId: crypto.randomUUID(), placement: 2 }
+  const replacement = { deviceId: crypto.randomUUID(), generation: 2 }
+  const state = { ...owner, ...placement, kind: "confirmed", replacement }
+  assert.deepEqual(ProjectApexReplySchema.parse({ state }), { state })
+  assert.equal(ProjectApexReplySchema.safeParse({ state: { ...state, replacement: { ...replacement, generation: 0 } } }).success, false)
+  assert.equal(ProjectApexReplySchema.safeParse({ state: { ...owner, kind: "reserved", replacement } }).success, false)
+  const confirm = { project: "github.com/acme/app", kind: "confirm", ...placement, conversationId: owner.conversationId, generation: 3, op: crypto.randomUUID() }
+  assert.deepEqual(ProjectApexRequestSchema.parse(confirm), confirm)
+  assert.equal(ProjectApexRequestSchema.safeParse({ ...confirm, replacement }).success, false)
+})

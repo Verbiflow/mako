@@ -1,11 +1,14 @@
+import fsPromises from "node:fs/promises"
+import { syncBuiltinESMExports } from "node:module"
+import { mock } from "node:test"
 import assert from "node:assert/strict"
 import { mkdir, mkdtemp, readdir, realpath, rm, writeFile } from "node:fs/promises"
 import { linkDirectory } from "@mako/host/base/links"
-import { rootSkills, workspaceBases, type RootSkills, type SkillRoot } from "@mako/host/tools/skill-registry"
+import { discoverSkillRecords, workspaceBases, type SkillRoot } from "@mako/host/tools/skill-registry"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { SKILLS_BLOCK_CHARS, skillsBlock, unloadedSkills } from "@mako/host/contracts/skill-reach"
-import type { SkillProviderStatus, SkillRecord, SkillRegistrySnapshot } from "@mako/host/contracts/mcp-skills-integrations"
+import type { SkillProviderStatus, SkillRecord } from "@mako/host/contracts/mcp-skills-integrations"
 import { claudeThreadPlugin } from "@mako/host/harnesses/claude/thread-plugin"
 import { SKILL_SNAPSHOT_MS, SkillSnapshots } from "@mako/host/tools/skill-snapshots"
 
@@ -42,7 +45,7 @@ assert.equal(more + capped.text.split("\n").filter((line) => line.startsWith("- 
 // Snapshots: read once and kept, until a skill is written or the follow's tick passes.
 let reads = 0
 let clock = 0
-const snapshots = new SkillSnapshots({ discover: async (cwd) => (reads++, { cwd, generatedAt: clock, skills: [], providers: [] } satisfies SkillRegistrySnapshot) }, () => clock)
+const snapshots = new SkillSnapshots({ roots: async () => (reads++, []), readers: () => [] }, () => clock)
 await snapshots.folder("/a")
 await snapshots.folder("/a")
 assert.equal(reads, 1, "a second note reads nothing")
@@ -62,17 +65,30 @@ assert.equal(reads, 3, "and after the follow's tick")
     const person: SkillRoot = { provider: "agents", account: "local", scope: "user", root: join(base, "home", ".agents", "skills") }
     const project = (cwd: string): SkillRoot => ({ provider: "agents", account: "local", scope: "workspace", root: join(cwd, ".agents", "skills") })
     const registry = {
-      discover: async (cwd: string, read?: RootSkills) => {
-        const found = await Promise.all([person, project(cwd)].map((root) => (read ?? rootSkills)(root)))
-        return { cwd, generatedAt: 0, skills: found.flat().map((skill) => skill.record), providers: [] } satisfies SkillRegistrySnapshot
-      },
+      roots: async (cwd: string) => [person, project(cwd)],
+      readers: () => [],
     }
     const named = async (kept: SkillSnapshots, cwd: string) => (await kept.folder(cwd)).skills.map((skill) => skill.name).sort()
     await skillAt(person.root, "mine")
     await skillAt(project(join(base, "a")).root, "a-only")
     await skillAt(project(join(base, "b")).root, "b-only")
     const kept = new SkillSnapshots(registry, () => 0)
+    const reference = join(person.root, "mine", "reference.txt")
+    await writeFile(reference, "Needed only when using the skill")
+    const reads = mock.method(fsPromises, "readFile")
+    syncBuiltinESMExports()
+    try {
+      await Promise.all([named(kept, join(base, "a")), named(kept, join(base, "a"))])
+      const paths = reads.mock.calls.map(call => String(call.arguments[0]))
+      assert.ok(!paths.includes(reference), "a note must not read a skill's reference files")
+      assert.equal(paths.filter(path => path === join(person.root, "mine", "SKILL.md")).length, 1)
+    } finally {
+      reads.mock.restore()
+      syncBuiltinESMExports()
+    }
     assert.deepEqual(await named(kept, join(base, "a")), ["a-only", "mine"])
+    const [full] = await discoverSkillRecords([person])
+    assert.equal(full?.files, 2, "full registry still hashes the package")
     await skillAt(person.root, "later")
     assert.deepEqual(await named(kept, join(base, "b")), ["b-only", "mine"], "a new folder reads its own project's skills, and the person's as another folder read them")
     kept.changed()

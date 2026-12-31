@@ -1,3 +1,4 @@
+import { mapLimit } from "@mako/protocol/map-limit"
 import { createHash } from "node:crypto"
 import { constants, existsSync } from "node:fs"
 import { access, lstat, readdir, readFile, stat } from "node:fs/promises"
@@ -11,8 +12,11 @@ import {
   sep,
 } from "node:path"
 import { z } from "zod"
+import type { ProviderSkillSource } from "./skill-source.js"
 import type { ToolHarnesses } from "./harnesses.js"
 import {
+  type NoteSkill,
+  type SkillReader,
   SKILL_HANDOVER_LIMIT,
   skillDelivery,
   skillDeliveryOrigin,
@@ -55,13 +59,6 @@ interface SkillFiles {
   bytes: number
   blockReason?: string
 }
-
-export interface DiscoveredSkill {
-  record: SkillRecord
-}
-
-/** Reads one root's skills: `rootSkills` itself, or a reader that keeps what it read (`SkillSnapshots`). */
-export type RootSkills = (root: SkillRoot) => Promise<DiscoveredSkill[]>
 
 function posixPath(value: string): string {
   return value.split(sep).join("/")
@@ -135,14 +132,16 @@ function hashFiles(files: SkillFiles["files"]): string {
   return digest.digest("hex")
 }
 
+async function manifestAt(directory: string) {
+  return parseFrontmatter(await readFile(join(directory, "SKILL.md"), "utf8"))
+}
+
 async function readSkill(
   directory: string,
   origin: Omit<SkillOrigin, "hash">
-): Promise<DiscoveredSkill | null> {
-  const manifest = join(directory, "SKILL.md")
+): Promise<SkillRecord | null> {
   try {
-    const raw = await readFile(manifest, "utf8")
-    const metadata = await parseFrontmatter(raw)
+    const metadata = await manifestAt(directory)
     if (!metadata) return null
     const packageFiles = await readSkillFiles(directory)
     const reasons: string[] = []
@@ -171,7 +170,7 @@ async function readSkill(
     const tools = allowedTools(metadata["allowed-tools"])
     if (tools) record.allowedTools = tools
     if (reasons.length) record.blockReason = reasons.join("; ")
-    return { record }
+    return record
   } catch {
     return null
   }
@@ -193,13 +192,15 @@ async function findSkillDirectories(
   if (entries.some((entry) => entry.isFile() && entry.name === "SKILL.md")) {
     directories.push(root)
   }
-  for (const entry of entries) {
-    if (entry.name.startsWith(".")) continue
+  // Only split the top level. A pool at every depth multiplies the number of open directories.
+  const folders = entries.filter(entry => !entry.name.startsWith(".") && (entry.isDirectory() || (followsLinks && depth === 0 && entry.isSymbolicLink())))
+  const children = await mapLimit(folders, depth === 0 ? 4 : 1, async entry => {
     const path = join(root, entry.name)
     // Only a link right in the root is followed, so no link inside a skill leads a scan elsewhere or around again.
-    const linked = followsLinks && depth === 0 && entry.isSymbolicLink() && (await stat(path).catch(() => undefined))?.isDirectory()
-    if (entry.isDirectory() || linked) directories.push(...(await findSkillDirectories(path, followsLinks, depth + 1)))
-  }
+    if (entry.isSymbolicLink() && !(await stat(path).catch(() => undefined))?.isDirectory()) return []
+    return findSkillDirectories(path, followsLinks, depth + 1)
+  })
+  for (const child of children) directories.push(...child)
   return directories
 }
 
@@ -222,13 +223,13 @@ export function workspaceBases(cwd: string): string[] {
   return bases
 }
 
-function mergeSkills(skills: DiscoveredSkill[]): SkillRecord[] {
+function mergeSkills(skills: SkillRecord[]): SkillRecord[] {
   const records = new Map<string, SkillRecord>()
   const hashesByName = new Map<string, Set<string>>()
   for (const skill of skills) {
-    const existing = records.get(skill.record.name)
+    const existing = records.get(skill.name)
     if (existing) {
-      for (const origin of skill.record.origins) {
+      for (const origin of skill.origins) {
         if (
           !existing.origins.some(
             (candidate) => candidate.provenance === origin.provenance
@@ -238,14 +239,14 @@ function mergeSkills(skills: DiscoveredSkill[]): SkillRecord[] {
         }
       }
     } else {
-      records.set(skill.record.name, {
-        ...skill.record,
-        origins: [...skill.record.origins],
+      records.set(skill.name, {
+        ...skill,
+        origins: [...skill.origins],
       })
     }
-    const hashes = hashesByName.get(skill.record.name) ?? new Set<string>()
-    hashes.add(skill.record.hash)
-    hashesByName.set(skill.record.name, hashes)
+    const hashes = hashesByName.get(skill.name) ?? new Set<string>()
+    hashes.add(skill.hash)
+    hashesByName.set(skill.name, hashes)
   }
   return [...records.values()]
     .map((record) =>
@@ -256,21 +257,24 @@ function mergeSkills(skills: DiscoveredSkill[]): SkillRecord[] {
     .sort((left, right) => left.name.localeCompare(right.name))
 }
 
-export async function discoverSkillRecords(
-  roots: SkillRoot[],
-  read: RootSkills = rootSkills
-): Promise<SkillRecord[]> {
-  const discovered: DiscoveredSkill[] = []
-  for (const root of roots) discovered.push(...await read(root))
-  return mergeSkills(discovered)
+async function skillDirectories(root: SkillRoot): Promise<string[]> {
+  const vendors = new Set(await root.vendorSkills?.(root.root))
+  return (await findSkillDirectories(root.root, root.followsLinks)).filter(directory => !vendors.has(directory))
 }
 
-/** The skills in one root, each read whole (its files hashed) as it's found. */
-export async function rootSkills(root: SkillRoot): Promise<DiscoveredSkill[]> {
-  const discovered: DiscoveredSkill[] = []
-  const vendors = new Set(await root.vendorSkills?.(root.root))
-  for (const directory of await findSkillDirectories(root.root, root.followsLinks)) {
-    if (vendors.has(directory)) continue
+/** A note needs the manifest and where the harness reads it. Only the registry needs a package digest. */
+export async function noteSkills(root: SkillRoot): Promise<NoteSkill[]> {
+  const found = await mapLimit(await skillDirectories(root), 4, async directory => {
+    const metadata = await manifestAt(directory).catch(() => null)
+    if (!metadata) return []
+    return [{ name: metadata.name, description: metadata.description, origins: [{ provider: root.provider, scope: root.scope }] }]
+  })
+  return found.flat()
+}
+
+export async function discoverSkillRecords(roots: SkillRoot[]): Promise<SkillRecord[]> {
+  const discovered: SkillRecord[] = []
+  for (const root of roots) for (const directory of await skillDirectories(root)) {
     const skill = await readSkill(directory, {
       provider: root.provider,
       account: root.account,
@@ -279,13 +283,13 @@ export async function rootSkills(root: SkillRoot): Promise<DiscoveredSkill[]> {
     })
     if (skill) discovered.push(skill)
   }
-  return discovered
+  return mergeSkills(discovered)
 }
 
 /** Every harness's skills, in its user folders and the project's. */
 export interface SkillRegistry {
-  /** `read` reads each root's skills, `rootSkills` unless given: a reader that keeps them answers folders that share roots. */
-  discover(cwd: string, read?: RootSkills): Promise<SkillRegistrySnapshot>
+  discover(cwd: string): Promise<SkillRegistrySnapshot>
+  readers(cwd: string): SkillReader[]
   /** Each folder a harness reads skills from for `cwd`, as its selected account. */
   roots(cwd: string): Promise<SkillRoot[]>
   /** The folder a skill synced to `target` goes in. */
@@ -357,6 +361,16 @@ export function skillRegistry(harnesses: ToolHarnesses): SkillRegistry {
     return source.targetUserRoot(account)
   }
 
+  function reader(source: ProviderSkillSource, cwd: string): SkillReader {
+    return {
+      id: source.provider,
+      readsUniversalRoot: source.readsUniversalRoot,
+      ...(source.readsUniversalWorkspace !== undefined && { readsUniversalWorkspace: source.readsUniversalWorkspace }),
+      ...(source.readsThreadSkills && { readsThreadSkills: true }),
+      readsWorkspace: source.readsWorkspace?.(cwd) ?? true,
+    }
+  }
+
   async function providerStatuses(cwd: string): Promise<SkillProviderStatus[]> {
     return Promise.all(
       harnesses.skillSources.list().map(async (source) => {
@@ -381,14 +395,10 @@ export function skillRegistry(harnesses: ToolHarnesses): SkillRegistry {
           }
         }
         return {
-          id: source.provider,
+          ...reader(source, cwd),
           label: harnesses.label(source.provider),
           account: account.name,
           available,
-          readsUniversalRoot: source.readsUniversalRoot,
-          ...(source.readsUniversalWorkspace !== undefined && { readsUniversalWorkspace: source.readsUniversalWorkspace }),
-          ...(source.readsThreadSkills && { readsThreadSkills: true }),
-          readsWorkspace: source.readsWorkspace?.(cwd) ?? true,
         }
       })
     )
@@ -397,8 +407,9 @@ export function skillRegistry(harnesses: ToolHarnesses): SkillRegistry {
   return {
     roots,
     targetRoot,
-    async discover(cwd, read) {
-      const [skills, providers] = await Promise.all([roots(cwd).then((found) => discoverSkillRecords(found, read)), providerStatuses(cwd)])
+    readers: cwd => harnesses.skillSources.list().map(source => reader(source, cwd)),
+    async discover(cwd) {
+      const [skills, providers] = await Promise.all([roots(cwd).then(discoverSkillRecords), providerStatuses(cwd)])
       return { cwd, generatedAt: Date.now(), skills, providers }
     },
   }

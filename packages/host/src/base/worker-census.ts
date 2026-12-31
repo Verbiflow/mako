@@ -1,5 +1,8 @@
 import { subscribe, unsubscribe, type ChannelListener } from "node:diagnostics_channel"
 import { Worker } from "node:worker_threads"
+import { withHostClient } from "./host-client.js"
+import { hostLog } from "./host-log.js"
+import { readerEvidence } from "./worker-evidence.js"
 import { z } from "zod"
 
 /**
@@ -41,11 +44,38 @@ export function starterOf(stack: string | undefined): string {
 /** The workers this process has running, counted from when it was made: the host's entry makes one, before any worker. */
 export class WorkerCensus {
   private readonly workers = new Map<Worker, string>()
+  private readonly pendingSample = new WeakMap<Worker, () => void>()
   private readonly countMadeWorker: ChannelListener = (message) => {
     const made = WorkerMadeSchema.safeParse(message)
     if (!made.success) return
     const { worker } = made.data
     this.workers.set(worker, starterOf(new Error().stack))
+    // The creator registers its reader after the Worker constructor returns. Capture the number before exit resets it.
+    worker.once("online", () => {
+      if (!this.workers.has(worker)) return
+      const evidence = readerEvidence.get(worker)
+      if (!evidence) return
+      const number = worker.threadId
+      const record = (event: string, code?: number, initial?: number) => {
+        const snapshot = evidence.snapshot()
+        withHostClient("app", () => hostLog("worker", event, {
+          pid: process.pid, startedAt: Math.floor(performance.timeOrigin), worker: number,
+          ...snapshot, limitMiB: snapshot.limitMiB ?? initial, code,
+        }))
+      }
+      // At most one additional line, on the existing memory census. A whole-process failure has no exit callback.
+      this.pendingSample.set(worker, () => {
+        if (!evidence.snapshot().inputMiBAtLeast) return
+        this.pendingSample.delete(worker)
+        record("large reader input")
+      })
+      worker.prependOnceListener("exit", code => {
+        if (this.workers.has(worker)) record("reader exited", code)
+      })
+      void worker.getHeapStatistics().then(heap => {
+        if (this.workers.has(worker)) record("reader online", undefined, heap.heap_size_limit / 1024 / 1024)
+      }).catch(() => undefined)
+    })
     worker.once("exit", () => this.workers.delete(worker))
   }
 
@@ -66,6 +96,7 @@ export class WorkerCensus {
   async counts(waitMs = 1_000): Promise<WorkerCount[]> {
     const byStarter = new Map<string, WorkerCount>()
     await Promise.all([...this.workers].map(async ([worker, by]) => {
+      this.pendingSample.get(worker)?.()
       const count = byStarter.get(by) ?? { by, count: 0 }
       byStarter.set(by, count)
       count.count++

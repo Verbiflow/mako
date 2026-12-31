@@ -28,7 +28,8 @@ export function AssetPreviewCollection<T extends PreviewAsset>({ items, render, 
 }) {
   const host = useRef<HTMLDivElement>(null)
   const [selected, setSelected] = useState<string | null>(null)
-  const [enlarged, setEnlarged] = useState(false)
+  const [expanded, setExpanded] = useState<{ id: string; origin?: string }>()
+  const enlarged = !!expanded
   const [ready, setReady] = useState<{ id: string; file: FileContents | undefined; mode: AssetView; error?: string }>()
   const index = items.findIndex(item => item.id === selected)
   const asset = items[index]
@@ -36,7 +37,10 @@ export function AssetPreviewCollection<T extends PreviewAsset>({ items, render, 
   const resolved = useCallback((file: FileContents | undefined, mode: AssetView, error?: string) => {
     if (id) setReady(previous => previous?.id === id && previous.file === file && previous.mode === mode && previous.error === error ? previous : { id, file, mode, error })
   }, [id])
-  const owner = useMemo(() => ({ enlarged, setEnlarged, resolved }), [enlarged, resolved])
+  const setEnlarged = useCallback((open: boolean, origin?: string) => {
+    setExpanded(open && id ? { id, origin } : undefined)
+  }, [id])
+  const owner = useMemo(() => ({ enlarged, setEnlarged, resolved }), [enlarged, resolved, setEnlarged])
   const current = ready?.id === id ? ready : undefined
   const select = (at: number) => { if (items[at]) setSelected(items[at].id) }
   const focusSelected = () => host.current?.querySelector<HTMLButtonElement>('[data-asset-selected="true"]') ?? null
@@ -53,7 +57,7 @@ export function AssetPreviewCollection<T extends PreviewAsset>({ items, render, 
       </div>)}
     </div>
     {asset ? <AssetPreviewContext value={owner}><div key={asset.id} className="mt-2 [&>[data-inline-file-preview]]:my-0 [&>[data-inline-document]]:my-0">{render(asset)}</div></AssetPreviewContext> : null}
-    <ExpandedFilePreview file={current?.file} error={current?.error} identity={id} name={asset?.name ?? "Attachment"} mode={current?.mode} open={enlarged && !!asset} onOpenChange={setEnlarged} focusTarget={focusSelected} navigation={asset ? { index, count: items.length, previous: () => select(index - 1), next: () => select(index + 1) } : undefined} />
+    <ExpandedFilePreview pageOrigin={expanded?.id === id ? expanded?.origin : undefined} file={current?.file} error={current?.error} identity={id} name={asset?.name ?? "Attachment"} mode={current?.mode} open={enlarged && !!asset} onOpenChange={setEnlarged} focusTarget={focusSelected} navigation={asset ? { index, count: items.length, previous: () => select(index - 1), next: () => select(index + 1) } : undefined} />
   </div>
 }
 

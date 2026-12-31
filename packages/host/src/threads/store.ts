@@ -1976,7 +1976,7 @@ export class ThreadStore {
    * One read for the whole roster. A handoff still counts against the original parent and child. Its new
    * owner also has custody, while a parent holding its own action only needs to know it has work open.
    */
-  pendingActionThreads(): PendingActionThreads {
+  pendingActionThreads(reportedTo?: ThreadId): PendingActionThreads {
     this.syncVersion()
     const threads = new Map<string, { reported: Map<string, number>; custody: number }>()
     const counts = (thread: string) => {
@@ -1988,7 +1988,10 @@ export class ThreadStore {
       return entry
     }
     if (!this.sql("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'agent_report_actions'").get()) return threads
-    for (const row of this.sql("SELECT parent_thread, child_thread, json_extract(record, '$.owner') AS owner FROM agent_report_actions WHERE pending = 1").all()) {
+    // A prompt needs only the reports to its own Thread. The parent and pending columns lead the roster index.
+    const query = "SELECT parent_thread, child_thread, json_extract(record, '$.owner') AS owner FROM agent_report_actions WHERE pending = 1"
+    const rows = reportedTo === undefined ? this.sql(query).all() : this.sql(query + " AND parent_thread = ?").all(reportedTo)
+    for (const row of rows) {
       const { parent_thread: parent, child_thread: child, owner } = PendingActionRowSchema.parse(row)
       const { reported } = counts(child)
       reported.set(parent, (reported.get(parent) ?? 0) + 1)

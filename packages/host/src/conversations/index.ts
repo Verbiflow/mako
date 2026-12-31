@@ -9,7 +9,7 @@ import type { PeerWorkspaceRead, ProjectPreview, ProjectRequest, ProjectSyncScop
 import { desktopProjectSource, type ProjectSync } from "./project-sync.js"
 export { declareProjectMail, ProjectEnrollment, samePin, type MailPin } from "./project-enrollment.js"
 export { projectPeerLink } from "./project-peer-link.js"
-export { ProjectPeers, registerDesktopPeers } from "./project-peers.js"
+export { ProjectPeers, projectNotice, type ProjectNotice, registerDesktopPeers } from "./project-peers.js"
 export { ProjectSync, publishedProject, publicationMismatch } from "./project-sync.js"
 export { ProjectAnswers } from "./project-answers.js"
 import { ProjectApexes } from "./project-apex.js"
@@ -733,9 +733,9 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
   })
   const continueOn = continuing({
     live,
-    resolveLaunch: (provider, cwd, tuning, changedModel, account) => harnesses.profiles.resolveLaunch(provider, cwd, tuning, {
+    resolveLaunch: (provider, cwd, tuning, changedModel, target) => harnesses.profiles.resolveLaunch(provider, cwd, tuning, {
+      ...target,
       ...(changedModel && !deps.unattended && hostClient().startsWith(GATEWAY_CLIENT) && { fromDevice: true }),
-      ...(account && { account }),
     }),
     carried: (provider, cwd, tuning) => harnesses.profiles.carried(provider, cwd, tuning),
     resumesUnderAccount: (harness) => host.liveDrivers.get(harness)?.accountContinuation?.kind === "resumes",

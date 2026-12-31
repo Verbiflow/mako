@@ -27,7 +27,7 @@ import "../index.css"
  */
 installMockBridge()
 const params = new URL(location.href).searchParams
-prefsStore.set({ theme: params.get("theme") === "light" ? "light" : "dark" })
+prefsStore.set({ chatStyle: params.get("style") === "console" ? "console" : "reader", theme: params.get("theme") === "light" ? "light" : "dark" })
 bindTheme()
 
 const server = params.get("server") ?? ""
@@ -48,7 +48,7 @@ bridge.resolveFileUrl = params.get("route") === "relay"
 const at = Date.parse("2026-12-07T12:10:00Z")
 const entries: Entry[] = [
   { type: "user", id: "p", text: "Make the chair viewer read its model from the data folder, on WebGPU.", at },
-  { type: "text", id: "t", text: `The viewer now loads the chair from its data folder, with the vendored three.js beside it: [viewer.html](file://${page}${query}).`, at: at + 2000, model: "claude-opus-5-5" },
+  { type: "text", id: "t", text: page.endsWith(".png") ? `[picture.png](file://${page})` : `The viewer now loads the chair from its data folder, with the vendored three.js beside it: [viewer.html](file://${page}${query}).`, at: at + 2000, model: "claude-opus-5-5" },
 ]
 const exchanges = toExchanges(foldTools(entriesToMessages(entries, { kind: "saved", provider: "claude", path: "/fixture/page-assets.jsonl" }).messages))
 

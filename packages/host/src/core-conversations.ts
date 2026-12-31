@@ -369,6 +369,7 @@ export async function openCoreConversations({ late, workspaces, controlSessions,
         const [snapshot, own] = await Promise.all([tools.skillSnapshots.folder(session.cwd), data ? tools.skillSnapshots.thread(data) : []])
         return skillsBlock(unloadedSkills(snapshot, own, session.harness))
       },
+      projectNotice: conversation => late.projectNotice?.(conversation),
       notices: async (conversationId, signal) => {
         const returned = await late.cloudReturns?.notices(conversationId, signal) ?? []
         signal.throwIfAborted()

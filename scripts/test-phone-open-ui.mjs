@@ -232,6 +232,34 @@ async function checkOpen() {
         await navigate(window, `${new URL("scripts/phone-open.html", process.env.MAKO_OPEN_URL).href}?theme=${theme}&turns=${turns}&answer=${ANSWER_MS}${place === "machine" ? "&machine" : ""}`)
         await until("Boolean(document.querySelector('[data-open-thread]'))", "the fixture")
         await evaluate("document.fonts.ready.then(() => true)")
+        if (theme === "dark" && place === "mac" && turns === 40) {
+          const returns = await evaluate(`(async () => {
+            const {watchReturns} = await import("/src/web-client/resume.ts")
+            const events = []
+            const stop = watchReturns({hidden: () => events.push("hidden"), returned: kind => events.push(kind)})
+            for (const persisted of [false, false, true]) {
+              dispatchEvent(new PageTransitionEvent("pagehide"))
+              dispatchEvent(new PageTransitionEvent("pagehide"))
+              dispatchEvent(new PageTransitionEvent("pageshow", {persisted}))
+              dispatchEvent(new Event("focus"))
+            }
+            stop()
+            return events
+          })()`)
+          assert.deepEqual(returns, ["hidden", "probe", "hidden", "probe", "hidden", "long"], "each switch unparked the list once, even within a second")
+          const pages = await evaluate(`(async () => {
+            const {keepPage, keptPage, forgetPages} = await import("/src/web-client/kept-pages.ts")
+            const save = (account, id, revision) => keepPage(account, {session: {id}, revision}, "studio")
+            const read = async (account, id, owner = "studio") => (await keptPage(account, id, owner))?.revision ?? null
+            await save("other", "0", 9)
+            for (let i = 0; i < 9; i++) await save("here", String(i), 1)
+            await save("here", "8", 2)
+            const result = [await read("here", "0"), await read("here", "8"), await read("here", "8", "laptop"), await read("other", "8")]
+            await forgetPages("here")
+            return [...result, await read("here", "8"), await read("other", "0")]
+          })()`)
+          assert.deepEqual(pages, [null, 2, null, null, null, 9], "only the newest eight, isolated by account and device, cleared on sign-out")
+        }
         const said = []
         for (const [label, held] of [["first", false], ["again", true], ["after letting it go", false], ["once more", true]]) {
           // Let go once the read the last open asked of its owner is answered: while one is out, nothing is let go
@@ -251,6 +279,113 @@ async function checkOpen() {
         console.log(`Opening, ${where}: newest painted ${said.join(", ")}; no frame with an empty body, nothing moved after`)
       }
     if (SMOKE) return
+    // Open a burst from the end, then let new text arrive during the transition. The failure stays visible.
+    const viewport = "document.querySelector('[data-transcript-viewport]')"
+    const distance = `(() => {const v = ${viewport}; return v.scrollHeight - v.clientHeight - v.scrollTop})()`
+    const wheel = (deltaY) => send("Input.dispatchMouseEvent", { type: "mouseWheel", x: 188, y: 368, deltaX: 0, deltaY })
+    const fold = "[data-fold-line]"
+    const heading = "document.querySelector('[data-fold-line]')"
+    const top = heading + ".getBoundingClientRect().top"
+    const settled = async () => {
+      await pageIdle(page)
+      await evaluate("Promise.allSettled(document.querySelector('[data-turn-fold] > [data-collapse]').getAnimations().map(a => a.finished)).then(() => true)")
+      await pageIdle(page)
+    }
+    const checkFold = async (style) => {
+      await until(heading + "?.innerText.includes('47 Fins')", "47 reports behind one heading")
+      await settled()
+      assert.equal(await evaluate("!!document.querySelector('[data-chat-style=console]')"), style === "console")
+      assert.ok(await evaluate(viewport + ".innerText.includes('The retry test failed')"), "a failure stays outside the fold")
+      if (style === "phone") assert.ok(await evaluate(heading + ".offsetHeight >= 44"))
+      const start = await evaluate(top)
+      const toggle = async (keyboard) => {
+        if (keyboard) {
+          await evaluate(heading + ".focus()")
+          await send("Input.dispatchKeyEvent", { type: "keyDown", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, text: "\r" })
+          await send("Input.dispatchKeyEvent", { type: "keyUp", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13 })
+        } else await press(page, fold, { touch: style === "phone" })
+      }
+      for (const keyboard of [false, true]) {
+        await toggle(keyboard)
+        await until(heading + ".getAttribute('aria-expanded') === 'true'", "open reports")
+        await evaluate("openCheck.update()")
+        await until(viewport + ".innerText.includes('Update " + (keyboard ? 3 : 2) + "')", "the update arrived")
+        await settled()
+        const opened = await evaluate(top)
+        if (!keyboard) await capture(style + "-reports.png")
+        assert.ok(Math.abs(opened - start) < 1, style + " opening keeps the heading on screen")
+        await toggle(keyboard)
+        await until(heading + ".getAttribute('aria-expanded') === 'false'", "closed reports")
+        await settled()
+        assert.ok(Math.abs(await evaluate(top) - start) < 1, style + " closing keeps the heading on screen")
+      }
+      await toggle(false)
+      await settled()
+      await wheel(420)
+      await until(top + " < -100", "the reader can scroll away")
+      await pageIdle(page)
+      const moved = await evaluate(top)
+      await evaluate("openCheck.update()")
+      await settled()
+      assert.ok(Math.abs(await evaluate(top) - moved) < 1, "updates respect the reader's scroll")
+      const jump = style === "phone" ? ".web-jump[data-shown]" : "[data-transcript-jump]:not([inert]) button"
+      await until(`!!document.querySelector('${jump}')`, "jump to newest")
+      await press(page, jump, { touch: style === "phone" })
+      await until(distance + " <= 1", "back at the end")
+      await evaluate("openCheck.update()")
+      await until(viewport + ".innerText.includes('Update 5')", "a new update arrived")
+      await settled()
+      assert.ok(await evaluate(distance) <= 1, "follow the end again")
+    }
+    await send("Emulation.setDeviceMetricsOverride", { width: 900, height: 760, deviceScaleFactor: 1, mobile: false })
+    await send("Emulation.setTouchEmulationEnabled", { enabled: false })
+    for (const style of ["reader", "console"]) {
+      await navigate(window, new URL("scripts/phone-open.html?burst=" + style, process.env.MAKO_OPEN_URL).href)
+      await checkFold(style)
+    }
+    await send("Emulation.setDeviceMetricsOverride", { width: 393, height: 852, deviceScaleFactor: 3, mobile: true })
+    await send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 })
+    await navigate(window, new URL("scripts/phone-open.html?navigation&turns=260&answer=1000", process.env.MAKO_OPEN_URL).href)
+    // Browser history returns to a visit. Even an identical URL pushed again is a different visit.
+    const first = '[data-thread="00000000-0000-4000-8000-0000000000b2"]'
+    const newest = viewport + "?.innerText.includes('whole of the retry')"
+    await until(`document.querySelector('${first}') !== null`, "list", 30_000)
+    await tap(first)
+    await until(newest, "newest")
+    await pageIdle(page)
+    await evaluate("document.querySelector('textarea').focus()")
+    await page.insertText("A draft")
+    await evaluate("document.querySelector('textarea').blur()")
+    await pageIdle(page)
+    await wheel(-900)
+    await until(viewport + ".hasAttribute('data-reading-anchor') && !" + viewport + ".hasAttribute('data-input-settling')", "reading")
+    await pageIdle(page)
+    const before = await evaluate(distance)
+    assert.ok(before > 800)
+    const restored = async () => {
+      await until(newest, "return to the long Thread")
+      await pageIdle(page)
+      assert.ok(Math.abs(await evaluate(distance) - before) < 1, "the same reading position")
+      assert.equal(await evaluate("document.querySelector('textarea').value"), "A draft")
+    }
+    for (let index = 0; index < 4; index++) {
+      await evaluate("history.back()")
+      await until("!document.querySelector('[data-thread-screen]')", "the list again")
+      await evaluate("history.forward()")
+      await restored()
+    }
+    await evaluate("openCheck.visit(true)")
+    await until(viewport + "?.innerText.includes('Review complete')", "the burst")
+    await checkFold("phone")
+    for (const [type, x] of [["touchStart", 5], ["touchMove", 70], ["touchMove", 250], ["touchEnd"]]) {
+      await send("Input.dispatchTouchEvent", { type, touchPoints: x ? [{ x, y: 300 }] : [] })
+    }
+    await restored()
+    await evaluate("openCheck.visit(false)")
+    await pageIdle(page)
+    assert.ok(await evaluate(distance) <= 1, "a new link to the same Thread starts at the end")
+    await evaluate("history.back()")
+    await restored()
     // An Apex from the phone's list, on a Mac and on a machine: cold, its screen's code not yet read and its turns
     // read from its owner, then again from what's held.
     for (const place of ["mac", "machine"]) {
@@ -272,6 +407,9 @@ async function checkOpen() {
           const digest = "[data-phone-digest] > button"
           await until(`document.querySelector(${JSON.stringify(digest)})?.getAttribute('aria-expanded') === 'false'`, `${where}: its digest, folded`)
           assert.match(await evaluate(`document.querySelector(${JSON.stringify(digest)}).innerText`), /\d+ needs? you/, `${where}: its digest's line says what needs the person`)
+          assert.doesNotMatch(await evaluate(`document.querySelector(${JSON.stringify(digest)}).innerText`), /in progress/, "the folded phone digest puts decisions first")
+          assert.ok(await evaluate("document.querySelector('[data-shiver] [data-fin-counts] + span').offsetWidth <= 1"), "no clipped duplicate count")
+          assert.ok(await evaluate("document.querySelector('[data-shiver] [data-stop-all]').offsetHeight >= 44"), "Stop all has a full touch target")
           await tap(digest)
           await until(`document.querySelector(${JSON.stringify(digest)}).getAttribute('aria-expanded') === 'true' && document.querySelector('[data-phone-digest]').innerText.includes('Needs you')`, `${where}: its digest, opened`)
           await capture(`apex-digest-open-${place}.png`)

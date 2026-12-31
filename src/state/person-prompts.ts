@@ -15,7 +15,7 @@ export type PromptAuthors = ReadonlyMap<string, Author>
 export function promptAuthors(requests: readonly LiveRequest[]): PromptAuthors {
   const authors = new Map<string, Author>()
   for (const request of requests) {
-    if (request.continues || request.review || request.goal || request.digest || request.actor?.kind === "service")
+    if (request.quiet || request.joinedInto || request.continues || request.review || request.goal || request.digest || request.actor?.kind === "service")
       authors.set(request.id, "service")
     else if (request.actor?.kind === "agent") authors.set(request.id, "agent")
     else if (request.actor?.kind === "person") authors.set(request.id, request.joined?.length ? "joined" : "person")
