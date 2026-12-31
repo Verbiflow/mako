@@ -54,6 +54,7 @@ export async function checkProjectHistory(own: LiveSnapshot, store: ReturnType<T
   let active = account
   let hosted = false
   let heard = true
+  let emptyPage = false
   let trustAvailable = true
   let fallbackReads = 0
   let project = "github.com/example/project"
@@ -107,7 +108,7 @@ export async function checkProjectHistory(own: LiveSnapshot, store: ReturnType<T
           const data = JSON.stringify({
             ...(newest && { session: { id: found.conversation }, threadId: found.thread, sessionId: found.session }),
             history: { token, before: newest ? { blocks: 1, base: 0 } : null },
-            blocks: [{ type: "text", text: newest ? "MCP newest" : "MCP earlier" }],
+            blocks: emptyPage ? [] : [{ type: "text", text: newest ? "MCP newest" : "MCP earlier" }],
           })
           return { record: randomUUID(), offset: 0, next: null, data }
         } },
@@ -159,30 +160,31 @@ export async function checkProjectHistory(own: LiveSnapshot, store: ReturnType<T
       fallbackReads++
       return undefined
     }
+    const unresolved = /couldn't verify this attachment/
     trustAvailable = false
-    await assert.rejects(read(), /missing or ambiguous/)
+    await assert.rejects(read(), unresolved)
     trustAvailable = true
     peer.generation++
-    await assert.rejects(read(), /missing or ambiguous/)
+    await assert.rejects(read(), unresolved)
     peer.generation--
     const checkUnresolved = async () => {
       rows.push({ ...fork, generation: fork.generation + 1 })
-      await assert.rejects(read(forkRef), /missing or ambiguous/)
+      await assert.rejects(read(forkRef), unresolved)
       rows.pop()
       fork.repository = { url: "https://github.com/example/unrelated" }
-      await assert.rejects(read(forkRef), /missing or ambiguous/)
+      await assert.rejects(read(forkRef), unresolved)
       delete fork.repository
-      await assert.rejects(read(forkRef), /missing or ambiguous/)
+      await assert.rejects(read(forkRef), unresolved)
       fork.repository = machine.repository
       project = "github.com/example/project/subfolder"
-      await assert.rejects(read(forkRef), /missing or ambiguous/)
+      await assert.rejects(read(forkRef), unresolved)
       project = ""
-      await assert.rejects(read(forkRef), /missing or ambiguous/)
+      await assert.rejects(read(forkRef), unresolved)
       project = "github.com/example/project"
     }
     await checkUnresolved()
     rows.pop()
-    await assert.rejects(read(forkRef), /missing or ambiguous/)
+    await assert.rejects(read(forkRef), unresolved)
     rows.push(fork)
     assert.equal(trust.grants.length, 0)
     trust.grants.push(grant)
@@ -197,6 +199,16 @@ export async function checkProjectHistory(own: LiveSnapshot, store: ReturnType<T
     await assert.rejects(history.answer(own.session.id, { action: "export", thread: sibling }), /only message text/)
     await assert.rejects(read(forkRef), /no longer shared/)
     assert.equal(calls.length, 3, "no fallback to the sibling or a copy")
+    duringRead = () => { throw new OwnerUnavailableError(false) }
+    await assert.rejects(read(), /other device.*This device link cannot use a saved copy/)
+    duringRead = () => {}
+    emptyPage = true
+    await assert.rejects(read(), /no user or assistant messages/)
+    emptyPage = false
+    duringRead = () => { peer.generation++ }
+    await assert.rejects(read(), unresolved, "a move during the read withholds the page")
+    peer.generation--
+    assert.equal(calls.length, 6)
     unlistLive([peer.conversation, fork.conversation])
     rows.pop()
     views.delete(fork.conversation)
@@ -208,13 +220,13 @@ export async function checkProjectHistory(own: LiveSnapshot, store: ReturnType<T
     trust.revokes.pop()
     duringRead = () => { trust.revokes.push(revoked) }
     await assert.rejects(read(), needsFiles)
-    assert.equal(calls.length, 5, "revoking access while the page arrives withholds its contents")
+    assert.equal(calls.length, 8, "revoking access while the page arrives withholds its contents")
     duringRead = () => {}
     calls.length = 0
     await assert.rejects(read(), needsFiles)
     trust.revokes.pop()
     peer.generation++
-    await assert.rejects(read(), /missing or ambiguous/)
+    await assert.rejects(read(), unresolved)
     peer.generation--
     assert.equal(fallbackReads, 0, "an attached peer reference cannot search older history or read a backup")
     older = undefined
