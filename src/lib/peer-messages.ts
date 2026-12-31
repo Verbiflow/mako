@@ -1,5 +1,5 @@
 import { FIN_WORD, SHIVER_WORD } from "@mako/host/contracts/agents"
-import { fromAgent } from "@mako/host/contracts/children"
+import { fromAgent, isBrief, YOUR_FINS, YOUR_LEAD, type AgentWords } from "@mako/host/contracts/children"
 import { foldedParts, type LiveRequest } from "@mako/host/contracts/live-conversations"
 
 export interface PeerMessage {
@@ -36,4 +36,15 @@ export function peerMessages(request: LiveRequest, text: string): PeerMessage[] 
     messages.push({ name, body, at })
   }
   return messages
+}
+
+/** Live delivery can disqualify an otherwise ordinary note. Saved history may have only its envelope. */
+export function canFoldDelivery(request: LiveRequest | undefined): boolean {
+  return !request || (request.actor?.kind !== "person" && !request.attachments.length && !request.grants?.length &&
+    !request.interruption && !request.error && request.status !== "uncertain" && request.status !== "failed" && request.status !== "interrupted")
+}
+
+export function finNote(words: AgentWords, raw: string): boolean {
+  return !words.passedOn && !words.reports?.length && !isBrief(raw) &&
+    (words.from === YOUR_LEAD || words.from === YOUR_FINS || /^fin:[\w-]+(?:,|$)/.test(words.from))
 }

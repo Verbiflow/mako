@@ -288,7 +288,7 @@ async function checkOpen() {
     const top = heading + ".getBoundingClientRect().top"
     const settled = async () => {
       await pageIdle(page)
-      await evaluate("Promise.allSettled(document.querySelector('[data-turn-fold] > [data-collapse]').getAnimations().map(a => a.finished)).then(() => true)")
+      await evaluate("Promise.allSettled((document.querySelector('[data-turn-fold] > [data-collapse]')?.getAnimations() ?? []).map(a => a.finished)).then(() => true)")
       await pageIdle(page)
     }
     const checkFold = async (style) => {
@@ -316,14 +316,8 @@ async function checkOpen() {
         if (!keyboard && style === "phone") {
           const report = "document.querySelector('[data-fin-report=done]')"
           const words = report + ".querySelector('[data-fin-report-line]')"
-          const more = report + ".querySelector('[data-fin-report-whole]')"
-          const original = await evaluate(words + ".textContent")
-          const preview = await evaluate(words + ".offsetHeight")
-          await evaluate(more + ".click()")
-          await until(words + ".offsetHeight > " + preview, "the full report")
-          assert.equal(await evaluate(words + ".textContent"), original, "the preview keeps every word")
-          await evaluate(more + ".click()")
-          await until(words + ".offsetHeight === " + preview, "back to the preview")
+          assert.ok(await evaluate(words + ".innerText.endsWith('The retry budget held overnight.')"))
+          assert.equal(await evaluate(words + ".scrollHeight"), await evaluate(words + ".offsetHeight"), "one tap reveals every line")
         }
         assert.ok(Math.abs(opened - start) < 1, style + " opening keeps the heading on screen")
         await toggle(keyboard)
@@ -349,8 +343,8 @@ async function checkOpen() {
       await settled()
       assert.ok(await evaluate(distance) <= 1, "follow the end again")
       if (style === "phone") {
-        const words = "document.querySelector('[data-fin-report=done] [data-fin-report-line]')"
-        const preview = await evaluate(words + ".offsetHeight")
+        await toggle(false)
+        await until(heading + ".getAttribute('aria-expanded') === 'false'", "close before searching")
         // Other reports repeat the same sentences. Search for the unique ending of the first.
         const tail = "The retry budget held overnight."
         await evaluate(`(() => {
@@ -368,10 +362,10 @@ async function checkOpen() {
           const hit = range.getBoundingClientRect()
           const box = line.getBoundingClientRect()
           const screen = ${viewport}.getBoundingClientRect()
-          return hit.height > 0 && hit.top >= box.top + ${preview} && hit.bottom <= box.bottom && hit.top >= screen.top && hit.bottom <= screen.bottom
+          return hit.height > 0 && hit.top >= box.top && hit.bottom <= box.bottom && hit.top >= screen.top && hit.bottom <= screen.bottom
         })()`, "Find reveals a match beyond the two-line preview")
         await evaluate("document.querySelector('[data-transcript-find] [aria-label=\"Close find\"]').click()")
-        await until(words + ".offsetHeight === " + preview, "closing Find restores the preview")
+        await until(heading + ".getAttribute('aria-expanded') === 'true'", "the revealed match stays open")
       }
     }
     await send("Emulation.setDeviceMetricsOverride", { width: 900, height: 760, deviceScaleFactor: 1, mobile: false })
@@ -423,6 +417,40 @@ async function checkOpen() {
     assert.ok(await evaluate(distance) <= 1, "a new link to the same Thread starts at the end")
     await evaluate("history.back()")
     await restored()
+    // Unlike one large digest, real coordination arrives in separate wakes, steers and joined requests.
+    for (const look of ["reader", "console"]) {
+      const url = new URL("scripts/phone-open.html?navigation&turns=40&answer=1&finMessages=" + look, process.env.MAKO_OPEN_URL).href
+      for (const visit of ["initial", "reload"]) {
+        await navigate(window, url)
+        await until("typeof window.openCheck?.visit === 'function'", "the phone fixture")
+        await evaluate("openCheck.visit(true)")
+        await until(viewport + "?.innerText.includes('Both attempts returned receipt 42.')", "the actual answer")
+        const notes = viewport + ".querySelectorAll('[data-phone-fin-fold]')"
+        // Offscreen turns can skip layout. Inspect the unopened DOM without relying on innerText
+        // to include skipped turns or reveal the contents of a closed disclosure.
+        await until(notes + ".length === 6", "the earlier messages and the newest singleton")
+        const visible = await evaluate(`(() => {
+          const copy = ${viewport}.cloneNode(true)
+          for (const closed of copy.querySelectorAll("details:not([open])")) closed.remove()
+          return copy.textContent
+        })()`)
+        for (const words of ["Can a retry charge", "No. The payment provider", "Show me the evidence.", "Open trace", "The audit export failed.", "Should I keep the rollout paused?"])
+          assert.ok(visible.includes(words), look + " " + visit + " keeps " + words)
+        for (const words of ["duplicate charge test", "stale state", "Checking.", "retry queue drained", "Compare both traces", "lease renewal overlaps", "No jobs remain"])
+          assert.ok(!visible.includes(words), look + " " + visit + " folds " + words)
+        assert.equal(await evaluate("!!document.querySelector('[data-chat-style=console]')"), false, "phone uses compact Reader for either preference")
+        assert.equal(await evaluate("[..." + notes + "].some(node => node.open)"), false)
+        const group = notes + "[0]"
+        assert.ok(await evaluate(group + ".querySelector('summary').textContent.includes('3 Fin messages')"))
+        await evaluate(group + ".scrollIntoView({ block: 'center' })")
+        await pageIdle(page)
+        await evaluate(group + ".querySelector('summary').click()")
+        await until(group + ".innerText.includes('Logs matched')", "one tap reveals the separate summaries")
+        await evaluate("openCheck.update()")
+        await until(viewport + ".textContent.includes('Update 2')", "the next live reply")
+        assert.ok(await evaluate(group + ".open"), "live append keeps the explicit choice")
+      }
+    }
     // An Apex from the phone's list, on a Mac and on a machine: cold, its screen's code not yet read and its turns
     // read from its owner, then again from what's held.
     for (const place of ["mac", "machine"]) {

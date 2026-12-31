@@ -7,18 +7,19 @@ import { Prose } from "./markdown"
 import { useTranscriptSource } from "./source-context"
 import { cn } from "@/lib/utils"
 import { formatTime } from "@/lib/format"
-import { foldPeers, type PeerMessage } from "@/lib/peer-messages"
+import { PhoneFinFold } from "./phone-fin-fold"
+import { canFoldDelivery, foldPeers, type PeerMessage } from "@/lib/peer-messages"
 import type { LiveRequest } from "@/lib/types"
 import { setTurnFoldOpen, turnFoldKey, useTurnFolds } from "@/state/turn-folds"
 
-export function PeerMessages({ messages, request }: { messages: PeerMessage[]; request: LiveRequest }) {
+export function PeerMessages({ id, messages, request, within }: { id: string; within?: boolean; messages: PeerMessage[]; request: LiveRequest }) {
   const source = useTranscriptSource()
   const key = turnFoldKey(source.liveId ?? source.threadPath, `peers:${request.id}`, 0)
   const open = useTurnFolds((state) => state.open.has(key))
   const compact = useContext(CompactPresentationContext)
   const phone = compact?.navigator === false
   const consoleLook = useContext(ChatStyleContext) === "console" && !compact
-  const fold = foldPeers(request, messages, consoleLook)
+  const fold = !phone && foldPeers(request, messages, consoleLook)
   const rows = (
     <div className="flex min-w-0 flex-col gap-1 text-ui">
       {messages.map(({ name, body, at }, index) => (
@@ -36,6 +37,10 @@ export function PeerMessages({ messages, request }: { messages: PeerMessage[]; r
       </details>
     </div>
   )
+  if (phone && !within && canFoldDelivery(request)) {
+    const title = messages.length === 1 ? "Message from " + messages[0]!.name : messages.length + " messages from " + messages[0]!.name
+    return <PhoneFinFold id={id} title={title}>{rows}</PhoneFinFold>
+  }
   if (!fold) return rows
   return (
     <details data-peer-messages open={open} onToggle={(event) => setTurnFoldOpen(key, event.currentTarget.open)}>

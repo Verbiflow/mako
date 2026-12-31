@@ -11,9 +11,10 @@ import { useAcpConversation } from "@/state/acp-state"
 import { acpStore } from "@/state/acp"
 import { openFinInApex, threadChildren, useApexTitle, useThreadFin } from "@/state/apex-fins"
 import { scrollShiverNeedsIntoView } from "@/state/shiver-card-view"
-import { asked, asksPerson, reportsPhrase, reportStays, said } from "@/lib/fin-report-words"
+import { asked, asksPerson, reportsPhrase, reportStays, routineFinReport, said } from "@/lib/fin-report-words"
 import { Collapse } from "@/components/ui/collapse"
 import { CompactPresentationContext } from "@/components/transcript/compact-presentation"
+import { PhoneFinFold } from "./phone-fin-fold"
 import { FoldLine } from "@/components/transcript/fold-line"
 import { setTurnFoldOpen, turnFoldKey, useTurnFolds } from "@/state/turn-folds"
 import { useWakeReports, type WakeReport } from "@/components/transcript/use-wake-reports"
@@ -29,12 +30,28 @@ function artifactName(artifact: NonNullable<FinReportCard["artifacts"]>[number])
  * The same two forms a turn's own wake takes (`turnRows`): what needs someone as its own block, the rest behind one
  * line that opens onto each Fin's message.
  */
-export const FinReports = memo(function FinReports({ reports: sent, timestamp }: { reports: readonly FinReportCard[]; timestamp?: number }) {
+export const FinReports = memo(function FinReports({ reports: sent, timestamp, within, id }: { id?: string; within?: boolean; reports: readonly FinReportCard[]; timestamp?: number }) {
   const source = useTranscriptSource()
   // Kept where a turn's own fold keeps it (`turn-folds.ts`), by the first report the wake carried, so it comes back as it was left.
   const foldKey = turnFoldKey(source.liveId ?? source.threadPath, `reports:${sent[0]?.report ?? ""}`, 0)
   const shown = useTurnFolds((state) => state.open.has(foldKey))
   const reports = useWakeReports(sent)
+  const phone = use(CompactPresentationContext)?.navigator === false
+  if (phone) {
+    const quiet = reports.filter(({ card, open }) => routineFinReport(card) && !open)
+    const cards = quiet.map(({ card }) => card)
+    const content = cards.map((card) => <FinReport key={card.report} card={card} timestamp={timestamp} />)
+    return (
+      <div data-fin-reports={reports.length} className="flex flex-col gap-2">
+        {reports.filter(({ card, open }) => !routineFinReport(card) || open).map((report) =>
+          asksPerson(report.card) ? <ReportLine key={report.card.report} report={report} /> : <ReportBlock key={report.card.report} card={report.card} timestamp={timestamp} />
+        )}
+        {within ? content : cards.length ? (
+          <PhoneFinFold id={id ?? cards[0]!.report} title={reportsPhrase(cards)}>{content}</PhoneFinFold>
+        ) : null}
+      </div>
+    )
+  }
   const standing = reports.filter((report) => reportStays(report.card, report.open))
   const folded = reports.filter((report) => !reportStays(report.card, report.open))
   return (
@@ -73,7 +90,7 @@ export const ReportLine = memo(function ReportLine({ report }: { report: WakeRep
   const { card, waits, answered } = report
   const source = useTranscriptSource()
   const routed = use(RoutedOpenContext)
-  const [whole, setWhole] = useState(false)
+  const [whole, setWhole] = useState(use(CompactPresentationContext)?.navigator === false)
   // Its Fin is looked up when the name is pressed, from what the window holds then.
   const openFin = () => {
     const state = acpStore.get()
@@ -142,8 +159,7 @@ export const FinReport = memo(function FinReport({ card, timestamp, block }: { c
   const routed = use(RoutedOpenContext)
   // A short message can still wrap past four lines on a phone. Never clip text without a way to read it.
   const phone = use(CompactPresentationContext)?.navigator === false
-  const routine = !card.decides && !card.waiting && !card.forPerson && !card.apex && (card.status === "progress" || card.status === "done")
-  const preview = card.line.length > LONG_REPORT && (phone ? routine : block)
+  const preview = !phone && block && card.line.length > LONG_REPORT
   const made = (card.artifacts ?? []).filter((artifact) => artifact.kind === "pull-request" || artifact.kind === "link")
   return (
     <div data-fin-report={card.status} data-fin={card.fin} data-report-block={block ? "" : undefined} className={cn("flex w-full gap-2.5", block ? "items-start" : "items-end justify-end")}>
@@ -171,7 +187,7 @@ export const FinReport = memo(function FinReport({ card, timestamp, block }: { c
             </time>
           ) : null}
         </p>
-        {card.line ? <p data-fin-report-line className={cn("mt-0.5 text-prose leading-[1.6] text-foreground [overflow-wrap:anywhere]", preview && !whole && (phone && !block ? "line-clamp-2" : "line-clamp-4"))}>{card.line}</p> : null}
+        {card.line ? <p data-fin-report-line className={cn("mt-0.5 text-prose leading-[1.6] text-foreground [overflow-wrap:anywhere]", preview && !whole && "line-clamp-4")}>{card.line}</p> : null}
         {preview ? (
           <button type="button" data-fin-report-whole aria-label={`${whole ? "Show less" : "Show all"} from ${card.name}`} aria-expanded={whole} onClick={() => setWhole((value) => !value)} className="pressable mt-0.5 text-label text-faint hover:text-foreground">
             {whole ? "Show less" : "Show all"}

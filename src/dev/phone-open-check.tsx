@@ -28,6 +28,7 @@ import { readingsStore } from "@/web-client/probe"
 import { syncingStore } from "@/web-client/syncing"
 import { applyTheme } from "@/web-client/theme"
 import { listedFacts, type WebSession } from "@/web-client/threads"
+import { phoneFinMessages } from "./phone-fin-messages"
 import { fixtureHarnesses } from "./harness-fixtures"
 import { installMockBridge } from "./mock-bridge"
 import "../web-client/style.css"
@@ -180,6 +181,10 @@ if (search.has("navigation") || style) {
     ...snapshot, session: { ...snapshot.session, id: other.conversation, title: "Review the changes" },
     requests: [{ id: requestId(7004), text, attachments: [], status: "completed" }],
     blocks: [{ type: "user", text, requestId: requestId(7004) }, { type: "text", text: "Review complete." }],
+  }
+  if (search.has("finMessages")) {
+    prefsStore.set({ chatStyle: search.get("finMessages") === "console" ? "console" : "reader" })
+    burst = { ...burst, ...phoneFinMessages() }
   }
   mock.setLiveSnapshot(burst)
   if (style) {

@@ -1,4 +1,8 @@
-import { memo } from "react"
+import type { LiveRequest } from "@/lib/types"
+import { canFoldDelivery, finNote } from "@/lib/peer-messages"
+import { CompactPresentationContext } from "./compact-presentation"
+import { PhoneFinFold } from "./phone-fin-fold"
+import { memo, use } from "react"
 import { isBrief, YOUR_LEAD, YOUR_FINS, type AgentWords } from "@mako/host/contracts/children"
 import { FIN_WORD, STARTED_IT } from "@mako/host/contracts/agents"
 import { AgentAvatar } from "@/components/transcript/message-avatar"
@@ -17,7 +21,8 @@ import { useAcpConversation } from "@/state/acp-state"
  * wake carries them as data. Read from their header, so live and saved draw
  * the same card.
  */
-export const AgentWordsCard = memo(function AgentWordsCard({ words, raw, timestamp }: { words: AgentWords; raw: string; timestamp?: number }) {
+export const AgentWordsCard = memo(function AgentWordsCard({ id, words, raw, timestamp, request, within }: { id?: string; request?: LiveRequest; within?: boolean; words: AgentWords; raw: string; timestamp?: number }) {
+  const phone = use(CompactPresentationContext)?.navigator === false
   const source = useTranscriptSource()
   const apexTitle = useApexTitle(source.liveId, source.threadPath)
   const apexHarness = useApexHarness(source.liveId, source.threadPath)
@@ -27,8 +32,9 @@ export const AgentWordsCard = memo(function AgentWordsCard({ words, raw, timesta
   const name = from === YOUR_LEAD ? (apexTitle ?? STARTED_IT) : from === YOUR_FINS ? `its ${FIN_WORD}s` : from
   const kind = passedOn ? "Passed on" : from === YOUR_FINS ? "Reports" : isBrief(raw) ? "Brief" : "Message"
   // A wake's reports are the Fins' own messages; the words around them are their lead's to read, not the person's.
-  if (words.reports?.length) return <FinReports reports={words.reports} timestamp={timestamp} />
-  return (
+  const fold = phone && !within && canFoldDelivery(request)
+  if (words.reports?.length) return <FinReports id={id} reports={words.reports} timestamp={timestamp} within={phone && !fold} />
+  const card = (
     <div data-agent-words={kind} className="bg-shell/55 px-4 py-3">
       <div className="flex items-center gap-2 text-label text-faint">
         <AgentAvatar harness={harness} kind={from === YOUR_LEAD ? "thread" : "fin"} label={name} className="bg-surface" />
@@ -49,6 +55,9 @@ export const AgentWordsCard = memo(function AgentWordsCard({ words, raw, timesta
       ) : null}
     </div>
   )
+  if (!id || !fold || !finNote(words, raw)) return card
+  const sender = name.split(",")[0]!.replace(/^fin:/, "")
+  return <PhoneFinFold id={id} title={from === YOUR_FINS ? "Fin updates" : "Message from " + sender}>{card}</PhoneFinFold>
 })
 
 /** The harness of the Fin of this Thread named `name`, for its avatar on what it wrote. */

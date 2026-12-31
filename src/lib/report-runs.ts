@@ -1,8 +1,9 @@
 import type { FinReportCard } from "@mako/host/contracts/fin-reports"
 import { agentWords } from "@mako/host/contracts/children"
-import type { ChatMessage } from "@/lib/types"
+import { canFoldDelivery, finNote } from "@/lib/peer-messages"
+import type { ChatMessage, LiveRequest } from "@/lib/types"
 import { isContinuation, isInterruptedNote, type Exchange } from "@/lib/exchanges"
-import { runPhrase } from "@/lib/fin-report-words"
+import { routineFinReport, runPhrase } from "@/lib/fin-report-words"
 import { textOf } from "@/lib/format"
 import { stillDrawn } from "@/lib/turn-rows"
 import { foldedPromptParts, savedMakoPrompt } from "@/state/prompt-delivery"
@@ -67,6 +68,30 @@ function readReportTurn(exchange: Exchange): readonly FinReportCard[] | undefine
   return cards
 }
 
+const phoneCounts = new WeakMap<Exchange, number>()
+
+/** A phone groups only consecutive, self-contained agent messages. Even a short answer is an answer. */
+function phoneMessageCount(exchange: Exchange, request: LiveRequest | undefined): number {
+  if (!canFoldDelivery(request) || (request && request.status !== "completed")) return 0
+  const held = phoneCounts.get(exchange)
+  if (held !== undefined) return held
+  const count = countMessages(exchange)
+  phoneCounts.set(exchange, count)
+  return count
+}
+
+function countMessages(exchange: Exchange): number {
+  const prompt = exchange.prompt
+  if (!prompt || exchange.unloaded !== undefined || exchange.run || exchange.refused || exchange.opener || exchange.direct ||
+    exchange.system.length || exchange.response.length || prompt.steeringFor || prompt.error || prompt.blocks.some((block) => block.type !== "text")) return 0
+  const raw = textOf(prompt.blocks)
+  if (foldedPromptParts(raw) || isContinuation(prompt) || savedMakoPrompt(raw)) return 0
+  const words = agentWords(raw)
+  if (!words) return 0
+  if (words.reports?.length) return words.reports.every(routineFinReport) ? words.reports.length : 0
+  return finNote(words, raw) ? 1 : 0
+}
+
 /**
  * `exchanges` with each run of report turns as one exchange (`Exchange.run`): the turns between two of the
  * person's messages that exist only because their Fins reported (`reportTurn`), `RUN_TURNS` or more in a row, so
@@ -81,7 +106,8 @@ function readReportTurn(exchange: Exchange): readonly FinReportCard[] | undefine
  * first given while that turn is still in it, so earlier history arriving above it remounts nothing. With no run
  * the list given is the list returned.
  */
-export function foldReportRuns(exchanges: Exchange[], stands: (exchange: Exchange) => boolean, previous: readonly Exchange[] = []): Exchange[] {
+export function foldReportRuns(exchanges: Exchange[], stands: (exchange: Exchange) => boolean, previous: readonly Exchange[] = [], phoneRequest?: (id: string | undefined) => LiveRequest | undefined): Exchange[] {
+  let count = 0
   let folded: Exchange[] | undefined
   let held: Map<string, Exchange> | undefined
   const close = (start: number, end: number) => {
@@ -96,25 +122,28 @@ export function foldReportRuns(exchanges: Exchange[], stands: (exchange: Exchang
     }
     const turns = exchanges.slice(start, end)
     const before = turns.map((turn) => held!.get(turn.id)).find((run) => run !== undefined)
-    if (before?.run && before.run.turns.length === turns.length && before.run.turns.every((turn, index) => turn === turns[index])) {
+    if (before?.run && Boolean(before.run.phone) === Boolean(phoneRequest) && before.run.turns.length === turns.length && before.run.turns.every((turn, index) => turn === turns[index])) {
       folded.push(before)
       return
     }
-    const cards = turns.flatMap((turn) => reportTurn(turn) ?? [])
+    const cards = phoneRequest ? [] : turns.flatMap((turn) => reportTurn(turn) ?? [])
     const id = before && turns.some((turn) => turn.id === before.id) ? before.id : turns[0]!.id
-    folded.push({ id, run: { turns, cards, label: runPhrase(cards) }, response: [], system: [], timestamp: turns[0]!.timestamp })
+    folded.push({ id, run: { turns, cards, label: phoneRequest ? count + " Fin messages" : runPhrase(cards), ...(phoneRequest && { phone: true }) }, response: [], system: [], timestamp: turns[0]!.timestamp })
   }
   let start = -1
   const newest = exchanges.length - 1
   for (let index = 0; index < exchanges.length; index++) {
     const exchange = exchanges[index]!
-    const member = index < newest && reportTurn(exchange) !== undefined && !stands(exchange)
+    const messages = phoneRequest ? phoneMessageCount(exchange, phoneRequest(exchange.prompt?.requestId)) : 0
+    const member = (phoneRequest ? messages > 0 : index < newest && reportTurn(exchange) !== undefined) && !stands(exchange)
     if (member) {
       if (start < 0) start = index
+      count += messages
       continue
     }
     if (start >= 0) close(start, index)
     start = -1
+    count = 0
     folded?.push(exchange)
   }
   if (start >= 0) close(start, exchanges.length)
