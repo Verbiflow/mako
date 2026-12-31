@@ -1,8 +1,7 @@
 import assert from "node:assert/strict"
-import { mkdtempSync, rmSync } from "node:fs"
+import { mkdtempSync, readFileSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { CONTEXT_COMPACTED } from "@mako/host/contracts/native-activity"
 import { makoNote } from "@mako/host/conversations/mako-note"
 import { peerScope, ProjectPeers, projectNotice } from "@mako/host/conversations/project-peers"
 import { AgentsWorld } from "./lib/agents-world.ts"
@@ -70,12 +69,21 @@ try {
   await world.settle()
   assert.ok(world.prompts.at(-1)!.text.includes(preview.text))
   assert.equal(preview.submit(), false)
-  world.live.observe({ type: "live-update", id: project.conversation, update: { kind: "event", label: CONTEXT_COMPACTED } })
+  // Exercise actual note recovery. The person's prompt survives compaction, the separate mail excerpt does not.
+  for (const used of [300_000, 20_000])
+    world.live.observe({ type: "live-session", session: { ...world.live.session(project.conversation)!, usage: { used, size: 1_000_000 } } })
+  const checkNotes = () => {
+    const notes = readFileSync(join(root, "user", "apexes", grant.threadId, "NOTES.md"), "utf8")
+    assert.match(notes, /Check the renderer directly/)
+    assert.ok(!notes.includes(finding))
+  }
+  checkNotes()
   await world.restart()
   mail.close()
   mail = new ProjectPeers(path)
   world.say(project.conversation, "Review the result.")
   await world.settle()
+  checkNotes()
   assert.equal(world.prompts.length, 4)
   assert.equal(world.prompts.filter(row => row.text.includes(finding)).length, 1)
   assert.equal(mail.read(peerScope(grant, view)).messages[0]?.text, finding)
