@@ -197,6 +197,22 @@ async function check() {
   console.log("A chart shown again while its read was out, refused after the repair completed, draws by itself")
 
   const retryImage = `document.querySelector('[data-inline-file-preview] button[aria-label^="Retry preview"]')`
+  await openChart("", `(() => {
+    const read = window.mako.readLiveFile
+    window.__fileReads = 0
+    window.mako.readLiveFile = async (...args) => {
+      const file = await read(...args)
+      if (++window.__fileReads !== 1) return file
+      return { ...file, thumbnailUrl: file.previewUrl, previewUrl: undefined }
+    }
+    return true
+  })()`)
+  await until(`Boolean(${retryImage})`, "a thumbnail alone offers retry in a full preview")
+  assert.equal(await evaluate("window.__fileReads"), 1)
+  await evaluate(`${retryImage}.click(), true`)
+  await until(drawn, "retry draws the original after a thumbnail-only reply")
+  assert.equal(await evaluate("window.__fileReads"), 2, "retry bypasses the cached thumbnail")
+
   await openChart("&missing-chart")
   await until(`Boolean(${retryImage})`, "a missing copy has an inline retry")
   await evaluate("window.awayScene.repaired(), true")
