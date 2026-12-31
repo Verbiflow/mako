@@ -421,7 +421,7 @@ async function check() {
     await until(`!document.querySelector("[data-expanded-file-preview]")`, "the viewer closed")
     assert.equal(await evaluate("visualViewport.scale"), 1)
     await load("/scripts/media-shelf-browser.html?scene=phone-collections", 390, 844, true)
-    await until('document.querySelectorAll("figure [data-media-tile] img").length === 2', "two captioned thumbnails")
+    await until('document.querySelectorAll("figure[data-copy-file] > [data-media-tile] img").length === 2', "two captioned thumbnails")
     const captions = await evaluate('Array.from(document.querySelectorAll("figcaption"), node => node.lastChild.textContent)')
     assert.deepEqual(captions, ["Sign-in keeps its own layout.", "The new invoice button is on the right.", "Screens after the navigation change."])
     await until('document.querySelector("[data-inline-media=video] video")?.preload === "none"', "a video waits for play without a poster")

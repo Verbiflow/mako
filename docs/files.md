@@ -184,7 +184,9 @@ outside the content so they leave its own buttons usable. Portrait previews take
 of the small viewport height. Inline videos wait for play before requesting metadata and
 video tiles without a poster show a play control instead of decoding a frame. Small sets of
 captioned photos pair thumbnails with their own captions. Pictures stay on their side of an
-intervening document, and a group heading stays with the group.
+intervening document, and a group heading stays with the group. When a phone browser lacks
+`moveBefore`, a standalone page goes full screen in a native dialog around the same sandboxed
+frame. Closing the dialog returns to the running page.
 
 A page in an answer keeps its running document when opened full screen or in a tab in the same pane
 on browsers with `moveBefore`. Its inline box holds the reading position. The tab still asks the owner

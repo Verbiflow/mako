@@ -12,7 +12,7 @@ import { MediaUnavailable } from "../src/components/transcript/media-preview"
 const missing = "/tmp/mako-control-artifacts/shot.png"
 const tile = { kind: "tile", aspect: 16 / 10 } as const
 const draw = (error: string, path = missing) => renderToStaticMarkup(
-  <InlineMedia hostRef={createRef()} path={path} name="Sign-in page: headline" format="image" error={error} tile={tile} openPath={path} onRetry={() => {}} onMediaError={() => {}} />,
+  <InlineMedia phone={false} hostRef={createRef()} path={path} name="Sign-in page: headline" format="image" error={error} tile={tile} openPath={path} onRetry={() => {}} onMediaError={() => {}} />,
 )
 
 const gone = draw(`No file at ${missing}`)
@@ -35,7 +35,7 @@ assert.doesNotMatch(named, /<bdi>/, "a reason that names the file isn't followed
 // grid it draws the tile's thumbnail. A picture the host offers no rendition of draws as it is.
 const large = { path: "shot.png", contents: "", size: 1, binary: true, truncated: false, mimeType: "image/png", previewUrl: "mako-file://asset/p/s/shot.png", thumbnailUrl: "mako-file://asset/p/s/shot.png?rendition=thumbnail", width: 3840, height: 2160 }
 const picture = (file: typeof large | Omit<typeof large, "thumbnailUrl">, grid?: typeof tile) => renderToStaticMarkup(
-  <InlineMedia hostRef={createRef()} path="shot.png" name="shot.png" format="image" file={file} tile={grid ?? null} onRetry={() => {}} onMediaError={() => {}} />,
+  <InlineMedia phone={false} hostRef={createRef()} path="shot.png" name="shot.png" format="image" file={file} tile={grid ?? null} onRetry={() => {}} onMediaError={() => {}} />,
 )
 const sources = (html: string) => [...html.matchAll(/<img[^>]* src="([^"]+)"/g)].map((match) => match[1])
 assert.deepEqual(sources(picture(large)), ["mako-file://asset/p/s/shot.png?rendition=thumbnail"], "alone, at one pixel to a point: the rendition that fills a 30rem box")
@@ -43,5 +43,13 @@ assert.match(picture(large), /aspect-ratio:3840 \/ 2160/, "in the picture's own 
 assert.deepEqual(sources(picture(large, tile)), ["mako-file://asset/p/s/shot.png?rendition=thumbnail"])
 const { thumbnailUrl: _none, ...small } = large
 assert.deepEqual(sources(picture({ ...small, width: 800, height: 500 })), ["mako-file://asset/p/s/shot.png"])
+
+const clip = { ...small, path: "clip.mp4", mimeType: "video/mp4", previewUrl: "mako-file://asset/p/s/clip.mp4" }
+const posterless = (phone: boolean) => renderToStaticMarkup(
+  <InlineMedia phone={phone} hostRef={createRef()} path={clip.path} name={clip.path} format="video" file={clip} tile={tile} onRetry={() => {}} onMediaError={() => {}} />,
+)
+assert.match(posterless(false), /clip.mp4#t=0.5/, "desktop still decodes a frame")
+assert.doesNotMatch(posterless(true), /<video|clip.mp4#t=/, "a phone tile needs no video request")
+assert.match(posterless(true), /aria-label="Open clip.mp4"/)
 
 console.log("media unavailable: ok")

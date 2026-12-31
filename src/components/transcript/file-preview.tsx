@@ -221,7 +221,7 @@ export function InlineFilePreview({
   const openInGallery = useGalleryItem(galleryItem)
   const disclosure = compactPage ? (
     <button data-page-toggle={spelled} type="button" aria-expanded={!deferred} onClick={() => setShownPage(deferred ? pageKey : undefined)}
-      className="not-prose pressable my-2 flex min-h-11 w-full items-center gap-2 rounded-lg bg-fill-hover px-3 text-left text-ui">
+      className="not-prose pressable my-2 flex min-h-11 w-full items-center gap-2 bg-fill-hover px-3 text-left text-ui">
       <FileIcon path={name} className="size-4 shrink-0 text-muted-foreground" />
       <span className="min-w-0 flex-1 truncate font-medium">{name}</span>
       <span className="text-label text-muted-foreground">{deferred ? "Preview" : "Hide"}</span>

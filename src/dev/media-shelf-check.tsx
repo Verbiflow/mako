@@ -204,7 +204,7 @@ const entries = (scenes.get(params.get("scene") ?? "uncited") ?? scenes.get("unc
 const exchanges = toExchanges(foldTools(entriesToMessages(entries, { kind: "saved", provider: "claude", path: "/fixture/media-shelf.jsonl" }).messages))
 
 /** These are independent component inputs. A real show normally gives either a title or captions. */
-function PhoneCollections() {
+export function PhoneCollections() {
   return (
     <div className="overflow-auto">
       <TranscriptAttachments

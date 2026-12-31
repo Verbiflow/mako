@@ -241,7 +241,7 @@ async function check() {
     }
   }
   /** The page's own frame, to read what it got. */
-  const inside = (code) => {
+  const inside = async (code) => {
     const frames = contents.mainFrame.framesInSubtree.filter((frame) => frame !== contents.mainFrame)
     if (frames.length !== 1) throw new Error(`${frames.length} page frames`)
     return frames[0].executeJavaScript(code)
@@ -405,17 +405,24 @@ async function check() {
   assert.equal(pageReads, before)
   assert.equal(contents.mainFrame.framesInSubtree.length, 1)
   const tap = (selector) => press(contents, selector, { touch: true })
-  await tap("[data-page-toggle]")
-  await until("window.__pageAssets?.done", "the requested phone page loads", inside)
-  assert.equal(pageReads, before + 1)
-  await inside("document.getElementById('count').click()")
-  await tap('[data-inline-page] button[title="Full screen"]')
-  await until('!!document.querySelector("[data-phone-viewer] iframe")', "full screen on a phone")
-  await tap('[aria-label="Close preview"]')
-  await until('!!document.querySelector("[data-inline-page] iframe")', "the page returns inline")
-  assert.equal(await inside("document.getElementById('count').textContent"), "REV-B 1")
-  await tap("[data-page-toggle]")
-  await until('!document.querySelector("iframe")', "Hide retires the page")
+  for (const native of [false, true]) {
+    // Exercise the same fallback as WebKit in this throwaway renderer.
+    if (native) await evaluate("Reflect.deleteProperty(Element.prototype, 'moveBefore')")
+    await tap("[data-page-toggle]")
+    await until("window.__pageAssets?.done", "the requested phone page loads", inside)
+    if (!native) assert.equal(pageReads, before + 1)
+    await inside("document.getElementById('count').click()")
+    await tap('[data-inline-page] button[title="Full screen"]')
+    const full = native ? "dialog:modal" : "[data-phone-viewer]"
+    await until(`!!document.querySelector("${full} iframe")`, "full screen on a phone")
+    assert.equal(await inside("document.getElementById('count').textContent"), "REV-B 1")
+    await tap(`${full} [aria-label="Close preview"]`)
+    await until(`!document.querySelector("${full}")`, "the phone viewer closes")
+    await until('!!document.querySelector("[data-inline-page] iframe")', "the page returns inline")
+    assert.equal(await inside("document.getElementById('count').textContent"), "REV-B 1")
+    await tap("[data-page-toggle]")
+    await until('!document.querySelector("iframe")', "Hide retires the page")
+  }
   server.close()
   console.log(`Page assets: a page linked with a query loads its JSON, model, modules (one through a link into its project), picture and WebAssembly inline, through a window and through the gateway, with WebGPU there, nothing outside its project, no light strip at its edge, and the same page in a tab (shots in ${shots})`)
 }
