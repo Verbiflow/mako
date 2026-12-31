@@ -225,6 +225,22 @@ and paragraphs, a server's or a hook's settings), never a line diff.
 
 ### 5. Rules and memory follow the account
 
+Settings › Rules & memory groups standing rules by reader. Personal rules apply across projects.
+A project can have both rules for your Threads and rules for every Thread there. “Shared” describes
+readers in that project. It does not publish rules to other accounts or change repository files.
+Role rules apply across projects to Fins, Threads that start Fins and Apexes. Their fields save on blur.
+
+Saved lessons list topics agents can recall from scoped MEMORY.md files. A quoted correction and the
+Thread that saved it may only be available on the device where it was recorded. An Apex’s Learned
+entries are different. They remain part of its own RULES.md. Its Fins read FIN-RULES.md. Moving the
+Thread carries these files and NOTES.md, which holds working notes outside this editor. Repository
+instructions such as AGENTS.md and the optional copy of global instruction files to cloud machines
+are separate from account rules.
+
+Settings labels known unmatched projects as device-only. The absence of that label is not a delivery
+receipt. An offline edit may reach another device later. A Thread receives changed standing rules with
+its next message after the change arrives. Forget removes a lesson from recall, leaving earlier messages intact.
+
 A signed-in device keeps scoped Markdown, the `rule-layers.json` compatibility copy and its sync journal under
 `rules/<hash of cloud origin and account ID>/`. Signing out returns to the separate local files. Older files with
 no recorded owner stay there, including unsent edits. Signing back in to the same account restores its own edits,
@@ -257,7 +273,7 @@ later edit winning by `applyPreferenceWrites`, `null` for one removed:
 | `memory:<id>` | one lesson (`AccountMemory`: scope, project, topic, lesson, savedAt, confirmedAt, by) |
 
 `<project>` is `projectKey`: `github.com/<owner>/<name>` lowercased, then the folder inside the repository. A folder
-with no GitHub remote keeps its rules on its device. Role rules for Fins and Apexes (`fins.forFins`,
+with no GitHub remote keeps its rules on its device. Role rules (`fins.forFins`, `fins.forLeads`,
 `fins.forApexes`) are already account preferences and stay there.
 
 **API.** `GET /v1/accounts/<id>/rules` answers `{rules, revision}`; `PATCH` with `{rules}` keeps each entry that's a
