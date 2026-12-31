@@ -46,3 +46,9 @@ export function mediaForContentType(
             : undefined
   return media ? { media, mimeType } : undefined
 }
+
+/** Offer the same smaller sizes for a signed picture whether it came from a workspace or a retained show. */
+export function imageThumbnail(previewUrl: string, mimeType: string | undefined, size?: { width?: number; height?: number }) {
+  if (Math.max(size?.width ?? 0, size?.height ?? 0) <= 960 || mimeType === "image/svg+xml" || mimeType === "image/gif") return
+  return { thumbnailUrl: `${previewUrl}?rendition=thumbnail` }
+}

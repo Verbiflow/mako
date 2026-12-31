@@ -2,7 +2,7 @@ import { openStaged, REATTACH } from "../base/staged-attachments.js"
 import type { Git } from "@mako/git"
 import { confinedRoots, openConfined, type KeptFile } from "./confined-read.js"
 import { diagnosticFormat, officeFormat } from "../contracts/file-preview.js"
-import { fileContentType, mediaForContentType } from "./file-media.js"
+import { fileContentType, imageThumbnail, mediaForContentType } from "./file-media.js"
 import type { ArtifactPreviews } from "./artifact-previews.js"
 import { fileIdentity, filePreviewUrl } from "./file-previews.js"
 import { mediaDimensions } from "./media-dimensions.js"
@@ -56,9 +56,6 @@ type FileReadOptions = { relativeTo?: "cwd"; dataDir?: ConversationDataDir; prev
  * gateway reads the Thread's files, and nothing else is read or signed for it.
  */
 export const OUTSIDE_THREAD_WORDS = localWords("It's outside this Thread's folders, so it's only opened on the Mac it's on.")
-/** Larger than this on its longer side, a picture gets a thumbnail for grid tiles; smaller, the tile draws it. */
-const THUMBNAIL_ABOVE = 960
-
 /** How long a conversation's folder index is kept, and its folder watched, after the last look at it. */
 const INDEX_KEPT_MS = 3 * 60_000
 /** Conversation folders whose indexes are kept at once. */
@@ -242,7 +239,6 @@ export class WorkspaceFiles {
       const previewUrl = filePreviewUrl(absolute, identity)
       const visual = media?.media === "image" || media?.media === "video"
       const size = visual ? await this.dimensions(absolute, prefix, info.size, mimeType, held) : undefined
-      const large = size && Math.max(size.width, size.height) > THUMBNAIL_ABOVE && mimeType !== "image/svg+xml" && mimeType !== "image/gif"
       return {
         path,
         contents: "",
@@ -255,7 +251,7 @@ export class WorkspaceFiles {
         ...size,
         // Without a poster a viewer draws the video's own frame.
         ...(media?.media === "video" && (await videoPosters()) && { posterUrl: `${previewUrl}?rendition=poster` }),
-        ...(media?.media === "image" && large && { thumbnailUrl: `${previewUrl}?rendition=thumbnail` }),
+        ...(media?.media === "image" && imageThumbnail(previewUrl, mimeType, size)),
       }
     }
 

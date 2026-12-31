@@ -15,7 +15,7 @@ import { fileMimeTypeForPath } from "../contracts/file-mime.js"
 import type { KeptMedia } from "../contracts/turn-media.js"
 import { ThreadIdSchema, type ThreadId } from "../contracts/thread-identity.js"
 import { evidenceStat, localEvidencePath, type TurnMedia } from "../media/index.js"
-import { fileIdentity, filePreviewUrl, openConfined } from "../workspaces/index.js"
+import { fileIdentity, filePreviewUrl, imageThumbnail, openConfined } from "../workspaces/index.js"
 import type { finLocation } from "./fin-location.js"
 import { RASTER } from "./tool-images.js"
 import { readPeerHistory, type PeerHistoryAccess } from "./peer-history-access.js"
@@ -102,6 +102,7 @@ async function verified(path: string, digest: string | typeof LIVE, hide: Source
       : (media || own) && filePreviewUrl(copy.real, fileIdentity(after))
     if (!previewUrl) return
     return { path, contents: "", size, binary: true, truncated: false, media: kind, mimeType, previewUrl,
+      ...(kind === "image" && size > INLINE_OUTPUT_BYTES && imageThumbnail(previewUrl, mimeType, media)),
       width: media?.width, height: media?.height, generatedSha256: digest === LIVE ? undefined : digest }
   } finally {
     await copy.handle.close()

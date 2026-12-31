@@ -191,7 +191,12 @@ Records include the answers: a picture, PDF or recording an answer embeds
 (`![](…)`), links or names by its absolute path counts as named, in either
 system's path style. The owner keeps that picture as a content-addressed copy, and the window draws
 the copy's thumbnail, so another device sees the picture an answer links in
-prose as it sees one it embeds. A path no answer names, a hidden folder's file or
+prose as it sees one it embeds. When a paired desktop reads a large shown picture
+by its former path, the owner verifies the retained bytes before offering the same
+smaller sizes. Zoom still requests the signed original. A peer image answer without
+a URL or a refusal fails the read so a retry can ask the owner again. When the desktop receives an
+uncached HTML 404 page, it requests a new address on the next read. A missing
+asset returns plain text and keeps its address. A path no answer names, a hidden folder's file or
 a key's folder is never kept this way (`ConversationMedia`,
 `scripts/test-gateway-confinement.ts`). A window's own claim that an answer
 embedded a file is still refused from another device.
