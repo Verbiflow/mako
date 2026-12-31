@@ -93,6 +93,8 @@ import {
   followAgainInMs,
   readStreamNotice,
   streamNoticeText,
+  ACTION_PATCH_LIVE_FORM,
+  ACTION_PATCH_LIVE_VERSION,
   BASE_PATCH_LIVE_FORM,
   BASE_PATCH_LIVE_VERSION,
   COMPACT_LIVE_FORM,
@@ -126,7 +128,7 @@ describe("versions", () => {
   })
   test("envelopes stay at version 1 on every link version, so a runtime from before link version 2 reads every operation", () => {
     assert.equal(PROTOCOL_VERSION, 1)
-    assert.equal(SUPPORTED_VERSIONS.max, 47)
+    assert.equal(SUPPORTED_VERSIONS.max, 48)
     const operation = { v: 1, id: crypto.randomUUID(), op: "thread.send", target: { kind: "thread", threadId: "th-1" }, input: Payload.of({}), correlationId: crypto.randomUUID(), actor: { kind: "client", client: "desktop", deviceId: "d-1" }, attempt: 1 }
     assert.equal(decodeOperation(encodeOperation(operation)).v, 1)
   })
@@ -1418,10 +1420,12 @@ describe("the live form", () => {
     assert.equal(BASE_PATCH_LIVE_VERSION, 45)
     assert.deepEqual([1, 2, 3, 4].map((form) => linkLiveForm(form, BASE_PATCH_LIVE_VERSION - 1)), [1, 2, 2, 2])
     assert.deepEqual([1, 2, 3, 4].map((form) => linkLiveForm(form, BASE_PATCH_LIVE_VERSION)), [1, 2, 3, 4])
+    assert.equal(linkLiveForm(ACTION_PATCH_LIVE_FORM, ACTION_PATCH_LIVE_VERSION - 1), BASE_PATCH_LIVE_FORM)
+    assert.equal(linkLiveForm(ACTION_PATCH_LIVE_FORM, ACTION_PATCH_LIVE_VERSION), ACTION_PATCH_LIVE_FORM)
     // A form newer than this build knows, as a later one might pass on before it says which link carries it: told as
     // the newest this build carries on the link, never as itself.
-    assert.deepEqual([BASE_PATCH_LIVE_VERSION - 1, BASE_PATCH_LIVE_VERSION, BASE_PATCH_LIVE_VERSION + 1].map((version) => linkLiveForm(LIVE_FORM + 1, version)),
-      [COMPACT_LIVE_FORM, LIVE_FORM, LIVE_FORM])
+    assert.deepEqual([BASE_PATCH_LIVE_VERSION - 1, BASE_PATCH_LIVE_VERSION, ACTION_PATCH_LIVE_VERSION].map((version) => linkLiveForm(LIVE_FORM + 1, version)),
+      [COMPACT_LIVE_FORM, BASE_PATCH_LIVE_FORM, LIVE_FORM])
   })
 
   test("a client says the form it reads on its connection's route; a gateway reads one it doesn't know as the newest it does, and none as form 1", () => {
@@ -1430,8 +1434,8 @@ describe("the live form", () => {
     assert.equal(clientEndpointPath({ kind: "account", accountId: "a-1" }, COMPACT_LIVE_FORM), "/v1/accounts/a-1/connect?live=2")
     const declared = (search) => declaredLiveForm(new URL(`wss://gateway.test/v1/threads/th-1/connect${search}`))
     assert.deepEqual(["?live=2", "?live=3", "?live=4", "?live=9", "", "?live=1", "?live=0", "?live=two"].map(declared),
-      [COMPACT_LIVE_FORM, ROSTER_LIVE_FORM, BASE_PATCH_LIVE_FORM, BASE_PATCH_LIVE_FORM, WHOLE_LIVE_FORM, WHOLE_LIVE_FORM, WHOLE_LIVE_FORM, WHOLE_LIVE_FORM])
-    assert.equal(clientEndpointPath({ kind: "runtime", runtimeId: "d-1" }, LIVE_FORM), "/v1/runtimes/d-1/clients?live=4", "this build says page patches")
+      [COMPACT_LIVE_FORM, ROSTER_LIVE_FORM, BASE_PATCH_LIVE_FORM, ACTION_PATCH_LIVE_FORM, WHOLE_LIVE_FORM, WHOLE_LIVE_FORM, WHOLE_LIVE_FORM, WHOLE_LIVE_FORM])
+    assert.equal(clientEndpointPath({ kind: "runtime", runtimeId: "d-1" }, LIVE_FORM), "/v1/runtimes/d-1/clients?live=5", "this build says action patches")
     assert.deepEqual(readersForm([BASE_PATCH_LIVE_FORM, COMPACT_LIVE_FORM, ROSTER_LIVE_FORM]), { form: COMPACT_LIVE_FORM, readers: 3, whole: 0 })
     assert.deepEqual(readersForm([COMPACT_LIVE_FORM, WHOLE_LIVE_FORM, COMPACT_LIVE_FORM]), { form: WHOLE_LIVE_FORM, readers: 3, whole: 1 })
     assert.deepEqual(readersForm([]), { form: WHOLE_LIVE_FORM, readers: 0, whole: 0 }, "a reader who comes later may read no other")

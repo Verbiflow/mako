@@ -1,5 +1,5 @@
 import type { Json } from "@mako/protocol"
-import { BASE_PATCH_LIVE_FORM, COMPACT_LIVE_FORM, ROSTER_LIVE_FORM, WHOLE_LIVE_FORM, readsLiveForm, type LiveForm } from "@mako/protocol/live-form"
+import { ACTION_PATCH_LIVE_FORM, BASE_PATCH_LIVE_FORM, COMPACT_LIVE_FORM, ROSTER_LIVE_FORM, WHOLE_LIVE_FORM, readsLiveForm, type LiveForm } from "@mako/protocol/live-form"
 import type { HostEvent } from "./host-events-boot.js"
 
 /**
@@ -52,6 +52,7 @@ export interface RuntimeEvent extends RuntimeEventRouting {
   rostered?: string
   /** The same again with its history page as what changed, where it has that form (`BASE_PATCH_LIVE_FORM`). */
   patched?: string
+  actionPatched?: string
   /**
    * The live form `payload` is in, when above 1: a batch heard so from another device, which this host has in no other.
    * A reader of an older form is told to read the conversation again in its place.
@@ -66,6 +67,7 @@ export interface RuntimeEvent extends RuntimeEventRouting {
 export function payloadFor(event: RuntimeEvent, reads: LiveForm): string | undefined {
   // The reader's form first: a form is written when it's first read (`encodeRuntimeEvent`), and one it doesn't read
   // would be written, and kept on the event, for nothing.
+  if (reads >= ACTION_PATCH_LIVE_FORM && event.actionPatched !== undefined) return event.actionPatched
   if (reads >= BASE_PATCH_LIVE_FORM && event.patched !== undefined) return event.patched
   if (reads >= ROSTER_LIVE_FORM && event.rostered !== undefined) return event.rostered
   if (reads >= COMPACT_LIVE_FORM && event.compact !== undefined) return event.compact
@@ -75,23 +77,24 @@ export function payloadFor(event: RuntimeEvent, reads: LiveForm): string | undef
 export type RuntimeEventChannel = "event"
 
 /**
- * An event encoded once, for every subscriber of every host and window it reaches. A batch has up to four forms and
+ * An event encoded once, for every subscriber of every host and window it reaches. A batch has up to five forms and
  * each reader takes one, so each is written when the first reader of it asks and kept: with every window on the
  * newest form, writing all of them for every batch was twice the encoding any of them read.
  */
 export function encodeRuntimeEvent(event: HostEvent): RuntimeEvent {
   if (event.type !== "live-batch") return { type: event.type, conversation: undefined, payload: JSON.stringify(event) }
-  const { compact, rostered, patched, ...whole } = event
+  const { compact, rostered, patched, actionPatched, ...whole } = event
   const encoded: RuntimeEvent = { type: event.type, conversation: event.batch.id, ...(event.batch.trace && { trace: event.batch.trace }), payload: "" }
   writtenWhenRead(encoded, "payload", () => JSON.stringify(whole))
   if (compact) writtenWhenRead(encoded, "compact", () => JSON.stringify({ type: event.type, batch: compact }))
   if (rostered) writtenWhenRead(encoded, "rostered", () => JSON.stringify({ type: event.type, batch: rostered }))
   if (patched) writtenWhenRead(encoded, "patched", () => JSON.stringify({ type: event.type, batch: patched }))
+  if (actionPatched) writtenWhenRead(encoded, "actionPatched", () => JSON.stringify({ type: event.type, batch: actionPatched }))
   return encoded
 }
 
 /** `event[form]` as a field that is written at its first read, then is that text: a copy of the event holds the text. */
-function writtenWhenRead(event: RuntimeEvent, form: "payload" | "compact" | "rostered" | "patched", write: () => string): void {
+function writtenWhenRead(event: RuntimeEvent, form: "payload" | "compact" | "rostered" | "patched" | "actionPatched", write: () => string): void {
   Object.defineProperty(event, form, {
     enumerable: true,
     configurable: true,
@@ -182,8 +185,9 @@ export function splitRuntimeEventLine(line: string): { head: string; payload: st
 /** The form a `live-batch` payload is in: its compact batch says 2, and a patch in it a newer one (`heardForm`); else 1. */
 export function batchPayloadForm(payload: string): LiveForm {
   // SAFETY: a `live-batch` event's payload as its host wrote it, whose batch says `form` only in the compact form.
-  const batch = (JSON.parse(payload) as { batch?: { form?: LiveForm; basePatch?: unknown; rosterPatch?: unknown } } | null)?.batch
+  const batch = (JSON.parse(payload) as { batch?: { form?: LiveForm; actionPatch?: unknown; basePatch?: unknown; rosterPatch?: unknown } } | null)?.batch
   if (batch?.form !== COMPACT_LIVE_FORM) return WHOLE_LIVE_FORM
+  if (batch.actionPatch) return ACTION_PATCH_LIVE_FORM
   return batch.basePatch ? BASE_PATCH_LIVE_FORM : batch.rosterPatch ? ROSTER_LIVE_FORM : COMPACT_LIVE_FORM
 }
 

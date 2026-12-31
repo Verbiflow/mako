@@ -31,10 +31,10 @@ describe("Session order and borrowing version migration", () => {
     assert.equal(PORT_SOCKET_LINK_VERSION, 44)
     assert.equal(migrationForms.BASE_PATCH_LIVE_VERSION, 45)
     assert.equal(CLOUD_PLACE_LINK_VERSION, 47)
-    assert.equal(LINK_VERSION, 47)
+    assert.equal(LINK_VERSION, 48)
     assert.equal(PROTOCOL_VERSION, 1)
     assert.equal(SUPPORTED_VERSIONS.min, 1)
-    for (const maximum of [20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47]) assert.equal(negotiate(SUPPORTED_VERSIONS, { min: 1, max: maximum }), maximum)
+    for (const maximum of [20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48]) assert.equal(negotiate(SUPPORTED_VERSIONS, { min: 1, max: maximum }), maximum)
   })
   test("only links that understand an explicit Done carry its request", () => {
     const doneRequest = "08b4ed15-f523-4aaf-a35b-2da29aa110b1"
@@ -152,11 +152,11 @@ describe("Session order and borrowing version migration", () => {
   test("window roster and page patch forms survive, and the gateway's link carries them from link version 45", () => {
     assert.equal(migrationForms.ROSTER_LIVE_FORM, 3)
     assert.equal(migrationForms.BASE_PATCH_LIVE_FORM, 4)
-    assert.equal(migrationForms.WINDOW_LIVE_FORM, 4)
-    assert.equal(migrationForms.LIVE_FORM, 4)
+    assert.equal(migrationForms.WINDOW_LIVE_FORM, 5)
+    assert.equal(migrationForms.LIVE_FORM, 5)
     assert.equal(migrationForms.saidLiveForm("3"), 3, "a window or host from before page patches keeps reading rosters")
     assert.equal(migrationForms.saidLiveForm("4"), 4)
-    assert.equal(migrationForms.saidLiveForm("9"), 4, "a newer reader reads the newest form this build writes")
+    assert.equal(migrationForms.saidLiveForm("9"), 5, "a newer reader reads the newest form this build writes")
     assert.equal(migrationForms.saidLiveForm("2"), 2, "a client of the gateway from before page patches")
     assert.equal(migrationForms.saidLiveForm(null), 1)
     assert.equal(migrationForms.declaredLiveForm(new URL("https://example.invalid?live=4")), 4)

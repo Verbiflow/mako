@@ -188,7 +188,7 @@ type HostEventBody =
    * same again for a host's own windows, its roster as what changed, where it has one (`rosteredLiveBatch`). `patched`:
    * the newest of those again with its history page as what changed, where it has one (`basePatchedLiveBatch`).
    */
-  | { type: "live-batch"; batch: LiveBatch; compact?: CompactLiveBatch; rostered?: CompactLiveBatch; patched?: CompactLiveBatch }
+  | { type: "live-batch"; batch: LiveBatch; compact?: CompactLiveBatch; rostered?: CompactLiveBatch; patched?: CompactLiveBatch; actionPatched?: CompactLiveBatch }
   /** What a conversation's next batch will add to its last block, for this host's own windows alone (`LiveAhead`). */
   | { type: "live-ahead"; ahead: LiveAhead }
   /**
