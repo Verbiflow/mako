@@ -228,6 +228,7 @@ export function openSessions({ methods, views, records, unknown, streams, catalo
       hidden: () => threads.archives.hidden(),
       lastMoved: (id) => live.lastMoved(id),
       placement: (id) => store.journalPlacement(id),
+      listingMemberships: ids => store.listingMemberships(ids),
       sessionOrder: (placed) => sessionOrderIn(store.thread(placed.thread)?.sessions, placed.session),
       childThread: (thread) => listedUnderApex(store.edges().of(thread)),
       executions: (ids) => store.executionsOf(ids),
