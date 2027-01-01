@@ -86,7 +86,7 @@ export interface AgentsDeps {
    * under it, and starts only while it still is (`ThreadStore.markPlacedStart`). None on a host that publishes nothing.
    */
   owner?(): string | undefined
-  catalog: Pick<ThreadCatalog, "nativePath" | "ref" | "page" | "activity" | "subscribe" | "announce"> & Partial<Pick<ThreadCatalog, "readRef" | "watchWrites">>
+  catalog: Pick<ThreadCatalog, "nativePath" | "ref" | "page" | "activityFor" | "subscribe" | "announce"> & Partial<Pick<ThreadCatalog, "readRef" | "watchWrites">>
   jobs: HostJobs
   live: Live
   /** This Thread continues on that harness (`continueOn`): a Fin's move and its relaunch both. */

@@ -32,7 +32,7 @@ try {
       const summary = { ...listed.found, threadId: thread, sessionId: session }
       let read = false
       const decisions = tidyDecisions({
-        threads: { store, archives: { hidden: () => new Set() }, catalog: { activity: () => ({}) } },
+        threads: { store, archives: { hidden: () => new Set() }, catalog: { activityFor: () => undefined } },
         automationStore: { runByConversation: () => undefined },
         live: {
           summaries: () => [summary], lastMoved: () => summary.lastMoved, blocksArchive: () => false,

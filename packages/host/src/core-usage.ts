@@ -150,7 +150,7 @@ export function openUsage({ providerHost, finDefaults, environment, late, shell,
     },
     leadsOpenFins: (thread) => store?.edges().children(thread).some((edge) => edge.closedAt === undefined) ?? false,
     // Another app working it or waiting on its person; one merely open holds nothing back.
-    running: (path) => { const status = catalog.activity()[path]?.status; return status === "active" || status === "needs-input" },
+    running: (path) => { const status = catalog.activityFor(path)?.status; return status === "active" || status === "needs-input" },
     title: (thread) => { const id = ThreadIdSchema.safeParse(thread); return id.success ? store?.thread(id.data)?.title : undefined },
     installed: harness => installedReading(harnesses.updates.restoreRuntime(harness)),
     evict: (sessions, evict) => catalog.evictCold(sessions, evict),

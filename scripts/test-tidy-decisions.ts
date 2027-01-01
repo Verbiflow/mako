@@ -26,11 +26,14 @@ try {
     threadId: thread, sessionId: session, createdAt: 1, revision: 1,
   }
   let activity = 100
+  let external: "open" | "active" | "needs-input" | undefined
   let busy = false
   let automation = false
   let held = false
   const decisions = tidyDecisions({
-    threads: { get store() { return store }, archives: { hidden: () => new Set() }, catalog: { activity: () => ({}) } },
+    threads: { get store() { return store }, archives: { hidden: () => new Set() }, catalog: {
+      activityFor: path => path === "/fixture/session" && external ? { provider: "codex", status: external, since: 1 } : undefined,
+    } },
     automationStore: { runByConversation: () => automation ? { occurrence: "fixture" } : undefined },
     live: { coldSettled: () => false, requests: () => held ? [{ status: "held" }] : [], summaries: () => [summary], lastMoved: () => activity, blocksArchive: () => busy },
     native: { list: () => [] },
@@ -48,6 +51,11 @@ try {
   function decide(id: string, action: TidyReview["action"], op = randomUUID()) {
     return decisions.review(thread, { id, action }, op)
   }
+  summary.threadPath = "/fixture/session"
+  for (external of ["open", "active", "needs-input"] as const) {
+    assert.deepEqual(decisions.candidates(), [], external)
+  }
+  external = undefined
   const [heldCandidate] = decisions.candidates()
   assert.ok(heldCandidate)
   store.close()

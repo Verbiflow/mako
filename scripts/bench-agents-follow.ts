@@ -80,7 +80,7 @@ async function run(count: number, follow: boolean): Promise<Run> {
       const start = Math.max(0, end - limit)
       return { ref: session.ref, entries: session.entries.slice(start, end), start, total: session.entries.length, hasEarlier: start > 0 } satisfies ThreadPage
     },
-    activity: () => ({}),
+    activityFor: () => undefined,
     subscribe(subscriber) {
       subscribers.add(subscriber)
       return () => subscribers.delete(subscriber)

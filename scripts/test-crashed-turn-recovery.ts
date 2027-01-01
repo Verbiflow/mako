@@ -73,7 +73,7 @@ if (process.argv[2] === "child") {
         const held = new Promise<void>((resolve) => { release = resolve })
         const nativeRef = { harness, nativeId: binding.nativeId, path: binding.path }
         const world = new AgentsWorld({ root: place, autoContinueDelayMs: 10, script: () => "Recovered",
-          catalog: { nativePath: () => binding.path, ref: () => nativeRef, activity: () => ({}), subscribe: () => () => {}, announce: () => {}, page: async () => mode === "completed-unreadable" ? null : ({ ref: nativeRef,
+          catalog: { nativePath: () => binding.path, ref: () => nativeRef, activityFor: () => undefined, subscribe: () => () => {}, announce: () => {}, page: async () => mode === "completed-unreadable" ? null : ({ ref: nativeRef,
             entries: [{ type: "user", id: "native-input", text: "Original" }, { type: "text", id: "native-answer", text: "Saved native result" }],
             start: 0, total: 2, hasEarlier: false }) },
           ...mode === "marked-in-check" && { checkpoint: async () => "scripted-mark" },

@@ -77,7 +77,7 @@ function fileCatalog(root: string): AgentsDeps["catalog"] {
       const ref = refs().find((each) => each.path === path)
       return ref ? { ref, entries: [], start: 0, total: 0, hasEarlier: false } : null
     },
-    activity: () => ({}),
+    activityFor: () => undefined,
     subscribe: () => () => {},
     announce: () => {},
   }

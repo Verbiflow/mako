@@ -217,6 +217,7 @@ try {
     assert.deepEqual((await pagedThread(moving, "a")).entries, sessionOf(10, 4).entries)
     assert.equal(moving.calls.at(-1), "open", "one that keeps moving is opened whole")
   }
+  const probes = []
   const deps = {
     dataRoot: root,
     userRoot: root,
@@ -226,7 +227,7 @@ try {
     threadStore: null,
     worktreeOrigins: { of: () => undefined },
     lineage: { load: () => state.lineage.promise, annotate: (ref) => ref },
-    harnesses: { label: (harness) => harness, processProbes: () => [] },
+    harnesses: { label: (harness) => harness, processProbes: () => probes },
     readFile: () => { throw new Error("Catalog readiness must not read preview files") },
     catalogIdentity: async () => "catalog-readiness",
     jobs: new HostJobs(),
@@ -268,7 +269,10 @@ try {
   // The reader is shared by every harness, including extensions not in today's registry.
   state.lineage = deferred()
   state.list = deferred()
+  let reading = deferred()
+  probes.push({ provider: "codex", pollIntervalMs: 1, probe: () => reading.promise })
   install()
+  probes.length = 0
   const providers = [...registeredHarnessIds(), "future-provider"]
   const pages = providers.map((provider) => threads.page(provider))
   const opened = threads.open("claude")
@@ -321,6 +325,27 @@ try {
     threads.list().find((ref) => ref.path === "updated").title,
     "newest snapshot"
   )
+  // Drive the real catalog through its probe boundary. A keyed read must follow each replacement of the map.
+  const keyed = threads.activityFor
+  assert.equal(keyed("updated"), undefined)
+  for (const status of ["active", "needs-input", "open", undefined]) {
+    const changed = deferred()
+    const unsubscribe = threads.subscribe(event => {
+      if (event.type === "thread-activity" && event.path === "updated") changed.resolve()
+    })
+    const timeout = setTimeout(() => changed.reject(new Error("Missing activity transition")), 5000)
+    try {
+      reading.resolve({ kind: "available", sessions: status ? [{ path: "updated", status }] : [] })
+      reading = deferred()
+      await changed.promise
+      assert.equal(keyed("updated")?.status, status)
+      assert.equal(keyed("updated"), threads.activity().updated)
+      assert.equal(keyed("other-0"), undefined)
+    } finally {
+      clearTimeout(timeout)
+      unsubscribe()
+    }
+  }
   assert.ok(!threads.list().some((ref) => ref.path === "removed"))
   assert.ok(!threads.list({ harness: "other" }).some((ref) => ref.path === "old"))
   assert.equal(threads.referenceRows("other", "older-store")[0].path, "old", "exact identities past the rail cap still count")
