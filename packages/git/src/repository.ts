@@ -116,6 +116,7 @@ export class Repository {
   /** Paths to count again, or every one. */
   private linesStale: string[] | "all" = "all"
   private counting: Promise<unknown> = Promise.resolve()
+  private queuedCount?: { status: RepositoryStatus; result: Promise<ReadonlyMap<string, LineCount>> }
 
   /** Made by `Git.openRepository`, which shares one per working tree; `previews` is the budget its open repositories share. */
   constructor(location: RepositoryLocation, git: Git, previews: PreviewBudget) {
@@ -237,6 +238,8 @@ export class Repository {
   }
 
   private async read(): Promise<void> {
+    // Let callers in this turn invalidate together. Once we take the version, later changes need another scan.
+    await Promise.resolve()
     const version = this.version
     const full = this.everything || !this.cache
     const scopes = [...this.dirty]
@@ -399,7 +402,13 @@ export class Repository {
    */
   async lineCounts(status: RepositoryStatus): Promise<ReadonlyMap<string, LineCount> | null> {
     if (status.entries.length > LINE_COUNT_LIMIT) return null
-    const counted = this.counting.then(() => this.count(status), () => this.count(status))
+    // Readers of the same snapshot can share a queued diff. Once it starts, a later caller may have new edits.
+    if (this.queuedCount?.status === status) return this.queuedCount.result
+    const counted = this.counting.then(() => {
+      if (this.queuedCount?.result === counted) this.queuedCount = undefined
+      return this.count(status)
+    })
+    this.queuedCount = { status, result: counted }
     this.counting = counted.catch(() => undefined)
     return counted
   }

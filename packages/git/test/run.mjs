@@ -1048,6 +1048,55 @@ try {
     await assert.rejects(draftPullRequest(repo, "main", { model, signal: AbortSignal.timeout(30_000) }), /no commits beyond main/)
   })
 
+  await test("unwatched readers share queued scans and counts but see edits after either starts", async () => {
+    const root = await repository("shared-reads")
+    const file = join(root, "tracked")
+    await writeFile(file, "base\n")
+    await writeFile(join(root, ".gitignore"), "ignored\n")
+    await sh(root, "add", ".")
+    await sh(root, "commit", "-qm", "init")
+    await writeFile(file, "base\nextra\n")
+    await writeFile(join(root, "ignored"), "quiet\n")
+
+    const commands = []
+    let afterRead
+    class Reads extends Git {
+      async run(options) {
+        const result = await super.run(options)
+        if (options.args.includes("status") || options.args.includes("diff")) {
+          commands.push(options.args.includes("status") ? "status" : "diff")
+          const edit = afterRead
+          afterRead = undefined
+          await edit?.()
+        }
+        return result
+      }
+    }
+    const repo = await new Reads().openRepository(root)
+    const statuses = await Promise.all(Array.from({ length: 10 }, () => repo.status()))
+    const counts = await Promise.all(statuses.map(status => repo.lineCounts(status)))
+    assert.deepEqual(commands, ["status", "diff"])
+    for (const count of counts) assert.equal(count.get("tracked").insertions, 1)
+
+    // Request the next read while Git's first answer is still on its way back.
+    let next
+    afterRead = async () => {
+      await writeFile(join(root, "new"), "new\n")
+      next = repo.status()
+    }
+    const before = await repo.status()
+    assert.deepEqual(before.entries.map(entry => entry.path), ["tracked"])
+    const after = await next
+    assert.deepEqual(after.entries.map(entry => entry.path).sort(), ["new", "tracked"])
+    afterRead = async () => {
+      await writeFile(file, "base\nextra\nmore\n")
+      next = repo.lineCounts(after)
+    }
+    assert.equal((await repo.lineCounts(after)).get("tracked").insertions, 1)
+    assert.equal((await next).get("tracked").insertions, 2)
+    assert.deepEqual(commands.slice(2), ["status", "status", "diff", "diff"])
+  })
+
   await test("a status and a count of lines never rewrite the index", async () => {
     const root = await repository("no-refresh")
     await writeFile(join(root, "a.txt"), "one\n")
