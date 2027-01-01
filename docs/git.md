@@ -357,6 +357,11 @@ Sensitive-file exclusions remain explicit; filename filtering is not a secret sc
 Git index writes are queued per repository across workspace instances, and commit
 diff collection waits for admitted writes. Git uses `--no-optional-locks` so background
 status refreshes cannot contend with staging; mandatory write locks remain intact.
+Readers of one working tree that ask together share a status scan. The scan takes its change
+version at the start of the next microtask. A change reported after that point still requires
+a fresh scan. Readers of the same status object can also share a line count until it starts.
+An unwatched tree still gets a fresh read on the next request after either operation starts.
+
 The UI projects pending checkbox intent
 immediately and clears it only after all writes and the latest reconciliation finish.
 Superseded Git pushes and explicit refresh results are discarded.
