@@ -17,8 +17,7 @@ In a disposable directory, reconstruct the candidate rows alongside the unchange
 `conversations/journal-backup.ts` sends a closed journal's history to the account, and `journal-backups.ts` runs it.
 Every 15 minutes on power, a pass reads each journal that the signed-in person owns here (`ThreadStore.publication`),
 that no window holds open, and that nothing has written for 10 minutes. It goes newest first, at most 256 MiB of rows
-a pass, in a worker. While checking file timestamps the host yields every 128 journals so it can handle requests.
-After yielding it checks ownership again before starting backups. The backup lives in the device's originals under the record name `mako-journal`, keyed by the
+a pass, in a worker. The backup lives in the device's originals under the record name `mako-journal`, keyed by the
 conversation UUID, as two units:
 
 - `rows`: the history's ordered, length-framed rows, `base:<index>:<bytes>` then `block:<index>:<bytes>`, each

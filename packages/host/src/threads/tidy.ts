@@ -12,7 +12,7 @@ import type { ThreadArchives } from "./archives.js"
 
 export interface TidySources {
   automationStore: { runByConversation(id: string): { occurrence: string } | undefined }
-  threads: { store: ThreadStore | null; archives: Pick<ThreadArchives, "hidden">; catalog: Pick<ThreadCatalog, "activity"> }
+  threads: { store: ThreadStore | null; archives: Pick<ThreadArchives, "hidden">; catalog: Pick<ThreadCatalog, "activityFor"> }
   live: Pick<LiveThreads, "blocksArchive"> & {
     summaries(only?: ReadonlySet<string>): LiveSummary[]
     lastMoved(id: string): number | undefined
@@ -59,7 +59,7 @@ export function tidyDecisions({ threads, live, native, emit, automationStore }: 
           request.status === "dispatching" || request.status === "uncertain")) return
       const paths = new Set(row.nativePaths)
       if (row.threadPath) paths.add(row.threadPath)
-      if (paths.size && ([...paths].some(path => threads.catalog.activity()[path]) ||
+      if (paths.size && ([...paths].some(path => threads.catalog.activityFor(path)) ||
           native.list().some(request => paths.has(request.input.path) && (request.status === "dispatching" || request.status === "queued")))) return
       const moved = live.lastMoved(id)
       if (!moved || !Number.isSafeInteger(moved)) return

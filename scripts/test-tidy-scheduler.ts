@@ -38,7 +38,7 @@ try {
   }
   const automationStore = new AutomationStore(root)
   const sources = {
-    threads: { get store() { return store }, archives: { hidden: () => new Set<string>() }, catalog: { activity: () => ({}) } },
+    threads: { get store() { return store }, archives: { hidden: () => new Set<string>() }, catalog: { activityFor: () => undefined } },
     live: { summaries: () => [summary], lastMoved: () => activity, blocksArchive: () => false, requests: () => undefined, coldSettled: (conversation: string) => storedRetirementState(root, conversation)?.finished === true },
     automationStore, native: { list: () => [] }, emit: () => { notices++ },
   }

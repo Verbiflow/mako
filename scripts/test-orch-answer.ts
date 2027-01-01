@@ -132,7 +132,7 @@ class FakeClock {
 function coldView(store: ThreadStore): Agents {
   return new Agents({
     store: () => store,
-    catalog: { nativePath: () => undefined, ref: () => undefined, page: async () => null, activity: () => ({}), subscribe: () => () => {}, announce: () => {} },
+    catalog: { nativePath: () => undefined, ref: () => undefined, page: async () => null, activityFor: () => undefined, subscribe: () => () => {}, announce: () => {} },
     jobs: new HostJobs(),
     live: noConversations(() => {}),
     continueOn: () => Promise.reject(new Error("This test moves no conversation")),

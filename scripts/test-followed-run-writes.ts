@@ -117,7 +117,7 @@ try {
         if (page && path === rollout(linked)) reads.push({ at: Date.now(), total: page.total })
         return page
       },
-      activity: () => ({}),
+      activityFor: () => undefined,
       subscribe(subscriber) {
         subscribers.add(subscriber)
         return () => void subscribers.delete(subscriber)

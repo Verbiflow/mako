@@ -85,7 +85,7 @@ export const PROCESS_READS: ProcessReads = {
 
 interface AgentRunsDeps {
   store(): ThreadStore | undefined
-  catalog: Pick<ThreadCatalog, "nativePath" | "ref" | "page" | "activity" | "subscribe" | "announce"> & Partial<Pick<ThreadCatalog, "readRef" | "needActivityWhile" | "watchWrites">>
+  catalog: Pick<ThreadCatalog, "nativePath" | "ref" | "page" | "activityFor" | "subscribe" | "announce"> & Partial<Pick<ThreadCatalog, "readRef" | "needActivityWhile" | "watchWrites">>
   jobs: HostJobs
   /** Whether `harness` has a CLI a conversation's shell can run, so a Session of it can be one started there. */
   runs(harness: string): boolean
@@ -303,7 +303,7 @@ export class AgentRuns {
     this.sync()
     const followed = this.followed.get(edge.child) ?? this.follow(edge)
     this.byPath.set(ref.path, edge.child)
-    followed.reading = { ...followed.reading, session: sessionOf(ref.path, ref), ...activityOf(this.deps.catalog.activity()[ref.path]) }
+    followed.reading = { ...followed.reading, session: sessionOf(ref.path, ref), ...activityOf(this.deps.catalog.activityFor(ref.path)) }
     this.watchSession(followed)
     this.deps.catalog.announce(ref.path)
     if (input.process) {
@@ -641,7 +641,7 @@ export class AgentRuns {
     if (!path) return
     const ref = this.deps.catalog.ref(path)
     this.byPath.set(path, followed.edge.child)
-    followed.reading = { ...followed.reading, session: sessionOf(path, ref), ...activityOf(this.deps.catalog.activity()[path]) }
+    followed.reading = { ...followed.reading, session: sessionOf(path, ref), ...activityOf(this.deps.catalog.activityFor(path)) }
     this.watchSession(followed)
   }
 
