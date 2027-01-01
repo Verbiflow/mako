@@ -75,6 +75,7 @@ export type ReportSources = {
   placement(conversationId: string): ThreadPlacement | undefined
   /** The Session's place among its Thread's Sessions as this host's store keeps them (`ReportedSession.order`); undefined where unknown. */
   sessionOrder?(placement: ThreadPlacement): number | undefined
+  listingMemberships?: ThreadStore["listingMemberships"]
   /** Whether a Thread is a child's whose Apex is here (`listedUnderApex`): it goes up inside its parent's Thread, never as a row. */
   childThread?(thread: ThreadId): boolean
   /**
@@ -430,6 +431,7 @@ export function ownedSessions(sources: ReportSources, quiet?: (rows: ReportedSes
     natives.push({ ref, session: sessionId.data, thread: threadId.data })
   }
   const placedSessions = [...conversations.map(({ placed }) => placed.session), ...natives.map(({ session }) => session)]
+  const memberships = sources.listingMemberships?.(conversations.map(({ placed }) => placed.thread))
   const executions = sources.executions(placedSessions)
   const forks = sources.forks?.(placedSessions)
   const reportedThreads = [...new Set([...conversations.map(({ placed }) => placed.thread), ...natives.map(({ thread }) => thread)])]
@@ -528,9 +530,10 @@ export function ownedSessions(sources: ReportSources, quiet?: (rows: ReportedSes
     if (session.nativeId) row.nativeId = session.nativeId
     const forkOf = forks?.get(placed.session)
     if (forkOf) row.forkOf = forkOf
-    const apex = sources.apex?.(placed.thread, session.id)
+    const membership = memberships?.get(placed.thread)
+    const apex = membership && !membership.apex ? undefined : sources.apex?.(placed.thread, session.id)
     if (apex) row.apex = apex
-    const order = sources.sessionOrder?.(placed)
+    const order = sessionOrderIn(membership?.sessions, placed.session) ?? sources.sessionOrder?.(placed)
     if (order !== undefined) row.order = order
     Object.assign(row, rail(session.cwd || undefined, undefined, (summary.nativeIds ?? []).map((id) => id.provider), session.harness))
     // A harness or ID the protocol can't carry is left out, never the rest.

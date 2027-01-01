@@ -587,6 +587,7 @@ export class ThreadStore {
    */
   private revision = 0
   private readonly executionsSeen = new Map<string, SessionExecution | null>()
+  private readonly listingSeen = new Map<string, { sessions: SessionId[]; apex: boolean }>()
   private readonly titlesSeen = new Map<string, ThreadTitle | null>()
   /** Each Thread's conversations by Session (`threadConversations`), until any commit. */
   private readonly conversationsSeen = new Map<string, string[][]>()
@@ -4372,6 +4373,34 @@ export class ThreadStore {
     return found
   }
 
+  /** A report needs the whole tab order, including unstarted Sessions, but only for Threads it lists.
+   * Read the Apex marker alongside it so only actual Apexes need a profile lookup. */
+  listingMemberships(threads: Iterable<ThreadId>): ReadonlyMap<ThreadId, { sessions: readonly SessionId[]; apex: boolean }> {
+    this.syncVersion()
+    const found = new Map<ThreadId, { sessions: SessionId[]; apex: boolean }>()
+    const unread = new Set<ThreadId>()
+    for (const thread of threads) {
+      const known = this.depth === 0 && this.listingSeen.get(thread)
+      if (known) found.set(thread, known)
+      else unread.add(thread)
+    }
+    if (!unread.size) return found
+    for (const row of this.sql(`SELECT m.thread_id, m.session_id, a.thread_id IS NOT NULL AS apex
+      FROM memberships m LEFT JOIN apexes a ON a.thread_id = m.thread_id
+      WHERE m.thread_id IN (SELECT value FROM json_each(?))
+      ORDER BY m.thread_id, m.position, m.session_id`).all(JSON.stringify([...unread]))) {
+      const thread = ThreadIdSchema.parse(row.thread_id)
+      let entry = found.get(thread)
+      if (!entry) {
+        entry = { sessions: [], apex: row.apex === 1 }
+        found.set(thread, entry)
+      }
+      entry.sessions.push(SessionIdSchema.parse(row.session_id))
+    }
+    if (!this.depth) for (const [thread, entry] of found) this.listingSeen.set(thread, entry)
+    return found
+  }
+
   /**
    * Each of `threads`' name and where it came from, following merges, the ones this store never saw left out: read in
    * one query, then answered from memory until any commit (`revision`), as `executionsOf` is.
@@ -5817,6 +5846,7 @@ export class ThreadStore {
     if (external || this.executionsTouched) this.executionsSeen.clear()
     this.executionsTouched = false
     this.titlesSeen.clear()
+    this.listingSeen.clear()
     // Each Thread's record and conversations stand through a commit that wrote none of what they're read from: read
     // again at every commit, 30 Fins ending their turns at once re-read every Fin's of 356 for each of their commits.
     if (external) {

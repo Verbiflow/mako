@@ -423,6 +423,12 @@ function manyAtOnce(): void {
   assert.deepEqual(titles.get(home.thread), { title: "Parser", titleSource: "user" })
   assert.deepEqual(titles.get(alone.thread), {})
 
+  const listing = first.listingMemberships([home.thread, alone.thread, home.thread, other.thread])
+  assert.equal(listing.size, 3)
+  for (const [id, entry] of listing) assert.deepEqual(entry, { sessions: first.thread(id)?.sessions, apex: false })
+  assert.equal(first.listingMemberships([alone.thread]).get(alone.thread), listing.get(alone.thread))
+  assert.deepEqual(listing.get(other.thread)?.sessions, [other.session, tab.session], "an unstarted tab keeps its place")
+
   // The groups, as reading each Thread alone gives them, in the order of each one's first Session.
   const expected = () => {
     const db = new DatabaseSync(path, { readOnly: true })
@@ -446,6 +452,11 @@ function manyAtOnce(): void {
   second.createSession({ operationId: randomUUID(), thread: alone.thread, actor: second.person() })
   assert.deepEqual(first.groups(), expected(), "a Session another host added to a Thread")
   assert.equal(first.groups().length, 3)
+  assert.deepEqual(first.listingMemberships([alone.thread]).get(alone.thread)?.sessions, second.thread(alone.thread)?.sessions)
+  second.keepApex({ thread: alone.thread, name: "Work", createdAt: now(), changedAt: now(), from: "thread", by: "person", owner: { kind: "person", id: second.localPrincipal } })
+  assert.equal(first.listingMemberships([alone.thread]).get(alone.thread)?.apex, true, "another host promoted the Thread")
+  first.dropApex(alone.thread)
+  assert.equal(first.listingMemberships([alone.thread]).get(alone.thread)?.apex, false, "local demotion invalidates the listing")
   second.close()
 
   // This host's own write: read again too.

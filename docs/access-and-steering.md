@@ -1608,6 +1608,12 @@ query each, answered from memory until any commit, this host's or another's
 read both alone, about 900 queries a report on this Mac, and `groups()` took
 a query per group and per Session each time the window's rows were read;
 `npm run bench:session-report` measures it against a copy of this Mac's store.
+For journal rows, `listingMemberships` reads tab order and Apex membership
+together for the requested Threads. It includes unstarted tabs when assigning
+positions. The next commit invalidates both answers. Only Apex rows need
+their profile and plan checked, and a missing placement falls back to the
+individual Thread lookup.
+
 One link has one reporter: a cloud machine's is its machine runtime's tick,
 and a link the publisher already reported on, served again after a moment
 without one, isn't told everything again. A change a list shows goes out at
