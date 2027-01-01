@@ -466,16 +466,30 @@ function* pieces(input: JsonValue | undefined): Generator<string> {
   }
   if (isString(input)) {
     yield '"'
-    for (let start = 0; start < input.length; start += 16 * 1024)
-      yield JSON.stringify(input.slice(start, start + 16 * 1024)).slice(1, -1)
+    for (let start = 0; start < input.length; start += SIZE_SLICE)
+      yield JSON.stringify(input.slice(start, start + SIZE_SLICE)).slice(1, -1)
     yield '"'
   } else if (input === null || is(input, "Boolean") || (is(input, "Number") && Number.isFinite(input))) {
     yield JSON.stringify(input)
   } else if (Array.isArray(input)) {
     yield "["
-    for (let index = 0; index < input.length; index++) {
+    // Long request lists exceed the whole-value budget even when each request is small.
+    // Give adjacent entries one budget so the encoder needn't start again for every row.
+    for (let index = 0; index < input.length;) {
       if (index) yield ","
-      yield* pieces(input[index] ?? null)
+      const run: JsonValue[] = []
+      let room = WHOLE_CHARS - 2
+      while (index < input.length) {
+        const item = input[index] ?? null
+        // Keep the same escaping when a slice boundary bisects a surrogate pair.
+        if (isString(item) && item.length > SIZE_SLICE) break
+        room = wholeRoom(item, room - 1)
+        if (room < 0) break
+        run.push(item)
+        index++
+      }
+      if (run.length) yield JSON.stringify(run).slice(1, -1)
+      else yield* pieces(input[index++] ?? null)
     }
     yield "]"
   } else if (isJsonObject(input)) {

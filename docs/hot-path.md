@@ -181,6 +181,12 @@ its view never held reads a current view before its original bytes are read
 renderer side components subscribe through selectors, so a token wakes the one
 turn rendering it — not the rail, the stage strip, or the titlebar's readings.
 
+A history reply can carry thousands of requests and earlier request IDs.
+When a list exceeds the budget for encoding a value whole, the host groups
+adjacent entries under that same budget and streams any oversized entry
+separately. This saves an encoder call per row while keeping the same
+frame size and cursor rules (`scripts/test-live-history-paging.ts`).
+
 **The page subscribes to the host's events once** (`getMako().onEvent`,
 `src/lib/bridge.ts`). On Electron the preload passes the host's JSON text
 through the context bridge on a fixed event channel. The page decodes it once,

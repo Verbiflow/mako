@@ -33,6 +33,24 @@ for (const value of [{ blocks: [{ type: "text", id: "a", text: "b" }], n: [1, -0
   assert.equal([...historyJsonChunks(value, 7)].join(""), JSON.stringify(value))
 const wide = { text: "w".repeat(70 * 1024), list: Array.from({ length: 5000 }, (_, index) => ({ index })) }
 assert.deepEqual(JSON.parse([...historyJsonChunks(wide, 1024)].join("")), wide)
+// A large request list frames in bounded runs. One oversized item still streams between the runs.
+{
+  const rows = Array.from({ length: 3000 }, (_, index) => ({ index, text: 'a"😀'.repeat(32) }))
+  const large = "z".repeat(512 * 1024)
+  const value = [...rows, large, undefined, ...rows]
+  const expected = JSON.stringify(value)
+  const stringify = mock.method(JSON, "stringify")
+  try {
+    const chunks = [...historyJsonChunks(value, 1024)]
+    assert.equal(chunks.join(""), expected)
+    assert.ok(chunks.every(part => part.length <= 1024))
+    assert.ok(stringify.mock.calls.every(call => (call.result?.length ?? 0) < large.length))
+    assert.ok(stringify.mock.callCount() < 100, "long lists must not encode every row separately")
+  } finally {
+    stringify.mock.restore()
+  }
+  assert.throws(() => [...historyJsonChunks([...rows, Number.NaN], 1024)], /JSON can't carry/)
+}
 // A boxed string frames as its string, as before.
 assert.equal([...historyJsonChunks({ s: new String("boxed") }, 64)].join(""), '{"s":"boxed"}')
 for (const odd of [{ n: Number.NaN }, [Number.POSITIVE_INFINITY], { at: new Date(0) }])
