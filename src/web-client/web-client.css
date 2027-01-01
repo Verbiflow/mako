@@ -789,7 +789,7 @@
   }
   /* A resized viewport can leave the keyboard flag off. Budget the draft against the
      visible screen itself, keeping the mention overlay on exactly the same lines. */
-  @media (max-width: 767px) {
+  :where(.web-app[data-form="phone"]) {
     .web-composer[data-fold-status] :is(.web-reference-paint, .web-composer-input) {
       padding-block: 8px 4px;
       line-height: 1.4;
@@ -1019,7 +1019,7 @@
 }
 /* The Shiver's groups already name and count the Fins waiting for an answer. Keep the full
    summary for screen readers and give the visible space to the group bar and touch targets. */
-@media (max-width: 767px) {
+:where(.web-app[data-form="phone"]) {
   [data-list="screen"] .web-apex-project {
     max-width: 100%;
   }

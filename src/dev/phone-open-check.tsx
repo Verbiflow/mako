@@ -245,7 +245,7 @@ createRoot(document.getElementById("root")!).render(
       {search.has("navigation") ? (
         <Suspense><Navigation /></Suspense>
       ) : (
-        <div className="web-app flex flex-col bg-surface text-foreground">
+        <div data-form="phone" className="web-app flex flex-col bg-surface text-foreground">
           {style ? <AcpPanel /> : <Screen />}
         </div>
       )}

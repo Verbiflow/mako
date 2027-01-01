@@ -117,25 +117,34 @@ export function goTo(next: WebRoute, base: string): void {
  * Which of the web app's three forms this browser gets, by its input as much as its size:
  * - `desk`: a laptop's or a desktop's browser, a fine pointer that hovers and a window of 768px or more. It is the
  *   desktop app: its rail, its transcript and composer, its palette and keys.
- * - `tablet`: an iPad either way up, or any wide screen under a finger: two panes, a finger's targets, nothing on hover.
+ * - `tablet`: an iPad either way up, or a wide touch screen with room for a rail: two panes, a finger's targets, nothing on hover.
  * - `phone`: one screen at a time, New in thumb's reach at the bottom.
  */
 export type WebForm = "desk" | "tablet" | "phone"
 
 const WIDE_QUERY = "(min-width: 768px)"
 const DESK_QUERY = "(min-width: 768px) and (pointer: fine) and (hover: hover)"
+const TOUCH_QUERY = "(pointer: coarse)"
 
 function formNow(): WebForm {
-  return matchMedia(DESK_QUERY).matches ? "desk" : matchMedia(WIDE_QUERY).matches ? "tablet" : "phone"
+  if (matchMedia(DESK_QUERY).matches) return "desk"
+  if (!matchMedia(WIDE_QUERY).matches) return "phone"
+  // A landscape phone can be wide enough for the rail. Switching shells would
+  // unmount the Thread and any open gallery. Use the screen's short side so
+  // a tablet's keyboard shrinking the viewport can't turn it into a phone.
+  const shortSide = Math.min(screen.width, screen.height)
+  return matchMedia(TOUCH_QUERY).matches && shortSide > 0 && shortSide < 600 ? "phone" : "tablet"
 }
 
 export function useForm(): WebForm {
   const [form, setForm] = useState(formNow)
   useEffect(() => {
-    const queries = [matchMedia(DESK_QUERY), matchMedia(WIDE_QUERY)]
+    const queries = [matchMedia(DESK_QUERY), matchMedia(WIDE_QUERY), matchMedia(TOUCH_QUERY)]
     const changed = () => setForm(formNow())
+    window.addEventListener("resize", changed)
     for (const query of queries) query.addEventListener("change", changed)
     return () => {
+      window.removeEventListener("resize", changed)
       for (const query of queries) query.removeEventListener("change", changed)
     }
   }, [])

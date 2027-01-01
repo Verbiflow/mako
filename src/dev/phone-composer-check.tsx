@@ -362,7 +362,7 @@ export function New() {
 createRoot(document.getElementById("root")!).render(
   <TooltipProvider>
     <WebClientContext value={client}>
-      <div className="web-app flex flex-col bg-surface text-foreground">
+      <div data-form="phone" className="web-app flex flex-col bg-surface text-foreground">
         <Profiler id="phone" onRender={() => (renders.composer += 1)}>
           {starting ? <New /> : <LiveSession session={session} />}
         </Profiler>

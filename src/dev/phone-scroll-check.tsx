@@ -169,7 +169,7 @@ Reflect.set(window, "scrollCheck", check)
 createRoot(document.getElementById("root")!).render(
   <TooltipProvider>
     <WebClientContext value={client}>
-      <div className="web-app flex flex-col bg-surface text-foreground">
+      <div data-form="phone" className="web-app flex flex-col bg-surface text-foreground">
         <LiveSession session={session} />
       </div>
       <Toaster position="top-center" />

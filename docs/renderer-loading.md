@@ -325,6 +325,13 @@ still waits as long for the host; the person sees their desk while it does.
 
 ## The phone's web client
 
+The web app keeps its one-screen stack when a touch phone rotates past
+768 CSS pixels wide. A screen with a short side below 600 CSS pixels still
+uses the phone shell in landscape. The screen size stays independent of the
+keyboard. Wider tablets retain their rail and fine pointers with hover keep
+the desk. The gallery can resize its controls without replacing the Thread,
+the open image or the composer.
+
 The web client (`src/web-client/`, built as `packages/web-client`) paints the
 Thread list from a first load that holds only the list, its connection and
 its live store. The transcript, the sheets, the row menu and the desk's own
