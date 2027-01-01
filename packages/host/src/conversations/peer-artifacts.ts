@@ -102,7 +102,7 @@ async function verified(path: string, digest: string | typeof LIVE, hide: Source
       : (media || own) && filePreviewUrl(copy.real, fileIdentity(after))
     if (!previewUrl) return
     return { path, contents: "", size, binary: true, truncated: false, media: kind, mimeType, previewUrl,
-      ...(kind === "image" && size > INLINE_OUTPUT_BYTES && imageThumbnail(previewUrl, mimeType, media)),
+      ...(media?.kind === "image" && size > INLINE_OUTPUT_BYTES && RASTER.test(mimeType) && imageThumbnail(previewUrl, mimeType, media)),
       width: media?.width, height: media?.height, generatedSha256: digest === LIVE ? undefined : digest }
   } finally {
     await copy.handle.close()

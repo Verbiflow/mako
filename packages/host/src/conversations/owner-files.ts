@@ -36,12 +36,8 @@ export class OwnerFiles {
     const origin = await pending
     const fetchFile = this.#options.fetch ?? hostFetch
     const answer = await fetchFile(`${origin}file/asset/${url.slice(SIGNED_FILES.length)}`, { headers, signal: init.signal })
-    // An ended address can return an uncached error page. A missing file returns plain text.
-    // Only the next independent read should ask again, even if the new address has the same URL.
-    const ended = answer.status === 404 && answer.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase() === "text/html" &&
-      answer.headers.get("cache-control")?.split(",").some(value => value.trim().toLowerCase() === "no-store")
-    if (!init.signal.aborted && (ended || answer.status === 401 || answer.status === 403 || answer.status === 410))
-      this.#addresses.forget(key, pending)
+    // The address ended (its grant ran out early, the account signed out): asked anew next time.
+    if (answer.status === 401 || answer.status === 403 || answer.status === 410) this.#addresses.forget(key, pending)
     return answer
   }
 

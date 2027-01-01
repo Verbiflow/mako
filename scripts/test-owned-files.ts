@@ -450,38 +450,3 @@ test("a recording played through is asked for a run at a time, never a block at 
   assert.equal(moved(), clip.length)
   assert.ok(asks.length <= 80 / 8 + 4, `${asks.length} asks: ${asks.join(", ")}`)
 })
-
-test("an ended file address expires on the next read, a missing asset keeps it", async () => {
-  const owner: FileOwner = { kind: "thread", threadId: "t-0123456789abcdef" }
-  const url = await signed("shot.png")
-  for (const [status, type, cache, expected, cancel] of [
-    [401, "text/plain", "", 2, false],
-    [404, "text/html", "no-store", 1, true],
-    [403, "text/plain", "", 2],
-    [410, "text/plain", "", 2],
-    [404, "text/plain", "no-store", 1],
-    [404, "text/html", "", 1],
-    [404, "text/html; charset=utf-8", "no-store", 2],
-  ] as const) {
-    let grants = 0
-    let reads = 0
-    const first = new AbortController()
-    const remote = new OwnerFiles({
-      gateway: () => new URL("https://gateway.example.com"),
-      token: async () => "fixture",
-      fetch: async input => {
-        if (String(input).endsWith("/v1/previews")) {
-          grants++
-          return Response.json({ url: "https://files.example.com/" })
-        }
-        if (cancel) first.abort()
-        return ++reads === 1 ? new Response(null, { status, headers: { "content-type": type, "cache-control": cache } }) : new Response()
-      },
-    })
-    assert.equal((await remote.fetch(owner, url, { signal: first.signal })).status, status)
-    assert.equal(reads, 1)
-    assert.equal((await remote.fetch(owner, url, { signal: new AbortController().signal })).status, 200)
-    assert.equal(grants, expected, `${status} ${type}`)
-    assert.equal(reads, 2)
-  }
-})

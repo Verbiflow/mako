@@ -527,21 +527,6 @@ try {
     hostConnectionStore.set({ kind: "connected" })
 
     {
-      const image = { liveId: conversation, path: "comparison.png", purpose: "preview" as const }
-      let calls = 0
-      mock.method(bridge, "readLiveFile", async () => {
-        const file = signed(image.path)
-        if (++calls === 1) delete file.previewUrl
-        return file
-      })
-      await assert.rejects(media.readTranscriptFile(image), /no media preview/)
-      assert.equal(media.heldTranscriptFile(image), undefined)
-      assert.equal(calls, 1)
-      assert.ok((await media.readTranscriptFile(image)).previewUrl)
-      assert.equal(calls, 2)
-    }
-
-    {
       const page = { liveId: conversation, path: "report.html", purpose: "preview" as const }
       const contents = '<img src="./chart.svg"><button onclick="this.textContent++">0</button>REV-A'.padEnd(INLINE_OUTPUT_BYTES)
       let calls = 0

@@ -56,6 +56,7 @@ type FileReadOptions = { relativeTo?: "cwd"; dataDir?: ConversationDataDir; prev
  * gateway reads the Thread's files, and nothing else is read or signed for it.
  */
 export const OUTSIDE_THREAD_WORDS = localWords("It's outside this Thread's folders, so it's only opened on the Mac it's on.")
+
 /** How long a conversation's folder index is kept, and its folder watched, after the last look at it. */
 const INDEX_KEPT_MS = 3 * 60_000
 /** Conversation folders whose indexes are kept at once. */
