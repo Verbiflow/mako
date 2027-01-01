@@ -247,6 +247,12 @@ Its reads of a turn's kept copies are refused on the host too, not only at the g
 An answer is kept by the answer as it landed. While its turn is held in memory, the same answer is also there
 as it streamed, with no time. That copy never takes the landed answer's place, or the copy would be made but
 not saved as the conversation's, and the device's read of it refused.
+
+A paired desktop can request a shown picture by its former path after the source
+has moved. The owner verifies the retained copy before offering smaller sizes
+through the same signed file. The grid and transcript can then request the size
+they need. Zoom and download still use the original bytes.
+
 The window asks about an answer's picture only once it is near the screen
 (`useVisible`), so a loaded page that is scrolled past asks for no thumbnails
 (`scripts/test-desktop-peer-reading.ts`).

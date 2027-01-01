@@ -3000,7 +3000,8 @@ test("shown raster previews use the retained bytes after a miss and across windo
   const initial = workspace()
   const read = { liveId: id, path, purpose: "preview" as const }
   assert.ok((await readTranscriptFile(read)).withheld)
-  const png = await sharp({ create: { width: 800, height: 600, channels: 3, background: "red" } }).png({ compressionLevel: 0 }).toBuffer()
+  // Wide enough for both previews, but one cache block so no background join outlives the fixture.
+  const png = await sharp({ create: { width: 2240, height: 112, channels: 4, background: { r: 255, g: 0, b: 0, alpha: 0.5 } } }).png({ compressionLevel: 0 }).toBuffer()
   await writeFile(path, png)
   const kept = await media.show(path, { conversation: id })
   await rm(path)
@@ -3020,6 +3021,20 @@ test("shown raster previews use the retained bytes after a miss and across windo
     fetched++
     return readSignedFile(new Request(url, { headers: range ? { range } : {} }), renditions)
   } })
+  assert.ok(file.thumbnailUrl)
+  assert.deepEqual([file.width, file.height], [2240, 112])
+  for (const [url, width] of [[file.thumbnailUrl, 640], [file.thumbnailUrl.replace("rendition=thumbnail", "rendition=inline"), 1440]] as const) {
+    const beforePreview = fetched
+    const response = await readSignedFile(new Request(url), renditions, owned)
+    const picture = Buffer.from(await response.arrayBuffer())
+    const info = await sharp(picture).metadata()
+    assert.deepEqual([info.width, info.height, info.hasAlpha], [width, width / 20, true])
+    assert.ok(picture.length < png.length)
+    const again = await readSignedFile(new Request(url), renditions, owned)
+    assert.deepEqual(Buffer.from(await again.arrayBuffer()), picture)
+    assert.equal(fetched, beforePreview + 1)
+  }
+  const previews = fetched
   const load = async () => {
     const response = await readSignedFile(new Request(file.previewUrl!), renditions, owned)
     assert.deepEqual(Buffer.from(await response.arrayBuffer()), png)
@@ -3027,7 +3042,7 @@ test("shown raster previews use the retained bytes after a miss and across windo
   await Promise.all([load(), load()])
   const cold = performance.now()
   const requests = fetched
-  assert.ok(requests > 0)
+  assert.ok(requests > previews)
   for (let i = 0; i < 8; i++) assert.equal(await readTranscriptFile(read), file)
   await load()
   assert.equal(fetched, requests)
