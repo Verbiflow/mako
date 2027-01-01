@@ -13,6 +13,8 @@ import { workerLimits } from "../base/worker-limits.js"
 
 /** A journal last written this long ago is quiet enough to back up: one still being written waits for the next pass. */
 const QUIET_MS = 10 * 60_000
+/** Give foreground work a turn between batches of synchronous database and WAL stats. */
+const SCAN_BATCH = 128
 /** Rows one pass sends at most, so the first pass over a Mac's old journals spreads over hours, not one evening. */
 const PASS_BYTES = 256 * 1024 * 1024
 /** A backup or restore that runs longer than this is stopped, and tried again by the next pass or open. */
@@ -180,7 +182,13 @@ export class JournalBackups {
     if (!owned) return { ...counts, off: "not-enrolled" }
     const states = this.loaded()
     const due: { id: string; path: string; signature: string; writtenAt: number }[] = []
+    let scanned = 0
     for (const id of journalIds(this.deps.root)) {
+      if (scanned && scanned % SCAN_BATCH === 0) {
+        await new Promise<void>(resolve => setImmediate(resolve))
+        if (this.stopped) return counts
+      }
+      scanned++
       if (!owned.has(id)) continue
       const path = this.path(id)
       const signature = journalSignature(path)
@@ -198,13 +206,16 @@ export class JournalBackups {
       due.push({ id, path, signature, writtenAt })
     }
     if (!due.length) return counts
+    // Ownership can change while the host handles foreground work between batches.
+    const current = scanned > SCAN_BATCH ? this.deps.owned() : owned
+    if (!current) return { ...counts, off: "not-enrolled" }
     const link = await this.deps.link()
     if ("off" in link) return { ...counts, off: link.off }
     // Newest first: what the person worked on last is what they'd miss first.
     due.sort((a, b) => b.writtenAt - a.writtenAt)
     for (const journal of due) {
       if (this.stopped || counts.sentBytes >= (this.deps.passBytes ?? PASS_BYTES)) break
-      if (this.deps.open(journal.id)) continue
+      if (!current.has(journal.id) || this.deps.open(journal.id)) continue
       const previous = states.get(journal.id)
       const outcome = await this.job({ op: "backup", path: journal.path, conversation: journal.id, signature: journal.signature, ...previous && { previous }, link })
       if ("state" in outcome) {
@@ -225,7 +236,7 @@ export class JournalBackups {
         logOutcome({ area: "journal-backups", op: "back up journal", outcome: "failed", reason: "backup-failed", ids: { conversation: journal.id }, failure: { error } })
       this.failing.set(journal.id, error)
     }
-    for (const id of this.failing.keys()) if (!owned.has(id)) this.failing.delete(id)
+    for (const id of this.failing.keys()) if (!current.has(id)) this.failing.delete(id)
     counts.failing = this.failing.size
     return counts
   }

@@ -419,7 +419,8 @@ every two minutes while a round has work. A batch checks up to 24 Threads
 and 24 Sessions. Each slice attempts at most three Session removals, even
 when many Sessions belong to one Thread. Only identifiers wait in the queue.
 The host checks current placement and activity again before the sync daemon
-verifies recovery. A recent sibling keeps the entire Thread local, even if it
+verifies recovery. Each activity check looks up one path in the latest reading
+so a slow recovery cannot leave the next Thread using an old snapshot. A recent sibling keeps the entire Thread local, even if it
 has no native ID yet. Failed checks leave the records in place and let the rest
 of the queue proceed.
 

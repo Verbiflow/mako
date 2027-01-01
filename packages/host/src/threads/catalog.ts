@@ -242,6 +242,8 @@ export interface ThreadCatalog {
   ready(): boolean
   /** Sessions another app is running now, by path, as last looked. */
   activity(): Record<string, ExternalThreadActivity>
+  /** Check one path against the latest reading without copying all the other Sessions. */
+  activityFor(path: string): ExternalThreadActivity | undefined
   /**
    * The same, looked at now when nobody was looking (`ThreadCatalogDeps.activityNeeds`), and after the first look when
    * looking has just started again: what decides whether a session is another app's to answer asks this, a window or
@@ -1937,6 +1939,7 @@ export function threadCatalog(deps: ThreadCatalogDeps): ThreadCatalog {
     ready: threadsReady,
     railPlaced: () => railPlacing,
     activity: threadActivitySnapshot,
+    activityFor: path => emittedActivity.get(path),
     activityNow: threadActivityNow,
     needActivityWhile,
     daemonStatus,

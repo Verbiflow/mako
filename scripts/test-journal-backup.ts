@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { existsSync, mkdtempSync, rmSync, statSync, utimesSync } from "node:fs"
+import { existsSync, mkdtempSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
@@ -204,6 +204,34 @@ test("a journal whose last turn is still being folded in waits", async () => {
     db.prepare("INSERT INTO block_appends (block_id, sequence, value) VALUES (0, 0, '\"x\"')").run()
     db.close()
     await assert.rejects(backUp(root, conversation, new MemoryAccount()), JournalNotSettled)
+  })
+})
+
+test("a long backup scan yields and skips journals opened or transferred during the scan", async () => {
+  await journalFixture(async (root) => {
+    const ids = Array.from({ length: 130 }, (_, index) => "00000000-0000-4000-8000-" + String(index).padStart(12, "0"))
+    for (const id of ids) writeFileSync(join(root, id + ".sqlite"), "")
+    let owned = new Set(ids)
+    let opened = ""
+    const asked: string[] = []
+    const backups = new JournalBackups({
+      root,
+      stateFile: join(root, "journal-backups.json"),
+      owned: () => owned,
+      open: id => id === opened,
+      now: () => Date.now() + 86_400_000,
+      link: async () => ({ id: "fixture", base: "https://example.com", authorization: "" }),
+      run: async job => {
+        asked.push(job.conversation)
+        return { state: "unchanged" }
+      },
+    })
+    setImmediate(() => {
+      owned = new Set(ids.slice(1))
+      opened = ids[1]
+    })
+    await backups.pass()
+    assert.deepEqual(asked.sort(), ids.slice(2))
   })
 })
 

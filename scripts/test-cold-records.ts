@@ -23,7 +23,8 @@ const DAY = 86_400_000
 const NOW = 1_800_000_000_000
 const iso = (ms: number) => new Date(ms).toISOString()
 
-function fixture(blocked: ColdSession[] = [], siblings: ColdSession[] = []) {
+function fixture(blocked: ColdSession[] = [], siblings: ColdSession[] = [], afterTakePath?: string) {
+  let running = "/s/c-1"
   let unavailable: string | undefined
   let days: number | null = 7
   let afterTake: number | null = 7
@@ -58,10 +59,11 @@ function fixture(blocked: ColdSession[] = [], siblings: ColdSession[] = []) {
     // t-working is at work: its state isn't settled.
     quietAt: (thread) => blocked.some((session) => session.thread === thread) ? null : quiet.get(thread),
     leadsOpenFins: (thread) => thread === "t-apex",
-    running: (path) => path === "/s/c-1",
+    running: (path) => path === running,
     title: (thread) => `Title of ${thread}`,
     evict: async (queries, evict) => {
       asked.push({ sessions: [...queries], evict })
+      if (evict && afterTakePath) running = afterTakePath
       if (evict) days = afterTake
       if (evict && blocked.some((session) => session.nativeId === queries[0]?.nativeId)) {
         throw new Error("Account verification failed.")
@@ -124,7 +126,11 @@ for (const days of [0, 30, null]) {
     assert.deepEqual(background.asked.filter(call => call.evict).flatMap(call => call.sessions.map(s => s.nativeId)), ["n-1"])
 
     const manual = fixture([], [{ thread: "t-quiet", harness: "codex", nativeId: "sibling", path: "/s/sibling", updatedAt: iso(NOW - 15 * DAY) }])
-    const storage = new MakoStorage({ roots: [], collectors: () => [], emit: () => {}, reclaimers: () => [manual.cold] })
+    const storage = new MakoStorage({
+      roots: ["/fixture"], collectors: () => [], emit: () => {}, reclaimers: () => [manual.cold],
+      // Freed space comes from the volume readings on either side of the first removal.
+      disk: async () => ({ freeBytes: manual.asked.some(call => call.evict) ? 2_000 : 1_000, totalBytes: 10_000 }),
+    })
     const { items } = await storage.plan()
     assert.equal(items.length, 2)
     manual.changeAfterTake(days)
@@ -149,6 +155,12 @@ test("failed verification of the oldest three Threads cannot block the rest or s
   await cold.run()
   const attempts = asked.filter((each) => each.evict).flatMap((each) => each.sessions.map((session) => session.nativeId))
   assert.deepEqual(attempts, ["one", "two", "three", "n-1", "q-1", "two", "three", "n-1"])
+})
+
+test("activity that starts during one recovery protects the next Thread", async () => {
+  const { cold, asked } = fixture([], [], "/s/q-1.jsonl")
+  await cold.run()
+  assert.deepEqual(asked.filter(call => call.evict).flatMap(call => call.sessions.map(row => row.nativeId)), ["n-1"])
 })
 
 test("background slices bound journal and Session checks and revisit activity before removal", async () => {
