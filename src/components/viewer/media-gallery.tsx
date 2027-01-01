@@ -1,4 +1,4 @@
-import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react"
+import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react"
 import { GalleryContext, MediaGallery, useMediaGallery } from "./media-gallery-store"
 import { ExpandedFilePreview } from "./expanded-file-preview"
 import { MediaActions } from "./media-actions"
@@ -26,6 +26,12 @@ function MediaLightbox({ gallery }: { gallery: MediaGallery }) {
   const items = openId === null ? [] : gallery.ordered()
   const index = items.findIndex((entry) => entry.id === openId)
   const entry = items[index]
+  // Closing clears the selection before the dialog restores focus. Keep the
+  // last tile's handle so even a touch opening can return to its button.
+  const lastTile = useRef(entry?.item.element)
+  useEffect(() => {
+    if (entry) lastTile.current = entry.item.element
+  }, [entry])
   const go = (at: number) => {
     const next = items[at]
     if (next) gallery.open(next.id)
@@ -46,7 +52,7 @@ function MediaLightbox({ gallery }: { gallery: MediaGallery }) {
       open={!!entry}
       onOpenChange={(open) => { if (!open) gallery.open(null) }}
       focusTarget={() => {
-        const element = entry?.item.element()
+        const element = lastTile.current?.()
         return element instanceof HTMLElement ? element.querySelector<HTMLElement>("button") ?? element : null
       }}
       navigation={entry ? { index, count: items.length, previous: () => go(index - 1), next: () => go(index + 1) } : undefined}

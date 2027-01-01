@@ -31,6 +31,14 @@ try {
   const fin = { thread: id(5001), session: id(5002), conversation: id(5003) }
   const watched = new Set()
   const reads = []
+  const files = ["signin.jpg", "dashboard.jpg"].map(name => ({ path: root.folder + "/" + name }))
+  const show = {
+    type: "tool", id: "screens", name: "mcp__mako__show", status: "completed", at: now, endedAt: now,
+    input: JSON.stringify({ files }), output: "Shown to the person in your reply: signin.jpg, dashboard.jpg.",
+    details: [{ type: "media", via: "show", files }],
+  }
+  const original = Promise.withResolvers()
+  let downloads = 0
   const nextDevice = { ...device, id: id(3), name: "Laptop" }
   let account
   let moved = false
@@ -43,10 +51,21 @@ try {
     }
     if (frame.type !== "call") return
     const operation = frame.operation
-    if (operation.op !== "host.live-read" && operation.op !== "host.live-fin") return
-    const [conversation, thread] = operation.input.decode().args.map(arg => arg.value)
+    if (operation.op !== "host.live-read" && operation.op !== "host.live-fin" && operation.op !== "host.read-live-file" && operation.op !== "host.live-turn-media") return
+    const [conversation, argument] = operation.input.decode().args.map(arg => arg.value)
     let answer = null
-    if (operation.op === "host.live-fin" && conversation === root.conversation && thread === fin.thread)
+    if (operation.op === "host.live-turn-media") {
+      answer = argument.map((check, i) => ({ kind: "kept", media: {
+        path: check.path, file: check.path, digest: String(i).repeat(64), kind: "image", mimeType: "image/jpeg",
+        bytes: 80000, width: 1280, height: 768,
+      } }))
+    }
+    if (operation.op === "host.read-live-file") {
+      const url = "https://app.example.com" + argument
+      answer = { path: argument, contents: "", size: 80000, binary: true, truncated: false, mimeType: "image/jpeg",
+        media: "image", width: 1280, height: 768, previewUrl: url + "?original", thumbnailUrl: url + "?rendition=thumbnail" }
+    }
+    if (operation.op === "host.live-fin" && conversation === root.conversation && argument === fin.thread)
       answer = { parent: { thread: root.thread, session: root.session }, agent: {
         bindingId: "mako:children", provider: root.harness, title: "Inspect", child: fin,
       } }
@@ -58,8 +77,17 @@ try {
         threadId: row.thread, sessionId: row.session, revision: 1, epoch: "example", createdAt: now,
         session: { id: conversation, harness: root.harness, cwd: root.folder, connection: "connected", status: "ready",
           modes: [], currentMode: null, configOptions: [], settings: { options: {} } },
-        base: null, permissions: [], requests: [{ id: id(999), text: "Review", attachments: [], status: "completed" }],
-        blocks: [{ type: "user", text: "Review", requestId: id(999) }, { type: "text", text: row === ordinary ? "Thread result" : moved ? "Transferred result" : "Fin result" }],
+        base: null, permissions: [],
+        requests: [
+          ...(row === ordinary ? [{ id: id(998), text: "Background", status: "completed", attachments: [] }] : []),
+          { id: id(999), text: "Review", attachments: [], status: "completed" },
+        ],
+        blocks: [
+          ...(row === ordinary ? [{ type: "user", text: "Background", requestId: id(998) }, { type: "text", text: "Review notes before the screenshots.\n\n".repeat(32) }] : []),
+          { type: "user", text: "Review", requestId: id(999) },
+          ...(row === ordinary ? [show] : []),
+          { type: "text", text: row === ordinary ? "Thread result" : moved ? "Transferred result" : "Fin result" },
+        ],
         control: { activeBindingId: conversation, bindings: [], merges: [], transfers: [], actions: [] },
       })
       answer = { data, total: data.length, offset: 0, next: null, record: "page" }
@@ -70,6 +98,12 @@ try {
   }))
   await context.route("**/*", (route) => {
     const path = new URL(route.request().url()).pathname
+    if (files.some(file => file.path === path)) {
+      const serve = () => route.fulfill({ path: fileURLToPath(new URL("../../src/dev/assets/media-shelf/" + path.split("/").at(-1), import.meta.url)) })
+      if (!route.request().url().endsWith("?original")) return serve()
+      downloads++
+      return original.promise.then(serve)
+    }
     if (interrupt && path.startsWith("/conversations-")) return route.abort()
     if (path === "/") return route.fulfill({ contentType: "text/html", body: `
       <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -132,6 +166,71 @@ try {
   await phone.getByRole("button", { name: "Retry", exact: true }).tap()
   const transcript = phone.locator("[data-transcript-viewport]")
   await transcript.getByText("Thread result").first().waitFor()
+  // The component fixture alone cannot catch replacing ScreenStack with a tablet rail.
+  const draft = phone.locator(".web-composer-input")
+  await draft.fill("Check the second screenshot")
+  await draft.blur()
+  const field = await draft.elementHandle()
+  const visit = () => phone.evaluate(() => [location.href, history.length, history.state])
+  const entry = await visit()
+  const tile = transcript.locator('[data-media-tile] button[aria-label="Open dashboard.jpg"]')
+  await phone.waitForFunction(() => document.querySelector('[data-media-tile] img[alt="dashboard.jpg"]')?.naturalWidth)
+  const position = () => transcript.evaluate(node => [node.scrollTop, node.scrollHeight - node.scrollTop - node.clientHeight])
+  await tile.scrollIntoViewIfNeeded()
+  // Mobile WebKit has no mouse wheel. Deliver the scroll intent and movement together.
+  await transcript.evaluate(node => {
+    node.dispatchEvent(new WheelEvent("wheel", { bubbles: true, deltaY: -90 }))
+    node.scrollTop -= 90
+  })
+  await phone.waitForFunction(() => {
+    const node = document.querySelector("[data-transcript-viewport]")
+    return node.scrollHeight - node.clientHeight - node.scrollTop > 60
+  })
+  const [offset, fromEnd] = await position()
+  assert.ok(offset > 0 && fromEnd > 0)
+  await tile.tap()
+  const dialog = phone.locator('[data-expanded-file-preview="dashboard.jpg"]')
+  const picture = dialog.locator("[data-zoom-surface] img")
+  await dialog.locator("canvas").waitFor()
+  const pending = await picture.elementHandle()
+  const settled = () => phone.waitForFunction(() => {
+    const image = document.querySelector("[data-expanded-file-preview] [data-zoom-surface] img")
+    return image?.dataset.imageFit === "zoomed" && !image.style.willChange
+  })
+  // Keep the picture wider than both viewports so the pan need not clamp.
+  for (let i = 0; i < 3; i++) {
+    await phone.keyboard.press("=")
+    await settled()
+  }
+  await phone.keyboard.press("ArrowRight")
+  await phone.waitForFunction(() => {
+    const image = document.querySelector("[data-expanded-file-preview] canvas")
+    const rect = image.getBoundingClientRect()
+    return rect.x + rect.width / 2 < innerWidth / 2 - 2
+  })
+  await settled()
+  const transform = await pending.evaluate(img => img.style.transform)
+  for (const [width, height] of [[844, 390], [390, 844]]) {
+    await phone.setViewportSize({ width, height })
+    await phone.waitForFunction(w => innerWidth === w, width)
+    await phone.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))
+    assert.equal(await phone.locator(".web-app").getAttribute("data-form"), "phone")
+    assert.ok(await pending.evaluate(img => img.isConnected && !img.complete))
+    assert.ok(await dialog.locator("canvas").isVisible())
+    assert.equal(await pending.evaluate(img => img.style.transform), transform)
+    assert.ok(await dialog.evaluate(node => node.contains(document.activeElement)))
+    assert.deepEqual(await visit(), entry)
+  }
+  original.resolve()
+  await phone.waitForFunction(() => document.querySelector("[data-expanded-file-preview] [data-zoom-surface] img")?.naturalWidth)
+  assert.equal(await pending.evaluate(img => img.style.transform), transform)
+  assert.equal(downloads, 1)
+  await phone.keyboard.press("Escape")
+  await dialog.waitFor({ state: "detached" })
+  await phone.waitForFunction(() => document.activeElement?.getAttribute("aria-label") === "Open dashboard.jpg")
+  assert.ok(Math.abs((await position())[1] - fromEnd) < 2)
+  assert.ok(await field.evaluate(input => input.isConnected))
+  assert.equal(await draft.inputValue(), "Check the second screenshot")
   await phone.goBack()
   await phone.locator("[data-thread-screen]").waitFor({ state: "detached" })
   const parent = phone.locator(`[data-apex-row="${root.thread}"]`).first()
@@ -212,6 +311,19 @@ try {
   for (let i = 0; i < 3; i++) await remove.first().tap()
   await tiles.first().waitFor({ state: "detached" })
   assert.equal(await message.inputValue(), "Drawn for the Fin")
+  const tablet = await context.newPage()
+  await tablet.setViewportSize({ width: 1024, height: 768 })
+  await tablet.goto("https://app.example.com/")
+  await tablet.locator('[data-form="tablet"] .web-rail').waitFor()
+  await tablet.setViewportSize({ width: 768, height: 1024 })
+  await tablet.locator('[data-form="tablet"] .web-rail').waitFor()
+  // A soft keyboard shrinks only the viewport. Playwright normally resizes the screen too.
+  await tablet.evaluate(() => {
+    Object.defineProperties(screen, { width: { value: 1024 }, height: { value: 768 } })
+  })
+  await tablet.setViewportSize({ width: 1024, height: 390 })
+  await tablet.waitForFunction(() => innerHeight === 390)
+  assert.equal(await tablet.locator(".web-app").getAttribute("data-form"), "tablet")
   assert.deepEqual(errors, [])
   console.log(`Phone loaded ${beforeList} bytes of gzipped JS, opened with ${first} rows, searched beyond them and reached all ${sessions.length} in order in each view.`)
 } finally {

@@ -7,7 +7,7 @@ import { ThreadScreen } from "@/web-client/thread"
 export function PhoneApexScreen({ opened, inbox = false }: { opened?: string; inbox?: boolean }) {
   const [open, setOpen] = useState<string | undefined>(opened ?? (inbox ? "inbox" : undefined))
   return (
-    <div className="web-app flex h-dvh flex-col bg-surface text-foreground">
+    <div data-form="phone" className="web-app flex h-dvh flex-col bg-surface text-foreground">
       {open === "inbox" ? (
         <InboxScreen onBack={() => setOpen(undefined)} onOpen={(thread) => setOpen(thread.id)} />
       ) : open ? (
