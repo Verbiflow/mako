@@ -166,7 +166,7 @@ function makeWorld(state: string, open: string[], clock = { now: utc("2026-11-19
       return {}
     },
     threadOf: (conversation) => threads.get(conversation) ?? { state: "unknown" },
-    stopThread: async (conversation) => void stopped.push(conversation),
+    stopThread: async (conversation) => { stopped.push(conversation); return true },
     runGate: async (project) => gateOutcome(project),
     head: async (project) => (heads.get(project) ? { head: heads.get(project)!, branch: "main", subject: "A commit" } : undefined),
     runWhen: { judge: async () => judge },

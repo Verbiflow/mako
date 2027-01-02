@@ -1,3 +1,4 @@
+import { asksNobody } from "@mako/host/contracts/apexes"
 import assert from "node:assert/strict"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js"
@@ -12,7 +13,7 @@ import { makoRegistrars } from "./lib/mako-tool-list.ts"
  * stopped at `mcp_mako_worktree_status` on 2026-12-17 and waited there with nobody to allow it. Mako answers for its own
  * `mako` tools it lists as read-only to that very grant (`ToolGrant.readOnlyTool`), and for nothing else.
  */
-const endpoint = await startConversationMcp({ authorizeAgent: () => {} }, async () => null, makoRegistrars("thread", { fullAccess: true }))
+const endpoint = await startConversationMcp({ authorizeAgent: () => {} }, async () => null, makoRegistrars("thread", { inRun: true }))
 try {
   const grant = endpoint.mint("binding", "22222222-2222-4222-8222-222222222222")
   assert.equal(grant.readOnlyTool?.("worktree_status"), false, "nothing is read-only before the agent was listed it")
@@ -32,6 +33,12 @@ try {
   const servers = ["mako", "mako-computer", "linear"]
   const answer = (call: Call) => readOnlyMakoOption(antigravityAcp.asksReadOnlyTools!.tool(call, servers), grant.readOnlyTool, options)
   assert.equal(answer(asked("mcp_mako_worktree_status")), "allow", "the run goes on")
+  for (const action of ["memory", "result"]) assert.equal(asksNobody("automation_run", { action }), true)
+  for (const action of ["memory_edit", "update", "enable", undefined]) assert.equal(asksNobody("automation_run", { action }), false)
+  assert.equal(asksNobody("automation", { action: "result" }), false)
+  const memory = { ...asked("mcp_mako_automation_run"), rawInput: { action: "memory" } }
+  assert.equal(answer(memory), "allow", "a run can read its own memory")
+  assert.equal(readOnlyMakoOption(agyOwnTool(memory, servers), other.readOnlyTool, options), undefined, "a grant without the listing still asks")
   for (const writes of ["mcp_mako_worktree_move", "mcp_mako_pull_request_open", "mcp_mako_automation", "mcp_mako_call_tool"])
     assert.equal(answer(asked(writes)), undefined, `${writes} is the person's to allow`)
   for (const another of ["mcp_linear_worktree_status", "mcp_mako-computer_js", "run_command", "worktree_status", "mcp_mako_no_such_tool"])

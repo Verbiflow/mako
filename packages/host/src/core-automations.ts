@@ -15,7 +15,7 @@ import { join } from "node:path"
 import { ThreadIdSchema } from "./contracts/thread-identity.js"
 import { hostLog, hostWarn } from "./base/host-log.js"
 import type { PullRequest } from "./contracts/git-workspace-search.js"
-import { WorkspaceClients, Automations, AutomationStore, AutomationCloud, planAutomationStart, reserveStanding, type AutomationStartPorts, AutomationNotStartedError, type AutomationLaunch, type AutomationsDeps, type AutomationThreadReading, UserAutomations, SHIPPED_GATES, FIX_CHECKS, PullChecks, PULL_CHECKS_EVERY_MS, threadNow, reportOf, pullRepository, readLooseEndsGate, readFriction, readMemoryTidy, automationUsageOf, tidyReviewer, sessionRetentionDays } from "./workspaces/index.js"
+import { WorkspaceClients, Automations, AutomationStore, AutomationCloud, automationStopTarget, planAutomationStart, reserveStanding, type AutomationStartPorts, AutomationNotStartedError, type AutomationLaunch, type AutomationsDeps, type AutomationThreadReading, UserAutomations, SHIPPED_GATES, FIX_CHECKS, PullChecks, PULL_CHECKS_EVERY_MS, threadNow, reportOf, pullRepository, readLooseEndsGate, readFriction, readMemoryTidy, automationUsageOf, tidyReviewer, sessionRetentionDays } from "./workspaces/index.js"
 import { chatsRoot } from "./base/chats.js"
 import { isUserAutomations, USER_AUTOMATIONS } from "./contracts/automations.js"
 import { threadToken } from "@mako/sessions/thread-references"
@@ -153,14 +153,17 @@ export function openAutomations({ native, runs, config, fixtureDesk, automations
     externalTurn: (owner, key) => late.conversations?.automationRoutes?.externalTurn(owner, key),
     activeRequest: (conversation, session) => config.machineAgentFd === undefined && threads.store?.journalPlacement(conversation)?.session === session ? live.activeRequest(conversation) : null,
     threadOf: (conversation, request, exact) => automationThreadOf(conversation, request, exact),
-    stopThread: async (conversation, request) => {
-      if (!request) return live.cancel(conversation)
-      const target = live.held(conversation)?.requests.find(each => each.id === request)
+    stopThread: async (conversation, request, follow) => {
+      const held = live.held(conversation)
+      if (!held) return false
+      const id = follow ? automationStopTarget(held.requests, request, held.goal?.status === "active") : request
+      if (id === undefined) return false
+      const target = held.requests.find(each => each.id === id)
       if (target?.status === "queued" || target?.status === "held") {
-        live.editQueued(conversation, { requestId: request, expectedText: target.text, change: { kind: "remove" } })
-        return
+        live.editQueued(conversation, { requestId: target.id, expectedText: target.text, change: { kind: "remove" } })
+        return true
       }
-      await live.cancelCurrent(conversation, request)
+      return live.cancelCurrent(conversation, id)
     },
     runGate: async (project, command, timeoutMs) => {
       // A shipped default's gate is a read this host answers itself, the same read `mako diagnostics` makes, so it
@@ -295,10 +298,13 @@ export function openAutomations({ native, runs, config, fixtureDesk, automations
     // A proposal it filed waits on the person alone and doesn't hold its agent (`AgentAskWant`'s proposal): its run ends
     // with its turn, and the proposal waits in the Inbox. A run that filed one was otherwise held until its timeout.
     const asked = live.pendingAsk(conversation)
-    if (live.atWork(conversation) || (asked && !asked.review)) return { state: "working" }
+    const permission = held.permissions.find(each => !each.gone)
+    if (permission) return { state: "working", awaiting: permission.implementsPlan ? "plan approval" : permission.questions?.length ? "an answer" : "approval" }
+    if (asked && !asked.review) return { state: "working", awaiting: "an answer" }
+    if (live.atWork(conversation)) return { state: "working" }
     const requests = held.requests
     const at = requests.findIndex((each) => each.id === request)
-    // A goal's start sends no message of its own: its newest is the run's.
+    // Older goals and goals set directly on the harness may have no message with the reserved id.
     if (exact && at < 0) return { state: "unknown" }
     const own = at >= 0 ? requests[at] : requests.at(-1)
     if (!own) return { state: "working" }
@@ -313,6 +319,11 @@ export function openAutomations({ native, runs, config, fixtureDesk, automations
         // A turn that ended on its Fins or a wait paused the run: the turn they wake carries it on, and ends it.
         const on = late.conversations?.agents?.waitingOn(conversation)
         if (on) return { state: "waiting", on }
+        if (!exact && own.goal?.step === "set" && held.goal && !later.some(each => each.goal?.step === "set")) {
+          const goal = held.goal
+          if (goal.status === "active") return { state: "working" }
+          if (goal.status !== "complete") return { state: "ended", status: "blocked", summary: goal.note || `The goal stopped before completion (${goal.status}).` }
+        }
         return { state: "ended", status: /\?\s*$/.test(reply) ? "needs-input" : "done", summary: reply || "Its Thread finished without a reply." }
       }
       case "failed":
@@ -376,7 +387,14 @@ export function openAutomations({ native, runs, config, fixtureDesk, automations
     target?.check()
     const conversationId = target?.conversationId ?? launch.conversationId
     if (target?.submit) {
-      live.submit(conversationId, launch.requestId, launch.text, [], undefined, undefined, undefined, undefined, launch.grants?.length ? { grants: launch.grants } : {})
+      // A standing Thread keeps its history, but the budget belongs to this run alone.
+      if (planned.options.goal) {
+        const held = live.held(conversationId) ?? live.snapshot(conversationId)
+        const ask = live.pendingAsk(conversationId)
+        if (!held || live.atWork(conversationId) || held.goal?.status === "active" || held.goal?.pending || held.permissions.some(each => !each.gone) || (ask && !ask.review))
+          throw new AutomationNotStartedError("The standing Thread still has work or a decision pending.")
+        await live.goal(conversationId, { kind: "set", ...planned.options.goal }, planned.options.tuning, undefined, { requestId: launch.requestId, grants: launch.grants })
+      } else live.submit(conversationId, launch.requestId, launch.text, [], undefined, undefined, undefined, undefined, launch.grants?.length ? { grants: launch.grants } : {})
       return { conversation: conversationId, ...(to && { to }) }
     }
     const workspace = checkout ? (checkout.worktree ? { branch: checkout.branch } : undefined) : start.workspace

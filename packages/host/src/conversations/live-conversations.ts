@@ -530,7 +530,7 @@ export class LiveConversations {
     this.forks = new LiveForks(access)
     this.autoContinue = new LiveAutoContinue(access)
     this.goals = new LiveGoals(access, {
-      submit: (id, message) => this.submit(id, randomUUID(), message.text, [], message.tuning, undefined, message.displayText, message.actor, { goal: message.goal, verbatim: message.verbatim, ...(message.grants && { grants: message.grants }) }),
+      submit: (id, message) => this.submit(id, message.requestId ?? randomUUID(), message.text, [], message.tuning, undefined, message.displayText, message.actor, { goal: message.goal, verbatim: message.verbatim, ...(message.grants && { grants: message.grants }) }),
       stop: (id) => this.cancel(id, "goal-budget"),
     })
     this.sideQuestions = new LiveSideQuestions(access)
@@ -1309,7 +1309,7 @@ export class LiveConversations {
     const actor = by ?? (options.parent && !options.resume ? ActorSchema.parse(options.parent.startedBy) : undefined)
     const state = await this.launches.start(provider, cwd, options, actor, purpose)
     if (options.initialRequest) this.firstMessage(options, actor)
-    if (options.goal !== undefined) this.goals.begin(options.conversationId, options.goal, { actor: this.threads.actor(actor), tuning: options.tuning, ...(options.goalGrants?.length && { grants: options.goalGrants }) })
+    if (options.goal !== undefined) this.goals.begin(options.conversationId, options.goal, { requestId: options.goalRequestId, actor: this.threads.actor(actor), tuning: options.tuning, ...(options.goalGrants?.length && { grants: options.goalGrants }) })
     if (options.review !== undefined) this.review(options.conversationId, options.review, options.tuning, actor)
     return state
   }
@@ -3216,8 +3216,8 @@ export class LiveConversations {
   }
 
   /** Goal commands: Mako's loop on a harness without a goal of its own, the harness's own otherwise. */
-  goal(id: string, command: GoalCommand, tuning?: SessionSettings, actor?: Actor): Promise<LiveSnapshot> {
-    return this.goals.command(id, command, { actor: this.threads.actor(actor), tuning })
+  goal(id: string, command: GoalCommand, tuning?: SessionSettings, actor?: Actor, message?: { requestId: string; grants?: string[] }): Promise<LiveSnapshot> {
+    return this.goals.command(id, command, { actor: this.threads.actor(actor), tuning, ...message })
   }
 
   /**

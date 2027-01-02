@@ -11,6 +11,20 @@ A failed turn supersedes any partial report filed before it failed. When a read-
 final answer as a proposed plan, the run shows that answer if there is no final text. A draft plan
 doesn't qualify and a plan alone cannot establish goal completion.
 
+A budgeted run starts a goal, including on later visits to a standing Thread. The message that sets
+the goal uses the request ID the scheduler reserved before dispatch. Only that active request can
+open the run's memory. A command clearing an old goal gets neither the ID nor the new grants.
+In a run, reading its notebook and recording its result need no approval. Editing the notebook
+and leaving plan mode still follow their usual permission rules.
+A standing Thread with work or approval pending cannot take a replacement goal.
+
+A goal still working between turns keeps the run open. A blocked goal or exhausted budget fails
+the run even after a silent report. An unanswered approval or question still holds the turn until
+its existing deadline. The run then names the wait, including plan approval, without answering it.
+Concurrent checks share the stop and keep the reason even if the interruption arrives first.
+A timeout follows the original request through automatic continuations. A new message or run
+breaks that chain. If the stop cannot be confirmed, the result says the run might still be active.
+
 Each tick reconciles earlier Threads before deciding whether a due slot overlaps them. This matters on
 wake when a Thread ended without a notification. Even after a burst of skips fills the 100-row history,
 the store retains active and queued runs, outstanding receipts and outputs, and up to 100 recent runs
