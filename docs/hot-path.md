@@ -188,6 +188,13 @@ its view never held reads a current view before its original bytes are read
 renderer side components subscribe through selectors, so a token wakes the one
 turn rendering it — not the rail, the stage strip, or the titlebar's readings.
 
+When a reader returns to a released turn, a local window asks whether the host still holds
+the same view at the same revision. If confirmed, it reads only that turn’s range. Other
+released turns stay cold. A changed revision, a missing view or a batch merged since the
+capture requires a new snapshot because a retract can shift entry positions. Remote
+windows keep the snapshot read to avoid another round trip for a small window
+(`scripts/test-transcript-residency.ts`).
+
 A history reply can carry thousands of requests and earlier request IDs.
 When a list exceeds the budget for encoding a value whole, the host groups
 adjacent entries under that same budget and streams any oversized entry

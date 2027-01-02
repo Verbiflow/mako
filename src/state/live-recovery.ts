@@ -560,16 +560,19 @@ function rereadLive(id: string, why: LiveReadCause): void {
 }
 
 /**
- * Read the conversation into a new view whatever this window holds. A view
- * is fixed when it's read, so what streamed since isn't in it, and a refresh
- * that finds this window current keeps the view it has. A caller holding an operation's authority checks it again
- * after the hydration wait, before admitting a new read, and before that read may publish.
+ * Originals need a new view. For a released turn the host can confirm the view we read, so one turn comes back
+ * without bringing every cold turn back with it. A batch can move entries under that view, so only ask before
+ * any have merged. A remote read keeps the single round trip for a small window.
  */
-export async function recaptureLive(id: string, isCurrent: () => boolean = () => true): Promise<void> {
+export async function recaptureLive(id: string, turn?: { isCurrent: () => boolean }): Promise<void> {
   await fetching.get(id)?.answer
-  if (!isCurrent()) return
-  const covers = windowStart(acpStore.get().conversations[id])
-  await readLiveFrom(id, () => readLiveSnapshot(id), (snapshot) => isCurrent() ? snapshot : null,
+  if (turn && !turn.isCurrent()) return
+  const held = acpStore.get().conversations[id]
+  const covers = windowStart(held)
+  const confirm = turn && held?.kind === "live" && !held.elsewhere && !held.copy && !placedView(id) &&
+    held.revision !== undefined && mergedSince.get(id) === held.revision
+  await readLiveFrom(id, () => confirm ? readLiveSnapshot(id, true) : readLiveSnapshot(id),
+    (snapshot) => snapshot && !("kind" in snapshot) && (!turn || turn.isCurrent()) ? snapshot : null,
     (snapshot) => applyLiveSnapshot(snapshot, undefined, covers))
 }
 
