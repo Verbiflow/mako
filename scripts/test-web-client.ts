@@ -1271,6 +1271,30 @@ test("a fresh page reads no account cache until its one connection confirms the 
   }
 }))
 
+test("removing a device also fences active and future upload routes for this sign-in", () => {
+  const runtime = "d-" + uuid(1)
+  const create = () => new Gateway({ origin: "https://example.test", connect: async () => { throw Error("No network") } })
+  for (const active of [true, false]) {
+    const gateway = create()
+    const next = create()
+    try {
+      const uploads = active ? gateway.uploads : undefined
+      gateway.session.removed(runtime)
+      gateway.session.removed(runtime)
+      if (uploads) assert.equal(gateway.uploads, uploads)
+      for (const session of [gateway.session, gateway.uploads]) {
+        assert.deepEqual(session.routeOf(runtime), { via: "gateway", why: "removed", failures: 0 })
+        assert.equal(session.directRoute(runtime), undefined)
+        assert.equal(session.routeOf("d-" + uuid(2)), undefined)
+      }
+      assert.equal(next.uploads.routeOf(runtime), undefined)
+    } finally {
+      gateway.close()
+      next.close()
+    }
+  }
+})
+
 test("a refused write cannot retry under another account or enrollment", async () => {
   const real = globalThis.fetch
   let writes = 0

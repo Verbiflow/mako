@@ -6,6 +6,10 @@ device's calls and live updates can also go straight between them. This page
 says what goes direct, how it's secured, what each kind of client can use, and
 how a client falls back to the gateway.
 
+The browser uses separate upload sockets so large transfers do not delay live
+updates. Removing a device ends its direct routes for both sessions. Opening
+fresh upload sockets cannot restore a removed route during the same sign-in.
+
 ## The gateway path
 
 A device's host keeps one runtime link open to the gateway
