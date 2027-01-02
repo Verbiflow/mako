@@ -90,6 +90,7 @@ export function openAutomations({ native, runs, config, fixtureDesk, automations
   // or the fixture desk. Their runs and gates work in a Chats folder of their own.
   const userAutomations = config.machineAgentFd === undefined && !fixtureDesk ? new UserAutomations(automationsFolder, { timezone: () => Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC" }) : undefined
   const automationFolder = (project: string) => (isUserAutomations(project) ? join(chatsRoot(), "Automations") : project)
+  const tidyIdle = () => !live.hasActiveWork() && !runs.lifecycleWork().length && !native.lifecycleWork().length
   const tidySources = { threads, live, native, emit, automationStore }
   if (userAutomations) automationStore.notebooks.source = {
     account: () => late.cloud?.automations?.notebook?.(),
@@ -108,13 +109,13 @@ export function openAutomations({ native, runs, config, fixtureDesk, automations
     store: automationStore,
     machineHost: config.machineAgentFd !== undefined,
     ...(userAutomations && { user: userAutomations }),
-    ...(userAutomations && { tidyFinishedWork: tidyReviewer({
+    ...(userAutomations && { tidyIdle, tidyFinishedWork: tidyReviewer({
       decisions: tidyDecisions(tidySources),
       storage: workspaces.tidyStorage,
       file: join(automationsFolder, "tidy-finished-work.json"),
       days: sessionRetentionDays(workspaces.retention),
       excluded: id => !!automationStore.runByConversation(id) || !!apiRunOfConversation(id),
-      idle: () => !live.hasActiveWork() && !runs.lifecycleWork().length && !native.lifecycleWork().length,
+      idle: tidyIdle,
       read: async id => {
         if (live.blocksArchive(id) || live.pendingAsk(id)) return undefined
         if (!await live.readIn([id], "review a quiet Thread")) return undefined
@@ -173,19 +174,24 @@ export function openAutomations({ native, runs, config, fixtureDesk, automations
             const session = summaries.find((summary) => summary.session.id === conversation)?.session
             return session?.nativeId ? threadToken(session.harness, session.nativeId).slice(1) : undefined
           }
+          const reviewed = (id: string) => new Set(automationStore.runs(project, id).flatMap(run =>
+            run.status === "completed" && run.gate?.key ? [run.gate.key] : []))
           if (command.includes("loose-ends")) {
             // GitHub is read for what waits on the Threads' own pull requests, within its day's budget and conditionally.
             const ownPulls = workspaces.worktrees ? new Set(workspaces.worktrees.pullsHeld().map((each) => each.worktree)) : undefined
-            const { reading, printed } = await readLooseEndsGate({ memory: await workspaceAutomations.looseEndsMemory(), userRoot: environment.userRoot, dataRoot: environment.dataRoot, now, ...(ownPulls && { ownPulls }) }, refOf)
+            const { reading, printed } = await readLooseEndsGate({ covered: reviewed("loose-ends"), memory: await workspaceAutomations.looseEndsMemory(), userRoot: environment.userRoot, dataRoot: environment.dataRoot, now, ...(ownPulls && { ownPulls }) }, refOf)
             // What it asked GitHub, as counts only: a budget can be read from the log.
             if (reading.github) hostLog("automations", "loose ends read GitHub", reading.github)
-            return { exit: reading.items.length ? 0 : 1, stdout: JSON.stringify(printed), stderr: "" }
+            if (reading.unread.length) printed.unread = [`${reading.unread.length} checks were incomplete.`]
+            const skipReason = reading.unread.length ? `No new loose ends found. ${reading.unread.length} checks were incomplete.`
+              : reading.remembered ? `No new loose ends. Already covered ${reading.remembered}.` : "No new loose ends found on this device."
+            return { exit: reading.items.length ? 0 : 1, stdout: JSON.stringify(printed), stderr: "", skipReason }
           }
           if (command.includes("memories")) {
             const root = rulesRoot()
-            const reading = await readMemoryTidy(root)
-            if (root !== rulesRoot()) return { exit: 1, stdout: "", stderr: "" }
-            return { exit: reading.groups.length ? 0 : 1, stdout: JSON.stringify(reading), stderr: "" }
+            const reading = await readMemoryTidy(root, reviewed("memory-tidy"))
+            if (root !== rulesRoot()) return { exit: 1, stdout: "", stderr: "", skipReason: "The memory location changed during the check." }
+            return { exit: reading.groups.length ? 0 : 1, stdout: JSON.stringify(reading), stderr: "", skipReason: reading.kept ? `Checked ${reading.kept} lessons. No new groups to compare.` : "No active lessons on this device." }
           }
           const reading = await readFriction(environment.dataRoot, now - 7 * 24 * 3_600_000, now)
           for (const thread of reading.threads) {
@@ -300,7 +306,8 @@ export function openAutomations({ native, runs, config, fixtureDesk, automations
     if (!exact && later.some((each) => each.status === "queued" || each.status === "dispatching" || each.status === "held")) return { state: "working" }
     const last = exact ? own : later.at(-1) ?? own
     if (exact && last.status === "uncertain") return { state: "unknown" }
-    const reply = live.turnReply(conversation, last.id)?.text.trim() ?? ""
+    const answer = live.turnReply(conversation, last.id)
+    const reply = answer?.text.trim() || (last.status === "completed" && answer?.proposedPlan?.trim()) || ""
     switch (last.status) {
       case "completed": {
         // A turn that ended on its Fins or a wait paused the run: the turn they wake carries it on, and ends it.

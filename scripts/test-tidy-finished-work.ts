@@ -94,7 +94,9 @@ try {
     assert.ok(result?.usage?.usd && result.usage.usd < 0.01)
   }
   assert.deepEqual(read.slice(0, 4), ["work-0", "work-79", "work-1", "work-78"])
-  assert.equal(await reviewFinishedWork(bounded), undefined)
+  const reasons: string[] = []
+  assert.equal(await reviewFinishedWork({ ...bounded, deferred: reason => reasons.push(reason) }), undefined)
+  assert.match(reasons[0] ?? "", /four model reviews/)
   assert.equal(attempts, 4)
   assert.equal((await reviewFinishedWork({ ...bounded, now: now + 24 * hour }))?.proposals, 2)
   assert.equal(attempts, 5)

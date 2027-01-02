@@ -72,6 +72,8 @@ export interface LooseEndsInput {
   now: number
   /** The memory to drop items by; absent, the Loose ends automation's own, from Markdown or older inline notes. */
   memory?: string
+  /** Completed batches in this automation's local history. */
+  covered?: ReadonlySet<string>
   /** GitHub, to read what waits on the Threads' pull requests; absent, nothing is asked of the network. */
   github?: LooseEndsGitHub
   /** Where that read keeps what it read and its day's budget; `<dataRoot>/automations/loose-ends-github.json` by default. */
@@ -303,9 +305,19 @@ export async function readLooseEnds(input: LooseEndsInput): Promise<LooseEndsRea
   }
 
   const kept = items.filter((item) => !memory.includes(item.key))
-  const sorted = kept.sort((a, b) => a.since - b.since).slice(0, ITEMS_MAX)
-  const key = createHash("sha256").update(sorted.map((item) => item.key).sort().join("\n")).digest("hex").slice(0, 16)
-  return { key: `loose-ends:${key}`, items: sorted, remembered: items.length - kept.length, unread, ...(github && { github }) }
+  const sorted = kept.sort((a, b) => a.since - b.since)
+  const shared = { remembered: items.length - kept.length, unread, ...(github && { github }) }
+  // An unchanged first dozen must not hide newer work when a previous run left no notebook entry.
+  for (let offset = 0; offset < sorted.length; offset += ITEMS_MAX) {
+    const batch = sorted.slice(offset, offset + ITEMS_MAX)
+    const key = looseEndsKey(batch)
+    if (!input.covered?.has(key)) return { key, items: batch, ...shared }
+  }
+  return { key: looseEndsKey([]), items: [], ...shared, remembered: items.length }
+}
+
+function looseEndsKey(items: readonly { key: string }[]) {
+  return "loose-ends:" + createHash("sha256").update(items.map(item => item.key).sort().join("\n")).digest("hex").slice(0, 16)
 }
 
 /** An item as the gate prints it: what a run reads, and a worktree or pull request where its button needs one. */

@@ -46,6 +46,7 @@ export interface ReviewInput<T extends ReviewTarget> {
   days: number
   idle(): boolean
   current?(): boolean
+  deferred?(reason: string): void
   sizes?: ReadonlyMap<string, number>
   candidates(): T[]
   /** Null means insufficient evidence. Undefined means unavailable, so try again next time. */
@@ -71,15 +72,19 @@ interface ReviewSources extends Pick<ReviewInput<TidyCandidate>, "file" | "idle"
 /** Read only the person's objective and the reply after the final tool, never tool output or attachments. */
 export function tidyReviewer(sources: ReviewSources) {
   return async (now: number, delivery: AutomationDelivery | undefined, current: () => boolean) => {
-    if (!current() || !sources.idle()) return
-    const storage = await sources.storage?.review(() => current() && sources.idle(), delivery !== "silent").catch(() => undefined)
+    if (!current() || !sources.idle()) return { proposals: 0, skipReason: "This device was busy with active work." }
+    let skipReason: string | undefined
+    const storage = await sources.storage?.review(() => current() && sources.idle(), delivery !== "silent").catch(() => {
+      skipReason = "Disk use could not be checked on this device."
+      return undefined
+    })
     const sizes = new Map<string, number>()
     for (const row of storage?.threads ?? []) {
       if (row.partial || row.hold) continue
       sizes.set(row.family, (sizes.get(row.family) ?? 0) + row.bytes)
     }
     const result = await reviewFinishedWork<TidyCandidate>({
-      sizes,
+      sizes, deferred: reason => { skipReason ??= reason },
       file: sources.file, idle: () => current() && sources.idle(), current, model: sources.model,
       now, days: await sources.days(),
       candidates: () => sources.decisions.candidates().filter(row => !sources.excluded(row.conversationId)),
@@ -97,8 +102,16 @@ export function tidyReviewer(sources: ReviewSources) {
         return tidyEvidence(requests, sources.reply(conversationId, last.id), held.goal?.objective)
       },
     })
-    if (!current() || (!storage?.choice && !storage?.attention)) return result
-    return { ...result, proposals: (result?.proposals ?? 0) + 1 }
+    const outcome = result ?? (skipReason ? { proposals: 0, skipReason } : undefined)
+    if (!current() || !storage || storage !== sources.storage?.report) return outcome
+    const notes: string[] = []
+    if (storage.choice) {
+      const mib = storage.choice.allocatedBytes / 1024 ** 2
+      notes.push(`Review ${mib < 1 ? "under 1" : Math.floor(mib)} MiB of possible benchmark copies in Maintenance.`)
+    }
+    if (storage.attention) notes.push("Review large Thread families in Maintenance.")
+    if (!notes.length) return outcome
+    return { proposals: 0, ...result, storage: notes.join(" ") + " Nothing was removed." }
   }
 }
 
@@ -153,12 +166,18 @@ export async function reviewFinishedWork<T extends ReviewTarget>(input: ReviewIn
   }
   let counts: TokenCounts | undefined
   let resolved: Promise<ReviewModel | undefined> | undefined
-  const eligibleModel = () => {
+  const available = async () => {
+    if (calls.length >= 4) {
+      input.deferred?.("The four model reviews allowed in 24 hours are already used.")
+      return undefined
+    }
     resolved ??= input.model(tokens => { counts = tokens }).then(model => {
       const price = model && listPrice(model.id, now)
       return model && price && !fastModel(model.id) && price.input <= 1 && price.output <= 5 ? model : undefined
     })
-    return resolved
+    const model = await resolved
+    if (!model) input.deferred?.("Uncertain Threads need a utility model within the review price limit.")
+    return model
   }
   const batch: Array<{ target: T; evidence: Evidence }> = []
   let proposals = 0
@@ -178,7 +197,7 @@ export async function reviewFinishedWork<T extends ReviewTarget>(input: ReviewIn
   for (let i = 0, end = targets.length - 1; i < targets.length && reads < READ_LIMIT && batch.length < REVIEW_LIMIT; i++) {
     const row = i % 2 ? targets[end--]! : targets[i / 2]!
     const prior = previous(row)
-    if (prior === "waiting" && (calls.length >= 4 || !await eligibleModel())) continue
+    if (prior === "waiting" && !await available()) continue
     if (!input.idle()) break
     reads++
     // Pending and dismissed rows stay out of candidates. A snoozed proposal may return unchanged.
@@ -203,8 +222,8 @@ export async function reviewFinishedWork<T extends ReviewTarget>(input: ReviewIn
   }
   if (changed) await save()
   const local = proposals ? { proposals } : undefined
-  if (!batch.length || !input.idle() || calls.length >= 4) return local
-  const model = await eligibleModel()
+  if (!batch.length || !input.idle()) return local
+  const model = await available()
   if (!model) {
     for (const { target } of batch) mark(target, "waiting")
     await save()
