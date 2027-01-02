@@ -398,7 +398,7 @@ export interface CloudAccount {
 /** The account's store of shared sign-ins in Mako Cloud, through this Mac's device sign-in. */
 interface HarnessSignInStore {
   usageOwner(): string | undefined
-  deviceSignIns(known?: string): Promise<DeviceSignInsRead | undefined>
+  deviceSignIns(known?: string, needOrigins?: boolean): Promise<DeviceSignInsRead | undefined>
   publishDeviceSignIns(write: DeviceSignInsWrite): Promise<void>
   scope?(): string | undefined
   enrollment?(): string | undefined
@@ -572,7 +572,7 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
       enrollment: () => cloud.signInEnrollment(),
       blocked: () => cloud.signInsBlocked(),
       list: () => cloud.signIns(),
-      deviceSignIns: (known) => cloud.deviceSignIns(known),
+      deviceSignIns: (known, needOrigins) => cloud.deviceSignIns(known, needOrigins),
       publishDeviceSignIns: (write) => cloud.publishDeviceSignIns(write),
       put: (signIn) => cloud.saveSignIn(signIn),
       remove: (harness) => cloud.removeSignIn(harness),

@@ -166,6 +166,16 @@ the reset's column what's left, so it gives way before an address does.
 `scripts/phone-usage.html` draws it from a fixture (`src/dev/phone-usage-fixture.ts`).
 `test-account-limits-ui.tsx` (in `test:accounts`) holds it.
 
+When the sign-in revision is unchanged but a computer has no usage bindings,
+it sends `origins=missing` with its ordinary `limits=2` sign-in check. Older
+services still use the cached revision. A compatible service can return the
+current list with its origins. On later cache hits it acknowledges the list
+with empty origins and no peers. Losing that acknowledgement discards the
+bindings without clearing local meters. This optional query and reply reuse
+the existing wire format and require no new polling or sign-in publication.
+If no recent report is available, check Usage on the computer using that
+login. Account spending stays visible independently of these reports.
+
 ### Keeping local sign-ins current
 
 A device host checks named profiles at startup, on wake and about every 30 seconds, even with no

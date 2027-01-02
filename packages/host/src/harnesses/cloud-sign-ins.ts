@@ -123,7 +123,7 @@ const LISTED_SAFETY_MS = 60 * 60_000
 
 /** Where this Mac's sign-ins go: the account's store in Mako Cloud, through this Mac's device sign-in. */
 export interface CloudSignInStore {
-  deviceSignIns?(known?: string): Promise<DeviceSignInsRead | undefined>
+  deviceSignIns?(known?: string, needOrigins?: boolean): Promise<DeviceSignInsRead | undefined>
   publishDeviceSignIns?(write: DeviceSignInsWrite): Promise<void>
   usageOwner?(): string | undefined
   scope?(): string | undefined

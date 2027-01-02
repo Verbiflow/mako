@@ -5,7 +5,7 @@ import { DeviceSignInsWriteSchema, type DeviceSignInsRead, type DeviceSignInsWri
 
 type Entry = DeviceSignInsWrite["entries"][number]
 export interface DeviceSignInStore {
-  deviceSignIns(known?: string): Promise<DeviceSignInsRead | undefined>
+  deviceSignIns(known?: string, needOrigins?: boolean): Promise<DeviceSignInsRead | undefined>
   publishDeviceSignIns(write: DeviceSignInsWrite): Promise<void>
 }
 
@@ -52,12 +52,20 @@ export class DeviceSignInSync {
     owner?: string,
   ): Promise<BoundSlot[]> {
     if (await this.local.clearForeign?.()) this.#changed()
-    const held = await this.#store.deviceSignIns(this.#known)
-    if (!held) return []
+    // A gateway upgrade need not change the sign-in revision. Ask on the ordinary
+    // check and keep sending known so older gateways still return a short response.
+    const held = await this.#store.deviceSignIns(this.#known, !!owner && !!this.#known && !this.#origins)
+    if (!held) {
+      this.#origins = undefined
+      return []
+    }
     if (held.peers) {
       this.#peers = held.peers
       this.#origins = held.origins?.length === held.peers.length ? held.origins : undefined
-    } else if (!this.#known || held.revision !== this.#known) throw new Error("Incomplete device sign-in list")
+    } else {
+      if (!this.#known || held.revision !== this.#known) throw new Error("Incomplete device sign-in list")
+      if (held.origins?.length !== 0) this.#origins = undefined
+    }
     this.#known = held.revision ?? undefined
     const slots: BoundSlot[] = []
     const published = new Map<Entry["signIn"], SharedSlot>()

@@ -279,6 +279,7 @@ try {
   await flush()
   assert.equal(requests, menuReads, "the menu never adds a polling interval")
   assert.doesNotMatch(summary(), /Reported by/, "the previous viewer lease has elapsed")
+  assert.match(summary(), /Studio[^]*No recent plan limits are available here[^]*Check Usage/)
   closeMenu()
   assert.equal(listeners.size, 0)
   accountsStore.set(original)

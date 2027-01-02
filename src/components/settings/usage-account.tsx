@@ -69,6 +69,10 @@ export function AccountSpend() {
             </li>
           ))}
         </ul>
+      ) : answer && !read?.failed ? (
+        <p className="text-ui leading-relaxed text-faint">
+          No recent plan limits are available here. Check Usage on the computer that uses the login.
+        </p>
       ) : null}
       {machineTime ? <MachineTime time={machineTime} /> : null}
     </section>

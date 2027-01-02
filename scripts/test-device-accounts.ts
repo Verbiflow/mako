@@ -220,13 +220,28 @@ else process.exit(1)
   // The owner can report only after a second exchange confirms its original position.
   const generation = randomUUID()
   let write: DeviceSignInsWrite | undefined
+  let capable = false
+  let writes = 0
   const publisher = new DeviceSignInSync(source.sync(), {
-    deviceSignIns: async () => ({ mine: write?.revision ?? null, revision: generation, peers: [], origins: [] }),
-    publishDeviceSignIns: async next => { write = next },
+    deviceSignIns: async (known, needOrigins) => ({
+      mine: write?.revision ?? null, revision: generation,
+      peers: !known || (capable && needOrigins) ? [] : undefined,
+      origins: capable ? [] : undefined,
+    }),
+    publishDeviceSignIns: async next => { writes++; write = next },
   }, () => {})
   const publish = () => publisher.check(() => false, undefined, undefined, "owner")
   assert.deepEqual(await publish(), [])
+  assert.deepEqual(await publish(), [], "the old gateway confirms publication without verifying usage")
+  capable = true
   const confirmed = await publish()
+  assert.ok(confirmed.length)
+  assert.deepEqual(await publish(), confirmed, "a negotiated cache hit retains the same verified slots")
+  capable = false
+  assert.deepEqual(await publish(), [], "a rollback withdraws usage even at the same revision")
+  capable = true
+  assert.deepEqual(await publish(), confirmed)
+  assert.equal(writes, 1, "negotiating origins never republishes the sign-ins")
   assert.ok(write)
   const ownerUsage = source.accounts.usage
   ownerUsage.scoped.begin()(confirmed, () => true)
@@ -314,14 +329,32 @@ else process.exit(1)
   const publication = write.revision
   const shared = write.entries
   const viewer = destination.accounts.usage
+  let lists = 0
   const recipient = new DeviceSignInSync(target, {
-    deviceSignIns: async () => ({
-      mine: null, revision: generation, peers: shared,
-      origins: shared.map((_, index) => ({ owner: "owner", publication, index, generation })),
-    }),
+    deviceSignIns: async (known, needOrigins) => {
+      const held = { mine: null, revision: generation }
+      if (known && !(capable && needOrigins)) return capable ? { ...held, origins: [] } : held
+      lists++
+      return {
+        ...held, peers: shared,
+        origins: capable ? shared.map((_, index) => ({ owner: "owner", publication, index, generation })) : undefined,
+      }
+    },
     publishDeviceSignIns: async () => { throw new Error("Unexpected publication") },
   }, () => {})
-  const imported = await recipient.check(() => false, async () => ({ entries: [] }), undefined, "recipient")
+  const receive = () => recipient.check(() => false, async () => ({ entries: [] }), undefined, "recipient")
+  capable = false
+  assert.deepEqual(await receive(), [])
+  assert.deepEqual(await receive(), [])
+  assert.equal(lists, 1, "a legacy cache hit stays short")
+  capable = true
+  const imported = await receive()
+  assert.deepEqual(await receive(), imported)
+  assert.equal(lists, 2, "the upgrade needs one full response, then resumes cache hits")
+  capable = false
+  assert.deepEqual(await receive(), [], "an unacknowledged cache cannot verify a peer")
+  capable = true
+  assert.deepEqual(await receive(), imported)
   viewer.scoped.begin()(imported, () => true)
   const account = catalog.find(row => row.harness === "claude" && row.name === first)
   const local = (await destination.accounts.catalog("claude")).accounts
