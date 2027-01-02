@@ -308,6 +308,7 @@ try {
     ]
   })
   const status = await pullRequestReport(gitRunner, project, { logs: true, checks: "all" })
+  assert.equal(status.pullRequest?.headCommit, github().pulls[0]!.headRefOid)
   assert.deepEqual(status.pullRequest?.checks, [{ name: "test", state: "failed", url: "https://ci/test" }, { name: "lint", state: "passed" }])
   assert.equal(status.pullRequest?.merge, "Fix failing checks first")
   assert.deepEqual(status.pullRequest?.reviews, ["ann: changes"])
@@ -351,6 +352,11 @@ try {
   // Merge: the shared guard, then a method the repository allows.
   await assert.rejects(mergePullRequest(project), /^Error: #100 can't merge yet\. Fix failing checks first\.$/)
   setGithub((db) => Object.assign(db.pulls[0]!, { reviewDecision: "APPROVED", statusCheckRollup: [{ name: "test", conclusion: "SUCCESS" }] }))
+  setGithub(db => Object.assign(db.pulls[0]!, { isDraft: true }))
+  assert.match((await pullRequestReport(gitRunner, project)).pullRequest?.merge ?? "", /Draft/)
+  await assert.rejects(mergePullRequest(project), /Draft/)
+  setGithub(db => Object.assign(db.pulls[0]!, { isDraft: false }))
+  assert.match((await pullRequestReport(gitRunner, project)).pullRequest?.merge ?? "", /when merging is next on full access/)
   setGithub((db) => { db.methods = { squashMergeAllowed: false, mergeCommitAllowed: true, rebaseMergeAllowed: false } })
   await assert.rejects(mergePullRequest(project, "squash"), /doesn't allow squash merges\. It allows: merge\./)
   // Run through the host's GraphQL projection. Another push and cache eviction while taking our turn
@@ -367,7 +373,7 @@ try {
       },
       async end(_pull, _repository, merged) { assert.equal(merged, false) },
     }))
-    assert.deepEqual(result.queued, { position: 2 })
+    assert.deepEqual(result.queued, { position: 2, headCommit: pushed }, "the receipt names the checked head even if the branch moved")
     const writes = github().calls.filter(call => call.includes("id=PR_fixture"))
     assert.equal(writes.length, 1)
     assert.ok(writes[0]!.includes(`head=${pushed}`))
@@ -455,7 +461,9 @@ try {
   assert.equal(made, "Opened #101 as a draft into release: https://github.com/o/r/pull/101. 1 file with uncommitted changes stayed behind; commit what belongs in it and call again to push.")
   assert.equal(changed, 1, "windows read GitHub again after opening")
   rmSync(join(project, "draft.txt"))
-  assert.equal(text(await agent.callTool({ name: "pull_request_open", arguments: {} })), "#101 was already open; nothing new to push: https://github.com/o/r/pull/101.")
+  assert.equal(text(await agent.callTool({ name: "pull_request_open", arguments: {} })), "#101 was already open as a draft; nothing new to push: https://github.com/o/r/pull/101.")
+
+  setGithub(db => Object.assign(db.pulls.find(pull => pull.number === 101)!, { isDraft: false }))
 
   // Another pull request of the same repository by its number, and one job's or run's log by its id: what an Apex
   // reads of its Fins' pull requests, read only.
@@ -584,7 +592,7 @@ try {
   }
   assert.match(describe("pull_request_merge").description!, /the one the others depend on first, and use method merge for a repository whose commits another one pins/)
   assert.match(describe("pull_request_merge").description!, /^Call only when the user asks to merge .*only full access lets a Thread merge on its own\./, "below full access, merging is the person's call")
-  assert.match(describe("pull_request_open").description!, /^Call when this branch's work is ready for review, when the user asks to open a pull request, .*do it yourself rather than asking the user to\./, "opening its own pull request is the Thread's own work at every access")
+  assert.match(describe("pull_request_open").description!, /^Call when ready for review, asked to open a PR or updating one.*Updates never change draft status/, "opening its own pull request is the Thread's own work at every access")
 
   // On full access the person's mode is the grant for merging too: the Thread merges as the next step of its work.
   const fullGrant = grants.mint("binding-full", "full")
@@ -666,7 +674,7 @@ try {
   commit(web.root, "web2.txt", "two", "Show errors")
   const apiPushed = git(api.origin, "rev-parse", "mako/multi")
   await assert.rejects(project2.open("c", {}), (error: Error) => {
-    assert.equal(error.message, "Several of this project's repositories have work to open, and each takes its own pull request. Nothing was pushed. Call pull_request_open once for each, passing repository and a title and body for that repository's own change:\n- api: #102 is open, 1 commit to push; GitHub would merge it now\n- web: #103 is open, 1 commit to push; GitHub would merge it now")
+    assert.equal(error.message, "Several of this project's repositories have work to open, and each takes its own pull request. Nothing was pushed. Call pull_request_open once for each, passing repository and a title and body for that repository's own change:\n- api: #102 is open, 1 commit to push; No reported blocker\n- web: #103 is open, 1 commit to push; No reported blocker")
     return true
   })
   assert.equal(git(api.origin, "rev-parse", "mako/multi"), apiPushed, "an ambiguous call pushes nothing")

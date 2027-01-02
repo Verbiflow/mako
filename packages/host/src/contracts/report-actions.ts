@@ -77,13 +77,13 @@ export function pendingReportAction(action: ReportAction): boolean {
  * only to add one sends a bare word, which is refused and costs another call. Finished work is the usual answer; the
  * words beside it leave the other kinds open.
  */
-export function settleCall(action: { to: string; report: string; version: number; target: ReportActionTarget }): string {
+export function settleCall(action: { to: string; report: string; version: number; target: ReportActionTarget }, disposition: ReportDisposition = { kind: "resolve", evidence: "<what shows it's done>" }): string {
   const { to, report, version, target } = action
-  const disposition: ReportDisposition = { kind: "resolve", evidence: "<what shows it's done>" }
   return `agents_settle ${JSON.stringify({ to, report, version, target, disposition, clientKey: "<a new key>" })}, or another disposition kind`
 }
 
 /** When a report leaves its lead something to do: in every Fin's brief and `agents_report`'s description. */
-export const REPORT_FOLLOW_UP_INSTRUCTIONS = "When finished or failed work leaves something to do, add action and followUp {ref, version}: the thing itself and its exact version, such as a pull request and its commit SHA. It stays open until your lead settles that action. News and progress have no followUp, and a decision goes in question."
+export const REPORT_FOLLOW_UP_INSTRUCTIONS = "For done or failed work needing review or action, give action and, for a local parent, followUp {ref,version}. For a PR use its URL and full pull_request_status headCommit. Say draft, ready or queued, checks and next step. If paused, say why and when to resume. Only real choices use done with question, options and decides instead. No followUp for news or progress."
+export const PREVIOUS_REPORT_FOLLOW_UP = "When finished or failed work leaves something to do, add action and followUp {ref, version}: the thing itself and its exact version, such as a pull request and its commit SHA. It stays open until your lead settles that action. News and progress have no followUp, and a decision goes in question."
 /** The line as briefs written before late December 2026 hold it. */
 export const EARLIER_REPORT_FOLLOW_UP = "Local done/failed result leaving a next action: include action plus followUp:{ref,version} naming its stable target/version, such as a PR and exact SHA. Informational completion and progress omit followUp; questions/person decisions use their retained ask. Dispatch/handoff retains pending custody; source Apex explicitly resolves, dismisses or supersedes the exact action."

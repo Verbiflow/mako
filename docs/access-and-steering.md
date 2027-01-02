@@ -917,6 +917,18 @@ The read leaves the action untouched.
 
 #### Landing without a turn
 
+A Fin uses `pull_request_status` to check its remote `headCommit`, draft state, checks and reviews. A push keeps a
+draft a draft. For an intentional hold, report why and what releases it. A local Fin reports finished work with
+`action` and `followUp` naming the PR URL and that full commit. Across devices, put those details in the report
+without a local follow-up. Reserve a question with options for an actual choice such as shipping now or holding
+for a release.
+
+`pull_request_merge` acts on the caller's branch. A queue receipt names the submitted head and is still pending.
+Wait for the merge and verify uncertain outcomes before acting. For a Fin's PR the source instead sees the next
+step in the wake and in `agents_read` for that report. The last reading can flag a draft, failed check or changed
+head. Verify the current PR and any hold before acting. Only full access can start a landing. At lower access ask
+for a decision only when one is still needed. An active landing owns the wait, even after GitHub queues it.
+
 A source that has read a change and would merge it once GitHub is green says so once: `agents_settle` with
 `{kind: "land", method?}`, from any harness, on full access. The action's target must be a pull request
 (`owner/name#number` or its URL) at its whole head commit. Mako then watches it with every other pull request
@@ -924,7 +936,7 @@ A source that has read a change and would merge it once GitHub is green says so 
 exactly that head, and resolves the action. The source isn't woken: its next turn, whoever starts it, says what
 landed, and until then its reminders count the landing instead of listing the action as work.
 
-It goes back to the source at once, with why, whenever it won't land by itself: a check that failed, was cancelled or
+It goes back to the source at once, with why, whenever it won't land by itself: a draft, a check that failed, was cancelled or
 never ran, a requested change, GitHub's refusal, a closed pull request, the merge queue taking it out (with the
 queue's reason and its failed checks), or GitHub unreadable for 15 minutes. **A newer commit goes back**: it isn't the
 one that was read. So does a new report from the Fin. A base another Thread is landing into isn't a refusal: Mako

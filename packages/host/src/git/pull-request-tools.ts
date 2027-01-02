@@ -176,7 +176,7 @@ function standing(report: PullRequestReport): string {
   const pull = report.pullRequest
   if (pull) {
     const unpushed = pull.unpushedCommits ? `, ${plural(pull.unpushedCommits, "commit")} to push` : ""
-    return `#${pull.number} is open${unpushed}; ${pull.merge.startsWith("GitHub would merge it now") ? "GitHub would merge it now" : pull.merge.toLowerCase()}`
+    return `#${pull.number} is open${unpushed}; ${pull.merge.split(". ")[0]}`
   }
   const opening = report.opening
   if (!opening) return `${report.branch} has no pull request`
@@ -329,7 +329,7 @@ export function pullRequestTools(deps: Deps): PullRequestTools {
       const named = place.repositories.length > 1 ? `${one.name}: ` : ""
       if (queued) {
         const place = queued.position ? ` at place ${queued.position}` : ""
-        return `${named}Added #${pull.number} to ${pull.base}'s merge queue${place}: GitHub checks it again on ${pull.base} with what lands ahead of it, and merges it once they pass. Nothing to bring in first. To hear how it ends, wait on #${pull.number} until merge: it wakes you when it merges, or if the queue takes it out (its merge group's checks failed, or it conflicts), and pull_request_status then says why. The branch is kept.`
+        return `${named}Added #${pull.number} to ${pull.base}'s merge queue${place}. ${pull.url} at ${queued.headCommit} is pending. GitHub checks it again with what lands ahead of it. Call wait on this PR until merge to hear if it merges or leaves the queue. Don't resubmit. The branch is kept.`
       }
       return `${named}${pull.state === "merged" ? "Merged" : "Asked GitHub to merge"} #${pull.number} into ${pull.base} (${used}${author ? `, ${authorWords(author)}` : ""}). The branch is kept.`
     },
@@ -367,7 +367,7 @@ const AS_APP = z
   .describe(`Only after a refusal of the person's own GitHub token, and only when the person has chosen it: go as ${MAKO_GITHUB_APP} this once. Never on your own.`)
 
 /** How every pull request tool picks its repository, said once in each description. */
-const ONE_PER_REPOSITORY = "A project folder of several repositories has one pull request per repository, picked by repository;"
+const ONE_PER_REPOSITORY = "Projects have one pull request per repository."
 
 /**
  * The pull request tools on a conversation's `mako` server, for the branch
@@ -384,7 +384,7 @@ export function registerPullRequestTools(server: McpServer, tools: PullRequestTo
     }
   })()
   // Opening, pushing and re-running this branch's own checks are the Thread's own work at every access; merging isn't.
-  const openWhen = "Call when this branch's work is ready for review, when the user asks to open a pull request, or to push to or update the open one; do it yourself rather than asking the user to."
+  const openWhen = "Call when ready for review, asked to open a PR or updating one. Draft only for a hold."
   const mergeWhen = full
     ? "Call when the user asks to merge this branch's pull request on GitHub, or when merging it is the next step of the work you were given: this Thread is on full access, so it merges without asking first."
     : "Call only when the user asks to merge this branch's pull request on GitHub: on this Thread's access, merging is the user's call, and only full access lets a Thread merge on its own."
@@ -392,7 +392,7 @@ export function registerPullRequestTools(server: McpServer, tools: PullRequestTo
     "pull_request_status",
     {
       description:
-        `Call before opening, updating or merging this branch's pull request. Reads checks, reviews, unresolved comments and mergeability, or previews the base, commits and template if none is open. Use logs: true for the end of failed GitHub Actions logs. Use number for another PR, either job or run for logs of finished jobs. ${ONE_PER_REPOSITORY} the project folder defaults to all, so pass repository with number, job or run. While checks run, call wait on the pull request and end your turn. Never poll or use gh --watch.`,
+        `Call before opening, updating or merging. Reads remote headCommit, checks, reviews, unresolved comments and mergeability or previews base, commits and template. logs: true for failed Actions logs, number for another PR, job or run for logs of finished jobs. ${ONE_PER_REPOSITORY} Defaults to all, so pass repository with number, job or run. For running checks use wait and end your turn. Never poll or use gh --watch.`,
       inputSchema: z.object({
         logs: z.boolean().optional().describe("Include the end of each failed GitHub Actions job's log."),
         checks: z.literal("all").optional().describe("List every check, passed ones too."),
@@ -409,12 +409,12 @@ export function registerPullRequestTools(server: McpServer, tools: PullRequestTo
     "pull_request_open",
     {
       description:
-        `${openWhen} Pushes this Session's branch, never forcing, and opens its pull request, or pushes new commits to the open one, changing its title or body only when you pass them. Commit what belongs in it first: uncommitted files stay behind. The base is this Thread's target (worktree_update base), else the branch its worktree started from, else the default. Refused on the default branch, with nothing to carry, or when origin has commits the branch lacks. ${ONE_PER_REPOSITORY} in a project folder, call it once per repository with work, each body linking the other's pull request when one needs the other. Use this instead of \`gh pr create\`.\n\nWrite the title and body from what the branch does and why, by these rules:\n\n${PULL_REQUEST_WRITING}`,
+        `${openWhen} Commit first. Pushes without force and opens or updates this branch's PR. Only supplied fields change. Updates never change draft status. Base defaults to worktree_update target, then starting branch, then default. Refuses default branch, empty changes or missing remote commits. ${ONE_PER_REPOSITORY} Pass repository and link dependent PRs. Use this instead of \`gh pr create\`.\n\n${PULL_REQUEST_WRITING}`,
       inputSchema: z.object({
         title: z.string().max(256).optional().describe("Required for a new pull request; for an open one, only to change it."),
         body: z.string().max(60_000).optional().describe("Markdown; for an open one, only to change it."),
         base: z.string().max(256).optional().describe("The branch to merge into, when not the default."),
-        draft: z.boolean().optional().describe("Open it as a draft. Applies only when opening."),
+        draft: z.boolean().optional().describe("Only for work in progress or a deliberate hold. Omit when ready for review. Updating never changes draft status."),
         repository: REPOSITORY,
         as: AS_APP,
       }).strict(),
@@ -426,7 +426,7 @@ export function registerPullRequestTools(server: McpServer, tools: PullRequestTo
     "pull_request_merge",
     {
       description:
-        `${mergeWhen} Defaults to the first allowed method of squash, merge and rebase. Refused for conflicts, failing or running checks or requested changes. Wait for checks before merging. One Thread lands per base at a time on this device. If queued, call wait until merge. If nothing was queued, check pull_request_status and resolve the blocker. If uncertain, verify the PR and queue entry on GitHub. Don't retry until the state changes. ${ONE_PER_REPOSITORY} merge a project's pull requests one at a time, the one the others depend on first, and use method merge for a repository whose commits another one pins by hash.`,
+        `${mergeWhen} Defaults to first allowed of squash, merge, rebase. Resolve conflicts and review requests, wait for checks. One landing per base per device. If queued, wait until merge. If nothing was queued, check pull_request_status. If uncertain, verify PR and queue on GitHub before retrying after a change. ${ONE_PER_REPOSITORY} Pass repository, the one the others depend on first, and use method merge for a repository whose commits another one pins by hash.`,
       inputSchema: z.object({ method: z.enum(MERGE_METHODS).optional(), repository: REPOSITORY, as: AS_APP }).strict(),
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
     },
@@ -435,7 +435,7 @@ export function registerPullRequestTools(server: McpServer, tools: PullRequestTo
   server.registerTool(
     "pull_request_rerun",
     {
-      description: `Call when a check failed for a reason outside the branch's change, such as a flaky test or a runner that went away, or when the user asks to re-run this branch's failed checks: Re-run in the Git sidebar. Re-runs the failed jobs of each failed GitHub Actions run on the pushed commit; fix a failure the change caused instead. ${ONE_PER_REPOSITORY} in the project folder itself it re-runs the only open one's.`,
+      description: `Call when a check failed for a reason outside the branch's change, such as a flaky test or a runner that went away, or when the user asks to re-run this branch's failed checks: Re-run in the Git sidebar. Re-runs the failed jobs of each failed GitHub Actions run on the pushed commit; fix a failure the change caused instead. ${ONE_PER_REPOSITORY} Pass repository if several are open.`,
       inputSchema: z.object({ repository: REPOSITORY }).strict(),
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
     },

@@ -58,6 +58,7 @@ export function landingStep(landing: Landing, head: string, reading: PullReading
   if (reading.state === "closed") return { do: "return", why: "it was closed without merging" }
   if (reading.head !== head) return { do: "return", why: reading.head ? `it has a newer commit, ${reading.head}, which you haven't settled` : "GitHub doesn't say which commit it's at" }
   if (reading.mergeQueue?.queued) return landing.phase === "queued" ? { do: "wait" } : { do: "queued" }
+  if (reading.draft && (!asked || droppedFromQueue(reading))) return { do: "return", why: "it is a draft. Respect the hold and confirm readiness before landing" }
   if (asked) {
     const removed = droppedFromQueue(reading)
     if (removed?.reason === "merge_conflict" && removed.at >= landing.since - QUEUE_CLOCK_MS && now - removed.at < QUEUE_CONFLICT_MS) return { do: "base", dropped: `it ${outcomeWords({ kind: "dequeued", ...removed })}` }
@@ -369,8 +370,8 @@ export class PullLandings {
     try {
       const sentence = (words: string) => words.replace(/[.\s]+$/, "")
       const why = sentence(action.landing.why ?? "it couldn't land")
-      const settle = settleCall({ to: this.deps.store()?.edges().of(action.child)?.name ?? action.child, report: action.report, version: action.version, target: action.target })
-      await this.deps.tell(action, `landing:${action.report}:${action.landing.since}`, `Mako: ${action.target.ref} didn't land: ${why}. Its action is pending with you again: ${sentence(action.action)}. Settle it with ${settle}.`)
+      const settle = settleCall({ to: this.deps.store()?.edges().of(action.child)?.name ?? action.child, report: action.report, version: action.version, target: action.target }, { kind: "defer", reason: "<blocker>", resume: "<when>" })
+      await this.deps.tell(action, `landing:${action.report}:${action.landing.since}`, `Mako: ${action.target.ref} didn't land: ${why}. Its action is pending with you again: ${sentence(action.action)}. Verify the head and queue before acting. For a hold use ${settle}.`)
       this.move(action, null)
     } catch (error) {
       hostLog("agents", "a landing's outcome hasn't reached its lead yet", { report: action.report, why: errorMessage({ error }) })

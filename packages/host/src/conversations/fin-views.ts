@@ -1,4 +1,4 @@
-import { pendingReportAction, settleCall } from "../contracts/report-actions.js"
+import { pendingReportAction, settleCall, type ReportAction } from "../contracts/report-actions.js"
 import { hostLog } from "../base/host-log.js"
 import { APEX_DIGEST_FINS, LIST_ENDED_FOR_MS, type AgentsApexes, type AgentsShiver, type OtherApex, type AgentStrip, type ShiverMate, type AgentsListInput, type AgentsListed, type AgentsListResult, type AgentsStatusInput, type AgentsStatusResult, type AgentsReadCall, type ReportSelection, type AgentsReadInput, type AgentsReadResult, type ThreadSpend, type FrontDoorChild, LEGACY_SHIVER_SCOPE } from "../contracts/agent-tools.js"
 import { errorMessage } from "../base/error-message.js"
@@ -98,6 +98,7 @@ function peerLines(description: string | undefined): Pick<OtherApex, "line" | "c
 
 /** What `FinViews` is built on. */
 interface FinViewsParts {
+  pullNext(action: ReportAction, to: string): string | undefined
   deps: Pick<AgentsDeps, "catalog" | "cloudFins" | "cloudLimits" | "harnessLabel" | "history" | "live" | "polls" | "price" | "readAccountApexes" | "standing">
   store: () => ThreadStore | undefined
   now: () => number
@@ -122,6 +123,7 @@ interface FinViewsParts {
 
 /** What `agents_list`, `agents_status` and `agents_read` answer, and the spend and strips they're built from. Nothing here changes a Fin. */
 export class FinViews {
+  private readonly pullNext: FinViewsParts["pullNext"]
   private readonly deps: FinViewsParts["deps"]
   private readonly store: () => ThreadStore | undefined
   private readonly now: () => number
@@ -146,6 +148,7 @@ export class FinViews {
   private readonly polls: PollAnswers
 
   constructor(parts: FinViewsParts) {
+    this.pullNext = parts.pullNext
     this.deps = parts.deps
     this.store = parts.store
     this.now = parts.now
@@ -645,9 +648,9 @@ export class FinViews {
     const atWork = state.kind === "working" || state.kind === "starting" || state.kind === "queued"
     const followUp = selected?.followUp ? store.reportAction(selected.id) : undefined
     let next: string | undefined
-    if (followUp && pendingReportAction(followUp) && !followUp.landing && !apex.away && !edge.placed && !edge.remote &&
+    if (followUp && pendingReportAction(followUp) && !apex.away && !edge.placed && !edge.remote &&
       followUp.parent === apex.thread && followUp.child === edge.child && edge.parent === apex.thread) {
-      next = `After verifying this target, use ${settleCall({ to: edge.child, ...followUp })}.`
+      next = this.pullNext(followUp, edge.child) ?? `After verifying this target, use ${settleCall({ to: edge.child, ...followUp })}.`
     }
     if (!unconfirmed && atWork && !asks.length && !actions.items.length && input.report === undefined && input.view !== "pulls") {
       // Its step too: a read that shows a Fin further on isn't unchanged, though it still hears its report wakes it.
