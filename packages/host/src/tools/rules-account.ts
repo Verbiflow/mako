@@ -1,14 +1,15 @@
 import { writerKey, type Writers } from "../base/memory-writers.js"
-import { MemoryFiles, memoryProjection, MemoryFilesSchema } from "../base/memory-files.js"
+import { MemoryFiles, readMemoryIndex, memoryFields } from "../base/memory-files.js"
 import { createHash, randomUUID } from "node:crypto"
 import { readdir, readFile } from "node:fs/promises"
 import { basename, dirname, join } from "node:path"
 import { z } from "zod"
-import { sameAccountLesson, memoryOperation, AccountMemorySchema, ProjectKeySchema, repositoryOf, trustKey, type AccountMemory, type AccountRules, type AccountRulesAnswer, type ProjectKey } from "@mako/protocol/account-rules"
+import { memoryOperation, AccountMemorySchema, ProjectKeySchema, repositoryOf, trustKey, type AccountMemory, type AccountRules, type AccountRulesAnswer, type ProjectKey } from "@mako/protocol/account-rules"
 import { PreferenceEntrySchema, type PreferenceEntry } from "@mako/protocol/preferences"
 import type { FailureBoundary } from "../base/error-message.js"
 import { logOutcome } from "../base/host-log.js"
 import { syncArea } from "../base/sync-areas.js"
+import { withFileLock } from "../base/file-lock.js"
 import { publishFile } from "../base/published-files.js"
 import { sameFolder } from "../base/real-folders.js"
 import { MemorySchema, memoryProvenance, type Memory } from "../contracts/memory.js"
@@ -106,7 +107,7 @@ interface RulesAccountDeps {
 }
 
 const StateSchema = z.lazy(() => z.object({
-  version: z.literal(1),
+  version: z.literal([1, 2]),
   /** Each entry this device has a home for, as it and the account last agreed on it. */
   agreed: z.record(z.string(), PreferenceEntrySchema),
   /** Reconcile an interrupted send against a fresh read before offering another edit. */
@@ -148,6 +149,25 @@ function said(value: Value | undefined): string {
   return JSON.stringify([scope, project ?? null, topic, lesson, savedAt, confirmedAt, by ?? null])
 }
 
+// Sync needs to distinguish a confirmation from an edit, and to remember the binding
+// after a checkout moves. Neither comparison needs a second copy of the lesson.
+const FingerprintSchema = z.lazy(() => z.object({
+  project: ProjectKeySchema.optional(), revision: z.hash("sha256"), words: z.hash("sha256"),
+}))
+function fingerprint(memory: AccountMemory) {
+  const { scope, project, savedAt, topic, lesson } = memory
+  return {
+    ...(project && { project }),
+    revision: createHash("sha256").update(said({ memory })).digest("hex"),
+    words: createHash("sha256").update(JSON.stringify([scope, project, savedAt, topic, lesson])).digest("hex"),
+  }
+}
+
+function agreement(key: string, entry: PreferenceEntry): PreferenceEntry {
+  if (!key.startsWith("memory:") || entry.value === null) return entry
+  return { ...entry, value: fingerprint(AccountMemorySchema.parse(entry.value)) }
+}
+
 /** The account's entries a file holds: the person's layers, each project's two, and each lesson whose project is known. */
 function entriesOf(file: PersonRules, projectOf: (folder: string) => ProjectKey | undefined, removed?: Set<string>): Local {
   const local: Local = new Map()
@@ -181,12 +201,11 @@ function entriesOf(file: PersonRules, projectOf: (folder: string) => ProjectKey 
 
 /** The person's rules file from before the account was followed, as far as taking it in needs. */
 const LegacyRulesSchema = z.lazy(() => z.object({
-  memoryFiles: MemoryFilesSchema.optional(),
+  ...memoryFields,
   you: z.string().optional(),
   youAt: z.number().optional(),
   folders: z.record(z.string(), z.object({ you: z.string().optional(), shared: z.string().optional(), youAt: z.number().optional(), sharedAt: z.number().optional() })).default({}),
-  memories: z.array(z.unknown()).optional(),
-}).transform((file, context) => memoryProjection(file, context)))
+}).transform(readMemoryIndex))
 const LegacyAgreedSchema = z.lazy(() => z.object({ agreed: z.record(z.string(), PreferenceEntrySchema) }))
 
 /** Where following the account's rules stands, in Settings › Diagnostics and as one `rules-sync look` line a look. */
@@ -229,6 +248,17 @@ export class RulesAccount {
 
   constructor(deps: RulesAccountDeps) {
     this.#deps = deps
+  }
+
+  /** Retire old local and signed-in copies independently, even before an offline device can sync. */
+  async upgradeJournals(): Promise<void> {
+    const file = this.#deps.file
+    const root = accountRulesRoot(dirname(file), this.#deps.scope?.())
+    for (const path of new Set([file, join(root, basename(file))])) {
+      if (!await new RulesJournal(path).read()) {
+        logOutcome({ area: "rules-sync", op: "upgrade agreement", outcome: "failed", reason: "agreement-unreadable" })
+      }
+    }
   }
 
   /** Whether the account's `rules-changed` at `revision` (none: unknown) says something this device hasn't read. */
@@ -293,7 +323,8 @@ export class RulesAccount {
 
   /** One look, its counts kept in `outcome`; answers why it stopped short, or undefined when it ran through. */
   async #follow(path: string, legacy: string | undefined, current: () => boolean, outcome: Outcome): Promise<Stop | undefined> {
-    const state = await this.#state(path)
+    const journal = new RulesJournal(path)
+    const state = await journal.read()
     if (!state) return fail("agreement-unreadable")
     if (!current()) return skip("account-changed")
     if (legacy && !state.adopted) {
@@ -303,7 +334,7 @@ export class RulesAccount {
       if (adopted !== undefined) {
         outcome.adopted = adopted
         state.adopted = true
-        await this.#keep(path, state)
+        await journal.keep(state)
       }
     }
     // One folder however it was spelled: Windows names a folder in any case, and with or without `\\?\`.
@@ -356,7 +387,7 @@ export class RulesAccount {
       return project && project !== now && (replaced.has(folder) || homes.has(project)) ? [project] : []
     }))
     for (const [key, entry] of Object.entries(state.agreed)) {
-      const project = projectFor(key, entry)
+      const project = agreedProject(key, entry)
       if (project && previous.has(project) && !before.has(key)) delete state.agreed[key]
     }
     const writes = this.#changes(before, state.agreed, homes, removed, file.writers)
@@ -376,7 +407,7 @@ export class RulesAccount {
       state.memoryRemovals = removals
     }
     if (sending || changedBinding) {
-      await this.#keep(path, { ...state, projects: known, pending: sending || state.pending })
+      await journal.keep({ ...state, projects: known, pending: sending || state.pending })
       if (!current()) return skip("account-changed")
       if (!(await this.#unchanged(projects, projectsIn(writes, homes)))) return skip("folder-changed")
     }
@@ -402,7 +433,7 @@ export class RulesAccount {
       if (key.startsWith("trust:")) return [...homes.keys()].some((project) => key.endsWith(`:${repositoryOf(project)}`))
       if (!key.startsWith("memory:")) return homes.has(key.slice(key.indexOf(":") + 1))
       if (!value) {
-        const project = projectFor(key, state.agreed[key])
+        const project = agreedProject(key, state.agreed[key])
         return before.has(key) || (key in state.agreed && (!project || homes.has(project)))
       }
       return "memory" in value && (value.memory.project === undefined || homes.has(value.memory.project))
@@ -425,7 +456,7 @@ export class RulesAccount {
         // The account accepted this exact save. Record it even if Forget happened before the
         // reply, so the next pass can remove it. A different device's edit cannot prove acceptance.
         if (state.memorySaves?.[key] === entry.op) {
-          agreed[key] = entry
+          agreed[key] = agreement(key, entry)
           if (removed.has(key.slice("memory:".length)) && !before.has(key)) continue
         }
         // Edited while this look was out: the next one sends it.
@@ -441,7 +472,7 @@ export class RulesAccount {
           if (writes[key].value !== null || !key.startsWith("memory:") || (baseline?.op === entry.op && baseline.at === entry.at)) continue
         }
         delete removals[key]
-        agreed[key] = entry
+        agreed[key] = agreement(key, entry)
         let memory = fresh.get(key)?.memory
         if (said(fresh.get(key)?.value) !== said(value)) {
           memory = apply(now, key, value, entry.at, homes)
@@ -458,7 +489,7 @@ export class RulesAccount {
     })
     // A file that couldn't be read just now keeps what was agreed, so nothing reads as removed here.
     if (!read) return fail("rules-unreadable")
-    await this.#keep(path, { version: 1, projects: known, agreed, ...(Object.keys(removals).length > 0 && { memoryRemovals: removals }), ...(state.adopted && { adopted: true }) })
+    await journal.keep({ version: 2, projects: known, agreed, ...(Object.keys(removals).length > 0 && { memoryRemovals: removals }), ...(state.adopted && { adopted: true }) })
     this.#revision = Math.max(this.#revision, answer.revision)
     return undefined
   }
@@ -557,9 +588,11 @@ export class RulesAccount {
     for (const key of new Set([...local.keys(), ...Object.keys(agreed)])) {
       const here = local.get(key)
       const held = agreed[key]
-      const project = projectFor(key, held)
+      const project = agreedProject(key, held)
       if (project && !homes.has(project)) continue
-      if (said(here?.value) === said(valueOf(key, held?.value))) continue
+      const prior = key.startsWith("memory:") && held?.value != null ? FingerprintSchema.parse(held.value) : undefined
+      const next = here && "memory" in here.value ? fingerprint(here.value.memory) : undefined
+      if (key.startsWith("memory:") ? prior?.revision === next?.revision : said(here?.value) === said(valueOf(key, held?.value))) continue
       // Trust another device gave, or this one's harness no longer holds, isn't taken back from here.
       if (!here && key.startsWith("trust:")) continue
       const forgetting = !here && key.startsWith("memory:")
@@ -571,7 +604,7 @@ export class RulesAccount {
       let op: string = forgetting ? id + ":forget" : id
       if (memory && device && marks?.editor === writerKey(memory, device, true)) {
         op = memoryOperation(id, marks.original === writerKey(memory, device) ? "created" : "edited")
-      } else if (memory && sameAccountLesson(held?.value, value)) {
+      } else if (next && prior?.words === next.words) {
         op = memoryOperation(id, "confirm")
       }
       writes[key] = { value, at: Math.max(here?.at ?? now, (held?.at ?? 0) + 1), op }
@@ -621,19 +654,51 @@ export class RulesAccount {
     }
     return true
   }
+}
 
-  async #state(path: string): Promise<State | undefined> {
+/** A look may spend time awaiting the account. Compare against this owner's exact bytes under the lock. */
+class RulesJournal {
+  readonly #path: string
+  #baseline?: string
+
+  constructor(path: string) {
+    this.#path = path
+  }
+
+  async #current() {
     try {
-      return StateSchema.parse(JSON.parse(await readFile(path, "utf8")))
+      return await readFile(this.#path, "utf8")
     } catch (error) {
+      if (error instanceof Error && "code" in error && error.code === "ENOENT") return undefined
+      throw error
+    }
+  }
+
+  async read(): Promise<State | undefined> {
+    try {
+      this.#baseline = await this.#current()
+      if (this.#baseline === undefined) return { version: 2, agreed: {}, projects: {} }
+      const state = StateSchema.parse(JSON.parse(this.#baseline))
+      if (state.version === 1) {
+        for (const [key, entry] of Object.entries(state.agreed)) state.agreed[key] = agreement(key, entry)
+        state.version = 2
+        await this.keep(state)
+      }
+      return state
+    } catch {
       // An unreadable journal could hold an earlier binding. Never infer a new owner from it.
-      if (error instanceof Error && "code" in error && error.code === "ENOENT") return { version: 1, agreed: {}, projects: {} }
       return undefined
     }
   }
 
-  async #keep(path: string, state: State): Promise<void> {
-    await publishFile(path, JSON.stringify(state), { mode: 0o600, dirMode: 0o700 })
+  async keep(state: State): Promise<void> {
+    const output = JSON.stringify(state)
+    if (output === this.#baseline) return
+    await withFileLock(this.#path + ".lock", async () => {
+      if (await this.#current() !== this.#baseline) throw new Error("Rules sync agreement changed.")
+      await publishFile(this.#path, output, { mode: 0o600, dirMode: 0o700 })
+      this.#baseline = output
+    })
   }
 }
 
@@ -649,6 +714,11 @@ function projectsIn(rules: AccountRules, homes: ReadonlyMap<ProjectKey, readonly
     if (project) used.add(project)
   }
   return used
+}
+
+function agreedProject(key: string, entry: PreferenceEntry | undefined): ProjectKey | undefined {
+  if (key.startsWith("memory:") && entry?.value != null) return FingerprintSchema.parse(entry.value).project
+  return projectFor(key, entry)
 }
 
 function projectFor(key: string, entry: PreferenceEntry | undefined): ProjectKey | undefined {

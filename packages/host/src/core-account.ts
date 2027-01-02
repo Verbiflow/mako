@@ -471,6 +471,7 @@ export async function openAccount({ config, machineLink, accountProject, late, p
   void accessChoices.sync()
   // The saved credential selects the local cache before any compatibility mirror runs. No network answer is needed.
   if (config.machineAgentFd === undefined) await late.cloud.account?.()
+  await rulesAccount?.upgradeJournals()
   finDefaults.offerFromFile()
   // Mako never moves work on at a limit by itself: what an older build left saying it should reads ask, here and there.
   finDefaults.retireContinue()

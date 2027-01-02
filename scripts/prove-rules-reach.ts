@@ -2,12 +2,13 @@ import "./lib/scratch-git.mjs"
 import assert from "node:assert/strict"
 import { execFileSync } from "node:child_process"
 import { randomUUID } from "node:crypto"
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { createServer, type IncomingMessage } from "node:http"
 import type { AddressInfo } from "node:net"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import { parseArgs } from "node:util"
+import { Apexes } from "@mako/host/conversations/apexes"
 import { z } from "zod"
 import { accountRulesPath, AccountRulesAnswerSchema, AccountRulesWritesSchema, type AccountRules, type AccountRulesAnswer, type ProjectKey } from "@mako/protocol/account-rules"
 import { applyPreferenceWrites } from "@mako/protocol/preferences"
@@ -112,22 +113,20 @@ function otherMac(store: Awaited<ReturnType<typeof accountStandIn>>["store"], ro
   return { folder, file, follow }
 }
 
-/** `rule-layers.json` as the host keeps it (`Apexes`): read whole, written whole by rename, unknown fields kept. */
-const LayersSchema = z.looseObject({ version: z.literal(1), you: z.string().optional(), youAt: z.number().optional(), folders: z.record(z.string(), z.looseObject({ you: z.string().optional(), shared: z.string().optional(), youAt: z.number().optional(), sharedAt: z.number().optional() })), memories: z.array(z.unknown()) })
 function hostRules(store: Awaited<ReturnType<typeof accountStandIn>>["store"], userRoot: string, project: string, root: string) {
-  const path = join(userRoot, "rule-layers.json")
-  const read = (): PersonRules => existsSync(path) ? LayersSchema.parse(JSON.parse(readFileSync(path, "utf8"))) : { folders: {}, memories: [] }
+  const local = new Apexes({
+    userRoot,
+    store: () => undefined,
+    agents: () => undefined,
+    live: { session: () => undefined, listed: () => [], held: () => undefined, submit: () => {} },
+    startLive: async () => {},
+    emit: () => {},
+  })
   return new RulesAccount({
     store,
     rules: {
-      read,
-      change: (change) => {
-        const file = { version: 1, ...read() }
-        if (!change(file)) return
-        mkdirSync(userRoot, { recursive: true })
-        writeFileSync(`${path}.next`, `${JSON.stringify(file, null, 2)}\n`)
-        renameSync(`${path}.next`, path)
-      },
+      read: () => local.personRulesFile(),
+      change: change => local.changePersonRules(change),
       folders: () => [project],
     },
     // As the host reads a folder's project: its GitHub remote, and where in the repository the folder is.
