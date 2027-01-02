@@ -85,8 +85,10 @@ This page holds tokens, chrome, motion and component rules (docs/design.md is th
   work and waits visible. Only the remaining inactive Fins fold under Finished. A single row per Fin keeps
   every choice and the existing landing Cancel control. The header leaves the detailed rollup to screen readers.
   Pull links show the last stage the host observed. Only a confirmed queue receipt or queue reading says
-  when it was queued. The timestamp stays fixed until another confirmation. A changed head never inherits that receipt. A merge or closure at the reported head
-  retires the link without settling the report action on anyone's behalf. The view starts no GitHub reads.
+  when it was queued. The timestamp stays fixed until another confirmation. A changed head never inherits that receipt. Closing or merging a pull request
+  removes its linked work without settling any report. A newer observation can show a reopened pull request.
+  Reviewing a report leaves the Fin's own open pull request visible. Dismissal and supersession apply only to
+  the named revision. Separate requests share one link. The view starts no GitHub reads.
   Older delivery records remain visible until settled. A missing reply says “Verify delivery” and never offers a retry.
   On overflow the header jumps to Open work and back to the top. `&fins=delivery` on the mock Apex scene
   shows a mixed roster. Add `&fincount=380` for one open handoff after 379 working Fins.

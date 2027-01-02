@@ -251,10 +251,56 @@ try {
     assert.equal(ReportDispositionSchema.safeParse({ kind: "land", route, requestedByPerson: true }).success, false)
   }
 
+  // The report and the Fin's own pull request have independent lifetimes.
+  {
+    const closed = await lead(313)
+    const reviewed = await lead(314)
+    const dismissed = await lead(315)
+    const separate = await lead(316)
+    const observe = (fin: Led, stage: "closed" | "open", head = HEAD) =>
+      world.agents.observeDelivery(fin.child, `https://github.com/acme/app/pull/${fin.number}`, head, stage, true)
+    observe(closed, "closed")
+    observe(reviewed, "open")
+    observe(dismissed, "open")
+    kept(await reviewed.settle({ disposition: { kind: "resolve", evidence: "Review complete" } }))
+    kept(await dismissed.settle({ disposition: { kind: "dismiss", reason: "Abandoned revision" } }))
+    await separate.again("independent")
+    observe(separate, "open", NEWER)
+    const before = world.prompts.length
+    const rows = () => [delivery(closed), delivery(reviewed)?.pulls[0]?.stage, delivery(dismissed), delivery(separate)?.actions]
+    assert.deepEqual(rows(), [undefined, "open", undefined, 1])
+    assert.equal(delivery(separate)?.pulls.length, 1)
+    assert.equal(world.prompts.length, before)
+    await world.restart()
+    assert.deepEqual(rows(), [undefined, "open", undefined, 1])
+    const beforeReopen = closed.turns()
+    assert.equal(action(closed).disposition.kind, "pending")
+    const at = Date.now() + offset
+    const url = "https://github.com/acme/app/pull/313"
+    world.agents.observeDelivery(closed.child, url, HEAD, "open", true, at + 2, true)
+    world.agents.observeDelivery(closed.child, url, HEAD, "closed", true, at + 1, true)
+    assert.equal(delivery(closed)?.pulls[0]?.stage, "open")
+    world.agents.observeDelivery(closed.child, "https://github.com/other/app/pull/313", HEAD, "draft", true)
+    world.agents.observeDelivery(closed.child, url, NEWER, "closed", true, at + 3, true)
+    assert.deepEqual(delivery(closed)?.pulls.map(pull => pull.repository), ["other/app"])
+    assert.equal(closed.turns(), beforeReopen)
+    const successor = world.store.reportActions(action(separate).parent, separate.child).items.find(item => item.report !== separate.report)!
+    kept(await separate.settle({ disposition: { kind: "supersede", report: successor.report, reason: "Replaced" } }))
+    assert.equal(delivery(separate)?.actions, 0)
+    assert.equal(delivery(separate)?.pulls[0]?.stage, "open")
+    observe(dismissed, "open", NEWER)
+    assert.equal(delivery(dismissed)?.pulls[0]?.stage, "open")
+    console.log("PASS: closed and reopened PR, reviewed open pull, exact dismissal and separate pending action across restart")
+  }
+
   // Old delivery records are evidence only. A route or a successful-looking state grants no authority.
   {
     const prior = action(await lead(312))
     const receipt = { repository: "acme/app", number: 312, stage: "queued", head: HEAD, at: prior.at, own: true } as const
+    const task = { ...prior, report: "separate", target: { ref: "measurements", version: HEAD } }
+    for (const stage of ["closed", "merged"] as const) {
+      assert.deepEqual(finDelivery([{ ...prior, returned: true }, task], [{ ...receipt, stage }]), { pulls: [], actions: 1 })
+    }
     for (const route of ["direct-main", "ready-merge"]) {
       const target = route === "direct-main" ? { ref: "acme/app:main", version: HEAD } : prior.target
       for (const state of ["sending", "uncertain", "blocked", "ready", "delivered"]) {
@@ -263,7 +309,14 @@ try {
         const open = finDelivery([record], evidence)
         assert.equal(open?.handoff, state === "ready" || state === "delivered" ? "unresolved" : state)
         assert.doesNotMatch(JSON.stringify(open), /Private diagnostic|queued|:main/)
-        assert.equal(finDelivery([{ ...record, disposition: { kind: "resolve", evidence: "Verified" } }], evidence), undefined)
+        const resolved = finDelivery([{ ...record, disposition: { kind: "resolve", evidence: "Verified" } }], evidence)
+        assert.equal(resolved?.pulls[0]?.stage, route === "direct-main" ? undefined : "queued")
+        assert.equal(resolved?.handoff, undefined)
+        if (route === "ready-merge") {
+          for (const stage of ["closed", "merged"] as const) {
+            assert.equal(finDelivery([record], [{ ...receipt, stage }]), undefined)
+          }
+        }
       }
     }
   }
@@ -507,7 +560,7 @@ try {
     world.agents.observeDelivery(fin.child, url, NEWER, "queued", true, at + 6)
     assert.equal(delivery(fin), undefined)
     await world.restart()
-    assert.equal(delivery(fin), undefined, "a superseded action cannot pin a merged PR")
+    assert.equal(delivery(fin), undefined, "older requests cannot pin a merged PR")
     assert.equal(action(fin).disposition.kind, "pending", "projection never grants settlement authority")
   }
   console.log("PASS: asked once and never twice; back with why at once; cancelled, or too late; the same after a restart")
