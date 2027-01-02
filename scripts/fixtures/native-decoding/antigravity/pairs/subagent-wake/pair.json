@@ -1,13 +1,13 @@
 {
   "harness": "antigravity",
   "native": {
-    "version": "1.6.4"
+    "version": "1.6.7"
   },
   "about": "Run exactly one subagent in the background (do not wait for it) whose whole task is to reply with a marker, then end your turn at once. A subagent left running in the background reports after the turn that started it; the harness runs a turn of its own on the report, or takes it into the turn still running.",
   "stores": [
     {
       "reader": "antigravity",
-      "path": ".gemini/mako-antigravity-key/conversations/ac468c68-6fe4-4217-b3ec-f811864e5979.db",
+      "path": ".gemini/mako-antigravity-key/conversations/fc614811-4757-43ec-9c81-80fc14524a0c.db",
       "known": [
         {
           "side": "-",

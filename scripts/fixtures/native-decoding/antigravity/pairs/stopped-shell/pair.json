@@ -1,13 +1,13 @@
 {
   "harness": "antigravity",
   "native": {
-    "version": "1.6.4"
+    "version": "1.6.7"
   },
   "about": "Run `tail -f notes.md` in the shell. A long shell command the person stops while it runs.",
   "stores": [
     {
       "reader": "antigravity",
-      "path": ".gemini/mako-antigravity-key/conversations/286e0352-8249-43f1-b7d5-086943536f69.db",
+      "path": ".gemini/mako-antigravity-key/conversations/230cc55d-5812-404d-baec-913ef76f1729.db",
       "known": [
         {
           "side": "-",
