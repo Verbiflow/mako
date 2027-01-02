@@ -39,8 +39,7 @@ import type { SessionListings } from "@mako/protocol/thread-listing"
 import type { WaitingInput, WaitingMessage } from "@mako/protocol/waiting"
 import type { AccessChoices as AccountAccessChoices, AccessChoicesAnswer } from "@mako/protocol/access-choices"
 import type { AccountPreferences, PreferencesAccount } from "../contracts/preferences.js"
-import { hostClient } from "../base/host-client.js"
-import type { PeerOffer } from "../contracts/direct-peer.js"
+import { declareDirectPeer } from "./direct-peer.js"
 import type { DirectTail } from "../contracts/direct-routes.js"
 import type { SessionPublishing } from "./machine-runtime.js"
 import type { ContinueState } from "@mako/protocol/continues"
@@ -616,7 +615,7 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
     },
     ownToken: () => cloud.optionalConnectionToken(),
     handle: (operation, current) => directOperations.run(operation, handleDirect, current),
-    sink: (sink) => sessions?.direct?.(sink),
+    sink: (sink) => sessions?.direct?.(sink, directRoutes.peer && (() => directRoutes.peer?.readers.recheck())),
     ...(screenViews && { media: screenViews.media }),
     ports: { shared, open: loopbackOpener(async (port) => (await shared()).has(port)) },
   })
@@ -624,6 +623,7 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
   const directFollows = (account: CloudAccountView) => {
     if (!direct) return
     const state = account.state
+    if (state.status !== "signed-in" || state.connection !== "connected" || state.runtime !== "connected") directRoutes?.peer?.readers.invalidate()
     if (state.status === "signed-in" && state.runtime !== "off") void direct.start({ runtimeId: `d-${state.device.id}`, account: state.account.id }).catch((error: Error) => hostLog("direct", "the direct routes didn't start", { error: error.message }))
     else void direct.stop(state.status === "signed-in" ? "no runtime" : "signed out")
   }
@@ -679,13 +679,15 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
       // Another device removed or signed out: its direct connections to this one end now, not when its token runs out.
       if (event.type === "device-removed") {
         deviceRevision++
-        if (!heard.mine) {
+        if (heard.mine) directRoutes?.peer?.readers.invalidate()
+        else {
           direct?.revoke(event.deviceId)
           peerRemoved?.(event.deviceId)
         }
       }
       if (isAccountListEvent(event)) {
         for (const listener of threadListeners) listener({ seq: heard.seq, event })
+        directRoutes?.peer?.readers.recheck()
         return
       }
       if (event.type === "access-chosen") {
@@ -712,6 +714,7 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
       }
       // A grant revoked or given, a key added or a pairing's step: read again now, so a revocation is held at once.
       if (event.type === "device-trust-changed") {
+        directRoutes?.peer?.readers.invalidate()
         deviceRevision++
         deviceTrust?.()?.heard(event.revision)
         return
@@ -729,6 +732,7 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
     },
     // The stream skipped a number: what lists the account reads it whole again.
     onAccountGap: (gap) => {
+      directRoutes?.peer?.readers.invalidate()
       deviceRevision++
       hostLog("cloud", "the account's stream skipped; its list is read again", gap)
       for (const listener of threadListeners) listener({ gap })
@@ -741,6 +745,7 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
       followedUnsaid()
     },
     onAccountLinked: () => {
+      directRoutes?.peer?.readers.invalidate()
       deviceRevision++
       preferences?.linked()
       deviceTrust?.()?.heard()
@@ -807,9 +812,9 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
   methods.handle("mako:account-usage-places", () => cloud.accountUsage())
   methods.handle("mako:cloud-account", () => cloud.ready())
   // Another device asks, through the gateway, how else this one is reached (`@mako/protocol/direct-routes`).
-  methods.handle("mako:direct-peer", (request: PeerOffer, reader: string, account: string, expiresAt: number) => {
-    if (hostClient() !== "gateway:runtime:gateway:peer") return null
-    return direct?.offer(reader, request, account, expiresAt) ?? null
+  declareDirectPeer(methods, () => {
+    const state = cloud.account().state
+    return state.status === "signed-in" && state.connection === "connected" && state.runtime === "connected" ? direct : undefined
   })
   methods.handle("mako:direct-routes", () => direct?.routes() ?? { runtimeId: "", routes: [] })
   // A follower that left this device's direct route for the gateway asks what it missed there (`askDirectTail`); null

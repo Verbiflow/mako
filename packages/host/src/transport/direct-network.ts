@@ -1,3 +1,4 @@
+import { desktopPeer, type DesktopReader } from "./direct-peer.js"
 import { randomInt } from "node:crypto"
 import { mkdir, readFile } from "node:fs/promises"
 import { createServer as createHttpServer, type Server as HttpServer } from "node:http"
@@ -205,7 +206,7 @@ export class ConnectionKeys {
 }
 
 export type DirectRoutesHostOptions = {
-  peer?: DirectServerOptions["peer"]
+  peer?: DesktopReader
   dataRoot: string
   /** The cloud this device is signed in to, whose keys check every token. */
   cloud(): URL | undefined
@@ -280,7 +281,7 @@ export class DirectRoutesHost {
     const { WebSocketServer } = await this.#options.webSockets()
     const server = new DirectServer({
       WebSocketServer,
-      peer: this.#options.peer,
+      peer: this.#options.peer && desktopPeer(this.#options.peer, () => [...this.#lan.keys()]),
       runtimeId: identity.runtimeId,
       account: () => this.#identity?.account,
       verify: async (token) => this.#keys.verify(token, connectionTokenClaims((await this.#options.ownToken().catch(() => undefined)) ?? "")?.iss),
@@ -301,6 +302,7 @@ export class DirectRoutesHost {
   async stop(why: string): Promise<void> {
     if (!this.#identity) return
     this.#identity = undefined
+    this.#options.peer?.readers.invalidate()
     clearInterval(this.#timer)
     await this.#checking?.catch(() => undefined)
     this.#addresses = undefined
@@ -379,7 +381,7 @@ export class DirectRoutesHost {
       if (port && cert) routes.push({ kind: "lan", url: `wss://${address}:${this.#options.saidPort ?? port}`, cert })
     }
     if (this.#tailnet?.reached) routes.push({ kind: "tailnet", url: `wss://${this.#tailnet.name}:${DIRECT_TAILNET_PORT}` })
-    return { runtimeId, routes, ...(this.#options.peer && this.#server && { peer: true }) }
+    return { runtimeId, routes, ...(this.#options.peer && this.#server && this.#lan.size > 0 && { peer: true }) }
   }
 
   /** What a conversation's direct watchers were sent after `after`, for one that left for the gateway (`DirectWatchers.tail`). */
@@ -412,6 +414,7 @@ export class DirectRoutesHost {
       if (wanted.has(address)) continue
       listener.close()
       this.#lan.delete(address)
+      this.#options.peer?.readers.invalidate()
     }
     for (const address of wanted) {
       if (this.#lan.has(address)) continue

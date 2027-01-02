@@ -134,7 +134,7 @@ export type SessionPublishing = {
   linked(current: { link: RuntimeLink; served: Pick<ServedRuntime, "version" | "sessions" | "live" | "ephemeral"> }): void
   watch(link: RuntimeLink, conversations: readonly string[], after?: Readonly<Record<string, number>>, forms?: Readonly<Record<string, LiveForm>>): void
   /** Where the device's direct watchers are (`DirectSink`), or none: a Mac's and a Linux machine's, never a cloud machine's. */
-  direct?(sink: DirectSink | undefined): void
+  direct?(sink: DirectSink | undefined, recheckReaders?: () => void): void
   /** Whether `conversation` may be read elsewhere now: false once it's no longer published from here (unpublished, archived). */
   published?(conversation: string): boolean
 }

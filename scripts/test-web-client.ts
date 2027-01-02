@@ -1271,7 +1271,7 @@ test("a fresh page reads no account cache until its one connection confirms the 
   }
 }))
 
-test("a refused write cannot retry under another account or enrollment", async () => {
+test("a refused write cannot retry under another account, enrollment or environment", async () => {
   const real = globalThis.fetch
   let writes = 0
   globalThis.fetch = async () => {
@@ -1280,15 +1280,16 @@ test("a refused write cannot retry under another account or enrollment", async (
   }
   try {
     const account = { id: uuid(2), name: "Ana", email: "ana@example.com", image: null, entitlements: [] }
-    for (const changeAccount of [true, false]) {
+    for (const change of ["account", "device", "environment"]) {
       let renewed = false
       const gateway = new Gateway({
         origin: "https://example.test",
         connect: async () => {
-          const deviceId = renewed && !changeAccount ? uuid(3) : uuid(1)
-          const id = renewed && changeAccount ? uuid(4) : uuid(2)
+          const deviceId = renewed && change === "device" ? uuid(3) : uuid(1)
+          const id = renewed && change === "account" ? uuid(4) : uuid(2)
+          const cloud = renewed && change === "environment" ? "https://other.example.com" : "https://cloud.example.com"
           renewed = true
-          return { token: "t", expiresAt: Date.now() + 600_000, deviceId, account: { ...account, id } }
+          return { token: "t", expiresAt: Date.now() + 600_000, deviceId, cloud, account: { ...account, id } }
         },
       })
       try {
@@ -1298,7 +1299,7 @@ test("a refused write cannot retry under another account or enrollment", async (
         gateway.close()
       }
     }
-    assert.equal(writes, 2)
+    assert.equal(writes, 3)
   } finally {
     globalThis.fetch = real
   }

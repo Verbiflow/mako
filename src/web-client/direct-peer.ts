@@ -1,16 +1,24 @@
 import { PeerSocket } from "@mako/protocol/direct-routes"
-import { candidateAddress, PeerAnswerSchema, type PeerScope } from "@mako/host/contracts/direct-peer"
+import { candidateAddress, type PeerScope } from "@mako/host/contracts/direct-peer"
+import { readerOffer, sameReaderScope, verifiedAnswer, type BrowserReader } from "@mako/host/contracts/reader-permission"
 import type { Gateway } from "./gateway"
 
 /** Only the authenticated gateway exchanges descriptions. The browser needs no LAN certificate exception. */
-export async function openPeer(gateway: Gateway, scope: PeerScope, signal: AbortSignal) {
+export async function openPeer(gateway: Gateway, scope: PeerScope, reader: BrowserReader, signal: AbortSignal) {
   signal.throwIfAborted()
+  if (reader.revoked.aborted || !sameReaderScope(scope, reader.permission.scope)) throw new Error("Reader unavailable")
   const peer = new RTCPeerConnection({ iceServers: [] })
   const channel = peer.createDataChannel("mako.v1", { negotiated: true, id: 0 })
   channel.binaryType = "arraybuffer"
   const socket = new PeerSocket(channel, () => peer.close(), 8 * 1024 * 1024)
   const close = () => socket.close()
   signal.addEventListener("abort", close, { once: true })
+  reader.revoked.addEventListener("abort", close, { once: true })
+  const expiry = setTimeout(close, reader.permission.expiresAt - Date.now())
+  socket.addEventListener("close", () => {
+    clearTimeout(expiry)
+    reader.revoked.removeEventListener("abort", close)
+  })
   peer.addEventListener("connectionstatechange", () => {
     if (["closed", "disconnected", "failed"].includes(peer.connectionState)) close()
   })
@@ -19,10 +27,14 @@ export async function openPeer(gateway: Gateway, scope: PeerScope, signal: Abort
     await peer.setLocalDescription(offer)
     signal.throwIfAborted()
     const signedIn = await gateway.connection()
-    const value = await gateway.rest("POST", `/v1/runtimes/${encodeURIComponent(scope.runtimeId)}/direct-peer`, { scope, offer: offer.sdp }, {
-      authorize: (account, device) => !signal.aborted && account === signedIn.account.id && device === signedIn.deviceId,
+    const { account, reader: deviceId } = reader.permission
+    if (!offer.sdp || signedIn.cloud !== reader.permission.env || signedIn.account.id !== account || signedIn.deviceId !== deviceId) throw new Error("Reader unavailable")
+    const signed = await readerOffer(reader, offer.sdp)
+    const value = await gateway.rest("POST", `/v1/runtimes/${encodeURIComponent(scope.runtimeId)}/direct-peer`, signed, {
+      authorize: (account, device) => !signal.aborted && !reader.revoked.aborted && Date.now() < reader.permission.expiresAt && account === signedIn.account.id && device === signedIn.deviceId,
     })
-    const { answer } = PeerAnswerSchema.parse(value)
+    const answer = await verifiedAnswer(reader, offer.sdp, value)
+    if (!answer) throw new Error("Reader unavailable")
     const candidates = answer.split(/\r?\n/).filter(line => /^a=candidate:/i.test(line))
     const local = location.hostname === "localhost" || location.hostname.endsWith(".localhost") || location.hostname === "127.0.0.1"
     if (!candidates.length || candidates.some(line => {

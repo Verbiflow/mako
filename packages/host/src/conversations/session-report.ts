@@ -1,3 +1,5 @@
+import type { PeerScope } from "../contracts/direct-peer.js"
+import { singleReaderJournal } from "../contracts/reader-permission.js"
 import type { SessionPublication, ThreadCatalog, ThreadStore } from "../threads/index.js"
 import type { RemoteAppHint } from "../contracts/remote-app.js"
 import type { ThreadMarkEntry } from "../contracts/thread-marks.js"
@@ -1092,6 +1094,7 @@ export class SessionPublisher {
    * conversation's updates as the gateway does, numbered with the same `n`, whether or not the gateway watches it too.
    */
   #direct: DirectSink | undefined
+  #recheckReaders?: () => void
   /** Updates sent again on a new link, and notices to read a conversation again sent in their place, for Diagnostics. */
   #resent = 0
   #notices = 0
@@ -1226,6 +1229,8 @@ export class SessionPublisher {
   /** No report may read a store after the host releases it, even if an early callback was already queued. */
   close(): void {
     this.#closed = true
+    this.#recheckReaders?.()
+    this.#recheckReaders = undefined
     for (const { timer } of this.#shownRead.values()) clearTimeout(timer)
     this.#shownRead.clear()
     this.#unconfirmed.clear()
@@ -1301,6 +1306,7 @@ export class SessionPublisher {
    */
   changed(): void {
     this.#dirty = true
+    this.#recheckReaders?.()
     this.#soon()
   }
 
@@ -1340,6 +1346,7 @@ export class SessionPublisher {
    */
   conversationMoved(conversation: string): void {
     this.#touched.add(conversation)
+    this.#recheckReaders?.()
     this.#rowShowsChanged()
   }
 
@@ -1395,6 +1402,7 @@ export class SessionPublisher {
     this.#enroll(enrollment)
     if (current && current.link !== this.#reportedLink) this.#dirty = true
     this.#current = current
+    if (!current || current.link !== this.#reportedLink) this.#recheckReaders?.()
     this.#cancelDeadline()
     if (!current || current.served.version < SESSIONS_VERSION) return
     const now = this.#now()
@@ -1612,8 +1620,9 @@ export class SessionPublisher {
   }
 
   /** Where the device's direct watchers are, or none once its direct routes are off: they resume from what's kept here. */
-  direct(sink: DirectSink | undefined): void {
+  direct(sink: DirectSink | undefined, recheckReaders?: () => void): void {
     if (this.#closed) return
+    this.#recheckReaders = sink && recheckReaders
     this.#direct = sink
     sink?.from({
       head: (conversation) => this.#kept.head(conversation),
@@ -1644,6 +1653,21 @@ export class SessionPublisher {
   /** How much of `conversation`'s updates is kept: the gateway's resend window while it watches, else a direct tail's. */
   #keptBound(conversation: string): KeptBound {
     return this.#watching?.conversations.has(conversation) === true ? GATEWAY_KEPT : DIRECT_KEPT
+  }
+
+  /** A browser needs a current local journal and the account's matching live listing from this enrollment. */
+  readerPublished(scope: PeerScope, enrollment: string): boolean {
+    if (this.#closed || !this.#current || this.#current.link !== this.#reportedLink ||
+        !enrollment || this.#listedFor !== enrollment || this.#enrollment?.() !== enrollment ||
+        this.#withdrawn.has(`${scope.session}:${scope.generation}`)) return false
+    const publication = this.#publication?.()
+    if (!publication || publication.review || !publication.conversations.has(scope.conversation) ||
+        !publication.threads.has(scope.thread) || !publication.sessions.has(scope.session)) return false
+    const held = this.#held?.()
+    if (!singleReaderJournal(scope, held)) return false
+    const listed = held?.find(row => row.session === scope.session)
+    return listed?.runsOn.kind === "device" && scope.runtimeId === `d-${listed.runsOn.deviceId}` &&
+      singleReaderJournal(scope, this.inventory())
   }
 
   /** Whether `conversation` may be read elsewhere now: published from here, where this host publishes. */

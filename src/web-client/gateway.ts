@@ -1,3 +1,4 @@
+import type { BrowserReader } from "@mako/host/contracts/reader-permission"
 import { peerReads, type PeerScope } from "@mako/host/contracts/direct-peer"
 import type { JsonValue } from "@mako/host/contracts/json"
 import { z } from "zod"
@@ -115,19 +116,20 @@ export class Gateway {
     origin: string
     connect: () => Promise<WebConnection>
     direct?: boolean
+    pairedReader?(scope: PeerScope): BrowserReader | undefined
     identityChanged?(): void
   }) {
     this.origin = options.origin
-    let identity: Pick<WebConnection, "account" | "deviceId"> | undefined
+    let identity: Pick<WebConnection, "account" | "deviceId" | "cloud"> | undefined
     this.#connect = async () => {
       const connection = await options.connect()
       if (this.#ended) throw new SignedOutError()
       // A queued write or a retry after a 401 belongs to the page's original account and enrollment.
-      if (identity && (connection.account.id !== identity.account.id || connection.deviceId !== identity.deviceId)) {
+      if (identity && (connection.account.id !== identity.account.id || connection.deviceId !== identity.deviceId || connection.cloud !== identity.cloud)) {
         options.identityChanged?.()
         throw new SignedOutError()
       }
-      identity ??= { account: connection.account, deviceId: connection.deviceId }
+      identity ??= { account: connection.account, deviceId: connection.deviceId, cloud: connection.cloud }
       this.#current = { connection, renewAt: renewAtMs(connection.token, connection.expiresAt) }
       return connection
     }
@@ -151,11 +153,13 @@ export class Gateway {
         peer: (runtimeId) => {
           const scope = reads && options.direct !== false && this.#readers.get(runtimeId)
           if (!scope || !globalThis.RTCPeerConnection) return
+          const reader = options.pairedReader?.(scope)
+          if (!reader || reader.revoked.aborted || Date.now() >= reader.permission.expiresAt) return
           return {
             kind: "webrtc",
             watches: (conversation) => scope.conversation === conversation,
             call: (operation) => peerReads(scope, operation),
-            open: async (signal) => (await import("./direct-peer")).openPeer(this, scope, signal),
+            open: async (signal) => (await import("./direct-peer")).openPeer(this, scope, reader, signal),
           }
         },
         usable: (route) => options.direct !== false && route.kind === "tailnet",

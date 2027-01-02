@@ -1,3 +1,6 @@
+import type { ReaderApprovals } from "../transport/index.js"
+import type { PeerScope } from "../contracts/direct-peer.js"
+import { pairingKey, pairingPart, readerCode, type ReaderConfirmation } from "../contracts/reader-pairing.js"
 import { signDesktopGit, type DesktopGitScope } from "@mako/protocol/desktop-git"
 import { appendFile, mkdir, readFile, rename, writeFile } from "node:fs/promises"
 import { DEVICE_MCP_CHECK_PATH, type DeviceMcpCheck } from "@mako/protocol/device-control"
@@ -6,7 +9,7 @@ import { dirname, join } from "node:path"
 import { z } from "zod"
 import {
   CAPABILITY_WORDS, DEVICE_CAPABILITIES, DEVICE_TRUST_GRANTS_PATH, DEVICE_TRUST_KEYS_PATH, DEVICE_TRUST_PAIRINGS_PATH, DEVICE_TRUST_REVOKES_PATH,
-  GrantSchema, PAIRING_MS, RUNNER_CERT_MOST_MS, STANDING_GRANT_MOST_MS, THREAD_GRANT_MOST_MS,
+  GrantSchema, PairingRevealSchema, type PairingAnswer, PAIRING_MS, RUNNER_CERT_MOST_MS, STANDING_GRANT_MOST_MS, THREAD_GRANT_MOST_MS,
   callDigest, carriedAuth, carry, deviceTrustPairingPath, keyEntryHash, newNonce, newRunnerSigner, pairingCode, pairingNonce, pairingRevealed, possessionProof, possessionProven,
   grantSigned, readKeyList, revokeSigned, signDeviceCall, signGrant, signKeyEntry, signRevoke, signRunnerCert, verifyDeviceCall,
   type CarriedAuth, type DeviceCallAuth, type DeviceCapability, type DeviceTrust, type DeviceTrustRefusal, type Grant, type KeyEntry, type KeyRecord,
@@ -258,6 +261,7 @@ export class DeviceTrustHost {
   #listProblem: string | undefined
   #checkedKey?: { env: string; account: string; device: string; id: string }
   #revision = -1
+  #readerTrust = new AbortController()
   #lastAsked = 0
   #refreshing: Promise<void> | undefined
   #again = false
@@ -343,6 +347,9 @@ export class DeviceTrustHost {
       this.#again = true
       return this.#refreshing
     }
+    // Reader permissions never survive a trust refresh, including one that cannot reach the account.
+    this.#readerTrust.abort()
+    this.#readerTrust = new AbortController()
     this.#refreshing = (async () => {
       try {
         do {
@@ -565,6 +572,32 @@ export class DeviceTrustHost {
 
   async operationIdentity(): Promise<TrustFacts | undefined> {
     return this.#deps.account.facts()
+  }
+
+  /** Compare the same code as device pairing, but never sign a key addition or issue a device grant. */
+  async approveReader(readers: ReaderApprovals, reader: string, scope: PeerScope, commitment: PairingAnswer,
+    confirmation: ReaderConfirmation, lost: AbortSignal) {
+    if (lost.aborted || !reader || this.#refreshing || !this.#checkedKey || this.#listProblem || !this.#current(false)) return
+    const revoked = AbortSignal.any([lost, this.#readerTrust.signal])
+    const start = structuredClone(commitment)
+    const browser = await pairingKey(start)
+    if (!browser?.mldsa || revoked.aborted) return
+    const facts = await this.#deps.account.facts()
+    if (!facts || revoked.aborted) return
+    const signer = await this.#key(facts)
+    if (!signer.mldsa || !this.#listed(facts, signer) || signer.id === browser.id || revoked.aborted) return
+    const { nonce } = await pairingNonce()
+    return readers.approve({
+      env: facts.env, account: facts.account, desktop: facts.device, signer, browser, reader, revoked,
+      expiresAt: Date.now() + 60_000,
+    }, scope, async (permission, signal) => {
+      const reveal = await confirmation.reveal(pairingPart(signer, facts.name, nonce), signal)
+      if (signal.aborted || !PairingRevealSchema.safeParse({ nonce: reveal }).success || !await pairingRevealed(start.nonce, reveal)) return false
+      const expected = await readerCode(browser, signer, reveal, nonce)
+      if (signal.aborted) return false
+      const entered = await confirmation.enterCode(permission, signal)
+      return entered === expected && !signal.aborted && this.#listed(facts, signer)
+    })
   }
 
   /** Sharing a signed-in tool also stops when the sending device leaves the trusted list. */
