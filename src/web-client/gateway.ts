@@ -4,7 +4,7 @@ import { PROJECTLESS_READER } from "@mako/protocol/borrow"
 import { watchSocket } from "./probe"
 import { answered, CLOUD, unanswered } from "./reach"
 import { LIVE_FORM, clientEndpointPath, clientSessionOverSockets, problemType, renewAtMs, subprotocols, type ClientEndpoint, type ConnectionCredential, type MessageSocket } from "@mako/protocol"
-import { directRoutedSession, type DirectRoute, type DirectRoutedSession } from "@mako/protocol/direct-routes"
+import { DirectRouteGroup, type DirectRoute, type DirectRoutedSession } from "@mako/protocol/direct-routes"
 
 /** Who this browser is signed in as, as the gateway says it with each connection token. */
 export interface WebAccount {
@@ -104,7 +104,7 @@ export class Gateway {
   #asking: Promise<WebConnection> | undefined
   readonly #signedOut = new Set<() => void>()
   readonly #reach: () => DirectRoutedSession
-  readonly #removed = new Set<string>()
+  readonly #routes = new DirectRouteGroup()
   #uploads: DirectRoutedSession | undefined
   #uploadsRest: ReturnType<typeof setTimeout> | undefined
 
@@ -143,26 +143,16 @@ export class Gateway {
           else this.#current = undefined
         },
       })
-      return directRoutedSession(gateway, {
+      return this.#routes.connect(gateway, {
         // Read with the host calls it makes, once a device is first called, not with the list.
-        learn: async (runtimeId) => (await import("@mako/host/contracts/direct-routes")).askDirectRoutes(gateway, runtimeId, { kind: "client", client: "web", deviceId: (await this.connection()).deviceId }),
-        usable: (route) => options.direct !== false && route.kind === "tailnet",
+        learn: async (runtimeId) => options.direct === false ? undefined : (await import("@mako/host/contracts/direct-routes")).askDirectRoutes(gateway, runtimeId, { kind: "client", client: "web", deviceId: (await this.connection()).deviceId }),
+        usable: (route) => route.kind === "tailnet",
         open: (route, endpoint, signal) => this.#openDirect(route, endpoint, signal),
         session: { heartbeatMs: HEARTBEAT_MS, credential },
         changed: (runtimeId, state) => CONSOLE_LOG.info("a device is reached another way", { runtime: runtimeId, via: state.via, ...(state.via === "direct" ? { kind: state.kind } : { why: state.why }) }),
       })
     }
-    const main = reach()
-    // Bulk traffic uses separate sockets, but a removal belongs to the entire sign-in.
-    this.session = {
-      ...main,
-      removed: (runtimeId) => {
-        if (this.#removed.has(runtimeId)) return
-        this.#removed.add(runtimeId)
-        main.removed(runtimeId)
-        this.#uploads?.removed(runtimeId)
-      },
-    }
+    this.session = reach()
     this.#reach = reach
   }
 
@@ -174,11 +164,7 @@ export class Gateway {
   get uploads(): DirectRoutedSession {
     if (this.#ended) throw new SignedOutError()
     clearTimeout(this.#uploadsRest)
-    if (!this.#uploads) {
-      this.#uploads = this.#reach()
-      for (const runtimeId of this.#removed) this.#uploads.removed(runtimeId)
-    }
-    return this.#uploads
+    return (this.#uploads ??= this.#reach())
   }
 
   /** Nothing is being sent: the files' own sockets close, unless another file is picked within `UPLOADS_REST_MS`. */

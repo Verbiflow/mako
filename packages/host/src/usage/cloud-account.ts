@@ -163,7 +163,7 @@ import { SocketArrivals } from "./socket-arrivals.js"
 import { CloudLink, PING_MS, QUIET_HOLD_MS, type CloudLinkAttachment, type CloudLinkEnding, type CloudLinkOptions, type CloudLinkState } from "./cloud-link.js"
 import { localWords } from "@mako/protocol/computer-words"
 import { answeredFailure, CloudAccountError, FAILURE_WORDS, retryAfterMs, SignedOut } from "./cloud-failure.js"
-import { DIRECT_LIVE_FORM, directRoutedSession, type DirectRoute, type DirectRoutedSession, type DirectRouteState } from "@mako/protocol/direct-routes"
+import { DIRECT_LIVE_FORM, DirectRouteGroup, type DirectRoute, type DirectRouteState } from "@mako/protocol/direct-routes"
 import { Agent as HttpsAgent } from "node:https"
 import { rootCertificates } from "node:tls"
 import type WebSocketClient from "ws"
@@ -595,6 +595,16 @@ type SignIn = {
   enrolment?: Promise<boolean>
 }
 
+/** Keep adjacent requests on the same connection without leaving idle discovery running. */
+const DIRECT_CALL_IDLE_MS = 10_000
+type DirectCalls = {
+  session: ClientSessionOverSockets
+  ready: Promise<boolean>
+  resolve: (available: boolean) => void
+  users: number
+  timer?: ReturnType<typeof setTimeout>
+}
+
 /** A token and when to renew it, by this Mac's clock: a skewed clock mustn't make every token look expired. */
 type HeldToken = { token: string; renewAt: number }
 
@@ -690,7 +700,8 @@ export class CloudAccounts {
   #served: { link: RuntimeLink; served: ServedRuntime } | undefined
   readonly #sessions = new Set<ClientSessionOverSockets>()
   /** The sessions that reach other devices directly where they can, told when one is removed (`removed`). */
-  readonly #routed = new Set<DirectRoutedSession>()
+  #routes = new DirectRouteGroup()
+  readonly #directCalls = new Map<string, DirectCalls>()
   /** The newest pages this device has read of other devices' conversations, which their next pages are packed against. */
   readonly #historyBases = new HistoryBases()
   /**
@@ -1548,32 +1559,79 @@ export class CloudAccounts {
     }
   }
 
+  /** A direct-only call may use an authenticated socket, never the gateway queue. */
+  async #directCall<T>(runtimeId: string, signal: AbortSignal, send: (session: ClientSessionOverSockets) => Promise<T>): Promise<T> {
+    if (this.#routes.hasRemoved(runtimeId)) throw new Error("Direct route unavailable")
+    const selected = this.#routes.selected(runtimeId)
+    const held = this.#directCalls.get(runtimeId)
+    if (selected && !held) return send({ ...selected, call: selected.callDirect })
+    let entry = held
+    if (!entry) {
+      let resolve!: DirectCalls["resolve"]
+      const ready = new Promise<boolean>(done => { resolve = done })
+      const session = this.session((id, state) => {
+        if (runtimeId !== id) return
+        if (state.via === "direct") resolve(true)
+        else if (state.why !== "asking") {
+          resolve(false)
+          const active = this.#directCalls.get(id)
+          if (active?.ready === ready && !active.users) this.#releaseDirect(id, active)
+        }
+      }, runtimeId)
+      entry = { session, ready, resolve, users: 0 }
+      this.#directCalls.set(runtimeId, entry)
+    }
+    entry.users++
+    clearTimeout(entry.timer)
+    let stop!: () => void
+    const cancelled = new Promise<false>(done => { stop = () => done(false) })
+    signal.addEventListener("abort", stop, { once: true })
+    try {
+      signal.throwIfAborted()
+      if (!await Promise.race([entry.ready, cancelled])) throw new Error("Direct route unavailable")
+      signal.throwIfAborted()
+      return await send(entry.session)
+    } finally {
+      signal.removeEventListener("abort", stop)
+      if (!--entry.users && this.#directCalls.get(runtimeId) === entry) {
+        if (!this.#routes.selected(runtimeId)) this.#releaseDirect(runtimeId, entry)
+        else {
+          const idle = entry
+          entry.timer = setTimeout(() => this.#releaseDirect(runtimeId, idle), DIRECT_CALL_IDLE_MS)
+          entry.timer.unref()
+        }
+      }
+    }
+  }
+
+  #releaseDirect(runtimeId: string, entry: DirectCalls): void {
+    if (this.#directCalls.get(runtimeId) !== entry) return
+    this.#directCalls.delete(runtimeId)
+    clearTimeout(entry.timer)
+    entry.resolve(false)
+    entry.session.close()
+  }
+
   projectAccount() {
     const scope = this.#enrollment
     if (!scope || this.#gone(scope) || this.#closed) return
+    const scopeCurrent = () => this.#enrollment === scope && !this.#gone(scope) && !this.#closed
     return {
       owner: JSON.stringify([this.cloudOrigin(), scope.account]),
       device: scope.device,
-      current: () => this.#enrollment === scope && !this.#gone(scope) && !this.#closed,
+      current: scopeCurrent,
       listings: async () => (await this.sessionListings()).sessions,
       direct: async (device: string, args: readonly unknown[], current: () => boolean) => {
         if (this.#options.direct === false) throw new Error("Direct routes disabled")
         const runtimeId = "d-" + device
-        let reached!: (connected: boolean) => void
-        const ready = new Promise<boolean>(resolve => { reached = resolve })
-        const session = this.session((id, state) => {
-          if (id === runtimeId && (state.via === "direct" || state.why !== "asking")) reached(state.via === "direct")
-        }, runtimeId)
         const signal = AbortSignal.timeout(20_000)
-        signal.addEventListener("abort", () => reached(false), { once: true })
-        try {
-          if (!await ready || !current() || scope !== this.#enrollment) throw new Error("Direct route unavailable")
+        if (!current() || !scopeCurrent()) throw new Error("Direct route unavailable")
+        return this.#directCall(runtimeId, signal, async session => {
+          if (!current() || !scopeCurrent()) throw new Error("Direct route unavailable")
           const actor = { kind: "client" as const, client: "desktop" as const, deviceId: scope.device }
           const call = gatewayHostCalls(session, { runtimeId, actor, passive: true }).call("mako:project-peer", args)
           return decodeRuntimeValue(await call(1, signal))
-        } finally {
-          session.close()
-        }
+        })
       },
       apex: async (ask: ProjectApexRequest) => {
         const response = await this.#call("project.coordinate", "POST", projectApexPath(scope.account), ProjectApexRequestSchema.parse(ask), false, [], undefined, scope)
@@ -2999,10 +3057,11 @@ export class CloudAccounts {
   async portTunnelSocket(runtimeId: string): Promise<WebSocketClient | undefined> {
     await this.#ready
     if (this.#state.status !== "signed-in") return undefined
-    let route: DirectRoute | undefined
-    for (const session of this.#routed) route ??= session.directRoute(runtimeId)
+    const route = this.#routes.route(runtimeId)
     if (!route) return undefined
-    return directSocket(route, new URL(portTunnelPath(runtimeId), route.url), await this.#connectionToken(), new AbortController().signal)
+    const token = await this.#connectionToken()
+    if (this.#routes.selected(runtimeId)?.directRoute(runtimeId) !== route) return undefined
+    return directSocket(route, new URL(portTunnelPath(runtimeId), route.url), token, new AbortController().signal)
   }
 
   /**
@@ -3049,8 +3108,9 @@ export class CloudAccounts {
     const gateway = operationLog.gateway(sockets)
     // Another device's runtime on this network or tailnet is reached directly, and through the gateway otherwise.
     // Discovery may use the gateway. A peer message must never enter its offline queue, even on a route drop.
-    const fallback = directOnly ? { ...gateway, discoveryRtt: undefined, call: async () => { throw new Error("Direct route lost") } } : gateway
-    const routed = this.#options.direct === false ? undefined : directRoutedSession(fallback, {
+    if (directOnly && this.#options.direct === false) throw new Error("Direct routes disabled")
+    const fallback = directOnly ? { ...gateway, discoveryRtt: undefined } : gateway
+    const routed = this.#options.direct === false ? undefined : this.#routes.connect(fallback, {
       learn: async (runtimeId) => {
         const deviceId = await this.deviceId()
         return deviceId ? askDirectRoutes(gateway, runtimeId, { kind: "client", client: "desktop", deviceId }) : undefined
@@ -3067,7 +3127,7 @@ export class CloudAccounts {
       ...(counts && { carried: counts.carried }),
     })
     if (directOnly) routed?.directRoute(directOnly)
-    const reached = routed ?? fallback
+    const reached = directOnly && routed ? { ...routed, call: routed.callDirect } : routed ?? fallback
     // Signing out closes this one, not what its caller holds, so what goes with it ends here.
     const session: ClientSessionOverSockets = {
       ...reached,
@@ -3083,7 +3143,6 @@ export class CloudAccounts {
       return session
     }
     this.#sessions.add(active())
-    if (routed) this.#routed.add(routed)
     return {
       ...session,
       operationLog,
@@ -3094,7 +3153,6 @@ export class CloudAccounts {
       ssh: (request) => active().ssh(request),
       close: () => {
         this.#sessions.delete(session)
-        if (routed) this.#routed.delete(routed)
         session.close()
       },
     }
@@ -3536,7 +3594,7 @@ export class CloudAccounts {
     const mine = event.type === "device-joined" ? event.device.id === stored.device.id : event.type === "device-removed" ? event.deviceId === stored.device.id : false
     // Another device removed or signed out: this Mac's direct connections to it end now, and it's reached only through
     // the gateway, which refuses it. Its own removal closes every session as it signs out.
-    if (event.type === "device-removed" && !mine) for (const session of this.#routed) session.removed(`d-${event.deviceId}`)
+    if (event.type === "device-removed" && !mine) this.#routes.removed(`d-${event.deviceId}`)
     if (event.type === "device-joined" && Date.parse(frame.at) < Date.parse(stored.device.createdAt)) return
     this.#options.onAccountEvent?.({ seq: frame.seq, at: frame.at, event, mine })
   }
@@ -3619,9 +3677,10 @@ export class CloudAccounts {
     this.#threads = this.#runtimeThreads()
     this.#agreed = undefined
     this.#cloudPlace = false
+    for (const [runtimeId, entry] of this.#directCalls) this.#releaseDirect(runtimeId, entry)
     for (const session of this.#sessions) session.close()
     this.#sessions.clear()
-    this.#routed.clear()
+    this.#routes = new DirectRouteGroup()
   }
 
   // State.

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict"
 import { randomUUID } from "node:crypto"
 import { mock } from "node:test"
+import type { Operation } from "@mako/protocol"
 import { heavy } from "@mako/host/base/heavy-packages"
 import { memorySecrets } from "@mako/host/base/secrets"
 import { memoryAccountEventCursors } from "@mako/host/usage/account-event-cursor"
@@ -38,6 +39,47 @@ const cloud = new CloudAccounts({ url, links: false, secrets, secretName: "fixtu
   onChange: () => {}, openExternal: async () => {}, device: async () => device })
 try {
   await cloud.ready()
+  // A direct-only burst shares establishment. Each grant is checked again right before its own send.
+  const enrolled = cloud.projectAccount()
+  assert.ok(enrolled)
+  const target = randomUUID()
+  const runtime = "d-" + target
+  const idle = cloud.session()
+  const attempts: string[] = []
+  let opens = 0
+  let closes = 0
+  const connected: Array<() => void> = []
+  const start = mock.method(cloud, "session", (changed: Parameters<CloudAccounts["session"]>[0], only: string) => {
+    assert.equal(only, runtime)
+    opens++
+    connected.push(() => changed?.(runtime, { via: "direct", kind: "lan", since: Date.now() }))
+    return {
+      ...idle,
+      call: async (operation: Operation) => {
+        assert.equal(operation.op, "host.project-peer")
+        assert.equal(operation.attempt, 1)
+        attempts.push(operation.id)
+        throw new Error("The link closed after dispatch")
+      },
+      close: () => { closes++ },
+    }
+  })
+  try {
+    let valid = true
+    const first = assert.rejects(enrolled.direct(target, [], () => true))
+    const second = assert.rejects(enrolled.direct(target, [], () => true))
+    const withdrawn = assert.rejects(enrolled.direct(target, [], () => valid), /Direct route unavailable/)
+    valid = false
+    for (const ready of connected) ready()
+    await Promise.all([first, second, withdrawn])
+    assert.equal(opens, 1)
+    assert.equal(closes, 1)
+    assert.equal(attempts.length, 2)
+    assert.equal(new Set(attempts).size, 2)
+  } finally {
+    start.mock.restore()
+    idle.close()
+  }
   const exchange = projectTransport({ rows: () => [row], account: () => cloud.projectAccount(), machine: () => null })
   await assert.rejects(exchange({ ...request, owner: "other" }))
   assert.equal(sent, 0)
