@@ -416,6 +416,9 @@ export class Git {
 
   #execute(options: RunOptions, queuedMs: number, repository: string | undefined): Promise<RunResult> {
     const args = options.read ? ["--no-optional-locks", ...options.args] : [...REF_LOCK_WAIT, ...options.args]
+    // On macOS, parallel index preloading makes several checkouts compete for metadata reads.
+    // Let status check paths as it walks the index, without changing repository configuration.
+    if (options.read && onMac() && options.args[0] === "status" && !options.args.includes("--")) args.unshift("-c", "core.preloadIndex=false")
     const { background, trace } = this.#runtime
     const [command, argv] = options.background && background ? background(this.executable, args) : [this.executable, args]
     const env = options.env ? { ...this.environment(), ...options.env } : this.environment()

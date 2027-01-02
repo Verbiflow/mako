@@ -520,6 +520,40 @@ try {
     assert.deepEqual(parseStatus(Buffer.from("# branch.oid (initial)\0# branch.head (detached)\0")).head, { oid: null, branch: null, upstream: null, ahead: 0, behind: 0 })
   })
 
+  await test("only full status reads on macOS disable parallel index preloading", async () => {
+    const root = await repository("preload")
+    await mkdir(join(root, "nested"))
+    await writeFile(join(root, ".gitignore"), "*.log\n")
+    await writeFile(join(root, "old"), "before\n")
+    await sh(root, "add", ".")
+    await sh(root, "commit", "-qm", "base")
+    await sh(root, "config", "core.preloadIndex", "true")
+    await sh(root, "mv", "old", "nested/moved")
+    await writeFile(join(root, "nested/moved"), "after\n")
+    await writeFile(join(root, "nested/new"), "new\n")
+    await writeFile(join(root, "nested/ignored.log"), "ignored\n")
+    const { processRunner } = await import("../dist/process-runner.js")
+    const launches = []
+    const reads = new Git({ processes: {
+      spawn(command, args, options) {
+        launches.push(args)
+        return processRunner.spawn(command, args, options)
+      },
+      close: processRunner.close,
+    } })
+    const args = ["status", "--porcelain=v2", "--branch", "-z", "--untracked-files=all", "--no-renames"]
+    const before = await readFile(join(root, ".git/index"))
+    const full = await reads.run({ cwd: root, args, read: true })
+    const reference = await reads.run({ cwd: root, args: ["-c", "core.preloadIndex=true", ...args], read: true })
+    assert.deepEqual(full.stdout, reference.stdout)
+    assert.deepEqual(await readFile(join(root, ".git/index")), before)
+    await reads.run({ cwd: root, args: [...args, "--", "nested"], read: true })
+    await reads.run({ cwd: root, args })
+    assert.deepEqual(launches.map(words => words.includes("core.preloadIndex=false")), [process.platform === "darwin", false, false, false])
+    assert.equal(await sh(root, "config", "core.preloadIndex"), "true")
+    reads.close()
+  })
+
   await test("a watched repository reads only changed paths, and always agrees with a full read", async () => {
     const root = await repository("incremental")
     await writeFile(join(root, "keep.txt"), "keep\n")
