@@ -3846,8 +3846,9 @@ together; `npx tsx scripts/prove-opencode-first-starts-live.ts --opencode <openc
 ## Starting a Fin only with evidence
 
 Use `agents_start.after` for finish order. Add `requires` when a specific
-receipt must also exist. Every named Fin must finish successfully and every
-requirement must hold together. Both fields work in the same start. This
+receipt must also exist. Every requirement must hold together. A named
+test run can release a step while its Fin still works. All other requirements
+wait for successful completion. Both fields work in the same start. This
 example starts the release notes once the reviewer's exact question has been
 answered with “Ship” by the person and the publisher's change has merged.
 
@@ -3870,6 +3871,46 @@ The Apex passes the exact `ask` ID and option label to `agents_answer`.
 Free text in the desk (even when it repeats the label),
 a different question, a superseded report or an old receipt without a
 recorded selection cannot release the start.
+
+For example, a Fin running tests can give up the simulator before it writes
+its review. Queue the next Fin with this requirement.
+
+```json
+{ "requires": [{ "kind": "test-run", "fin": "layout", "clientKey": "release-7", "ref": "simulator-7" }] }
+```
+
+Once it has released the simulator, layout calls `agents_report` with
+`clientKey: "release-7"`, status `progress` or `done`, and a `test-run` artifact
+whose ref is `simulator-7`. Use a fresh pair for each run. A later report
+doesn't erase the receipt, so a step added later can use the same evidence.
+The next brief carries only that artifact's kind, ref, label and producer
+from the release. A report is a declaration. Mako checks neither test
+success nor resource availability. It doesn't run a script, reserve a device
+or grant access. Each matching start is independent, so queue one successor
+per exclusive slot. Keep the existing `after` requirement as well if the
+producer needs to finish before that successor starts.
+
+If the next Fin has already started, it can arm its own `wait` instead.
+For the same example it calls the following before ending its turn.
+
+```json
+{
+  "description": "Wait for the simulator handoff",
+  "clientKey": "wait-for-layout-7",
+  "on": [{ "sibling": "layout", "clientKey": "release-7", "testRun": "simulator-7" }]
+}
+```
+
+Use the sibling item alone. The inner key identifies the report, the outer
+key identifies the wait. Only `reported` confirms the match. A matching
+receipt already on disk returns immediately. Otherwise the existing wait
+delivers one notice to this Fin, including after a restart. A timeout,
+a mismatch or an end without the receipt does not release the slot.
+The notice carries no report text, file paths or labels from the producer.
+The host checks the original local siblings and parent again before delivery.
+Cancel or replace this wait like any other. Ordinary `{fin}` waits still
+watch only the caller's own children. This mechanism neither sends a sibling
+message nor changes message limits.
 
 For artifacts, use `{"fin":"build","kind":"commit","revision":"<40 lowercase hex digits>"}`
 or `{"fin":"build","kind":"file","ref":"summary.json","sha256":"<64 lowercase hex digits>"}`.

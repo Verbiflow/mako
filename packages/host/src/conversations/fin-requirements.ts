@@ -10,7 +10,7 @@ import type { PullWait } from "./pull-watch.js"
 export const GateSchema = z.lazy(() => z.object({ child: z.string(), token: z.string(), need: FinRequirementSchema }))
 export type Gate = z.infer<typeof GateSchema>
 type Check = { waiting: string } | { refused: string } | undefined
-type Source = Pick<ThreadStore, "reportsOf" | "answerOf" | "asideOf" | "questionSuperseded">
+type Source = Pick<ThreadStore, "reportOf" | "hasReport" | "answerOf" | "asideOf" | "questionSuperseded">
 
 export function sameRequirements(first?: FinRequirement[], next?: FinRequirement[]): boolean {
   if (!first || !next) return first === next
@@ -31,13 +31,13 @@ export function bindGates(needs: FinRequirement[], resolve: (fin: string) => Thr
     if (!edge || edge.placed || edge.remote) return conflict("Each requirement must name one of your existing local Fins. A queued start cannot supply evidence.")
     if (need.kind === "merge" && !canRead) return conflict("This host cannot verify a GitHub merge. Start where the pull request can be read.")
     if (need.kind === "decision") {
-      const report = store.reportsOf(edge.child).find(item => item.id === need.report)
+      const report = store.reportOf(edge.child, need.report)
       if (!report?.retainsQuestion || report.implicit || !report.options?.some(item => item.label === need.option) ||
         report.options.filter(item => item.label.trim().toLowerCase() === need.option.trim().toLowerCase()).length !== 1)
         return conflict("Use the exact retained report ID and an unambiguous option label from agents_read on that Fin.")
       if (report.decides === "person" && need.by !== "person") return conflict("Only the person can answer that question.")
     }
-    const subject = need.kind === "decision" ? need.report : need.kind === "file" ? need.ref : need.kind === "merge" ? need.url : need.revision
+    const subject = need.kind === "test-run" ? need.clientKey : need.kind === "decision" ? need.report : need.kind === "file" ? need.ref : need.kind === "merge" ? need.url : need.revision
     const key = JSON.stringify([edge.child, need.kind, subject])
     const identity = JSON.stringify({ ...need, fin: edge.child })
     if (seen.has(key)) {
@@ -50,9 +50,32 @@ export function bindGates(needs: FinRequirement[], resolve: (fin: string) => Thr
   return bound
 }
 
+/** Undefined while the report is missing, null if the named receipt cannot match. */
+export function testRunReceipt(child: string, need: { clientKey: string; ref: string }, store: Source) {
+  const id = `report:${child}:${need.clientKey}`
+  const report = store.reportOf(child, id)
+  if (!report) return store.hasReport(id) ? null : undefined
+  const item = !report.implicit && (report.status === "progress" || report.status === "done")
+    ? report.artifacts?.find(item => item.kind === "test-run" && item.ref === need.ref) : undefined
+  return item ?? null
+}
+
+export function testRun({ child, need }: Gate, store: Source) {
+  if (need.kind !== "test-run") return
+  const item = testRunReceipt(child, need, store)
+  return item && { fin: need.fin, kind: item.kind, ref: item.ref, label: item.label }
+}
+
 /** A choice is a durable receipt of an actual selection. Free text and undelivered claims cannot satisfy it. */
 export function evidence(gate: Gate, store: Source, latest: Report | undefined, done: boolean, merges: MergeChecks): Check {
   const { child, need } = gate
+  if (need.kind === "test-run") {
+    // A later progress update must not erase the release, even after a restart.
+    const item = testRunReceipt(child, need, store)
+    if (item === undefined) return done ? { refused: "Finished without the named test run." } : { waiting: `Waiting for test run ${need.ref}` }
+    if (!item) return { refused: "The named report did not supply the requested test run. Check the result." }
+    return
+  }
   if (need.kind === "decision") {
     if (store.questionSuperseded(child, need.report)) return { refused: "The question was superseded. Use the replacement report." }
     if (store.asideOf(need.report)) return { refused: "The decision was set aside. Use the current question." }

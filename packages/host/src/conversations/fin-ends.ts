@@ -242,7 +242,7 @@ export class FinEnds {
     this.runs.stop(edge.child, why.slice(0, 2000))
     if (conversation) await this.halt(edge, conversation)
     hostLog("agents", "end", { op: edge.op, child: edge.child, outcome: "stopped", why })
-    this.finWaits.finMet(edge.child, `stopped: ${why}`)
+    this.finWaits.finMet(edge.child, { words: `stopped: ${why}` })
     // The Fin's own wait ends with its work.
     if (conversation) this.finWaits.endWaits(conversation, why === "the person archived it" ? "archive" : "stop")
     void this.deps.leftServers?.end({ thread: edge.child }, "its Fin was stopped")

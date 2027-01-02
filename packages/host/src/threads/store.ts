@@ -71,7 +71,7 @@ import { reviewForks, type ForkPair } from "./review-forks.js"
 import { JOURNAL_OWNERS_KEY, JOURNAL_OWNERS_VERSION, planOwners, type OwnerProof, type OwnersPlan } from "./journal-owners.js"
 import { ThreadHandles, type HandleFound } from "./thread-handles.js"
 import { ADD_SOURCE, API_RUN_TABLE, APEX_TABLES, changesChildNatives, CLAIM_NATIVE, EDGE_TABLES, ENVIRONMENT_TABLE, EXECUTION_TABLES, heldBy, ISSUE_TABLE, MARK_TABLE, PLACEMENT_LOG, PLACEMENT_LOG_KEEP, PURPOSE_TABLE, RETIRED_WORKTREE_TABLE, SCHEMA, TITLE_COLUMNS, TITLE_TABLES, WORKTREE_REPOSITORY_TABLE, WORKTREE_TABLE, writesAnswersOrAsides, writesExecutions, writesPublication } from "./store-tables.js"
-import { MetaRowSchema, SessionRowSchema, LocatorRowSchema, LocatorPathRowSchema, AnsweredAskRowSchema, ReportStampRowSchema, AsksStampRowSchema, DeliveredAtRowSchema, RefusedNoticeRowSchema, PendingActionRowSchema, SessionDetailSchema, MembershipRowSchema, JournalHomeRowSchema, ThreadRowSchema, ThreadPlaceRowSchema, OperationRowSchema, PlacementSchema, CountSchema, ReminderCounts, ReportPositionSchema, FirstJournalSchema, VersionSchema, TotalChangesSchema, PlacementChangeRowSchema, ExecutionRowSchema, SessionExecutionRowSchema, ForkRowSchema, SeqRowSchema, JournalThreadRowSchema, SeqRecordRowSchema, ThreadConversationRowSchema, ThreadTitleRowSchema, GroupMemberRowSchema, groupMember, MovePhaseSchema, MoveRowSchema, MoveBeganSchema, MovedSchema, JournalRowSchema, NativeRowSchema, ChildNativeRowSchema, RetiredWorktreeSchema, WorktreeRowSchema, WorktreeRepositoryRowSchema, IssueRowSchema, linkHow, LooseRecordSchema, SplitOriginRowSchema, DerivedRowSchema, PlaceOriginRowSchema, PeerSendRowSchema, MarkRowSchema, PurposeRowSchema, TitleRowSchema, NAMED_THREADS, TITLE_ROW, UNNAMED, TITLE_SETTLED, TITLE_LEASE_MS, GeneratedTitleRowSchema, TitleChangeRowSchema, ColumnRowSchema, PurposeKindSchema, LegacyBackgroundAgentSchema, RecordRowSchema, LimitNoticeRowSchema, FinMoveRowSchema, ReportRowSchema, KeptAnswerSchema, keptAnswer, KeptPullWakeSchema, keptPullWake, FinPullSchema, ApexMessageSchema, ApexSentRowSchema, MailSentRowSchema, MAIL_SENT_KEPT_MS, MailOutRowSchema, apexMessage, keptTurnWait, QueuedSpawnRowSchema, EnvironmentRowSchema, EnvironmentTaken, environmentValues, type ExecutionRow, type KeptMark, type KeptSince, type MoveRow, type MovePhase, type ReleasedMove, type WorktreeRepository, type IssueRow, type TitleRow, type KeptAnswer, type KeptPullWake, type FinPull, type ApexMessage, type WaitingReport } from "./store-rows.js"
+import { MetaRowSchema, SessionRowSchema, LocatorRowSchema, LocatorPathRowSchema, AnsweredAskRowSchema, ReportIdRowSchema, AsksStampRowSchema, DeliveredAtRowSchema, RefusedNoticeRowSchema, PendingActionRowSchema, SessionDetailSchema, MembershipRowSchema, JournalHomeRowSchema, ThreadRowSchema, ThreadPlaceRowSchema, OperationRowSchema, PlacementSchema, CountSchema, ReminderCounts, ReportPositionSchema, FirstJournalSchema, VersionSchema, TotalChangesSchema, PlacementChangeRowSchema, ExecutionRowSchema, SessionExecutionRowSchema, ForkRowSchema, SeqRowSchema, JournalThreadRowSchema, SeqRecordRowSchema, ThreadConversationRowSchema, ThreadTitleRowSchema, GroupMemberRowSchema, groupMember, MovePhaseSchema, MoveRowSchema, MoveBeganSchema, MovedSchema, JournalRowSchema, NativeRowSchema, ChildNativeRowSchema, RetiredWorktreeSchema, WorktreeRowSchema, WorktreeRepositoryRowSchema, IssueRowSchema, linkHow, LooseRecordSchema, SplitOriginRowSchema, DerivedRowSchema, PlaceOriginRowSchema, PeerSendRowSchema, MarkRowSchema, PurposeRowSchema, TitleRowSchema, NAMED_THREADS, TITLE_ROW, UNNAMED, TITLE_SETTLED, TITLE_LEASE_MS, GeneratedTitleRowSchema, TitleChangeRowSchema, ColumnRowSchema, PurposeKindSchema, LegacyBackgroundAgentSchema, RecordRowSchema, LimitNoticeRowSchema, FinMoveRowSchema, ReportRowSchema, KeptAnswerSchema, keptAnswer, KeptPullWakeSchema, keptPullWake, FinPullSchema, ApexMessageSchema, ApexSentRowSchema, MailSentRowSchema, MAIL_SENT_KEPT_MS, MailOutRowSchema, apexMessage, keptTurnWait, QueuedSpawnRowSchema, EnvironmentRowSchema, EnvironmentTaken, environmentValues, type ExecutionRow, type KeptMark, type KeptSince, type MoveRow, type MovePhase, type ReleasedMove, type WorktreeRepository, type IssueRow, type TitleRow, type KeptAnswer, type KeptPullWake, type FinPull, type ApexMessage, type WaitingReport } from "./store-rows.js"
 
 /**
  * The per-user Thread store: which Session every journal and native session
@@ -606,7 +606,7 @@ export class ThreadStore {
    * By child, what `openReportAsks` took from its reports: the ones that ask, what they supersede and the newest. Kept
    * while its reports are the same rows (`stamp`), across commits, so a commit of anything else parses none of them again.
    */
-  private readonly reportAsksKept = new Map<string, { stamp: string; asking: readonly Report[]; superseded: ReadonlySet<string>; latest: string | undefined }>()
+  private readonly reportAsksKept = new Map<string, { asking: readonly Report[]; superseded: ReadonlySet<string>; latest: string | undefined }>()
   private readonly answersSeen = new Map<string, KeptAnswer | null>()
   private readonly asidesSeen = new Map<string, AskAside | null>()
   private readonly childAsidesSeen = new Map<string, readonly AskAside[]>()
@@ -1885,10 +1885,7 @@ export class ThreadStore {
   reportsOf(child: string, after = 0): Report[] {
     this.syncVersion()
     return this.sql("SELECT record FROM thread_reports WHERE child_thread = ? AND at > ? ORDER BY rowid").all(child, after)
-      .flatMap((row) => {
-        const parsed = ReportSchema.safeParse(JSON.parse(RecordRowSchema.parse(row).record))
-        return parsed.success ? [parsed.data] : []
-      })
+      .flatMap(keptReports)
   }
 
   /**
@@ -1932,18 +1929,18 @@ export class ThreadStore {
   }
 
   private reportQuestions(child: string) {
-    // Reports are only ever added, so the newest row and how many there are say whether any is new. Every commit asked
-    // this of every open Fin again: one Apex's Fins' 6,520 reports were parsed for each prompt it was sent.
-    const rows = ReportStampRowSchema.parse(this.sql("SELECT coalesce(max(rowid), 0) AS seq, count(*) AS count FROM thread_reports WHERE child_thread = ?").get(child))
-    const stamp = `${rows.seq}:${rows.count}`
+    // Reports are append-only. Only the newest ID matters for non-retained questions.
+    // Unary + keeps SQLite on the row-order and question indexes instead of sorting a time range.
+    const row = this.sql("SELECT id FROM thread_reports WHERE child_thread = ? AND +at > 0 ORDER BY rowid DESC LIMIT 1").get(child)
+    const latest = row ? ReportIdRowSchema.parse(row).id : undefined
     let kept = this.depth === 0 ? this.reportAsksKept.get(child) : undefined
-    if (kept?.stamp !== stamp) {
-      const reports = this.reportsOf(child)
+    if (!kept || kept.latest !== latest) {
+      const reports = this.sql(`SELECT record FROM thread_reports WHERE child_thread = ? AND +at > 0
+        AND (json_extract(record, '$.question') IS NOT NULL OR json_extract(record, '$.supersedes') IS NOT NULL) ORDER BY rowid`).all(child).flatMap(keptReports)
       kept = {
-        stamp,
+        latest,
         asking: reports.filter((report) => !report.implicit && (report.status === "done" || report.status === "blocked" || report.status === "needs-input") && report.question?.trim()),
         superseded: new Set(reports.flatMap((report) => report.supersedes ?? [])),
-        latest: reports.at(-1)?.id,
       }
       if (this.depth === 0) this.reportAsksKept.set(child, kept)
     }
@@ -2688,6 +2685,20 @@ export class ThreadStore {
     this.syncVersion()
     const row = this.sql("SELECT record FROM turn_waits WHERE id = ?").get(id)
     return row ? keptTurnWait(row) : undefined
+  }
+
+  /** A sibling receipt is always the only item. A different ref on this key also settles the wait. */
+  armedReceiptWaits(report: string): TurnWait[] {
+    this.syncVersion()
+    return this.sql(`SELECT record FROM turn_waits WHERE state = 'armed' AND json_extract(record, '$.items[0].kind') = 'test-run'
+      AND ('report:' || json_extract(record, '$.items[0].child') || ':' || json_extract(record, '$.items[0].clientKey')) = ? ORDER BY at, id`).all(report).map(keptTurnWait)
+  }
+
+  nextTurnWaitDeadline(): number | undefined {
+    this.syncVersion()
+    const row = this.sql(`SELECT json_extract(record, '$.endsBy') AS at FROM turn_waits
+      WHERE state = 'armed' AND json_extract(record, '$.endsBy') IS NOT NULL ORDER BY json_extract(record, '$.endsBy') LIMIT 1`).get()
+    return row ? ApexSentRowSchema.parse(row).at : undefined
   }
 
   /** Every armed wait, oldest first: what a starting host watches again. */
@@ -5971,6 +5982,11 @@ export class SharedMovePlaceError extends Error {
 }
 
 interface JournalPath { path: string; harness: string; nativeId?: string }
+
+function keptReports(row: Record<string, SQLOutputValue>): Report[] {
+  const parsed = ReportSchema.safeParse(JSON.parse(RecordRowSchema.parse(row).record))
+  return parsed.success ? [parsed.data] : []
+}
 
 /** The Thread's name as a row shows it: an unsourced title is the user's, and one Mako generated says so (`auto`). */
 function titleEntry(row: TitleRow): ThreadTitleEntry {

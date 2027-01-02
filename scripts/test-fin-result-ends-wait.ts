@@ -263,3 +263,5 @@ try {
   await batch.close()
   rmSync(dir, { recursive: true, force: true })
 }
+
+await import("./test-sibling-run-wait.ts")

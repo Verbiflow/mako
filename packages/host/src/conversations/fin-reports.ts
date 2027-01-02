@@ -25,6 +25,7 @@ import type { AgentsDeps } from "./agent-deps.js"
 import { parseQueued } from "./queued-starts.js"
 import { handedOver, sentAs } from "./fin-requests.js"
 import { firstLine, unknownFin } from "./fin-words.js"
+import type { FinWaits } from "./fin-waits.js"
 import type { FinIndex } from "./fin-index.js"
 import type { FinStates } from "./fin-states.js"
 import type { FinRows } from "./fin-rows.js"
@@ -59,7 +60,7 @@ interface FinReportsEngine {
   leadQuestions(edge: ThreadParent): readonly Report[]
   wakeWaiters(): void
   resultEndsWait(child: string, report: Report): string | undefined
-  finMet(child: string, words: string): void
+  finMet: FinWaits["finMet"]
   watchFinished(): void
 }
 
@@ -196,8 +197,7 @@ export class FinReports {
     const session = SessionIdSchema.parse(apex.session)
     const owner = this.store()!.execution(session)
     const attempt = this.states.attemptOf(edge)
-    const own = new Set(this.store()!.reportsOf(edge.child).filter((report) => report.question?.trim()).map((report) => report.id))
-    if (input.supersedes && (input.supersedes.length > 8 || input.supersedes.some((id) => !own.has(id)) || (input.supersedes.length > 0 && !input.summary.trim()))) return { refused: "conflict", why: "supersedes needs a reason in summary and at most eight exact question report IDs owned by this Fin." }
+    if (input.supersedes && (input.supersedes.length > 8 || input.supersedes.some((id) => !this.store()!.reportOf(edge.child, id)?.question?.trim()) || (input.supersedes.length > 0 && !input.summary.trim()))) return { refused: "conflict", why: "supersedes needs a reason in summary and at most eight exact question report IDs owned by this Fin." }
     // A done Fin that named its touches: the files it edited outside them, as a line of its digest, never a refusal.
     let outsideTouches: string[] | undefined
     if (input.status === "done" && !edge.placed && edge.asked.touches?.length) {
@@ -244,7 +244,7 @@ export class FinReports {
     // Progress that first waits on a review or on the person waits on what its Apex arranges or passes on: it wakes
     // the Apex once. Every wait named since its last result or question counts as said, so narrating one again,
     // rewording it or flipping between two stays quiet.
-    if (input.status === "progress" && !report.handoff) {
+    if (input.status === "progress" && !report.handoff && report.waitingOn?.length) {
       const reports = this.store()!.reportsOf(edge.child)
       let from = reports.length
       while (from > 0 && reports[from - 1].status === "progress") from -= 1
@@ -376,7 +376,7 @@ export class FinReports {
     this.rows.childMoved(edge, false)
     this.engine.wakeWaiters()
     this.finStarts.checkHolds(edge.child)
-    if (report.status !== "progress") this.engine.finMet(edge.child, `${reportWord(report)}: ${firstLine(report.summary)}`)
+    this.engine.finMet(edge.child, report.status === "progress" ? { progress: report.id } : { words: `${reportWord(report)}: ${firstLine(report.summary)}` })
     this.pulls.refresh()
     this.queue.recheckEvidence(edge.child)
     return kept

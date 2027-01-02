@@ -19,6 +19,7 @@ interface TurnWaitStore {
   armTurnWait(wait: TurnWait): { wait: TurnWait; replaced: TurnWait[]; existed: boolean }
   turnWait(id: string): TurnWait | undefined
   armedTurnWaits(): TurnWait[]
+  nextTurnWaitDeadline(): number | undefined
   noteTurnWaitMet(id: string, key: string, met: TurnWaitMet, fire?: (wait: TurnWait) => NonNullable<TurnWait["fired"]> | undefined): { wait: TurnWait | undefined; claimed: boolean }
   claimTurnWait(id: string, fired: NonNullable<TurnWait["fired"]>): { wait: TurnWait | undefined; claimed: boolean }
   markTurnWaitDelivered(id: string, at: number): void
@@ -266,9 +267,9 @@ export class TurnWaits {
   }
 
   /** At a note's handoff: it goes only while its wait wasn't cancelled since it fired. Any other request goes. */
-  admits(request: string): boolean {
+  admits(request: string, inScope?: (wait: TurnWait) => boolean): boolean {
     const wait = this.deps.store()?.turnWaitOfRequest(request)
-    return !wait || wait.cancelled === undefined
+    return !wait || (wait.cancelled === undefined && (!inScope || inScope(wait)))
   }
 
   /** On the host's start: sends once what fired and wasn't delivered, fires what came due while it was down, and times the rest. */
@@ -353,7 +354,7 @@ export class TurnWaits {
   /** One timer, at the nearest armed wait's end. */
   private schedule(): void {
     if (this.stopped) return
-    const next = this.deps.store()?.armedTurnWaits().map((wait) => wait.endsBy).filter((at): at is number => at !== undefined).sort((a, b) => a - b)[0]
+    const next = this.deps.store()?.nextTurnWaitDeadline()
     if (next === this.timerAt) return
     this.cancelTimer?.()
     this.cancelTimer = undefined

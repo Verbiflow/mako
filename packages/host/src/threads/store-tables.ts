@@ -355,6 +355,9 @@ CREATE TABLE IF NOT EXISTS thread_reports (
   id TEXT PRIMARY KEY, child_thread TEXT NOT NULL REFERENCES threads(id), record TEXT NOT NULL, at INTEGER NOT NULL,
   wake_request TEXT, delivered_at INTEGER);
 CREATE INDEX IF NOT EXISTS thread_reports_child ON thread_reports(child_thread, at);
+CREATE INDEX IF NOT EXISTS thread_reports_order ON thread_reports(child_thread);
+CREATE INDEX IF NOT EXISTS thread_reports_questions ON thread_reports(child_thread)
+  WHERE json_extract(record, '$.question') IS NOT NULL OR json_extract(record, '$.supersedes') IS NOT NULL;
 CREATE INDEX IF NOT EXISTS thread_reports_waiting ON thread_reports(at) WHERE delivered_at IS NULL;
 CREATE TABLE IF NOT EXISTS agent_report_actions (
   report TEXT PRIMARY KEY REFERENCES thread_reports(id), parent_thread TEXT NOT NULL REFERENCES threads(id),
@@ -390,6 +393,10 @@ CREATE TABLE IF NOT EXISTS turn_waits (
 CREATE INDEX IF NOT EXISTS turn_waits_armed ON turn_waits(conversation) WHERE state = 'armed';
 CREATE INDEX IF NOT EXISTS turn_waits_unsent ON turn_waits(at) WHERE state = 'fired' AND delivered_at IS NULL;
 CREATE INDEX IF NOT EXISTS turn_waits_request ON turn_waits(request) WHERE request IS NOT NULL;
+CREATE INDEX IF NOT EXISTS turn_waits_receipt ON turn_waits(('report:' || json_extract(record, '$.items[0].child') || ':' || json_extract(record, '$.items[0].clientKey')))
+  WHERE state = 'armed' AND json_extract(record, '$.items[0].kind') = 'test-run';
+CREATE INDEX IF NOT EXISTS turn_waits_deadline ON turn_waits(json_extract(record, '$.endsBy'))
+  WHERE state = 'armed' AND json_extract(record, '$.endsBy') IS NOT NULL;
 CREATE INDEX IF NOT EXISTS turn_waits_origin ON turn_waits(conversation, json_extract(record, '$.originRequest'))
   WHERE json_extract(record, '$.originRequest') IS NOT NULL;
 CREATE TABLE IF NOT EXISTS apex_messages (
