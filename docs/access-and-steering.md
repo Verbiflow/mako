@@ -369,7 +369,7 @@ material, motion and art style choices. Mode follows the operating system when s
 Mako engraving remains the default, labelled Classic. See [Theme choices](design.md#theme-choices).
 
 The optional fields `style` and `motion` travel with the appearance choice and its Undo snapshot. Earlier
-choices without a style continue using the saved background and original palette. The retired `tinted`
+choices without a style use the current card’s Cinematic art. The earlier background IDs are accepted only on read. The retired `tinted`
 setting reads as Glass. Reduced transparency or a palette that fails the contrast check uses Solid.
 A phone omits the material control. The desk paints the scene once behind the window, including the
 conversation. On Glass, the sidebars and composer filter the artwork underneath. The palette's controls
@@ -383,8 +383,9 @@ replaced, which Settings and a toast offer to Undo in one click. It works from
 any place: a device writes the account as a Mac does, and a cloud machine, which
 otherwise only reads its person's preferences, writes the look alone
 (`MACHINE_PREFERENCES`, on its own credential), so the change reaches every
-window of the person's from the account. The original backgrounds (`BACKGROUNDS`, `OceanScene`) move only
-on the compositor, in steps, and rest while the window is hidden, covered or
+window of the person's from the account. The `background` field of `appearance_set` selects an art style from `ART_STYLES`.
+Classic’s engraving (`OceanScene`) moves only
+on the compositor, in steps, and rests while the window is hidden, covered or
 left alone, the composer has focus, anything scrolls, motion is reduced or the
 battery is low and draining (`npm run audit:desk -- --phases backgrounds`).
 `scripts/test-appearance.ts` covers the schema, contrast and the tool;

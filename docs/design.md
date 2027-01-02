@@ -212,13 +212,13 @@ a saved or unkept palette. An existing custom palette keeps its colours even whe
 Mode selects Light, Dark or System. System follows operating system changes. It does not calculate sunrise or
 sunset. Each place has three styles and a distinct daylight and nighttime painting for each style. Only the
 selected style's small prints load for the Places gallery. A preview or selection loads the corresponding large
-painting. Point or use the arrow keys to preview locally. Click or press Enter to apply a choice across windows.
+painting. Point or use the arrow keys to preview locally. Click or press Enter to apply a choice across windows. Keep the preview in place until the local choice takes effect.
 The check mark identifies the saved choice.
 
 The painting fits the window. Opening, closing or resizing either sidebar leaves the shoreline in place.
 Material controls the sidebars, title bar and raised controls independently. Glass filters the scene inside the
 window with feathered edges and light along the composer. The composer keeps its material and base colour while
-typing or expanding a draft. Focus lifts the surface slightly and colours the caret. A Shiver or virtualized transcript tints the shared
+typing or expanding a draft. A diffuse reflection keeps the top edge free of a bright line. Focus lifts the fill through opacity alone and colours the caret. A Shiver or virtualized transcript tints the shared
 painting so no bright strip appears between the reading column and the rails. Solid keeps the rails,
 tab strip, title bar and composer opaque without backdrop filters and leaves the painting in the conversation. A request for reduced
 transparency, forced colours or more contrast makes the surfaces solid without changing a stored Glass choice.
@@ -226,7 +226,11 @@ New scenes start still. An explicit Background motion choice follows the person 
 so only the preview can animate there. Motion on a city scene uses a WebGL water strip anchored to the painting's
 shore and fin. A device without WebGL keeps the same still image.
 
-Custom background keeps the original ocean, Golden Gate, Fjord, Isles and other earlier backgrounds available.
-An explicit background or a choice saved before art styles keeps the earlier rendering. Use theme artwork
-restores the selected style. Thread ages sit an extra six pixels inside the row so single and double digits align
+The picker and appearance tool share one collection. Unset accounts and mock windows use Classic cinematic,
+Glass and still water, exactly like selecting Classic with the initial controls. Earlier background IDs are
+accepted only when reading a saved choice or its Undo record. They resolve to the selected theme's artwork
+in the saved style, or Cinematic if none was set. This keeps the city, custom colours, motion and material.
+Reading never writes a preference across devices. The next explicit edit stores the current format.
+
+Thread ages sit an extra six pixels inside the row so single and double digits align
 away from the edge where the art shows through. The hover actions and the row keep their full hit areas.

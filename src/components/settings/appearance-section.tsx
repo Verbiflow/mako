@@ -4,7 +4,7 @@ import { undoAppearance } from "@/state/account-preferences"
 import { ThemePicker } from "./theme-picker"
 
 /**
- * The theme, one choice of palette, background and chrome together with a Customize for the rest, and the mode it's
+ * The theme, its artwork and material, and the mode it's
  * worn in. The mode's preference is still called `theme` (`prefs.ts`); the person reads it as Mode.
  */
 export function AppearanceSection() {

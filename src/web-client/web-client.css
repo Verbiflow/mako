@@ -883,15 +883,6 @@
     }
   }
 
-  /* New in a laptop's browser, over the desk's ocean: the water holds still while the person types, as it does over the
-     desk's own composer. */
-  .agent-surface:has(.web-composer-input:focus) .ocean-light,
-  .agent-surface:has(.web-composer-input:focus) .ocean-light .ocean-engraving,
-  .agent-surface:has(.web-composer-input:focus) .ocean-grain,
-  .agent-surface:has(.web-composer-input:focus) .ocean-fin-glint {
-    animation-play-state: paused;
-  }
-
   .web-start-line {
     @apply mx-auto w-full max-w-content px-4 pb-1.5;
   }

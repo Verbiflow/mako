@@ -1,4 +1,4 @@
-import { artStyle, type ArtStyle, appearanceBackground, appearanceName, appearanceSidebar, appearanceTheme, builtInTheme, glassHolds, MAKO_THEME, sidebarWorn, themeCss, type Appearance, type BackgroundId, type SidebarLook, type Theme } from "@mako/host/contracts/appearance"
+import { artStyle, type ArtStyle, appearanceName, appearanceSidebar, appearanceTheme, builtInTheme, glassHolds, MAKO_THEME, sidebarWorn, themeCss, type Appearance, type SidebarLook, type Theme } from "@mako/host/contracts/appearance"
 import { createHook, createStore } from "@/state/store"
 import { PAGE_THEME_TOKENS } from "@mako/host/contracts/page-frame"
 
@@ -7,25 +7,13 @@ export const REDUCED_GLASS = "(prefers-reduced-transparency: reduce), (forced-co
 const SHEET_ID = "mako-theme"
 /** What the sheet says now: "" while Mako's own palette is on, as before any is chosen. */
 let painted = ""
-/** A look on the page: its palette (none: Mako's own), its background and how its chrome sits on it. */
-interface Look {
+interface Preview {
   theme: Theme | undefined
-  background: BackgroundId
-  sidebar: SidebarLook
+  scene: string
+  style: ArtStyle
 }
-/** The look chosen, and one shown for a moment while the person looks at another in the picker. */
-let chosen: Look = { theme: undefined, background: appearanceBackground(undefined), sidebar: sidebarInEffect(undefined) }
-type Preview = Partial<Omit<Look, "sidebar">> & { scene?: string; style?: ArtStyle }
 let previewing: Preview | undefined
-/** The background on the page, and whether the chrome is glass, so its still counterpart lies behind the whole window. */
-interface Backdrop {
-  background: BackgroundId
-  glass: boolean
-  scene?: string
-  style?: ArtStyle
-  motion: boolean
-}
-const backgroundStore = createStore<Backdrop>({ background: chosen.background, glass: false, motion: true })
+const backgroundStore = createStore({ scene: appearanceName(undefined), style: artStyle(undefined), glass: false, motion: false })
 
 /**
  * Whether glass holds for `theme` (Mako's own for none): the palette's text reads on the chrome at the background's
@@ -47,14 +35,14 @@ export const useBackground = createHook(backgroundStore)
 export const THEME_PAINTED = "mako:theme-painted"
 
 function paint(): void {
-  const theme = previewing && "theme" in previewing ? previewing.theme : chosen.theme
-  const background = previewing?.background ?? chosen.background
-  const sidebar = sidebarWorn(chosen.sidebar, glassAllowed(theme))
-  const glass = sidebar === "glass"
-  const style = previewing ? previewing.style : artStyle(lastAppearance)
-  const selected = lastAppearance?.custom ? MAKO_THEME : appearanceName(lastAppearance)
-  const scene = previewing ? previewing.scene : style ? selected : undefined
-  backgroundStore.set({ background, glass, scene, style, motion: lastAppearance?.motion ?? !artStyle(lastAppearance) })
+  const theme = previewing ? previewing.theme : appearanceTheme(lastAppearance ?? undefined)
+  const sidebar = sidebarWorn(sidebarInEffect(lastAppearance), glassAllowed(theme))
+  backgroundStore.set({
+    scene: previewing?.scene ?? (lastAppearance?.custom ? MAKO_THEME : appearanceName(lastAppearance)),
+    style: previewing?.style ?? artStyle(lastAppearance),
+    glass: sidebar === "glass",
+    motion: lastAppearance?.motion ?? false,
+  })
   const css = themeCss(theme, sidebar)
   if (css === painted) return
   painted = css
@@ -97,7 +85,6 @@ export function themePainted(): void {
 /** Wears the palette and background `appearance` names; none (or Mako's) takes the stylesheet's text away. */
 export function paintAppearance(appearance: Appearance | null | undefined): void {
   lastAppearance = appearance
-  chosen = { theme: appearanceTheme(appearance ?? undefined), background: appearanceBackground(appearance), sidebar: sidebarInEffect(appearance) }
   paint()
 }
 /** The preference last painted, for the system's setting to be read against again when it changes. */
@@ -109,7 +96,7 @@ globalThis.matchMedia?.(REDUCED_GLASS).addEventListener?.("change", () => paintA
 
 /** Shows a palette (`undefined`: Mako's own), or background until the preview ends; the choice stays. */
 export function previewAppearance(preview: Preview): void {
-  previewing = preview.theme === builtInTheme(MAKO_THEME) ? { ...preview, theme: undefined } : preview
+  previewing = preview
   paint()
 }
 
@@ -124,7 +111,7 @@ export function chosenLook(theme: Theme, builtIn: boolean, current: Appearance |
   return {
     theme: theme.name,
     ...(!builtIn && { custom: theme }),
-    style: current?.style ?? "cinematic",
+    style: artStyle(current),
     ...(current?.sidebar && { sidebar: current.sidebar }),
     ...(current?.motion !== undefined && { motion: current.motion }),
   }
@@ -149,7 +136,7 @@ export function undoneAppearance(appearance: Appearance): Appearance {
 export function noteAgentAppearance(before: Appearance | null | undefined, after: Appearance | null | undefined, undo: () => void): void {
   const by = after?.by
   if (!by || document.visibilityState !== "visible") return
-  if (before?.by && before.by.thread === by.thread && appearanceName(before) === appearanceName(after) && before.background === after.background && before.sidebar === after.sidebar) return
+  if (before?.by && before.by.thread === by.thread && appearanceName(before) === appearanceName(after) && artStyle(before) === artStyle(after) && before.sidebar === after.sidebar) return
   // Loaded with the first such change: a window that never hears one reads none of it at start.
   void Promise.all([import("sonner"), import("@/lib/toast-duration")]).then(([{ toast }, { ACTION_TOAST_MS }]) =>
     toast(`Look set to ${appearanceName(after)}`, { id: "appearance-by", description: by.title ? `by ${by.title}` : undefined, duration: ACTION_TOAST_MS, action: { label: "Undo", onClick: undo } }))

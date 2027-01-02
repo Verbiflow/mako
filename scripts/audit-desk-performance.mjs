@@ -1152,13 +1152,13 @@ const PHASES = {
       return { gpuCore: core("gpu"), rendererCore: core("renderer"), moved: moved.has(true) }
     }
     const quiet = settings.url.replace("plugins=working", "plugins=none")
-    // `MAKO_DESK_AUDIT_BACKGROUNDS=aurora,moonlit` measures those alone.
-    for (const id of process.env.MAKO_DESK_AUDIT_BACKGROUNDS?.split(",") ?? ["still", "engraving", "moonlit", "tide", "aurora", "swell"]) {
+    // `MAKO_DESK_AUDIT_BACKGROUNDS=Mako,Chicago` measures those alone.
+    for (const id of process.env.MAKO_DESK_AUDIT_BACKGROUNDS?.split(",") ?? ["Mako", "Abyss", "Chicago"]) {
       const desk = await open("&events", { shown: true, ready: false, url: quiet })
       await desk.until("Boolean(document.querySelector('[data-rail-threads-heading], [data-exchange]'))", "the desk")
       // `MAKO_DESK_AUDIT_SIDEBAR=glass`: each background frosted behind the whole window too, under clear chrome.
       const sidebar = process.env.MAKO_DESK_AUDIT_SIDEBAR ?? "solid"
-      await desk.evaluate(`window.__deskPerf().then(({ prefsStore }) => (prefsStore.set({ theme: 'dark', appearance: { theme: 'Mako', background: ${JSON.stringify(id)}, sidebar: ${JSON.stringify(sidebar)} } }), true))`)
+      await desk.evaluate(`window.__deskPerf().then(({ prefsStore }) => (prefsStore.set({ theme: 'dark', appearance: { theme: ${JSON.stringify(id)}, style: 'cinematic', motion: true, sidebar: ${JSON.stringify(sidebar)} } }), true))`)
       const params = { key: "n", code: "KeyN", windowsVirtualKeyCode: 78, modifiers: 4 }
       desk.window.setAlwaysOnTop(true, "floating")
       desk.window.show()
@@ -1166,7 +1166,7 @@ const PHASES = {
       desk.window.focus()
       await desk.send("Input.dispatchKeyEvent", { type: "rawKeyDown", ...params })
       await desk.send("Input.dispatchKeyEvent", { type: "keyUp", ...params })
-      await desk.until(`document.querySelector('.ocean-scene')?.dataset.background === ${JSON.stringify(id)}`, `an empty Thread wearing ${id}`)
+      await desk.until(`document.querySelector('[data-window-shell] > .window-backdrop')?.dataset.scene === ${JSON.stringify(id)}`, `an empty Thread wearing ${id}`)
       // Out of the composer, as a person looking at the empty Thread would be: typing rests the scene. A window the audit
       // shows from a terminal never has the system's focus, which the scene needs to move: the page is told it has.
       await desk.evaluate("Object.defineProperty(document, 'hasFocus', { value: () => true }), dispatchEvent(new Event('focus')), document.activeElement?.blur(), true")
