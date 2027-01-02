@@ -11,6 +11,7 @@ import { Git } from "@mako/git"
 import type { MoveCheckpoint } from "@mako/protocol/moves"
 import { ThreadIdSchema } from "@mako/host/contracts/thread-identity"
 import { PROJECT_CHECKOUT_FILE, projectCheckoutText, worktreeCheckout } from "@mako/host/contracts/thread-worktrees"
+import { WorktreeHold } from "@mako/host/workspaces/worktree-hold"
 import { ColdWorktrees, type ColdAccount } from "@mako/host/workspaces/cold-worktrees"
 import { verifyColdRepository } from "@mako/host/workspaces/cold-worktree-checkpoint"
 import { MoveCheckpointError } from "@mako/host/workspaces/move-checkpoint"
@@ -120,6 +121,61 @@ async function backgroundPass() {
   assert.equal(items.filter(item => item.class === "now").length, 7)
 }
 
+/** A dependency is cheap to detect and can change while another checkout is captured. */
+async function mixedPass() {
+  const area = join(root, "mixed")
+  const retries = join(root, "mixed-retries.json")
+  const paths = Array.from({ length: 24 }, (_, i) => join(area, String(i)))
+  const rows = paths.map(path => ({
+    path, thread: ThreadIdSchema.parse(randomUUID()), repoRoot: area, project: area,
+    base: "a".repeat(40), branch: "topic", createdAt: 1,
+  }))
+  for (const path of paths) await mkdir(path, { recursive: true })
+  const dependencies = new Set(paths.slice(0, 12))
+  const captured: string[] = [], retired: string[] = []
+  const commit = "a".repeat(40)
+  let probes = 0
+  const cold = new ColdWorktrees({
+    root: area, retries, scratch: join(root, "mixed-scratch"),
+    worktrees: () => rows.filter(row => !retired.includes(row.path)), settings: async () => ({ days: 7, kept: [] }),
+    quietAt: () => 1, leadsOpenFins: () => false, title: () => undefined,
+    using: async () => [], openFiles: async () => { probes++; return [] },
+    account: () => ({ unavailable: async () => undefined, send: async () => {}, heldBytes: async () => 1 }),
+    checkDependency: path => {
+      if (dependencies.has(path)) throw new WorktreeHold("dependency")
+    },
+    capture: async ({ path }) => {
+      captured.push(path)
+      if (path === paths[16]) dependencies.add(path)
+      if (path === paths[17]) throw new WorktreeHold("ignored-entry")
+      return {
+        checkpoint: { version: 1, sha256: "a".repeat(64), bytes: 1, head: commit, index: commit, work: commit },
+        file: path, leftOut: { entries: [], count: 0 },
+        verify: async () => { if (path === paths[18]) throw new WorktreeHold("verification") },
+      }
+    },
+    retire: async path => {
+      if (path === paths[19]) throw new WorktreeHold("checkout-guard")
+      retired.push(path)
+    },
+  })
+  assert.equal(await cold.run(), 4, "twelve dependencies used to leave no capture slots for the four eligible checkouts")
+  assert.deepEqual(retired, paths.slice(12, 16))
+  assert.equal(probes, 9, "one preview plus two fresh checks per eligible checkout")
+  assert.equal(await cold.run(), 0)
+  assert.deepEqual(captured, paths.slice(12, 20))
+  assert.deepEqual(retired, paths.slice(12, 16), "a dependency added during capture still prevents retirement")
+  const saved = await readFile(retries, "utf8")
+  for (const reason of ["dependency", "ignored-entry", "verification", "checkout-guard"])
+    assert.ok(saved.includes(`"reason":"${reason}"`), reason)
+  assert.equal(await cold.run(), 4, "finish the round before trying the oldest again")
+  assert.deepEqual(retired, [...paths.slice(12, 16), ...paths.slice(20)])
+  dependencies.delete(paths[3]!)
+  assert.equal(await cold.run(), 1, "a released dependency gets a turn without waiting out a failed capture")
+  assert.deepEqual(retired, [...paths.slice(12, 16), ...paths.slice(20), paths[3]])
+  assert.deepEqual(captured, [...paths.slice(12), paths[3]])
+}
+
 async function repeatedBlockers() {
   const area = join(root, "retry")
   const rows = Array.from({ length: 4 }, (_, index) => ({
@@ -192,6 +248,7 @@ async function projectCheckout() {
       settings: async () => ({ days: 7, kept: [], finishedFins: !keep }),
       leadsOpenFins: () => false, quietAt: () => Date.now() - 10 * DAY,
       title: () => "Project", openFiles: async () => [], using: async () => [],
+      checkDependency: (path, rows) => service.checkDependency(path, rows),
       capture: (row, folder) => { captures++; return service.coldCapture(row, folder) },
       retire: async (path, checkpoints, check) => {
         const member = world.store.worktrees().find(row => worktreeCheckout(row) === path)!
@@ -211,6 +268,16 @@ async function projectCheckout() {
       assert.equal(captures, 0)
       assert.equal(account.sent, 0)
     }
+    const child = join(checkouts, "retired-child")
+    const source = members[1]!
+    world.store.retireWorktree({
+      path: child, thread: ThreadIdSchema.parse(randomUUID()), project: source.path, repoRoot: source.path,
+      recorded: "child", head: source.base, base: source.base, at: Date.now(),
+    })
+    await kept()
+    assert.match((await cold.items())[0]!.reason, /Another Thread needs/)
+    world.store.forgetRetiredWorktree(child)
+    assert.equal((await cold.items())[0]?.class, "now")
     keep = true
     await kept()
     keep = false
@@ -401,6 +468,7 @@ async function waitsOutliveRestarts() {
 }
 
 try {
+  await mixedPass()
   await backgroundPass()
   await repeatedBlockers()
   await waitsOutliveRestarts()
@@ -474,6 +542,7 @@ try {
     account.unavailableWhy = undefined
 
     assert.equal(await cold.run(), 0, "an ignored install cannot be omitted from a retirement")
+    assert.match(String((await cold.reclaim([(await item())!])).get(offPlan.id)), /omit ignored files/)
     assert.equal(await readFile(join(worktree, "node_modules", "pkg", "index.js"), "utf8"), "module.exports = 1\n")
     await rm(join(worktree, "node_modules"), { recursive: true })
 

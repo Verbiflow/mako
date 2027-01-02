@@ -1,3 +1,4 @@
+import { WorktreeHold, worktreeHolds } from "./worktree-hold.js"
 import { previewFiles, type OpenFiles } from "./open-files.js"
 import { createHash } from "node:crypto"
 import { mkdir, mkdtemp, readFile, realpath, rm } from "node:fs/promises"
@@ -48,6 +49,7 @@ interface Deps {
   using(path: string): Promise<string[]>
   openFiles: OpenFiles
   account(): ColdAccount | undefined
+  checkDependency?(path: string, members: readonly ThreadWorktree[]): void
   /** One repository as it stands, into `folder` (`ThreadWorktreeService.coldCapture`). */
   capture(worktree: ThreadWorktree, folder: string): Promise<ColdCapture>
   /** The checkout retired, kept on record with each repository's checkpoint (`ThreadWorktreeService.remove`). */
@@ -84,7 +86,7 @@ const blockers = {
   "too-large": "This checkout exceeds the checkpoint size limit. It stays local.",
 }
 /** What the background pass waits out before trying a checkout again: the blockers, and failures nothing explains. */
-const RETRIED: ReadonlySet<string> = new Set([...Object.keys(blockers), "unverified"])
+const RETRIED: ReadonlySet<string> = new Set([...Object.keys(blockers), ...Object.keys(worktreeHolds), "unverified"])
 
 /** What stopped a checkout last (`Stayed.slug`), and how long the background pass leaves it before trying again. */
 const RetrySchema = z.lazy(() => z.object({
@@ -107,6 +109,7 @@ function stayed(error: Error): Stayed {
   const blocker = error instanceof UnavailableSource ? "source" : error instanceof MoveCheckpointError &&
     (error.kind === "too-large" || error.kind === "conflicts") ? error.kind : undefined
   if (blocker) return { why: blockers[blocker], slug: blocker }
+  if (error instanceof WorktreeHold) return { why: error.message, slug: error.reason }
   if (error instanceof Kept) return { why: error.message, slug: error.slug }
   return { why: "The checkout could not be verified or retired.", slug: "unverified" }
 }
@@ -152,7 +155,7 @@ export class ColdWorktrees {
     for (const [path, members] of this.#checkouts()) {
       const [first] = members
       if (!first) continue
-      const verdict = await this.#verdict(path, members, settings, openFiles).catch((error) => (error instanceof Kept ? error.message : "Its state couldn't be read; it stays."))
+      const verdict = await this.#verdict(path, members, settings, openFiles).catch((error) => (error instanceof Kept || error instanceof WorktreeHold ? error.message : "Its state couldn't be read; it stays."))
       const quietAt = this.#deps.quietAt(first.thread)
       // Hot ones aren't the cold tier's to list: their worktrees are what Settings › Maintenance counts as kept.
       if (verdict === HOT) continue
@@ -277,19 +280,23 @@ export class ColdWorktrees {
     const probe = performance.now()
     const openFiles = previewFiles(this.#deps.openFiles, files => this.#backgroundFiles(files))
     const batch: typeof candidates = []
+    const blocked = new Map<string, number>()
     let inspected = 0
     for (const candidate of round) {
       if (inspected === PASS_PROBES || batch.length === PASS_CHECKOUTS) break
       inspected++
       try {
+        this.#deps.checkDependency?.(candidate.path, candidate.members)
         await this.#available(candidate.path, candidate.thread, openFiles, rows)
         batch.push(candidate)
-      } catch { /* A busy or unverifiable checkout stays. */ }
+      } catch (error) {
+        const reason = error instanceof Kept ? error.slug : error instanceof WorktreeHold ? error.reason : "probe-failed"
+        blocked.set(reason, (blocked.get(reason) ?? 0) + 1)
+      }
     }
     this.#remaining = new Set(round.slice(inspected).map(item => item.path))
     const capture = performance.now()
     let went = 0
-    const blocked = new Map<string, number>()
     for (const candidate of batch) {
       const result = await this.#takeResult(candidate.path, candidate.thread, candidate)
       if (result === true) went++
@@ -303,6 +310,7 @@ export class ColdWorktrees {
       fields: { live: groups.size - went, ...await this.#deps.retired?.(), retiredNow: went, blocked: blockedCount, deferred, reclaimedBytes: this.#reclaimed },
     })
     if (rows.length) hostLog("storage", "checked quiet worktrees", {
+      holds: [...blocked].map(([slug, count]) => `${slug}=${count}`).join(","),
       candidates: candidates.length + deferred, deferred, inspected, attempted: batch.length, retired: went,
       setupMs: Math.round(scan - start), scanMs: Math.round(probe - scan),
       probeMs: Math.round(capture - probe), transferMs: Math.round(performance.now() - capture),
@@ -344,6 +352,7 @@ export class ColdWorktrees {
     const [first] = members
     if (!first) throw new Kept("It has no repository.", "no-repository")
     if (this.#cold(path, first.thread, settings) === undefined) return HOT
+    this.#deps.checkDependency?.(path, members)
     await this.#available(path, first.thread, openFiles)
     await this.#covered(path, members)
     return ""
@@ -422,7 +431,7 @@ export class ColdWorktrees {
       op.ok({ repositories: members.length, checkpointBytes: bytes, ...(freed !== null && { freedBytes: freed }), leftOut: [...captures.values()].reduce((sum, { leftOut }) => sum + leftOut.count, 0) })
     } catch (error) {
       const why = stayed(error instanceof Error ? error : new Error(String(error)))
-      if (why.slug === "unverified") op.failed({ error }, { repositories: members.length })
+      if (why.slug === "unverified") op.failed({ error: new Error(why.why) }, { repositories: members.length })
       else op.held(why.slug, { repositories: members.length })
       throw error
     } finally {

@@ -398,9 +398,16 @@ failing; `session-uploads` counts the Sessions held back by why (`unowned`, `fin
 Sessions' last round by reason; `worktree-retirement` counts worktrees live, retired and blocked.
 
 Each hour Mako reads the worktree registry once to find quiet checkouts and yields
-between groups of age checks. It checks up to 16 candidates for open files and
-active processes, stopping when it finds four to try. The next pass continues
+between groups of age checks. It considers up to 16 candidates. A checkout that
+another live or retired Thread needs as its source counts toward those 16, but
+takes no process scan or capture slot. Mako checks for dependencies again before
+capture and removal. It stops at four attempts. The next pass continues
 with the remaining candidates. An explicit storage review still shows all checkouts.
+
+The storage log counts holds by reason, including preliminary checks. An ignored
+entry that a checkpoint would omit keeps the checkout. The pass distinguishes
+that hold from a failed repository check, a dependency and a late activity or
+open-file check. The counts contain no filenames.
 
 An oversized checkpoint, unresolved Git conflict, unavailable source or a failure
 nothing explains can keep failing without any new work. Automatic checks for that

@@ -1,3 +1,4 @@
+import { WorktreeHold } from "./worktree-hold.js"
 import { TidyStorageReview } from "./tidy-storage.js"
 import { declareDoneMethods } from "./done-methods.js"
 import { inspectDoneScratch } from "./done-scratch.js"
@@ -417,7 +418,7 @@ export function openWorkspaces(deps: WorkspacesDeps): Workspaces {
     return async (hold: string) => {
       if (at === undefined || !deps.retirementUsers || (await openFiles(hold)).some(file => pathInside(hold, file) || pathInside(path, file)) ||
         (await deps.retirementUsers(path, thread)).length || (await deps.retirementUsers(hold, thread)).length || activity() !== at)
-        throw new Error("The Thread resumed or its checkout is open. Its files were kept.")
+        throw new WorktreeHold("checkout-guard")
     }
   }
   // The retention passes' walks of whole trees share one worker, off the main thread.
@@ -649,6 +650,7 @@ export function openWorkspaces(deps: WorkspacesDeps): Workspaces {
     },
     openFiles,
     account: () => checkpoints,
+    checkDependency: (path, members) => worktrees.checkDependency(path, members),
     capture: (worktree, folder) => worktrees.coldCapture(worktree, folder),
     reanchor: () => worktrees.reanchorStranded(),
     retired: () => retiredCounts(store.retiredWorktrees(), checkpoints),
