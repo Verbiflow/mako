@@ -134,6 +134,25 @@ async function runElectron() {
       assert.deepEqual(attempts, Array(6).fill(1))
       assert.deepEqual(calls.slice(before), Array(6).fill(channel), "one dispatch, never a fallback")
     }
+    const read = expression => window.webContents.executeJavaScript(expression)
+    assert.deepEqual(await read("Object.keys(mako.encodedReads).sort()"), ["boot", "gitStatus", "listFiles"])
+    const answers = [{ path: "café/🧵", changed: true }]
+    let answer = JSON.stringify(answers)
+    ipcMain.handle("mako:list-files", (_event, ...args) => {
+      assert.deepEqual(args, [])
+      if (answer instanceof Error) throw answer
+      return answer
+    })
+    assert.deepEqual(await read("mako.listFiles()"), answers)
+    assert.equal(await read("mako.encodedReads.listFiles('mako:boot')"), answer)
+    for (answer of [new Error("read failed"), { interruption: "held", unconfirmed: true }, { interruption: "device", unconfirmed: false }]) {
+      const refusalOf = method => read(method + "().catch(error => ({...error, message:error.message}))")
+      const direct = await refusalOf("mako.listFiles")
+      if (answer instanceof Error) assert.equal(direct.message, answer.message)
+      else if (answer.interruption === "held") assert.equal(direct.unconfirmed, true)
+      else assert.equal(direct.message, interruptionWords(answer))
+      assert.deepEqual(await refusalOf("mako.encodedReads.listFiles"), direct)
+    }
     await host.close()
     console.log("Electron read timeout after IPC:", timeout)
     const value = await window.webContents.executeJavaScript(
