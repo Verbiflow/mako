@@ -229,7 +229,10 @@ after its window had hidden once assumed it showed, said nothing, and heard
 nothing ahead again, so a long answer painted once a paragraph. Shown again, it tells the host, draws
 the conversation once from what it last drew (`drawUndrawn`) and reads each
 clock at once. `test-window-hidden.ts` holds a hidden window to no
-projection and no tick, and to the same state on return as a window that was
+projection and no tick. When only text, revision and update time change, React's
+`useAcp` selectors wait for the next other change or for the window to show.
+Direct subscribers still hear every batch. A permission or status change in
+the same batch wakes selectors immediately. The test checks the same state on return as a window that was
 visible throughout; `test-window-shown-host.ts` holds the host's side. Text
 said ahead of a conversation that isn't on screen sets nothing either, and
 what follows only the rail's facts of the live store (which folders run,
