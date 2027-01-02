@@ -182,7 +182,7 @@ assert.equal((menu.match(/data-pace-at/g) ?? []).length, 4, "every window with a
 assert.doesNotMatch(menu, /data-pace-words/, "a menu's row is too narrow for the words: its tip says them")
 assert.match(menu, /aria-label="Weekly Opus limit"[^>]*aria-valuetext="19% left, 57% of the window passed, ahead of pace, resets/)
 assert.match(menu, /Usage returns after this account’s next Claude Code run/)
-assert.match(menu, /Couldn&#x27;t read usage/)
+assert.match(menu, /Usage unavailable on this device[^]*>Usage unavailable</)
 assert.match(menu, /\$3,730 of \$5,000 promotional credit left/)
 assert.match(menu, /No usage limits reported for this plan/)
 assert.match(menu, />Max</)
@@ -340,6 +340,23 @@ assert.match(settingsMarkup, /\$37.60 of \$50 extra usage left/, "balances stay 
 assert.match(settingsMarkup, /Read 20m ago/, "and a kept reading's age")
 assert.equal((settingsMarkup.match(/data-usage-meter=/g) ?? []).length, 0, "no row repeats the windows the pool draws")
 
+
+// The desk reads this device only. Even the same label on another place cannot establish a shared login.
+accountsStore.set((state) => ({
+  usage: {
+    ...state.usage,
+    "claude:default": { status: "missing-credentials" },
+    "claude:work": { status: "ok", windows: [{ usedPercent: 2, windowMinutes: 300, resetsAt: pooledAt + hour }] },
+    "claude:second": { status: "error" },
+  },
+  accounts: [...state.accounts, { harness: "claude", name: "second", active: false, email: "personal@example.com" }],
+}))
+const local = renderToStaticMarkup(<AccountLimits density="menu" />)
+assert.match(local, /personal@example.com[^]*Check your sign-in on this device to see usage/)
+assert.match(local, /work@example.com[^]*Signed out here/)
+assert.doesNotMatch(local, /98% left/)
+assert.match(local, /88% left[^]*Read 20m ago/)
+assert.match(local, /Usage unavailable on this device[^]*>Usage unavailable</)
 
 // The phone's Settings › Usage, from the account's digests with every Mac asleep: the same pooled meters, every window,
 // pace and refill, then the span's spend as a figure, a chart and a row a place.

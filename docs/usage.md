@@ -106,6 +106,15 @@ words and the near-limit warning. The picker's bar and its reset (`WindowBar`,
 (`meterBarCode`), and the reading (`usage-meter.ts`), its words
 (`usage-meter-words.ts`) and `UsageMeter` load with the views that draw them.
 
+The desktop account menu reads each login from the host serving that desk.
+A missing credential for a usage check asks the person to check the sign-in
+on that device. Only a profile marked signed out says so. A failed read
+says usage is unavailable, and a reading kept for five minutes or longer
+shows its age, including on another login's one-line row. Removing a login,
+signing out or changing the principal under a saved name drops its readings
+and pending requests before the new list appears. A matching display label
+in another device's digest cannot establish that it is the same login.
+
 Settings › Usage reads each window on its own (`PoolMeter`,
 `components/usage/pool-meter.tsx`, from `lib/usage-pool.ts`): what's left as a
 figure ("58% left"), then what the next reset gives back and when ("+20% in
