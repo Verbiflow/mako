@@ -1468,6 +1468,14 @@ const inputs = {
             reason: z.string(),
           }),
           z.object({
+            kind: z.literal("deliver"),
+            route: z.union([
+              z.literal("ready-merge"),
+              z.literal("direct-main"),
+            ]),
+            requestedByPerson: z.literal(true),
+          }),
+          z.object({
             kind: z.literal("land"),
             method: z
               .union([

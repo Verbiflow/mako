@@ -5,7 +5,7 @@ import { pullKey, pullRef } from "../contracts/agents.js"
 import type { MergeMethod } from "../contracts/git-actions.js"
 import { droppedFromQueue, outcomeWords, pullOutcome, type PullReading } from "../contracts/pull-waits.js"
 import type { ChildLanding } from "../contracts/native-agents.js"
-import { settleCall, type Landing, type ReportAction, type ReportActionTarget } from "../contracts/report-actions.js"
+import { settleCall, type DeliveryRequest, type DeliveryOutcome, type Landing, type ReportAction, type ReportActionTarget } from "../contracts/report-actions.js"
 import { BaseMovedError, LandWaitError, type LandedPull } from "../git/index.js"
 import type { ThreadStore } from "../threads/index.js"
 import type { PullUpkeep } from "./pull-upkeep.js"
@@ -29,6 +29,7 @@ type LandingAction = ReportAction & { landing: Landing }
 
 /** Merges on GitHub, and leaves a merge queue (`PullRequestTools`). */
 export interface PullLander {
+  deliver?(request: DeliveryRequest, authorized: () => boolean): Promise<DeliveryOutcome>
   land(pull: LandedPull, head: string, method?: MergeMethod): Promise<{ queued: boolean }>
   unqueue(pull: LandedPull): Promise<"out" | "queued" | "merged" | "unknown">
 }
@@ -54,7 +55,8 @@ export function landingStep(landing: Landing, head: string, reading: PullReading
   const asked = landing.phase === "merging" || landing.phase === "queued"
   // Once GitHub was asked, not being able to read it says nothing of what it did.
   if (!reading) return asked ? { do: "wait" } : { do: "return", why: "GitHub couldn't be read for 15 minutes" }
-  if (reading.state === "merged") return reading.head === undefined || reading.head === head ? { do: "landed" } : { do: "return", why: `it merged at another commit, ${reading.head}` }
+  if (reading.state === "merged" && !reading.head) return { do: "return", why: "GitHub did not confirm the merged head. Verify it before resolving" }
+  if (reading.state === "merged") return reading.head === head ? { do: "landed" } : { do: "return", why: `it merged at another commit, ${reading.head}` }
   if (reading.state === "closed") return { do: "return", why: "it was closed without merging" }
   if (reading.head !== head) return { do: "return", why: reading.head ? `it has a newer commit, ${reading.head}, which you haven't settled` : "GitHub doesn't say which commit it's at" }
   if (reading.mergeQueue?.queued) return landing.phase === "queued" ? { do: "wait" } : { do: "queued" }
@@ -199,6 +201,8 @@ export class PullLandings {
       if (action.landing.phase === "queued") {
         const left = await this.deps.lander?.unqueue(this.landed(action)) ?? "unknown"
         if (left === "merged") {
+          const reading = await this.deps.reading?.(this.target(action)).catch(() => null)
+          if (reading?.state !== "merged" || reading.head !== headOf(action)) return { late: "GitHub reported a merge. Mako is checking which revision landed." }
           this.finish(action)
           return { late: "It merged before it could be taken out of the queue." }
         }
@@ -246,7 +250,7 @@ export class PullLandings {
   /** A newer head that is what the lead named with nothing but clean merges of its base since is what it named: it lands at that. */
   private async proven(action: LandingAction, reading: PullReading | null): Promise<LandingAction> {
     const head = reading?.head
-    if (!head || !reading.base || head === headOf(action) || !(await this.deps.base?.onlyBaseSince(action.child, this.landed(action), headOf(action), head, reading))) return action
+    if (action.delivery || !head || !reading.base || head === headOf(action) || !(await this.deps.base?.onlyBaseSince(action.child, this.landed(action), headOf(action), head, reading))) return action
     // Asked for at another head, GitHub merges nothing: what's at this one is asked for once its own checks pass.
     const again = reading.state === "open" && !reading.mergeQueue?.queued
     const { landing } = action
@@ -254,6 +258,7 @@ export class PullLandings {
   }
 
   private async act(action: LandingAction, step: LandingStep, reading: PullReading | null): Promise<void> {
+    if (action.delivery && step.do === "base") return void this.giveBack(action, "the base needs an update. Review the resulting revision before merging")
     if (step.do === "landed") return void this.finish(action)
     if (step.do === "return") return void this.giveBack(action, step.why)
     if (step.do === "queued") return void this.move(action, { ...action.landing, phase: "queued", at: this.deps.now() })
@@ -324,7 +329,7 @@ export class PullLandings {
     const now = landingStep(action.landing, headOf(action), reading ?? null, this.deps.now())
     if (now.do === "landed" || now.do === "queued") return this.act(action, now, reading ?? null)
     // Refused for what its base has to do with: nothing was merged, so it waits again with that base in.
-    if (refused !== undefined && this.deps.base && reading?.state === "open" && reading.head === headOf(action) && (lacksBase || reading.merge)) {
+    if (!action.delivery && refused !== undefined && this.deps.base && reading?.state === "open" && reading.head === headOf(action) && (lacksBase || reading.merge)) {
       const back = this.move(action, waiting.landing)
       return back && this.takeBase({ ...back, landing: waiting.landing }, reading)
     }

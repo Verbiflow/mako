@@ -930,6 +930,25 @@ step in the wake and in `agents_read` for that report. The last reading can flag
 head. Verify the current PR and any hold before acting. Only full access can start a landing. At lower access ask
 for a decision only when one is still needed. An active landing owns the wait, even after GitHub queues it.
 
+A request to ship eligible work when checks pass applies only to reviewed revisions in scope. A draft stays
+paused unless the person asks to merge that draft. A request to push directly to main is a separate choice.
+Neither choice increases access. For either, the local source on full access uses `agents_settle` with
+`{kind: "deliver", route, requestedByPerson: true}`. This records the source's interpretation of an explicit
+request. It is not an approval token. An ordinary ready PR still uses `land`.
+
+* `ready-merge` takes the draft's URL and full remote head. GitHub marks readiness by PR number. Mako checks
+  the head before and after the call. A race can change which revision is marked ready, but a different revision
+  cannot continue to merge. A required base update returns to the source for review.
+* `direct-main` takes `owner/repo:main` and the Fin checkout's full HEAD. The remote must match, GitHub must
+  confirm push permission, and main must exist, be unprotected and have no active rules. Mako checks ancestry,
+  pushes only that commit to main without force and verifies the remote ref. It never opens a PR instead.
+
+The same report action records the claim before a write. A crash while sending or a lost answer requires
+verification before settlement. Another call with the same key reads the current result without sending again.
+A confirmed ready change enters the existing watcher. Direct success resolves the action silently. A blocked
+or uncertain outcome stays pending on the same Fin. Older hosts reject the new disposition at input validation.
+The extra delivery detail on stored actions is optional. These are local tools, with no new cross-device call.
+
 A source that has read a change and would merge it once GitHub is green says so once: `agents_settle` with
 `{kind: "land", method?}`, from any harness, on full access. The action's target must be a pull request
 (`owner/name#number` or its URL) at its whole head commit. Mako then watches it with every other pull request

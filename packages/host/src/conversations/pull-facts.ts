@@ -40,6 +40,9 @@ export class PullFacts {
   /** A cached reading can flag a blocker, never authorize a merge. The landing checks GitHub again. */
   next(action: ReportAction, to: string, access: "full" | "ask" | "unsupported"): string | undefined {
     const { report, version, target, landing, disposition } = action
+    if (action.delivery && !landing && action.delivery.state !== "ready")
+      return `${target.ref} at ${target.version} via ${action.delivery.route}: ${action.delivery.state}. ${action.delivery.detail ?? "Verify remotely. Do not repeat the write."}`
+    if (target.ref.endsWith(":main")) return `Review ${target.ref} at ${target.version}. Direct push only on the person's explicit request and full access. Never substitute a PR or bypass branch rules.`
     const pull = landable(target)
     if ("why" in pull) return pullRef(target.ref) ? `Before landing, get a new follow-up with the PR URL and full headCommit because ${pull.why}.` : undefined
     const at = landing?.taken?.head ?? target.version

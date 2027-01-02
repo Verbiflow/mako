@@ -3,7 +3,7 @@ import type { TidyProposal, TidyReview } from "../contracts/tidy.js"
 import type { AgentsAnswered } from "../contracts/agent-tools.js"
 import { TurnWaitSchema, type TurnWait, type TurnWaitCancel, type TurnWaitMet } from "../contracts/turn-waits.js"
 import { ApiRunBoundSchema, type ApiRunBound } from "@mako/protocol/device-runs"
-import { ReportActionSchema, ReportActionTargetSchema, ReportDispositionSchema, pendingReportAction, type Landing, type ReportAction, type ReportActionTarget, type ReportActionsPage, type ReportDisposition } from "../contracts/report-actions.js"
+import { ReportActionSchema, ReportActionTargetSchema, ReportDispositionSchema, pendingReportAction, type DeliveryOutcome, type Landing, type ReportAction, type ReportActionTarget, type ReportActionsPage, type ReportDisposition } from "../contracts/report-actions.js"
 import { createHash, randomUUID } from "node:crypto"
 import { existsSync, mkdirSync, renameSync } from "node:fs"
 import { FileLockBusyError, withFileLock, withFileLockSync } from "../base/file-lock.js"
@@ -2088,6 +2088,17 @@ export class ThreadStore {
       if (current.version !== input.version) throw mismatch(`${input.report} is at version ${current.version}, not ${input.version}. ${review()}`)
       if (current.target.ref !== target.ref || current.target.version !== target.version)
         throw mismatch(`${input.report}'s target is ref ${JSON.stringify(current.target.ref)} at version ${JSON.stringify(current.target.version)}. ${review()}`)
+      if (current.delivery && ["sending", "uncertain"].includes(current.delivery.state) && disposition.kind !== "resolve" && disposition.kind !== "dismiss")
+        throw mismatch("Delivery may have been sent. Verify the remote result and settle with evidence. Never repeat the write.")
+      if (disposition.kind === "deliver" || disposition.kind === "land") {
+        if (disposition.kind === "deliver" && current.delivery?.state === "ready") throw mismatch("This draft was already marked ready. Verify the PR and its head before using land.")
+        if (current.landing) throw mismatch("This action is already landing. Read its status instead of submitting again.")
+        const other = this.sql(`SELECT report FROM agent_report_actions WHERE pending = 1 AND report <> ?
+          AND lower(json_extract(record, '$.target.ref')) = lower(?) AND json_extract(record, '$.target.version') = ?
+          AND (json_extract(record, '$.delivery.state') IN ('sending', 'uncertain') OR json_extract(record, '$.landing.phase') IS NOT NULL) LIMIT 1`).get(input.report, target.ref, target.version)
+        if (other) throw mismatch("Another action is delivering this revision or has an unknown outcome. Check it before acting.")
+        if (current.owner !== current.parent || current.disposition.kind === "defer") throw mismatch("Reclaim this action after its hold or handoff ends before delivery.")
+      }
       if (current.landing?.phase === "merging") throw mismatch(`Mako is merging ${current.target.ref} now: what comes of it settles this, or brings it back to you.`)
       if (disposition.kind === "supersede") {
         const next = this.reportAction(disposition.report)
@@ -2098,6 +2109,7 @@ export class ThreadStore {
       // What lands stays pending, under the lead that asked, with the landing beside it; any other disposition ends one.
       const landing = disposition.kind === "land" ? { phase: "waiting" as const, ...(disposition.method && { method: disposition.method }), since: input.at, at: input.at } : undefined
       const action = ReportActionSchema.parse({ ...current, version: current.version + 1, updatedAt: input.at, disposition: landing ? { kind: "pending" } : disposition, landing,
+        ...(disposition.kind === "deliver" && { disposition: { kind: "pending" }, delivery: { route: disposition.route, state: "sending" } }),
         ...(landing && { owner: current.parent, custody: undefined }),
         ...((disposition.kind === "dispatch" || disposition.kind === "handoff") && { owner: disposition.to, custody: disposition }),
         ...(disposition.kind === "reclaim" && { owner: current.parent, custody: undefined }) })
@@ -2105,6 +2117,20 @@ export class ThreadStore {
       this.sql("UPDATE agent_report_actions SET pending = ?, record = ? WHERE report = ?").run(pendingReportAction(action) ? 1 : 0, record, input.report)
       this.sql("INSERT INTO agent_report_action_ops (op, fingerprint, record) VALUES (?, ?, ?)").run(input.op, fingerprint, record)
       return { action }
+    })
+  }
+
+  /** A lost response leaves the claim in place. Only the writer that claimed this version can complete it. */
+  finishDelivery(from: ReportAction, outcome: DeliveryOutcome, at: number): ReportAction {
+    return this.write(() => {
+      const current = this.reportAction(from.report)
+      if (current?.version !== from.version || current.delivery?.state !== "sending") throw new Error("Delivery changed. Verify its outcome without resending.")
+      const action = ReportActionSchema.parse({ ...current, version: current.version + 1, updatedAt: at,
+        delivery: { ...current.delivery, ...outcome },
+        ...(outcome.state === "ready" && { landing: { phase: "waiting", since: at, at } }),
+        ...(outcome.state === "delivered" && { disposition: { kind: "resolve", evidence: outcome.detail } }) })
+      this.sql("UPDATE agent_report_actions SET pending = ?, record = ? WHERE report = ?").run(pendingReportAction(action) ? 1 : 0, JSON.stringify(action), from.report)
+      return action
     })
   }
 
@@ -2128,6 +2154,7 @@ export class ThreadStore {
       if (!current?.landing || current.version !== from.version || current.landing.phase !== from.landing.phase || current.landing.at !== from.landing.at) return undefined
       const landed = next && "landed" in next ? next.landed : undefined
       const action = ReportActionSchema.parse({ ...current, updatedAt: at, landing: next && !("landed" in next) ? next : undefined,
+        ...(landed !== undefined && current.delivery && { delivery: { ...current.delivery, state: "delivered", detail: landed } }),
         ...(landed !== undefined && { version: current.version + 1, disposition: { kind: "resolve", evidence: landed } }) })
       this.sql("UPDATE agent_report_actions SET pending = ?, record = ? WHERE report = ?").run(pendingReportAction(action) ? 1 : 0, JSON.stringify(action), from.report)
       return action

@@ -223,6 +223,10 @@ export async function openCoreConversations({ late, workspaces, controlSessions,
     },
     elsewhere: (id) => late.cloudConversations?.has(id) ?? false,
     landing: {
+      deliver: async (request, authorized) => {
+        if (!late.movers) throw new Error("This host is still starting.")
+        return late.movers.pulls.deliver(request, authorized)
+      },
       land: async (pull, head, method) => {
         if (!late.movers) throw new Error("This host is still starting.")
         return late.movers.pulls.land(pull, head, method)
