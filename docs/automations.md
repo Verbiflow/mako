@@ -570,3 +570,8 @@ Review never creates a link. A live Thread link covers the conversation and its 
 On the desktop, open **Runs**, check the file and choose **Share file…** beside the version you want. Review its filename, version and byte count. Enter the readers’ email addresses and check the expiry before choosing **Create link for 7 days**. Copy the link to share it yourself. Mako sends no invitations.
 
 Each link allows only the named people to sign in and download that exact file, including its full unedited contents. HTML downloads as a file. No Thread, other files, newer revisions or comments come with it. To change readers, stop the link in **Shared links** and create another. Links expire at the displayed time or stop working earlier if the revision leaves account history. Sharing does not extend retention. Stopping access cannot recall downloaded copies.
+
+Open an automation to see its purpose beside the schedule, or above it on a narrow desk. Run settings
+shows three upcoming times for each active schedule, access, ownership, limits and device policy.
+Recent runs precede the notebook. A Loose ends finding opens its Thread from its title. Expand Details on
+a run to inspect the full gate key and context.

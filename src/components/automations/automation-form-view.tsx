@@ -1,6 +1,5 @@
 import { memo, useMemo, useState, type ReactNode } from "react"
 import { ChevronRightIcon, CircleHelpIcon } from "lucide-react"
-import type { AutomationTrigger } from "@mako/host/contracts/automations"
 import type { JsonValue } from "@mako/host/contracts/json"
 import { TRIGGER_ICONS } from "@/components/automations/trigger-icons"
 import { harnessLabel } from "@/components/rail/harness-meta"
@@ -22,8 +21,8 @@ export const AutomationFormView = memo(function AutomationFormView({
   showName = false,
   nameOf,
   cloudRegistered,
-  triggerExtra,
   afterTriggers,
+  settingsNote,
   className,
 }: {
   /** The definition shown: what it says now, or what a delete removes. */
@@ -36,17 +35,31 @@ export const AutomationFormView = memo(function AutomationFormView({
   showName?: boolean
   nameOf?: (handle: string) => string | undefined
   cloudRegistered?: boolean
-  /** More under a trigger's sentence (a schedule's next runs on the automation's page). */
-  triggerExtra?: (trigger: AutomationTrigger) => ReactNode
   /** More at the end of When it runs (where its runs go, on the automation's page). */
   afterTriggers?: ReactNode
+  /** On the detail page, keep storage and ownership with the other run settings. */
+  settingsNote?: ReactNode
   className?: string
 }) {
   const form = useMemo(() => automationForm(after, before, { harnessLabel, ...(nameOf && { nameOf }), ...(cloudRegistered !== undefined && { cloudRegistered }) }), [after, before, nameOf, cloudRegistered])
   const compared = before !== undefined
   const folds = (changed: boolean, settings: boolean) => (fold === "unchanged" ? !changed : fold === "settings" ? settings : false)
+  const settings = (
+    <>
+      {form.sections.map((section) => (
+        <Section key={section.key} part={section.key} title={section.title} changed={section.changed} folded={folds(section.changed, true)} summary={sectionSummary(section.fields)}>
+          <dl className="flex flex-col gap-px">
+            {section.fields.map((field) => (
+              <Field key={field.label} field={field} />
+            ))}
+          </dl>
+        </Section>
+      ))}
+      {form.gate ? <Details gate={form.gate} open={form.gate.changed} inline={Boolean(settingsNote)} /> : null}
+    </>
+  )
   return (
-    <div data-automation-form data-form-compared={compared || undefined} className={cn("flex flex-col gap-5", className)}>
+    <div data-automation-form data-form-compared={compared || undefined} className={cn("flex flex-col gap-5", settingsNote && "@3xl/detail:grid @3xl/detail:grid-cols-[minmax(0,1.55fr)_minmax(0,1fr)] @3xl/detail:gap-x-10 [&_h3]:font-semibold", className)}>
       {showName || form.name.mark !== "same" ? (
         <dl className="flex flex-col gap-px">
           <Field field={form.name} />
@@ -65,22 +78,21 @@ export const AutomationFormView = memo(function AutomationFormView({
         <Section part="triggers" title={FORM_SECTIONS.triggers} changed={form.triggers.changed} folded={folds(form.triggers.changed, false)} summary={form.triggers.items.map((item) => item.text).join("; ")}>
           <ul className="flex flex-col gap-0.5">
             {form.triggers.items.map((item, index) => (
-              <Trigger key={`${item.mark}:${index}`} item={item} extra={item.trigger && item.mark !== "removed" ? triggerExtra?.(item.trigger) : undefined} />
+              <Trigger key={`${item.mark}:${index}`} item={item} />
             ))}
           </ul>
           {afterTriggers}
         </Section>
       ) : null}
-      {form.sections.map((section) => (
-        <Section key={section.key} part={section.key} title={section.title} changed={section.changed} folded={folds(section.changed, true)} summary={sectionSummary(section.fields)}>
-          <dl className="flex flex-col gap-px">
-            {section.fields.map((field) => (
-              <Field key={field.label} field={field} />
-            ))}
-          </dl>
-        </Section>
-      ))}
-      {form.gate ? <Details gate={form.gate} open={form.gate.changed} /> : null}
+      {settingsNote ? (
+        <details className="col-span-full px-2">
+          <summary className="w-fit cursor-pointer py-1 text-ui font-medium text-muted-foreground hover:text-foreground">Run settings</summary>
+          <div className="-mx-2 mt-3 flex max-w-[816px] flex-col gap-5">
+            <div className="flex flex-col gap-4 px-2">{settingsNote}</div>
+            {settings}
+          </div>
+        </details>
+      ) : settings}
     </div>
   )
 })
@@ -189,34 +201,33 @@ function Block({ block, compared }: { block: PromptBlock; compared: boolean }) {
   )
 }
 
-function Trigger({ item, extra }: { item: FormTrigger; extra?: ReactNode }) {
+function Trigger({ item }: { item: FormTrigger }) {
   const Icon = item.kind === "unread" ? CircleHelpIcon : TRIGGER_ICONS[item.kind]
   return (
     <li data-form-trigger={item.kind} data-form-item={item.mark} className={cn(ROW, "flex min-w-0 items-start gap-2.5 py-1.5", marked(item.mark) && MARKED)}>
       <Icon aria-hidden className={cn("mt-[3px] size-3.5 shrink-0", item.mark === "removed" ? "text-faint" : "text-muted-foreground")} />
-      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+      <div className="flex min-w-0 flex-1 flex-col gap-0.5">
         <span className={cn("text-ui", item.mark === "removed" ? "text-faint line-through decoration-faint/70" : "text-foreground")}>{item.text}</span>
         {item.note && item.mark !== "removed" ? <span className="text-label text-faint">{item.note}</span> : null}
         {item.waits && item.mark !== "removed" ? <span className="text-label text-faint">{item.waits}</span> : null}
         {item.mark === "changed" || item.mark === "added" ? <Was mark={item.mark} was={item.was} /> : null}
-        {extra}
-      </span>
+      </div>
     </li>
   )
 }
 
 /** The gate, out of the way: a quiet disclosure, open by itself when the gate is what changed. */
-function Details({ gate, open: initial }: { gate: NonNullable<ReturnType<typeof automationForm>["gate"]>; open: boolean }) {
+function Details({ gate, open: initial, inline }: { inline: boolean; gate: NonNullable<ReturnType<typeof automationForm>["gate"]>; open: boolean }) {
   const [open, setOpen] = useState(initial)
   const command = gate.command
   return (
     <section aria-label={FORM_SECTIONS.details} data-form-section="details" data-form-changed={gate.changed || undefined} className="flex flex-col">
-      <button type="button" aria-expanded={open} data-form-details onClick={() => setOpen((value) => !value)} className="pressable flex w-fit items-center gap-1 px-2 py-1 text-label text-faint hover:text-foreground">
+      {!inline && <button type="button" aria-expanded={open} data-form-details onClick={() => setOpen((value) => !value)} className="pressable flex w-fit items-center gap-1 px-2 py-1 text-label text-faint hover:text-foreground">
         <ChevronRightIcon aria-hidden className={cn("size-3 transition-transform duration-150 ease-[var(--ease-out)]", open && "rotate-90")} />
         {FORM_SECTIONS.details}
         {gate.changed && !open ? <span className="text-muted-foreground">· the gate changed</span> : null}
-      </button>
-      <Collapse open={open}>
+      </button>}
+      <Collapse open={inline || open}>
         <dl className="flex flex-col pt-1">
           {command ? (
             <div data-form-field="Gate command" data-form-mark={command.mark} className={cn(ROW, "grid grid-cols-[minmax(7rem,10rem)_minmax(0,1fr)] gap-x-4 py-1.5", marked(command.mark) && MARKED)}>

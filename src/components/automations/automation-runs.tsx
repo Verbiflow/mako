@@ -5,7 +5,7 @@ import { Action } from "@/components/ui/kit"
 import { RunResult } from "./run-result"
 import { hasResult, previousResults } from "@/lib/automation-results"
 import { memo, useEffect, useState } from "react"
-import { ChevronRightIcon, ExternalLinkIcon, GitPullRequestIcon, KeyRoundIcon } from "lucide-react"
+import { ChevronRightIcon, ExternalLinkIcon, GitPullRequestIcon } from "lucide-react"
 import { isUserAutomations, type AutomationOutput, type AutomationDefinition, type AutomationRun } from "@mako/host/contracts/automations"
 import { LooseEndItems } from "@/components/automations/loose-end-items"
 import { WaitingRunActions } from "@/components/automations/automation-placement"
@@ -51,8 +51,7 @@ export function AutomationRuns({ project, id, harness, definition }: { project: 
   const visible = resultsOnly && results.length ? results : runs
   return (
     <>
-      <div className="flex flex-wrap items-center justify-between gap-1 text-label text-faint">
-        <span>Recent local and synced runs ({runs.length})</span>
+      <div className="flex flex-wrap items-center gap-3 text-label text-faint">
         {!tidy && (
           <Action tone="quiet" size="xs" data-read-outputs disabled={reading === "loading"} onClick={() => void refresh()}>
             {reading === "loading" ? "Checking account…" : reading === "failed" ? "Retry account files" : reading === "loaded" ? "Refresh account files" : "Check account files"}
@@ -146,12 +145,6 @@ const RunRow = memo(function RunRow({ run, files, previous, harness, definition 
             <span className="min-w-0 truncate text-label text-muted-foreground" title={causeWords(run.cause)}>
               {causeWords(run.cause)}
             </span>
-            {run.gate?.key ? (
-              <span data-run-gate-key title="The gate's dedupe key" className="flex shrink-0 items-center gap-1 text-label text-faint">
-                <KeyRoundIcon aria-hidden className="size-3" />
-                <span className="max-w-32 truncate font-mono">{run.gate.key}</span>
-              </span>
-            ) : null}
             {run.usage ? (
               <span data-run-usage={run.usage.tokens} className="ml-auto shrink-0 tabular text-label text-faint" title="Tokens its turns used">
                 ~{Math.max(1, Math.round(run.usage.tokens / 1000))}k tokens
@@ -225,7 +218,7 @@ function Fact({ label, value, mono }: { label: string; value: string; mono?: boo
   return (
     <>
       <dt className="text-faint">{label}</dt>
-      <dd className={cn("min-w-0 truncate text-muted-foreground", mono && "font-mono")}>{value}</dd>
+      <dd className={cn("min-w-0 wrap-anywhere text-muted-foreground", mono && "font-mono")}>{value}</dd>
     </>
   )
 }

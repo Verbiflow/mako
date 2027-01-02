@@ -60,17 +60,16 @@ export function LooseEndItems({ run }: { run: AutomationRun }) {
   return (
     <ul data-run-items={items.length} className="flex flex-col pt-1">
       {items.map((item) => (
-        <li key={item.key} data-run-item={item.kind} className="flex min-w-0 items-center gap-1">
-          <span className="min-w-0 flex-1 truncate text-label text-muted-foreground" title={item.detail}>
-            {item.title ? <span className="text-foreground">{item.title}: </span> : null}
-            {item.detail}
+        <li key={item.key} data-run-item={item.kind} className="flex min-w-0 flex-wrap items-center gap-x-2 py-1.5">
+          <span className="min-w-0 basis-full wrap-anywhere text-label text-muted-foreground @3xl/detail:flex-1">
+            {item.conversation ? (
+              <button type="button" data-run-item-action="continue" className="pressable inline-flex max-w-full items-center gap-1 text-left font-medium text-foreground hover:underline" onClick={() => void openConversation(item.conversation!)}>
+                {item.title || "Open Thread"}
+                <ChevronRightIcon className="size-3 shrink-0" />
+              </button>
+            ) : item.title ? <span className="font-medium text-foreground">{item.title}</span> : null}
+            <span className="block">{item.detail}</span>
           </span>
-          {item.conversation ? (
-            <button type="button" data-run-item-action="continue" className={BUTTON} onClick={() => void openConversation(item.conversation!)}>
-              Open Thread
-              <ChevronRightIcon className="size-3" />
-            </button>
-          ) : null}
           {item.actions.includes("open-pull") && item.pull ? (
             <button type="button" data-run-item-action="open-pull" className={BUTTON} onClick={() => void desktop.openUrl(item.pull!.url)}>
               <GitPullRequestIcon className="size-3" />#{item.pull.number}
