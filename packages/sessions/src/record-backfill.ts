@@ -135,7 +135,8 @@ export const BackfillProgressSchema = z.lazy(() => z.object({
   longest: z.string().optional(),
   firstRefusal: z.string().optional(),
   firstFailure: z.string().optional(),
-  prune: z.object({ files: z.number(), pruned: z.number(), prunedEnded: z.number(), restamped: z.number(), bytes: z.number(), live: z.number(), unnamed: z.number(), notHeld: z.number(), differs: z.number(), unbound: z.number(), ms: z.number() }).optional(),
+  pruneNext: z.string().regex(/^[a-f0-9]{64}$/).optional(),
+  prune: z.object({ comparedBytes: z.number().optional(), files: z.number(), pruned: z.number(), prunedEnded: z.number(), restamped: z.number(), bytes: z.number(), live: z.number(), unnamed: z.number(), notHeld: z.number(), differs: z.number(), unbound: z.number(), ms: z.number() }).optional(),
   repack: z.object({ dropped: z.number(), droppedBytes: z.number(), scrubbedBytes: z.number(), grouped: z.number(), alreadyGrouped: z.number(), copied: z.number(), copiedBytes: z.number(), packsWritten: z.number(), packsRemoved: z.number(), packBytesBefore: z.number(), packBytesAfter: z.number(), ms: z.number(), longestTurnMs: z.number(),
     orphans: z.object({ scanned: z.boolean(), sweep: z.boolean(), scanMs: z.number(), turnMs: z.number(), unnamed: z.number(), forgotten: z.number(), abandoned: z.number(), swept: z.number(), running: z.number(), waiting: z.number(), intentsCleared: z.number() }).optional(),
     trim: z.object({ pack: z.number().nullable(), bytes: z.number(), resumed: z.boolean(), skipped: z.string().nullable() }).optional(),
@@ -180,6 +181,7 @@ interface RecordBackfillOptions {
   foreground?: () => Promise<unknown>[]
   /** The streams folder whose loose files each pass prunes. */
   streams: string
+  pruneBudget?: number
   log?: BackfillLog
   /** The archive's migration, run once a pass has taken every session. */
   archive?: ArchiveMigration
@@ -310,6 +312,7 @@ export class RecordBackfill {
     const refs = this.options.sessions().filter((ref) => !ref.archived)
     const started = Date.now()
     const progress: BackfillProgress = {
+      pruneNext: (await backfillProgress(this.store.folder))?.pruneNext,
       reason, pid: process.pid, startedAt: started, sessions: refs.length, done: 0,
       held: 0, captured: 0, live: 0, gone: 0, refused: 0, failed: 0,
       newBytes: 0, storedBytes: 0, ms: 0, yieldedMs: 0, longestMs: 0, longestReadMs: 0,
@@ -352,9 +355,14 @@ export class RecordBackfill {
     }
     const complete = progress.done === refs.length
     if (complete && !this.stopped) {
-      const prune = await this.prune()
+      const prune = await this.prune(progress.pruneNext)
       if (prune) {
-        progress.prune = { ...prune, differs: prune.differs.length }
+        const { next, differs, ...counts } = prune
+        progress.prune = { ...counts, differs: differs.length }
+        if (progress.pruneNext !== next) {
+          progress.pruneNext = next
+          await this.save(progress)
+        }
         for (const path of prune.differs) this.log("A stream differs from what the record store holds of it; kept", { path })
       }
       const archive = await this.migrateArchive()
@@ -462,9 +470,14 @@ export class RecordBackfill {
     }
   }
 
-  private async prune(): Promise<PruneReport | null> {
+  private async prune(resume?: string): Promise<PruneReport | null> {
     try {
-      return await pruneStreams(this.store, this.options.streams, this.memory)
+      return await pruneStreams(this.store, this.options.streams, this.memory, {
+        budget: this.options.pruneBudget ?? 256 * 1024 * 1024,
+        resume,
+        stopped: () => this.stopped,
+        yieldToPerson: () => this.yieldToPerson(),
+      })
     } catch (error) {
       this.log("Session stream pruning failed", { error: error instanceof Error ? error.message : String(error) })
       return null
@@ -568,7 +581,7 @@ function assetFields(report: AttachmentSweepReport) {
 
 /** A pass's progress as a log line's fields. */
 function fields(progress: BackfillProgress) {
-  const { prune, repack, archive, assets, views, writers, children, endedAt, longest, firstRefusal, firstFailure, ...counts } = progress
+  const { prune, pruneNext, repack, archive, assets, views, writers, children, endedAt, longest, firstRefusal, firstFailure, ...counts } = progress
   return {
     ...counts,
     endedAt: endedAt ?? null,
@@ -577,7 +590,7 @@ function fields(progress: BackfillProgress) {
     firstFailure: firstFailure ?? null,
     newMiB: mib(progress.newBytes),
     storedMiB: mib(progress.storedBytes),
-    ...prune && { streamFiles: prune.files, streamsPruned: prune.pruned, streamsPrunedEnded: prune.prunedEnded, streamsRestamped: prune.restamped, streamBytesPruned: prune.bytes, streamsLive: prune.live, streamsUnnamed: prune.unnamed, streamsNotHeld: prune.notHeld, streamsDiffer: prune.differs, pruneMs: prune.ms },
+    ...prune && { streamFiles: prune.files, streamBytesCompared: prune.comparedBytes ?? 0, streamsDeferred: !!pruneNext, streamsPruned: prune.pruned, streamsPrunedEnded: prune.prunedEnded, streamsRestamped: prune.restamped, streamBytesPruned: prune.bytes, streamsLive: prune.live, streamsUnnamed: prune.unnamed, streamsNotHeld: prune.notHeld, streamsDiffer: prune.differs, pruneMs: prune.ms },
     ...archive && { archiveMigrated: archive.migrated, archiveCopies: archive.left.copies, archivePending: archive.left.pending },
     ...assets && { assetsTrashed: assets.trashed, assetsTrashedBytes: assets.trashedBytes, assetsDeleted: assets.deleted, assetsDeletedBytes: assets.deletedBytes, assetsRestored: assets.restored, assetsStopped: assets.stopped ?? null },
     ...writers && { writersLooked: writers.looked, writersRecord: writers.record, writersLog: writers.log, writersInstall: writers.install, writersRange: writers.range, writersUnknown: writers.unknown, writersMs: writers.ms },

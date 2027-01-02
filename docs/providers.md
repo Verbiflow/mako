@@ -2445,6 +2445,20 @@ and `readStreamOriginal` reads
 pruned lines from the store. Pruning uses the same slash-separated key as capture
 on every platform. The first pass after a Windows upgrade can verify older streams
 that earlier builds skipped when looking them up by their native paths.
+
+Each automatic pass admits up to 256 MiB of loose streams for full comparison.
+A file larger than that gets a pass of its own. The reader hashes both copies,
+and a mismatch spends the same allowance as a match. It yields to captures
+and decodes in its own process between files. It finishes a comparison it
+already started. This limits the work per pass without limiting CPU use
+during one file or changing the ten-minute interval between passes.
+
+The next pass starts with the first deferred file. Only a hash of its path
+goes in the existing `backfill.json` progress report. A lost position starts
+another sweep. Every comparison still needs fresh evidence before removal.
+The pass logs `streamBytesCompared` for loose bytes admitted and
+`streamsDeferred` when work remains. `streamFiles` counts the whole listing.
+
 A session the person deletes
 (`SessionCatalog.remove`) goes with the agents it started (a child is never
 a row, so nothing would list or remove it once its parent is gone; Grok and

@@ -36,7 +36,18 @@ import { STREAMS_ROOT, streamFiles, streamWriterGone, streamWriterOf, type Strea
  * session is no unit of any, and stays.
  */
 
+interface PruneControl {
+  budget: number
+  resume?: string
+  stopped(): boolean
+  yieldToPerson(): Promise<void>
+}
+
 export interface PruneReport {
+  /** Loose bytes admitted for a full comparison, including files that differed. */
+  comparedBytes: number
+  /** Position only. A later pass must prove every condition again. */
+  next?: string
   /** Stream files bound to a session. */
   files: number
   pruned: number
@@ -70,11 +81,11 @@ const EndedSchema = z.lazy(() => z.object({ ended: z.literal(true) }))
 /** The `ended` line is a timestamp and a flag; the last line of a file is read from this far back. */
 const TAIL = 512
 
-export async function pruneStreams(store: RecordStore, root: string, memory = new PruneMemory()): Promise<PruneReport> {
+export async function pruneStreams(store: RecordStore, root: string, memory = new PruneMemory(), control?: PruneControl): Promise<PruneReport> {
   const started = Date.now()
   const found = await streamFiles(root)
   const roots = [{ name: STREAMS_ROOT, path: root }]
-  const report: PruneReport = { files: found.sessions.length, pruned: 0, prunedEnded: 0, bytes: 0, restamped: 0, live: 0, unnamed: 0, notHeld: 0, differs: [], unbound: found.unbound.length, ms: 0 }
+  const report: PruneReport = { comparedBytes: 0, files: found.sessions.length, pruned: 0, prunedEnded: 0, bytes: 0, restamped: 0, live: 0, unnamed: 0, notHeld: 0, differs: [], unbound: found.unbound.length, ms: 0 }
   const gone = new Map<string, boolean>()
   const listed = new Set(found.sessions.map((file) => file.path))
   for (const path of memory.writers.keys()) if (!listed.has(path)) memory.writers.delete(path)
@@ -86,11 +97,24 @@ export async function pruneStreams(store: RecordStore, root: string, memory = ne
     if (session) session.files.push(file.path)
     else sessions.set(key, { harness: file.harness, nativeId: file.nativeId, files: [file.path] })
   }
+  // Keep the full, ordered listing for each stamp even when resuming in the middle of a session.
+  // A missing cursor starts a new sweep. Never open a path taken from the progress file.
+  const cursor = (path: string) => createHash("sha256").update(path).digest("hex")
+  let resume = control?.resume && found.sessions.find(file => cursor(file.path) === control.resume)?.path
   for (const { harness, nativeId, files } of sessions.values()) {
+    if (report.next) break
+    const start = resume ? files.indexOf(resume) : 0
+    if (start < 0) continue
+    resume = undefined
     const before = await streamsStamp(files)
     const units = new Map(store.units(harness, nativeId).map((unit) => [unit.key, unit]))
     const pruned: string[] = []
-    for (const path of files) {
+    for (const path of files.slice(start)) {
+      if (control && !control.stopped()) await control.yieldToPerson()
+      if (control?.stopped()) {
+        report.next = cursor(path)
+        break
+      }
       const info = await stat(path).catch(() => null)
       if (!info) continue
       let finished = await endedLine(path, info.size)
@@ -119,6 +143,13 @@ export async function pruneStreams(store: RecordStore, root: string, memory = ne
         report.differs.push(path)
         continue
       }
+      // Always admit the first comparison, even for a file larger than the budget.
+      // Stop at the first deferred file so a run of smaller files cannot crowd it out.
+      if (control && report.comparedBytes > 0 && report.comparedBytes + info.size > control.budget) {
+        report.next = cursor(path)
+        break
+      }
+      report.comparedBytes += info.size
       const [loose, kept] = await Promise.all([fileDigest(path), storeDigest(store, harness, key)])
       const after = await stat(path).catch(() => null)
       if (!after || after.size !== info.size || after.mtimeMs !== info.mtimeMs || after.ino !== info.ino) continue
