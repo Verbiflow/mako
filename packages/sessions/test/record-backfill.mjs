@@ -1,3 +1,4 @@
+import "./record-stream-prune.mjs"
 import assert from "node:assert/strict"
 import { createHash } from "node:crypto"
 import { appendFile, mkdir, mkdtemp, readFile, readdir, rm, stat, utimes, writeFile } from "node:fs/promises"

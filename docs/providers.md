@@ -2440,7 +2440,10 @@ which each driver writes when its launch's process or SDK stream ends
 restamps the session, so no capture follows (a removed stream file is no
 write to the catalog's watch, which on Linux heard the prune's own removals),
 and `readStreamOriginal` reads
-pruned lines from the store. A session the person deletes
+pruned lines from the store. Pruning uses the same slash-separated key as capture
+on every platform. The first pass after a Windows upgrade can verify older streams
+that earlier builds skipped when looking them up by their native paths.
+A session the person deletes
 (`SessionCatalog.remove`) goes with the agents it started (a child is never
 a row, so nothing would list or remove it once its parent is gone; Grok and
 Codex keep their subagents' sessions apart, Codex its reviews too, Claude
