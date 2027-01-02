@@ -21,7 +21,8 @@ import { copyAge } from "@/lib/format"
 export function PullsReading() {
   const folders = usePanelFolders()
   const { rows } = usePullBoard(folders)
-  const reading = boardReading(rows)
+  const issues = usePullsView((state) => state.panel.view === "issues")
+  const reading = issues ? undefined : boardReading(rows)
   if (!reading) return null
   return <TabReading words={reading.text} count={reading.text.split(" ")[0]} attention={reading.attention} />
 }

@@ -1,3 +1,4 @@
+import { PanelPull } from "./panel-pull"
 import { useMemo, useState } from "react"
 import {
   multiRepositoryKeys,
@@ -81,6 +82,7 @@ export function BoardList({ place, kind, rows, projects, now, selected, onSelect
                 onOpen: () => onOpen(row.key),
                 ...(projectOf && { wide: { project: projectOf(row) } }),
               }
+              if (panel && "head" in row) return <PanelPull key={row.key} pull={row} {...props} />
               return "head" in row ? <PullRow key={row.key} pull={row} {...props} /> : <IssueRow key={row.key} issue={row} {...props} {...(onStart && { onStart: () => onStart(row) })} />
             })}
             {rest > 0 ? (

@@ -1,5 +1,10 @@
 import assert from "node:assert/strict"
 import { renderToStaticMarkup } from "react-dom/server"
+import { acpStore } from "../src/state/acp-state"
+import { listLive } from "../src/state/live-recovery"
+import { receiveControlActivity } from "../src/state/control-preview"
+import { useControlOffered } from "../src/components/stage/context-panels"
+import { PanelPull } from "../src/components/pulls/panel-pull"
 import { SideRail } from "../src/components/stage/side-rail"
 import { TabReading } from "../src/components/stage/side-tab"
 import { TooltipProvider } from "../src/components/ui/tooltip"
@@ -46,18 +51,32 @@ for (const surface of [
   { id: "setup", label: "Setup", order: 6, useOffered: () => setupOffered },
   { id: "agents", label: "Agents", order: 4, useLabel: () => "Overview", useOffered: () => true, reading: NeedYou },
   { id: "changes", label: "Changes", order: 0 },
-  { id: "control", label: "Control", order: 3 },
+  { id: "control", label: "Control", order: 3, useOffered: useControlOffered },
   { id: "files", label: "Files", order: 1 },
 ])
   registerSurface({ ...surface, icon: Icon, render: Panel })
 
-function Bar({ open }: { open: string }) {
-  return <SideRail surfaces={useSurfaces()} activeId={open} />
+listLive(["one", "two"].map((id) => ({
+  session: { id, harness: "codex", cwd: "/Users/someone/project", status: "running", connection: "connected", modes: [], currentMode: null, configOptions: [] },
+  createdAt: 1, revision: 1,
+})))
+acpStore.set({ activeKey: "one" })
+const activity = { conversationId: "one", kind: "browser", target: "Mock tab", operation: "watch", updatedAt: 1, status: "observed" } as const
+function Bar({ open, overview }: { open: string; overview: boolean }) {
+  return <SideRail surfaces={useSurfaces()} activeId={open} overview={overview} />
 }
-const bar = (open: string) => renderToStaticMarkup(<TooltipProvider><Bar open={open} /></TooltipProvider>)
+const bar = (open: string, overview = false) => renderToStaticMarkup(<TooltipProvider><Bar open={open} overview={overview} /></TooltipProvider>)
 const ids = (html: string) => [...html.matchAll(/data-surface-id="([^"]+)"/g)].map((match) => match[1])
 const attribute = (html: string, id: string, name: string) => new RegExp(`<button[^>]*data-surface-id="${id}"[^>]*>`).exec(html)?.[0].match(new RegExp(`${name}="([^"]*)"`))?.[1]
 
+assert.deepEqual(ids(bar("changes")), ["changes", "files", "agents"])
+assert.match(bar("changes"), /aria-label="More panels"/)
+assert.deepEqual(ids(bar("files", true)), ["agents", "changes", "files"], "Overview first, even with Files selected")
+assert.equal(attribute(bar("files", true), "files", "aria-selected"), "true")
+receiveControlActivity(activity)
+acpStore.set({ activeKey: "two" })
+assert.deepEqual(ids(bar("changes")), ["changes", "files", "agents"], "another conversation cannot light Control")
+acpStore.set({ activeKey: "one" })
 const changes = bar("changes")
 assert.deepEqual(ids(changes), ["changes", "files", "control", "agents"], "the surfaces in their order; Setup not offered")
 assert.equal(attribute(changes, "changes", "aria-selected"), "true")
@@ -69,5 +88,21 @@ assert.match(changes, /role="tablist" aria-label="Right rail" aria-orientation="
 assert.deepEqual(ids(bar("setup")), ["changes", "files", "control", "agents", "setup"], "the open surface keeps its row though not offered")
 setupOffered = true
 assert.deepEqual(ids(bar("changes")), ["changes", "files", "control", "agents", "setup"], "offered, Setup has its row")
+
+receiveControlActivity({ ...activity, sourceEnded: true })
+assert.ok(!ids(bar("changes")).includes("control"), "ended sources no longer advertise a live view")
+assert.ok(ids(bar("control")).includes("control"), "a deliberate pick stays open")
+
+const blocked = renderToStaticMarkup(
+  <TooltipProvider>
+    <PanelPull selected={false} onOpen={() => undefined} onSelect={() => undefined} multi={new Set()} pull={{
+      key: "org/repo#5", repository: "org/repo", number: 5, title: "Update cache", url: "https://example.com",
+      draft: false, state: "open", head: "work", base: "main", createdAt: 1, updatedAt: 2,
+      reviewRequested: false, mine: true, mergeable: "conflicts",
+    }} />
+  </TooltipProvider>
+)
+assert.match(blocked, /data-pull-note[^>]*>Conflicts</)
+assert.doesNotMatch(blocked, /data-pull-note[^>]*hidden/, "the reason survives a narrow panel")
 
 console.log("Side rail: readings' words and counts, arrows wrapping, the surfaces in order, offered or open, the open tab named")

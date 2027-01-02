@@ -1,6 +1,6 @@
 import { activeLiveAcp, useAcp } from "@/state/acp"
 import { agentsRowReading, agentsRowWords } from "@/state/agents-offered"
-import { useControlPreview } from "@/state/control-preview"
+import { useControlOffered } from "./context-panels"
 import { useSession } from "@/state/session"
 import { shallowEqual } from "@/state/store"
 import { useWorkspaceFocus } from "@/components/stage/workspace-focus-context"
@@ -12,11 +12,8 @@ import { changesReading, controlReading, type TabReadingWords } from "@/lib/side
  * repaints no row whose words stay the same.
  */
 
-/** Whether the conversation on screen is driving a browser tab or a window right now: a dot beside its icon. */
 export function ControlReading() {
-  const live = useAcp((state) => activeLiveAcp(state)?.key)
-  const active = useControlPreview((state) => Boolean(live && state.activities[live]))
-  return shown(controlReading(active))
+  return shown(controlReading(useControlOffered()))
 }
 
 /** How many files the working tree has changed, quietly; the panel's own header says the lines. */

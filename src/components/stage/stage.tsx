@@ -271,7 +271,7 @@ export function Stage() {
                   </button>
                 </div>
               ) : null}
-              <SideRail surfaces={sideSurfaces} activeId={shownSide.id} />
+              <SideRail overview={Boolean(apex)} surfaces={sideSurfaces} activeId={shownSide.id} />
               <div ref={companionBody} className="flex min-h-0 min-w-0 flex-1 flex-col">
                 <SideBody surface={shownSide} />
               </div>

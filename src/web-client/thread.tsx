@@ -207,11 +207,16 @@ export function ThreadScreen({ threadId, fins, sessionId, onBack, onSession, onO
         />
         <OriginCrumb thread={thread} session={session} onOpen={onOpenThread} />
         {thread.sessions.length > 1 ? <SessionSwitcher thread={thread} current={session} wide={wide} onSession={onSession} onAdd={addingTo ? () => setAdding(true) : undefined} /> : null}
-        {thread.archived ? null : <PhoneApexDigest compact={!wide} thread={thread} session={session} onOpenFin={openChild} />}
-        {thread.archived ? null : <PhoneApexQuiet thread={thread} />}
-        <RoutedOpenContext value={openChild}>
-          <ThreadBody thread={thread} session={session} openedBy={sessionId === undefined ? "screen" : "person"} onSession={onSession} />
-        </RoutedOpenContext>
+        <div className="relative flex min-h-0 flex-1 flex-col">
+          {thread.archived ? null : <PhoneApexDigest key={thread.id} compact={!wide} cover thread={thread} session={session} onOpenFin={openChild} />}
+          {/* Keep scroll and the draft mounted. Only one copy of an approval is visible and focusable. */}
+          <div className="flex min-h-0 flex-1 flex-col peer-data-[expanded]:invisible">
+            {thread.archived ? null : <PhoneApexQuiet thread={thread} />}
+            <RoutedOpenContext value={openChild}>
+              <ThreadBody thread={thread} session={session} openedBy={sessionId === undefined ? "screen" : "person"} onSession={onSession} />
+            </RoutedOpenContext>
+          </div>
+        </div>
       </OpenChildContext>
       {addingTo ? (
         <StartSheet

@@ -1,13 +1,12 @@
-import { ConsoleRails } from "@/components/shell/console-rails"
 import { ExitScene } from "@/components/ui/exit"
 import { useExit } from "@/components/ui/exit-motion"
-import { Fragment, memo, use, useCallback, useMemo, useState, type ReactNode } from "react"
+import { Fragment, memo, useCallback, useMemo, useState, type ReactNode } from "react"
 import { DIGEST_HEADINGS, PLAN_NEEDS_HEADING, withoutNew } from "@mako/host/contracts/apexes"
-import { ApexHeader, NewSection, PlanNeeds, PlanSection, BetweenSection, RulesSection } from "@/components/apexes/apex-overview-parts"
+import { ApexDetails, NewSection, PlanNeeds, OverviewNotes } from "@/components/apexes/apex-overview-parts"
 import { openPromoteApex, useApex, useApexElsewhere, useApexNews, usePlanNeedsCount, usePromoteOffered } from "@/state/apexes"
 import { ChevronRightIcon, GitPullRequestDraftIcon, GitPullRequestIcon, ListTreeIcon } from "lucide-react"
 import { LEAD_ROLE, APEX_WORD, FIN_WORD, finsWord, placeDevice } from "@mako/host/contracts/agents"
-import { askWords, childStateOf, childWord, finGroup, finLine, landingLine, personQuestions, rollup, rollupChip, rollupLabel, rollupLine, sameRollup, type OpenAsk } from "@mako/host/contracts/children"
+import { askWords, childStateOf, childWord, finGroup, finLine, landingLine, personQuestions, rollup, rollupLabel, sameRollup, type OpenAsk } from "@mako/host/contracts/children"
 import { finTuningLine } from "@mako/host/contracts/fin-tuning"
 import type { NativeAgent } from "@mako/host/contracts/native-agents"
 import { WindowedFins } from "@/components/inspector/overview-window"
@@ -16,7 +15,6 @@ import { FinMark } from "@/components/stage/child-tabs"
 import { SearchSelect } from "@/components/ui/search-select"
 import { ApexMark } from "@/components/ui/apex-mark"
 import { useTickingText } from "@/components/ui/second-clock"
-import { ShiverElapsed } from "@/components/viewer/shiver-card"
 import { FinAnswerButtons } from "@/components/viewer/fin-answer-buttons"
 import { reviewProposal } from "@/components/composer/review-proposal"
 import { useFinAnswer } from "@/components/viewer/use-fin-answer"
@@ -63,8 +61,8 @@ import { useAcp } from "@/state/acp-state"
 import { FinSharingLine } from "./fin-sharing-line"
 
 /**
- * The Overview of an Apex or of a Thread with Fins, what its right rail opens on: who needs the person, who works, who
- * waits, who failed and who's done, then the tree's open pull requests. A section draws only while it holds something,
+ * The Overview of an Apex or of a Thread with Fins, what its right rail opens on: who needs the person, who failed, who
+ * works, who waits, the tree's open pull requests and who's done. A section draws only while it holds something,
  * its first rows until it's opened further, and each reads its own Fins from the roster the window holds
  * (`useOverviewSection`): a Fin's step draws that Fin's row, and a token streaming anywhere draws nothing here. Only an
  * Apex the person made has its header, New, Between and the digest's words; a Thread with Fins is offered Make this an
@@ -85,7 +83,6 @@ export function ApexOverview({
   open?: string
   onOpen?: (agent: NativeAgent) => void
 }) {
-  const consoleRails = use(ConsoleRails)
   const source = useRailAcp((state) => overviewSource(state, thread, conversation), shallowEqual)
   // Only a locally held Apex or one explicitly listed with its account plan has notes here.
   const listed = useApexElsewhere(thread)
@@ -98,46 +95,28 @@ export function ApexOverview({
   const keeper = notes ? notesKeeper(deliberate, thread, counts.total, apexTitle) : undefined
   const planNeedsCount = usePlanNeedsCount(keeper)
   const news = useApexNews(deliberate)
-  const stopAll = () => {
-    if (source.action) stopFins(source.action)
-  }
+  const searchable = onOpen && source.rows > OVERVIEW_SHOWN
   return (
-    <section data-apex-fins={counts.total} data-fin-counts={rollupLabel(counts)} data-deliberate-apex={deliberate ? "" : undefined} aria-label={`${apexTitle}'s ${FIN_WORD}s`} className="mb-1">
-      {deliberate ? <ApexHeader apex={deliberate} /> : null}
-      <div data-apex-counts className="flex h-7 items-center gap-1.5 px-2 text-label text-faint">
-        {consoleRails ? (
-          <span role="group" aria-label={rollupLabel(counts)} title={rollupLabel(counts)} className="flex min-w-0 flex-1 flex-wrap gap-x-2 text-muted-foreground">
-            {rollupChip(counts).split(" · ").map((part) => (
-              <span key={part} aria-hidden className="whitespace-nowrap first:font-medium first:text-foreground">{part}</span>
-            ))}
+    <section data-apex-fins={counts.total} data-fin-counts={rollupLabel(counts)} data-deliberate-apex={deliberate ? "" : undefined} aria-label={`${apexTitle}'s ${FIN_WORD}s, ${rollupLabel(counts)}`} className="mb-1">
+      {deliberate || searchable || counts.needs ? (
+        <div className="flex flex-wrap items-center gap-x-1 px-2 py-1">
+          <span data-child-group={counts.needs ? "needs" : undefined} className="mr-auto min-w-0 flex-1 truncate text-ui font-semibold text-foreground">
+            {counts.needs ? "Needs you" : deliberate?.name}
           </span>
-        ) : (
-          <span className="tabular min-w-0 flex-1 truncate text-muted-foreground" title={rollupLabel(counts)}>
-            <span className="font-medium text-foreground">{finsWord(counts.total)}</span>
-            {counts.total ? ` · ${rollupLine(counts)}` : null}
-          </span>
-        )}
-        {onOpen && source.rows > OVERVIEW_SHOWN ? <FindFin thread={thread} conversation={conversation} onOpen={onOpen} /> : null}
-        {stoppable && source.action ? (
-          <button
-            type="button"
-            onClick={stopAll}
-            title={`Stop ${finsWord(stoppable)} under ${apexTitle}; ${deliberate ? deliberate.name : "the Thread"} keeps running`}
-            className="pressable -mr-1.5 ml-auto shrink-0 px-1.5 py-0.5 text-label text-faint hover:bg-fill-hover hover:text-foreground"
-          >
-            Stop all
-          </button>
-        ) : null}
-      </div>
+          {searchable ? <FindFin thread={thread} conversation={conversation} onOpen={onOpen} /> : null}
+          {deliberate ? <ApexDetails key={deliberate.thread} apex={deliberate} /> : null}
+        </div>
+      ) : null}
+      {!counts.total && !planNeedsCount && deliberate ? <p className="px-2 py-4 text-ui text-muted-foreground">No Fins yet.</p> : null}
       {source.rows < counts.total || source.capped ? (
         <p className="px-2 pb-1 text-label text-faint">
           {!source.rows ? "Only Fin counts are available." : source.rows < counts.total ? `Details available for ${source.rows} of ${counts.total} Fins.` : `The device lists up to ${source.rows} Fins.`}
           {source.remote && " Open this Thread on its device to see the full roster."}
         </p>
       ) : null}
-      <OverviewQuiet thread={thread} conversation={conversation} name={deliberate?.name ?? apexTitle} />
       {OVERVIEW_SECTIONS.map((section) => (
         <Fragment key={section}>
+          {section === "done" ? <PullsSection thread={thread} conversation={conversation} apexTitle={apexTitle} /> : null}
           <FinSection
             section={section}
             thread={thread}
@@ -150,16 +129,32 @@ export function ApexOverview({
             {...((section === "done" || section === "failed") && news.fresh.size > 0 && { omit: news.fresh })}
           />
           {keeper && section === "needs" ? <ListSection apex={keeper} count={planNeedsCount} /> : null}
-          {deliberate && section === "needs" ? <NewSection apex={deliberate} digest={news.digest} onOpen={onOpen} /> : null}
+          {deliberate && section === "working" ? <NewSection apex={deliberate} digest={news.digest} onOpen={onOpen} /> : null}
         </Fragment>
       ))}
-      <PullsSection thread={thread} conversation={conversation} apexTitle={apexTitle} />
+      <OverviewQuiet thread={thread} conversation={conversation} name={deliberate?.name ?? apexTitle} />
       {!source.remote && !deliberate && conversation && counts.total > 0 && promotable ? <PromoteLine conversation={conversation} title={apexTitle} /> : null}
-      {deliberate ? <BetweenSection apex={deliberate} /> : null}
-      {/* A Thread that leads Fins keeps a plan and rules too, from its first Fin (`Apexes.keeperOf`). */}
-      {keeper ? <PlanSection apex={keeper} /> : null}
-      {keeper ? <RulesSection apex={keeper} /> : null}
+      {keeper ? <OverviewNotes key={keeper.thread} apex={keeper} deliberate={deliberate} /> : null}
+      {stoppable && source.action ? <StopGroup key={`${source.action}:${stoppable}`} count={stoppable} conversation={source.action} title={apexTitle} /> : null}
     </section>
+  )
+}
+
+/** Keep bulk stop away from answers, search and navigation. */
+function StopGroup({ count, conversation, title }: { count: number; conversation: string; title: string }) {
+  const [confirming, setConfirming] = useState(false)
+  return (
+    <div className="mt-4 flex flex-wrap items-center gap-2 px-2 text-label">
+      {confirming ? (
+        <>
+          <p className="basis-full wrap-anywhere text-ui">Stop {finsWord(count)}? {title} keeps running.</p>
+          <button type="button" onClick={() => setConfirming(false)} className="pressable h-8 px-2 hover:bg-fill-hover pointer-coarse:h-11">Cancel</button>
+          <button type="button" onClick={() => { setConfirming(false); stopFins(conversation) }} className="pressable h-8 bg-negative/15 px-2 text-negative pointer-coarse:h-11">Stop all</button>
+        </>
+      ) : (
+        <button type="button" onClick={() => setConfirming(true)} className="pressable h-8 text-muted-foreground hover:text-negative pointer-coarse:h-11">Stop all Fins…</button>
+      )}
+    </div>
   )
 }
 
@@ -182,7 +177,7 @@ function FindFin({ thread, conversation, onOpen }: {
       placeholder="Find Fin"
       searchPlaceholder="Search by name or status"
       emptyMessage="No matching Fins."
-      className="h-6 shrink-0 bg-transparent px-1.5 text-label text-muted-foreground"
+      className="h-6 pointer-coarse:h-11 shrink-0 bg-transparent px-1.5 text-label text-muted-foreground"
       value=""
       options={options}
       onOpenChange={setSearching}
@@ -215,13 +210,11 @@ function PromoteLine({ conversation, title }: { conversation: string; title: str
  * after Needs you, which counts Fins as every other surface does.
  */
 function ListSection({ apex, count }: { apex: { thread: string; name: string }; count: number }) {
-  const key = foldKey(apex.thread, "list")
-  const folded = useOverviewFolds((state) => Boolean(state.folded[key]))
   if (!count) return null
   return (
     <div data-overview-section="list">
-      <OverviewHeading id="list" label={PLAN_NEEDS_HEADING} count={count} folded={folded} attention onToggle={() => toggleOverviewFold(key)} />
-      {folded ? null : <PlanNeeds apex={apex} />}
+      <h3 data-child-group="list" className="mt-5 mb-1 px-2 text-ui font-semibold">{PLAN_NEEDS_HEADING}</h3>
+      <PlanNeeds apex={apex} />
     </div>
   )
 }
@@ -238,17 +231,17 @@ function OverviewQuiet({ thread, conversation, name }: { thread: string | undefi
  * A section's heading: its name and a quiet count, the rail's own row height. Pressing it folds the section, kept for
  * the Thread while the window is.
  */
-export function OverviewHeading({ id, label, count, folded, attention, onToggle }: { id: string; label: string; count: number; folded: boolean; attention?: boolean; onToggle: () => void }) {
+export function OverviewHeading({ id, label, count, folded, onToggle }: { id: string; label: string; count: number; folded: boolean; onToggle: () => void }) {
   return (
     <button
       type="button"
       data-child-group={id}
       aria-expanded={!folded}
       onClick={onToggle}
-      className="pressable flex h-7 w-full items-center gap-1.5 px-2 text-left text-label text-faint hover:bg-fill-hover"
+      className="pressable mt-2 flex h-8 pointer-coarse:h-11 w-full items-center gap-1.5 px-2 text-left text-label text-muted-foreground hover:bg-fill-hover"
     >
-      <span className={cn("font-medium", attention ? "text-attention" : "text-muted-foreground")}>{label}</span>
-      <span className="tabular">{count}</span>
+      <span className={cn("font-semibold", id === "failed" ? "text-negative" : "text-foreground")}>{label}</span>
+      {count ? <span className="tabular">{count}</span> : null}
       <ChevronRightIcon
         aria-hidden
         className={cn("ml-auto size-3 shrink-0 transition-transform duration-150 ease-[var(--ease-out)]", !folded && "rotate-90")}
@@ -265,7 +258,7 @@ export function OverviewMore({ rest, opened, onToggle }: { rest: number; opened:
       data-overview-more={opened ? "opened" : rest}
       aria-expanded={opened}
       onClick={onToggle}
-      className="pressable flex h-7 w-full items-center px-2 pl-[2.125rem] text-left text-label text-faint hover:bg-fill-hover hover:text-muted-foreground"
+      className="pressable flex h-7 pointer-coarse:h-11 w-full items-center px-2 pl-[2.125rem] text-left text-label text-faint hover:bg-fill-hover hover:text-muted-foreground"
     >
       <span className="tabular">{opened ? "Show fewer" : `Show ${rest} more`}</span>
     </button>
@@ -298,9 +291,11 @@ const FinSection = memo(function FinSection({
   const all = useOverviewSection(thread, section, conversation)
   const fins = useMemo(() => (omit ? withoutNew(all, omit) : all), [all, omit])
   const key = foldKey(thread ?? conversation, section)
-  const folded = useOverviewFolds((state) => Boolean(state.folded[key]))
+  const limit = section === "needs" ? 3 : OVERVIEW_SHOWN
+  const collapsible = section !== "needs" && (section === "done" || fins.length > limit)
+  const folded = useOverviewFolds((state) => collapsible && Boolean(state.folded[key]))
   const opened = useOverviewFolds((state) => Boolean(state.opened[key]))
-  const shown = useMemo(() => (opened || fins.length <= OVERVIEW_SHOWN ? fins : fins.slice(0, OVERVIEW_SHOWN)), [fins, opened])
+  const shown = useMemo(() => (opened || fins.length <= limit ? fins : fins.slice(0, limit)), [fins, opened, limit])
   const row = useCallback(
     (agent: NativeAgent) => <FinRow key={agent.nativeId} agent={agent} conversation={action} apexTitle={apexTitle} onOpen={onOpen} lit={agent.child?.thread === open} />,
     [action, apexTitle, onOpen, open]
@@ -308,13 +303,17 @@ const FinSection = memo(function FinSection({
   if (!fins.length) return null
   return (
     <div data-overview-section={section}>
-      <OverviewHeading id={section} label={label ?? OVERVIEW_HEADINGS[section]} count={fins.length} folded={folded} attention={section === "needs"} onToggle={() => toggleOverviewFold(key)} />
+      {collapsible ? (
+        <OverviewHeading id={section} label={label ?? OVERVIEW_HEADINGS[section]} count={fins.length} folded={folded} onToggle={() => toggleOverviewFold(key)} />
+      ) : section !== "needs" ? (
+        <h3 data-child-group={section} className={cn("mt-4 mb-1 px-2 text-ui font-semibold", section === "failed" && "text-negative")}>{label ?? OVERVIEW_HEADINGS[section]}</h3>
+      ) : null}
       {folded ? null : (
         // A Fin that leaves the section (answered, finished, stopped) goes and those under it come up (`exit.tsx`);
         // showing more or fewer is another view of it, and a window of many draws its rows as it scrolls.
         <ExitScene scene={opened ? "opened" : "first"} quiet={shown.length > OVERVIEW_WINDOWED}>
           {shown.length > OVERVIEW_WINDOWED ? <WindowedFins fins={shown} row={row} /> : shown.map(row)}
-          {fins.length > OVERVIEW_SHOWN ? <OverviewMore rest={fins.length - OVERVIEW_SHOWN} opened={opened} onToggle={() => toggleOverviewOpened(key)} /> : null}
+          {fins.length > limit ? <OverviewMore rest={fins.length - limit} opened={opened} onToggle={() => toggleOverviewOpened(key)} /> : null}
         </ExitScene>
       )}
     </div>
@@ -322,9 +321,8 @@ const FinSection = memo(function FinSection({
 })
 
 /**
- * One Fin: its mark, its name and how long it has stood as it does, then what it's doing, waits on or
- * ended with, in one muted line. One that needs the person lists each question with its own answers.
- * The row opens it. Its menu takes the time's place on hover or focus, leaving the step below it clear.
+ * A decision comes before the Fin that asked it. Each answer stays keyed to its own question. Other rows
+ * name the Fin and show its latest step, with elapsed time only where a wait or a quiet turn needs it.
  * Memoized on its entry, which the roster keeps while it's unchanged.
  */
 const FinRow = memo(function FinRow({
@@ -366,7 +364,7 @@ const FinRow = memo(function FinRow({
   ].filter(Boolean).join(" · ")
   const exit = useExit<HTMLDivElement>(`overview-fin:${group}:${agent.nativeId}`)
   return (
-    <div ref={exit} className={cn("contain-turn relative", nested && "ml-5")}>
+    <div ref={exit} className={cn("contain-turn relative", needs && "pb-4", nested && "ml-5")}>
       <div data-selected={lit || undefined} className={cn(HOVER_ROW, ROW_ON_SHELL, "flex")}>
       <FinContextMenu agent={agent} apex={{ conversation }} apexTitle={apexTitle} nested={nested}>
         <button
@@ -377,22 +375,20 @@ const FinRow = memo(function FinRow({
           aria-current={lit || undefined}
           title={tip}
           onClick={() => onOpen?.(agent)}
-          className="pressable flex min-w-0 flex-1 items-start gap-2 px-2 py-1.5 text-left"
+          className="pressable flex min-w-0 flex-1 items-start gap-2 py-1.5 pr-10 pl-2 text-left"
         >
-          <span className="flex h-5 w-[1.125rem] shrink-0 items-center justify-center">
-            <FinMark agent={agent} state={state} read cut={lit ? "var(--raised)" : "var(--shell)"} />
-          </span>
-          <span className="flex min-w-0 flex-1 flex-col">
-            <span className="flex h-5 min-w-0 items-center gap-2">
-              <span className={cn("min-w-0 flex-1 truncate text-ui", needs ? "font-medium text-foreground" : group === "done" ? "text-foreground/70" : "text-foreground")}>{agent.title}</span>
-              {where ? <span data-fin-place={where} className="shrink-0 text-label text-faint">{where}</span> : null}
-              {landing ? null : (
-                <span className="min-w-6 shrink-0 text-right text-label text-faint">
-                  {ticking ? null : <ShiverElapsed agent={agent} end={!quiet} />}
-                </span>
-              )}
+          {needs ? null : (
+            <span className="flex h-5 w-[1.125rem] shrink-0 items-center justify-center">
+              <FinMark agent={agent} state={state} read cut={lit ? "var(--raised)" : "var(--shell)"} />
             </span>
-            {needs ? null : <span className={cn("text-label text-muted-foreground", state.kind === "queued" && state.evidence ? "wrap-anywhere" : "truncate")}>{line}</span>}
+          )}
+          <span className="flex min-w-0 flex-1 flex-col gap-1">
+            {questions[0] ? <span className="wrap-anywhere text-ui leading-normal font-medium whitespace-pre-wrap text-foreground pointer-coarse:text-prose">{askWords(questions[0])}</span> : null}
+            <span className="flex min-w-0 flex-wrap items-baseline gap-x-2">
+              <span className={cn("min-w-0 flex-1", needs ? "wrap-anywhere text-label text-muted-foreground" : "truncate text-ui text-foreground")}>{agent.title}</span>
+              {where ? <span data-fin-place={where} className="wrap-anywhere text-label text-muted-foreground">{where}</span> : null}
+            </span>
+            {needs ? null : <span className={cn("text-label text-muted-foreground", state.kind === "queued" && state.evidence ? "wrap-anywhere" : group === "failed" || group === "queued" || group === "idle" || waitsOutside(state) ? "line-clamp-2 wrap-anywhere" : "truncate")}>{line}</span>}
             <FinMovedLine agent={agent} />
             <FinSharingLine agent={agent} />
             {agent.runsOn?.note ? (
@@ -406,8 +402,8 @@ const FinRow = memo(function FinRow({
       <FinRowActions agent={agent} conversation={conversation} menu always={quiet || Boolean(landing)} />
       {landing ? <LandCancel agent={agent} conversation={conversation} className="mt-0.5 self-start" /> : null}
       </div>
-      {questions.map((question) => (
-        <FinQuestion key={question.ask?.id ?? question.question} agent={agent} question={question} conversation={conversation} apexTitle={apexTitle} />
+      {questions.map((question, index) => (
+        <FinQuestion first={index === 0} key={question.ask?.id ?? question.question} agent={agent} question={question} conversation={conversation} apexTitle={apexTitle} />
       ))}
       {agent.role === LEAD_ROLE && agent.child ? <FinsOfFin thread={agent.child.thread} apexTitle={apexTitle} onOpen={onOpen} /> : null}
     </div>
@@ -415,12 +411,12 @@ const FinRow = memo(function FinRow({
 })
 
 /** Key the field and the pending answer together so neither follows another question when the roster changes. */
-function FinQuestion({ agent, question, conversation, apexTitle }: { agent: NativeAgent; question: OpenAsk; conversation?: string; apexTitle: string }) {
+function FinQuestion({ first, agent, question, conversation, apexTitle }: { first: boolean; agent: NativeAgent; question: OpenAsk; conversation?: string; apexTitle: string }) {
   const { sent, send } = useFinAnswer(agent, conversation, question)
   const label = askWords(question)
   return (
-    <div role="group" aria-label={label} data-overview-question={question.ask?.id} className="space-y-1.5 pr-2 pb-2 pl-[2.125rem]">
-      <p className="wrap-anywhere text-label text-foreground/90">{label}</p>
+    <div role="group" aria-label={label} data-overview-question={question.ask?.id} className="space-y-2 px-2 pt-1">
+      {first ? null : <p className="wrap-anywhere text-ui leading-normal font-medium whitespace-pre-wrap text-foreground pointer-coarse:text-prose">{label}</p>}
       {conversation && question.ask ? <FinAnswerButtons agent={agent} ask={question.ask} apexTitle={apexTitle} sent={sent} send={send} onReview={reviewProposal} /> : null}
     </div>
   )
@@ -483,23 +479,28 @@ const PullRow = memo(function PullRow({ pull }: { pull: OverviewPull }) {
   const Icon = pull.draft ? GitPullRequestDraftIcon : GitPullRequestIcon
   const checks = checksWords(pull.checks)
   const waits = pull.until ? `${pull.owner} waits on its ${pull.until}` : undefined
-  const words = pull.title ?? waits ?? pull.owner
-  const end = checks || (pull.draft ? "Draft" : "")
+  const words = pull.title ?? pull.owner
   const tip = [`${pull.repository ?? ""}#${pull.number}${pull.title ? ` ${pull.title}` : ""}`, pull.title ? pull.owner : undefined, pull.title ? waits : undefined, checks || undefined].filter(Boolean).join("\n")
   const body: ReactNode = (
     <>
       <span className="flex h-5 w-[1.125rem] shrink-0 items-center justify-center text-muted-foreground">
         <Icon aria-hidden className="size-3.5" />
       </span>
-      <span className="tabular shrink-0 text-ui text-muted-foreground">#{pull.number}</span>
-      <span className="min-w-0 flex-1 truncate text-ui text-foreground">{words}</span>
-      {end ? <span className={cn("shrink-0 text-label", pull.checks === "failed" ? "font-medium text-negative" : "text-faint")}>{end}</span> : null}
+      <span className="min-w-0 flex-1 text-left">
+        <span className="block truncate text-ui font-medium text-foreground">{words}</span>
+        <span className="flex flex-wrap items-baseline gap-x-2 text-label text-muted-foreground">
+          <span className="tabular max-w-full truncate">{pull.repository?.split("/").at(-1)}#{pull.number}</span>
+          {pull.draft ? <span>Draft</span> : null}
+          {checks ? <span className={cn(pull.checks === "failed" && "text-negative")}>{checks}</span> : null}
+          {waits ? <span className="wrap-anywhere">{waits}</span> : null}
+        </span>
+      </span>
     </>
   )
   const url = pull.url
-  if (!url) return <div data-overview-pull={pull.key} title={tip} className="contain-turn flex h-7 items-center gap-2 px-2">{body}</div>
+  if (!url) return <div data-overview-pull={pull.key} title={tip} className="contain-turn flex items-start gap-2 px-2 py-1.5">{body}</div>
   return (
-    <button type="button" data-overview-pull={pull.key} title={tip} onClick={() => void desktop.openUrl(url)} className="pressable contain-turn flex h-7 w-full items-center gap-2 px-2 text-left hover:bg-fill-hover">
+    <button type="button" data-overview-pull={pull.key} title={tip} onClick={() => void desktop.openUrl(url)} className="pressable contain-turn flex w-full items-start gap-2 px-2 py-1.5 text-left hover:bg-fill-hover">
       {body}
     </button>
   )

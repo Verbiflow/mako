@@ -2,8 +2,8 @@ import { claimOpen } from "@/state/screen-origin"
 import { CodePiece } from "@/components/ui/code-piece"
 import { controlPanelCode, filesCode, simulatorCode } from "@/desk/pieces"
 import { AgentsPanel } from "@/components/inspector/agents-lazy"
+import { useControlOffered, useSetupOffered } from "@/components/stage/context-panels"
 import { SetupPanel, SetupReading } from "@/components/inspector/setup-panel"
-import { useSetupOffered } from "@/components/inspector/setup-offered"
 import { setSetupDrafter, setupDrafter } from "@/state/setup"
 import { actions } from "@/state/session"
 import { ControlPreviewOverlay } from "@/components/inspector/control-preview-overlay"
@@ -31,7 +31,7 @@ import { registerSurface } from "@/extend/surfaces"
 import { IdentityRow } from "@/components/identity/identity-row"
 import { ChangesPanel } from "@/components/inspector/changes-lazy"
 import { PullsActions, PullsPanel, PullsReading } from "@/components/pulls/pulls-panel"
-import { usePullsOffered } from "@/components/pulls/pulls-offered"
+import { usePullsLabel, usePullsOffered } from "@/components/pulls/pulls-offered"
 import { AgentsReading, ChangesReading, ControlReading } from "@/components/stage/side-readings"
 import { AGENTS_LABEL, useAgentsLabel, useAgentsOffered } from "@/state/agents-offered"
 import { ApexMark } from "@/components/ui/apex-mark"
@@ -64,6 +64,7 @@ export function installBuiltins(): () => void {
       reading: PullsReading,
       actions: PullsActions,
       useOffered: usePullsOffered,
+      useLabel: usePullsLabel,
     }),
     registerSurface({
       id: "files",
@@ -88,6 +89,7 @@ export function installBuiltins(): () => void {
       render: () => <CodePiece code={controlPanelCode} what="Control">{({ ControlPreviewPanel }) => <ControlPreviewPanel />}</CodePiece>,
       order: 3,
       reading: ControlReading,
+      useOffered: useControlOffered,
     }),
     // An Apex's Overview, and any other Session's Agents: one surface, named by what's on screen.
     registerSurface({ id: "agents", label: AGENTS_LABEL, icon: ApexMark, render: AgentsPanel, order: 4, reading: AgentsReading, useOffered: () => useAgentsOffered(), useLabel: () => useAgentsLabel() }),

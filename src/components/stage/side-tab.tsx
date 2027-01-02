@@ -137,7 +137,7 @@ export function SideTabs({ label, touch = false, actions, children }: {
       className={cn("flex shrink-0 items-center overflow-hidden", touch ? "h-12 px-1.5" : "h-10 px-2")}
       onKeyDown={moveInTabs}
     >
-      <div ref={row} className={cn("relative flex w-max shrink-0 items-center", touch ? "gap-0.5" : "gap-1.5")}>
+      <div ref={row} className={cn("relative flex w-max shrink-0 items-center", touch || fit === "tight" ? "gap-0.5" : "gap-1.5")}>
         <TabBarFitContext.Provider value={value}>{children}</TabBarFitContext.Provider>
       </div>
       {actions ? <div data-tab-actions className="ml-auto flex shrink-0 items-center gap-0.5 pl-2">{actions}</div> : null}

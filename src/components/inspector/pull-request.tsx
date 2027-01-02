@@ -13,13 +13,10 @@ import { useOnScreen } from "@/state/thread-sessions"
 import { useThreads } from "@/state/threads"
 import { prefsStore, setPref } from "@/state/prefs"
 import { refreshWorktreeSummaries, useRepositoryWorktree } from "@/state/worktrees"
-import { summarizeChecks } from "@/lib/pull-requests"
+import { pullMergeReason, summarizeChecks } from "@/lib/pull-requests"
 import { cn } from "@/lib/utils"
 import type { GitHubStatus, PullRequest as Pull } from "@/lib/types"
 import {
-  CheckIcon,
-  CircleSlashIcon,
-  ExternalLinkIcon,
   GitPullRequestIcon,
   MessageSquarePlusIcon,
   RefreshCwIcon,
@@ -381,89 +378,41 @@ function attachPull() {
 function PullSummary({ pull, loading, root }: { pull: Pull; loading: boolean; root: string }) {
   const checks = useMemo(() => summarizeChecks(pull.checks), [pull.checks])
 
+  const open = pull.state === "open"
+  const reason = open ? pullMergeReason(pull) : undefined
+  const review = pull.reviewDecision === "approved" ? "Approved" : pull.reviewDecision === "changes" ? "Changes requested" : pull.reviewDecision === "required" ? "Review needed" : undefined
   return (
     <div className="shrink-0 px-2.5 py-2">
-      <div className="flex items-center gap-2">
-        <GitPullRequestIcon
-          className={cn(
-            "size-3.5 shrink-0",
-            pull.state === "merged"
-              ? "text-foreground"
-              : pull.state === "closed"
-                ? "text-negative"
-                : pull.draft
-                  ? "text-faint"
-                  : "text-added"
-          )}
-        />
-        <span className="tabular shrink-0 text-ui text-faint">#{pull.number}</span>
+      <div className="flex items-start gap-1.5">
         <button
           type="button"
           onClick={() => void desktop.openUrl(pull.url)}
           title={pull.url}
-          className="min-w-0 flex-1 truncate text-left text-ui text-foreground/90 hover:text-foreground"
+          aria-label={`Open #${pull.number} on GitHub, ${pull.title}`}
+          className="flex min-w-0 flex-1 items-start gap-2 text-left text-ui font-medium text-foreground hover:underline"
         >
-          {pull.title}
+          <GitPullRequestIcon className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" />
+          <span className="line-clamp-2 wrap-anywhere">{pull.title}</span>
         </button>
-        <IconAction
-          label="Refresh"
-          size="xs"
-          onClick={() => void github.refresh(root, pull.head)}
-          data-on={loading || undefined}
-        >
+        <IconAction label="Refresh" size="xs" onClick={() => void github.refresh(root, pull.head)} data-on={loading || undefined}>
           <Spinner icon={RefreshCwIcon} turning={loading} />
         </IconAction>
         <IconAction label="Add to your message" size="xs" onClick={() => attachPull()}>
           <MessageSquarePlusIcon />
         </IconAction>
-        <IconAction label="Open on GitHub" size="xs" onClick={() => void desktop.openUrl(pull.url)}>
-          <ExternalLinkIcon />
-        </IconAction>
       </div>
-
-      <div className="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-1 pl-[22px] text-label text-faint">
-        <span>
-          {pull.state === "open" && pull.draft ? "draft" : pull.state} · {pull.base}
-        </span>
-        <span className="tabular text-added">+{pull.additions}</span>
-        <span className="tabular text-removed">−{pull.deletions}</span>
-
-        {checks.total > 0 ? (
-          <span
-            className={cn(
-              "flex items-center gap-1",
-              checks.failed > 0 ? "text-negative" : checks.running > 0 || checks.cancelled > 0 ? "text-caution" : "text-added"
-            )}
-          >
-            {checks.failed > 0 ? (
-              <XIcon className="size-2.5" />
-            ) : checks.running > 0 ? (
-              <span className="size-1.5 animate-live rounded-full bg-caution" />
-            ) : checks.cancelled > 0 ? (
-              <CircleSlashIcon className="size-2.5" />
-            ) : (
-              <CheckIcon className="size-2.5" />
-            )}
-            {checks.failed > 0
-              ? `${checks.failed} failing`
-              : checks.running > 0
-                ? `${checks.running} running`
-                : checks.cancelled > 0
-                  ? `${checks.cancelled} cancelled`
-                  : "checks pass"}
-          </span>
-        ) : null}
-
-        {pull.reviewDecision === "approved" ? (
-          <span className="text-added">approved</span>
-        ) : pull.reviewDecision === "changes" ? (
-          <span className="text-caution">changes requested</span>
-        ) : pull.reviewDecision === "required" ? (
-          <span>review needed</span>
-        ) : null}
-
-        {pull.mergeable === "conflicting" ? <span className="text-negative">conflicts</span> : null}
+      <div className="tabular mt-1 flex flex-wrap items-baseline gap-x-2 gap-y-0.5 pl-[22px] text-label text-muted-foreground">
+        <span>#{pull.number} · {open && pull.draft ? "Draft" : pull.state}</span>
+        <span className="max-w-full truncate" title={pull.base}>into {pull.base}</span>
+        <span className="text-added">+{pull.additions}</span>
+        <span className="text-removed">−{pull.deletions}</span>
+        {open && review ? <span>{review}</span> : null}
+        {open && checks.failed ? <span className="text-negative">{checks.failed} failing</span> : null}
+        {open && checks.running ? <span>{checks.running} running</span> : null}
+        {open && checks.cancelled ? <span>{checks.cancelled} cancelled</span> : null}
+        {open && checks.passed > 0 && checks.passed === checks.total ? <span>Checks passed</span> : null}
       </div>
+      {reason ? <p className={cn("mt-1 pl-[22px] text-label font-medium", checks.failed || pull.mergeable === "conflicting" ? "text-negative" : "text-muted-foreground")}>{reason}</p> : null}
     </div>
   )
 }

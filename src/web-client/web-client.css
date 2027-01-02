@@ -1019,7 +1019,7 @@
     flex: none;
     font-size: max(15px, var(--text-ui));
   }
-  .web-live [data-shiver] [data-fin-counts] + span {
+  .web-live [data-shiver]:not([data-compact]) [data-fin-counts] + span {
     @apply sr-only;
   }
   .web-live [data-shiver] .shiver-bar {

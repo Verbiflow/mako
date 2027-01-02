@@ -231,12 +231,12 @@ function AgentRoster({
     return (
       <Blank
         icon={<GitBranchIcon />}
-        title={!provider ? "No live conversation" : "Nothing running alongside"}
+        title={!provider ? "No live conversation" : "No background work"}
         body={
           !provider
             ? "Open a live conversation to follow the agents and background work it starts."
             : !capability || capability.state === "implemented"
-              ? "Subagents, background commands and agents, and monitors this conversation starts appear here with their progress and results."
+              ? "Follow agents, commands and monitors here when this conversation starts them."
               : `${harnessLabel(provider)} does not report its agents to Mako. ${capabilityText(capability)}`
         }
       />
@@ -245,11 +245,11 @@ function AgentRoster({
   const running = agents.filter((agent) => !agent.child && isActiveNativeAgent(agent) && !agent.ambient).length + unnamed
   const finished = agents.filter((agent) => !agent.child && !isActiveNativeAgent(agent)).length
   const summary = waiting || running > 0 || finished > 0 ? (
-    <div className={cn("flex h-7 shrink-0 items-center gap-2 text-label text-faint", apex ? "px-1.5 pl-8" : "px-3.5")}>
+    <div className={cn("flex min-h-8 shrink-0 flex-wrap items-center gap-x-2 gap-y-1 py-1 text-label text-muted-foreground", apex ? "px-1.5 pl-8" : "px-3.5")}>
       {waiting ? (
         <span data-background-summary className="flex min-w-0 items-center gap-1.5 text-muted-foreground">
           <HourglassIcon aria-hidden className="size-3 shrink-0" />
-          <span className="truncate">Waiting on {waiting}</span>
+          <span className="wrap-anywhere">Waiting on {waiting}</span>
         </span>
       ) : running > 0 ? (
         <span className="tabular text-muted-foreground">{running} running</span>
@@ -349,8 +349,8 @@ export const AgentRow = memo(function AgentRow({ agent, conversation, transcript
           {active ? <WorkGlyph work={work} provider={agent.provider} className="size-3.5" /> : <ActivityMark state={marks[agent.state.kind]} />}
         </span>
         <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-          <span className="flex h-5 min-w-0 items-center gap-2">
-            <span className={cn("min-w-0 flex-1 truncate text-ui font-medium text-foreground", work === "command" && !agent.title && "font-mono")}>
+          <span className="flex min-h-5 min-w-0 flex-wrap items-center gap-x-2">
+            <span className={cn("min-w-0 basis-40 grow truncate text-ui font-medium text-foreground", work === "command" && !agent.title && "font-mono")}>
               {agent.title || agent.detail || kind}
             </span>
             <span className={cn("flex shrink-0 items-center gap-1.5 text-label", agent.state.kind === "failed" ? "text-negative" : "text-faint")}>

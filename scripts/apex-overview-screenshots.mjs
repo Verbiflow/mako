@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { spawn } from "node:child_process"
-import { mkdir, writeFile } from "node:fs/promises"
+import { mkdir, realpath, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { capturedPage } from "./lib/test-window.mjs"
@@ -24,7 +24,7 @@ if (process.versions.electron) {
   const { createServer } = await import("vite")
   const { default: electronPath } = await import("electron")
   await mkdir(join(out, "electron"), { recursive: true })
-  const server = await createServer({ server: { host: "127.0.0.1", port, strictPort: true, watch: null } })
+  const server = await createServer({ server: { fs: { allow: [resolve("."), await realpath("node_modules/@fontsource-variable/geist/files")] }, host: "127.0.0.1", port, strictPort: true, watch: null } })
   await server.listen()
   await writeFile(join(out, "electron", "package.json"), JSON.stringify({ name: "mako-apex-overview-screenshots", main: fileURLToPath(import.meta.url) }))
   const env = { ...process.env, MAKO_OVERVIEW_SHOTS: out, MAKO_OVERVIEW_URL: `http://127.0.0.1:${port}/` }
@@ -90,10 +90,13 @@ async function shoot() {
     assert.equal(await evaluate("document.querySelector('[data-side-rail] [aria-selected=true]')?.dataset.surfaceId"), "agents", "the Apex's rail opens on its Overview")
     assert.match(await evaluate("document.querySelector('[data-side-rail] [data-surface-id=agents]').getAttribute('aria-label')"), /^Overview(, \d+ needs? you)?$/, "and its row is named so, with what needs the person")
     await until("document.querySelectorAll('[data-overview-pull]').length === 3", "the tree's three pull requests")
-    assert.deepEqual(await headings(), ["Needs you 3", "On your list 2", "New 1", "In progress 5", "Waiting 3", "Pull requests 3", "Between Apexes 3", "Plan 7", "Rules 3"], `the sections that hold something, in order: Needs you counts Fins, the plan's lines for the person are On your list (${theme})`)
+    assert.deepEqual(await headings(), ["Needs you", "On your list", "In progress", "New", "Waiting", "Pull requests 3"], `decisions precede progress and results (${theme})`)
     assert.equal(await evaluate("document.querySelectorAll('[data-digest-new=failed]').length"), 1, "the fresh failure appears once in New")
     const pulls = await evaluate("[...document.querySelectorAll('[data-overview-pull]')].map((node) => node.innerText.replace(/\\s+/g, ' ').trim())")
-    assert.match(pulls.join(" | "), /#371 .+ Checks passed \| #366 .+ Checks failed \| #368 .+ Checks running/, "each with its number, title and checks, in the roster's order")
+    assert.equal(pulls.length, 3)
+    for (const [index, expected] of [/#371.*Checks passed/, /#366.*Checks failed/, /#368.*Checks running/].entries()) {
+      assert.match(pulls[index], expected, "each pull keeps its checks and number together")
+    }
     assert.match(await evaluate("document.querySelector('[data-overview-section=waiting] [data-child-row]').innerText"), /Waiting on you\/mako#368 checks · 12m/, "a waiting Fin says what it waits on, and for how long")
     assert.equal(await evaluate("document.querySelectorAll('[data-overview-section=needs] [data-fin-answer]').length > 0"), true, "an ask is answered in place")
     const overflow = await evaluate("[...document.querySelectorAll('.companion-panel [data-child-row], .companion-panel [data-overview-pull]')].filter((row) => [...row.querySelectorAll('.truncate')].some((each) => each.getBoundingClientRect().right > row.getBoundingClientRect().right + 0.5)).length")
@@ -148,7 +151,7 @@ async function shoot() {
   // The plain twelve: no Fin waits on a pull request and none failed, so those sections aren't drawn.
   await open("&theme=dark")
   await until("Boolean(document.querySelector('.companion-panel [data-apex-fins]'))", "the twelve's Overview")
-  assert.deepEqual(await headings(), ["Needs you 2", "On your list 2", "New 2", "In progress 5", "Waiting 3", "Between Apexes 3", "Plan 7", "Rules 3"], "the twelve by section")
+  assert.deepEqual(await headings(), ["Needs you", "On your list", "In progress", "New", "Waiting"], "the twelve by section")
   assert.equal(await evaluate("document.querySelectorAll('[data-digest-new=done]').length"), 2, "the two fresh results appear in New")
   await capture("overview-twelve.png", ".companion-panel")
 
