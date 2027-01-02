@@ -31,13 +31,15 @@ function palette(name: string, hue: number, tint: number, accent: number, streng
   }
 }
 
-export const NATURAL_THEMES: readonly Theme[] = [
-  palette("True Black", 0, 0, 0, 0),
+export const TRUE_BLACK = palette("True Black", 0, 0, 0, 0)
+export const EARTH: readonly Theme[] = [
   palette("Abyss", 246, 0.038, 213, 0.132),
   palette("Kelp", 169, 0.03, 162, 0.129),
   palette("Driftwood", 62, 0.018, 47, 0.108),
   palette("Fern", 133, 0.028, 132, 0.138),
   palette("Lagoon", 203, 0.034, 187, 0.125),
+]
+export const EXPRESSIVE: readonly Theme[] = [
   palette("Ink", 257, 0.016, 242, 0.094),
   palette("Dusk", 277, 0.039, 28, 0.124),
   palette("Coral", 14, 0.029, 16, 0.144),

@@ -1,6 +1,6 @@
 import { z } from "zod"
-import { PLACES, placeNamed } from "./places.js"
-import { NATURAL_THEMES } from "./natural-palettes.js"
+import { PLACES } from "./places.js"
+import { EARTH, EXPRESSIVE, TRUE_BLACK } from "./natural-palettes.js"
 
 /**
  * Mako's look as data: a theme is a small set of colour tokens for each of the two modes, laid over the tokens
@@ -46,8 +46,8 @@ export const ThemeNameSchema = z.lazy(() => z.string().trim().min(1).max(40).reg
 export const ThemeSchema = z.lazy(() => z.object({ name: ThemeNameSchema, light: ThemeModeSchema, dark: ThemeModeSchema }).strict())
 export type Theme = z.infer<typeof ThemeSchema>
 
-/** Mako's own palette's name (`MAKO_THEME`), said before the looks that name it. */
-const MAKO_THEME_NAME = "Mako"
+/** Classic keeps its original stored name so every build reads the same card. */
+export const MAKO_THEME = "Mako"
 
 /**
  * A palette as five seeds (`seededTheme`): the neutrals' hue, their chroma in dark and in light, and the accent's hue
@@ -83,37 +83,6 @@ export function seededTheme(name: string, seeds: PaletteSeeds): Theme {
 }
 
 /**
- * What lies behind an empty Thread, by id. The engraving is today's, and the default; moonlit, tide and still recolour
- * or drop it; aurora and swell are their own, drawn by CSS alone. `moves` says one is animated: its motion runs only on
- * the compositor, in steps, and rests whenever the window is hidden, covered or left alone, motion is reduced, the
- * battery is low and draining, the composer has focus, or the empty Thread scrolls out of view (`ocean-scene.tsx`).
- */
-export const BACKGROUNDS = [
-  { id: "engraving", name: "Engraving", moves: true },
-  // Still: its silver light, moving, cost the GPU process two to three times what the warm one does (16% of a core
-  // against 7% on a loaded Mac), for the same scene.
-  { id: "moonlit", name: "Moonlit", moves: false },
-  // Still: its accent's colour is a blend over the art, which the light moving under it would have redrawn every frame
-  // (17% of a core in the GPU process, `npm run audit:desk -- --phases backgrounds`).
-  { id: "tide", name: "Tide", moves: false },
-  { id: "still", name: "Still", moves: false },
-  { id: "aurora", name: "Aurora", moves: true },
-  // Still: its lines are a mask, which the compositor redrew every frame it rolled (12% of a core).
-  { id: "swell", name: "Swell", moves: false },
-  { id: "golden-gate", name: "Golden Gate", moves: false },
-  { id: "fjord", name: "Fjord", moves: false },
-  { id: "isles", name: "Isles", moves: false },
-] as const
-export type BackgroundId = (typeof BACKGROUNDS)[number]["id"]
-const DEFAULT_BACKGROUND: BackgroundId = "engraving"
-const BackgroundSchema = z.lazy(() => z.enum(BACKGROUNDS.map(({ id }) => id)))
-
-/** The background `appearance` names, today's engraving for none or one this build doesn't know. */
-export function appearanceBackground(appearance: { background?: string } | null | undefined): BackgroundId {
-  return BACKGROUNDS.find((background) => background.id === appearance?.background)?.id ?? DEFAULT_BACKGROUND
-}
-
-/**
  * Glass shows the window's background through the title bar and both rails and dims it behind the conversation.
  * Solid keeps the shell and reading surface opaque. Reduce transparency defaults to Solid. A palette that fails
  * `glassHolds` always uses Solid.
@@ -136,47 +105,24 @@ export function sidebarWorn(sidebar: SidebarLook, glassAllowed: boolean): Sideba
   return sidebar === "glass" && !glassAllowed ? "solid" : sidebar
 }
 
-/**
- * The themes the person picks from in one go: a palette with the background that suits it, the chrome glass. Mako's
- * comes first and is the default, today's palette and engraving. The background and the chrome can each be changed
- * on their own after (Settings › Appearance › Customize).
- */
-export const LOOKS = [
-  { name: MAKO_THEME_NAME, theme: MAKO_THEME_NAME, background: "engraving", sidebar: "glass" },
-  { name: "Abyss", theme: "Abyss", background: "tide", sidebar: "glass" },
-  { name: "Kelp", theme: "Kelp", background: "swell", sidebar: "glass" },
-  { name: "Driftwood", theme: "Driftwood", background: "engraving", sidebar: "glass" },
-  { name: "Ink", theme: "Ink", background: "still", sidebar: "glass" },
-  { name: "Dusk", theme: "Dusk", background: "aurora", sidebar: "glass" },
-  { name: "Coral", theme: "Coral", background: "golden-gate", sidebar: "glass" },
-  { name: "Lagoon", theme: "Lagoon", background: "tide", sidebar: "glass" },
-  { name: "Iris", theme: "Iris", background: "aurora", sidebar: "glass" },
-  { name: "Honey", theme: "Honey", background: "engraving", sidebar: "glass" },
-  { name: "Fern", theme: "Fern", background: "fjord", sidebar: "glass" },
-  { name: "Orchid", theme: "Orchid", background: "isles", sidebar: "glass" },
-  ...["True Black", ...PLACES.map((place) => place.name)].map((name) => ({ name, theme: name, background: "still" as const, sidebar: "glass" as const })),
-] as const satisfies readonly { name: string; theme: string; background: BackgroundId; sidebar: SidebarLook }[]
-export type Look = (typeof LOOKS)[number]
-
-/** The look of that name, whatever its case. */
-export function lookNamed(name: string): Look | undefined {
-  const lower = name.trim().toLowerCase()
-  return LOOKS.find((look) => look.name.toLowerCase() === lower)
-}
-
 /** A choice of palette and background, as the person or an agent made it. */
 export const ART_STYLES = ["cinematic", "painted", "woodblock"] as const
 export type ArtStyle = (typeof ART_STYLES)[number]
 
+// Older clients send a separate background, including in Undo. Consume it once when
+// reading the preference. Only a deliberate edit writes the canonical choice back.
 const choiceFields = () => ({
   theme: z.string().min(1).max(40),
   custom: ThemeSchema.optional(),
-  background: BackgroundSchema.optional(),
+  background: z.enum(["engraving", "moonlit", "tide", "still", "aurora", "swell", "golden-gate", "fjord", "isles"]).optional(),
   sidebar: SidebarSchema.optional(),
   style: z.enum(ART_STYLES).optional(),
   motion: z.boolean().optional(),
 })
-const ChoiceSchema = z.lazy(() => z.object(choiceFields()).strict())
+function currentChoice<T extends { background?: string; style?: ArtStyle }>({ background, ...choice }: T) {
+  return background ? { ...choice, style: choice.style ?? "cinematic" } : choice
+}
+const ChoiceSchema = z.lazy(() => z.object(choiceFields()).strict().transform(currentChoice))
 
 /**
  * Who changed the look last when it wasn't the person: the Thread whose agent did, and what was in effect before, which
@@ -192,38 +138,12 @@ const AppearanceBySchema = z.lazy(() => z.object({
  * The `appearance` preference: the palette in effect, by name, with its tokens when it isn't a built-in one, and the
  * background behind an empty Thread.
  */
-export const AppearanceSchema = z.lazy(() => z.object({ ...choiceFields(), by: AppearanceBySchema.optional() }).strict())
+export const AppearanceSchema = z.lazy(() => z.object({ ...choiceFields(), by: AppearanceBySchema.optional() }).strict().transform(currentChoice))
 export type Appearance = z.infer<typeof AppearanceSchema>
 
 /** How many palettes the person keeps by name. */
 export const SAVED_THEMES_MAX = 8
 export const SavedThemesSchema = z.lazy(() => z.array(ThemeSchema).max(SAVED_THEMES_MAX))
-
-/** Mako's own palette: no override. Its tokens here are `index.css`'s, for swatches and for a theme built on it. */
-export const MAKO_THEME = MAKO_THEME_NAME
-
-/**
- * The built-in palettes, each but Mako's five seeds (`seededTheme`). Mako's mirrors `index.css` exactly
- * (`scripts/test-appearance.ts` holds them equal) and is never written to the page.
- */
-export const PALETTE_SEEDS = {
-  /** Cool blue-black water. */
-  Abyss: { neutralHue: 250, neutralChroma: 0.018, neutralChromaLight: 0.004, accentHue: 222, accentChroma: 0.085 },
-  /** Green-grey, sea glass. */
-  Kelp: { neutralHue: 165, neutralChroma: 0.01, neutralChromaLight: 0.004, accentHue: 192, accentChroma: 0.07 },
-  /** Sand paper, sepia night. */
-  Driftwood: { neutralHue: 70, neutralChroma: 0.016, neutralChromaLight: 0.01, accentHue: 245, accentChroma: 0.07 },
-  /** Untinted greys. */
-  Ink: { neutralHue: 0, neutralChroma: 0, neutralChromaLight: 0, accentHue: 245, accentChroma: 0.08 },
-  /** A faint violet cast, an ice accent. */
-  Dusk: { neutralHue: 300, neutralChroma: 0.016, neutralChromaLight: 0.004, accentHue: 232, accentChroma: 0.07 },
-  Coral: { neutralHue: 16, neutralChroma: 0.032, neutralChromaLight: 0.018, accentHue: 26, accentChroma: 0.148 },
-  Lagoon: { neutralHue: 213, neutralChroma: 0.035, neutralChromaLight: 0.018, accentHue: 165, accentChroma: 0.125 },
-  Iris: { neutralHue: 277, neutralChroma: 0.04, neutralChromaLight: 0.019, accentHue: 301, accentChroma: 0.145 },
-  Honey: { neutralHue: 76, neutralChroma: 0.029, neutralChromaLight: 0.02, accentHue: 66, accentChroma: 0.14 },
-  Fern: { neutralHue: 146, neutralChroma: 0.026, neutralChromaLight: 0.019, accentHue: 134, accentChroma: 0.13 },
-  Orchid: { neutralHue: 324, neutralChroma: 0.034, neutralChromaLight: 0.017, accentHue: 348, accentChroma: 0.15 },
-} as const satisfies Record<string, PaletteSeeds>
 
 function waterfrontTheme({ name, night, day, glow, ink }: (typeof PLACES)[number]): Theme {
   return {
@@ -243,22 +163,26 @@ function waterfrontTheme({ name, night, day, glow, ink }: (typeof PLACES)[number
   }
 }
 
-export const BUILT_IN_THEMES: readonly Theme[] = [
-  {
-    name: MAKO_THEME,
-    dark: {
-      background: "oklch(0.175 0.009 50)", surface: "oklch(0.222 0.006 50)", raised: "oklch(0.268 0.008 50)", popover: "oklch(0.238 0.007 50)",
-      text: "oklch(0.93 0.01 60)", muted: "oklch(0.722 0.008 58)", faint: "oklch(0.61 0.007 55)", accent: "oklch(0.74 0.08 245)",
-    },
-    light: {
-      background: "oklch(0.938 0.001 45)", surface: "oklch(0.992 0.001 60)", raised: "oklch(0.955 0.001 50)", popover: "oklch(0.996 0.001 60)",
-      text: "oklch(0.205 0.002 40)", muted: "oklch(0.44 0.002 45)", faint: "oklch(0.59 0.002 45)", accent: "oklch(0.5 0.09 248)",
-    },
+const classic: Theme = {
+  name: MAKO_THEME,
+  dark: {
+    background: "oklch(0.175 0.009 50)", surface: "oklch(0.222 0.006 50)", raised: "oklch(0.268 0.008 50)", popover: "oklch(0.238 0.007 50)",
+    text: "oklch(0.93 0.01 60)", muted: "oklch(0.722 0.008 58)", faint: "oklch(0.61 0.007 55)", accent: "oklch(0.74 0.08 245)",
   },
-  ...NATURAL_THEMES.filter((theme) => theme.name === "True Black"),
-  ...PLACES.map(waterfrontTheme),
-  ...Object.entries(PALETTE_SEEDS).map(([name, seeds]) => seededTheme(name, seeds)),
-]
+  light: {
+    background: "oklch(0.938 0.001 45)", surface: "oklch(0.992 0.001 60)", raised: "oklch(0.955 0.001 50)", popover: "oklch(0.996 0.001 60)",
+    text: "oklch(0.205 0.002 40)", muted: "oklch(0.44 0.002 45)", faint: "oklch(0.59 0.002 45)", accent: "oklch(0.5 0.09 248)",
+  },
+}
+
+/** The picker and the agent choose from the same cards, in display order. */
+export const THEME_COLLECTIONS = {
+  Core: [classic, TRUE_BLACK],
+  Earth: EARTH,
+  Places: PLACES.map(waterfrontTheme),
+  Expressive: EXPRESSIVE,
+} satisfies Record<string, readonly Theme[]>
+export const BUILT_IN_THEMES: readonly Theme[] = Object.values(THEME_COLLECTIONS).flat()
 
 /** The built-in palette of that name, whatever its case. */
 export function builtInTheme(name: string): Theme | undefined {
@@ -272,16 +196,11 @@ export function appearanceTheme(appearance: Appearance | undefined): Theme | und
   // A palette saved before a built-in took its name still owns its colours.
   if (appearance.custom) return appearance.custom
   const builtIn = builtInTheme(appearance.theme)
-  if (artStyle(appearance) && builtIn?.name !== MAKO_THEME) return NATURAL_THEMES.find((theme) => theme.name === builtIn?.name) ?? builtIn
   return builtIn?.name === MAKO_THEME ? undefined : builtIn
 }
 
-/** A saved background always wins. Older choices continue to wear their original palette and engraving. */
-export function artStyle(appearance: Appearance | null | undefined): ArtStyle | undefined {
-  if (!appearance || appearance.background) return undefined
-  const name = appearanceName(appearance)
-  if (!appearance.custom && (placeNamed(name) || name === "True Black")) return appearance.style ?? "cinematic"
-  return appearance.style
+export function artStyle(appearance: Appearance | null | undefined): ArtStyle {
+  return appearance?.style ?? "cinematic"
 }
 
 /** The palette's name as the picker and an agent read it: Mako's when nothing is chosen. */
@@ -417,7 +336,7 @@ function modeCss(mode: ThemeMode, dark: boolean): string {
   return tokens.map(([name, value]) => `${name}:${value}`).join(";")
 }
 
-/** The inks that can meet in the window, as painted by `.window-backdrop` in index.css. */
+/** Conservative contrast bounds for artwork behind the reading surfaces. */
 export const GLASS = {
   dark: { ink: 0.2, lightness: 0.32 },
   light: { ink: 0.11, lightness: 0.866, faintBoost: 0.11 },

@@ -3,8 +3,7 @@ import { machineCall, NOT_THE_PERSON } from "../base/host-client.js"
 import type { MethodTable } from "../base/methods.js"
 import type { AgentCaller } from "../contracts/agents.js"
 import type { JsonValue } from "../contracts/json.js"
-import { placeNamed } from "../contracts/places.js"
-import { artStyle, appearanceTheme, appearanceBackground, appearanceName, appearanceSidebar, BACKGROUNDS, LOOKS, lookNamed, SIDEBARS, builtInTheme, BUILT_IN_THEMES, MAKO_THEME, PaletteSeedsSchema, SAVED_THEMES_MAX, seededTheme, ThemeModeSchema, ThemeNameSchema, themeProblems, type Appearance, type Theme } from "../contracts/appearance.js"
+import { artStyle, appearanceTheme, appearanceName, appearanceSidebar, ART_STYLES, SIDEBARS, builtInTheme, BUILT_IN_THEMES, MAKO_THEME, PaletteSeedsSchema, SAVED_THEMES_MAX, seededTheme, ThemeModeSchema, ThemeNameSchema, themeProblems, type Appearance, type Theme } from "../contracts/appearance.js"
 import { readPreference } from "../contracts/preferences.js"
 import type { AppearanceResult, AppearanceSetInput } from "../contracts/thread-tools.js"
 
@@ -46,10 +45,10 @@ export class AppearanceTool {
       outcome: "read",
       mode: readPreference("theme", values.theme) ?? "system",
       theme: current.name,
-      background: artStyle(appearance) ?? appearanceBackground(appearance),
+      background: artStyle(appearance),
       sidebar: appearanceSidebar(appearance),
-      looks: LOOKS.map((look) => look.name),
-      backgrounds: BACKGROUNDS.map((background) => background.id),
+      looks: BUILT_IN_THEMES.map((theme) => theme.name),
+      backgrounds: [...ART_STYLES],
       ...(appearance?.by && { setBy: appearance.by.thread === own ? "this Thread" : appearance.by.title || "a Thread" }),
       tokens: tokensOf(appearanceTheme(appearance) ?? current),
       themes: [
@@ -67,16 +66,14 @@ export class AppearanceTool {
     const values = await this.#values()
     const appearance = readPreference("appearance", values.appearance)
     const saved = readPreference("appearance.saved", values["appearance.saved"]) ?? []
-    const look = input.look === undefined ? undefined : lookNamed(input.look)
-    if (input.look !== undefined && !look) return { refused: "invalid", why: `There's no look called ${input.look}: ${LOOKS.map((each) => each.name).join(", ")}.` }
-    const scene = look && (placeNamed(look.name) || look.name === "True Black")
-    const askedBackground = input.background ?? (scene ? undefined : look?.background)
-    const background = askedBackground === undefined ? (scene ? undefined : appearance?.background) : BACKGROUNDS.find((each) => each.id === askedBackground.trim().toLowerCase())?.id
-    if (!background && askedBackground !== undefined) return { refused: "invalid", why: `There's no background called ${askedBackground}: ${BACKGROUNDS.map((each) => each.id).join(", ")}.` }
-    const askedSidebar = input.sidebar ?? look?.sidebar
+    const look = input.look === undefined ? undefined : builtInTheme(input.look)
+    if (input.look !== undefined && !look) return { refused: "invalid", why: `There's no look called ${input.look}: ${BUILT_IN_THEMES.map((theme) => theme.name).join(", ")}.` }
+    const style = input.background === undefined ? artStyle(appearance) : ART_STYLES.find((each) => each === input.background?.trim().toLowerCase())
+    if (!style) return { refused: "invalid", why: `Choose an art style from ${ART_STYLES.join(", ")}.` }
+    const askedSidebar = input.sidebar ?? (look ? "glass" : undefined)
     const sidebar = askedSidebar === undefined ? appearance?.sidebar : SIDEBARS.find((each) => each === askedSidebar.trim().toLowerCase())
     if (!sidebar && askedSidebar !== undefined) return { refused: "invalid", why: `A sidebar is ${SIDEBARS.join(", ")}.` }
-    const themeName = input.theme ?? look?.theme
+    const themeName = input.theme ?? look?.name
     const chosen = input.custom !== undefined ? this.#custom(input, appearance, saved) : themeName !== undefined ? this.#named(themeName, saved) : this.#current(appearance, saved)
     if ("refused" in chosen) return chosen
     const problems = themeProblems(chosen)
@@ -88,10 +85,9 @@ export class AppearanceTool {
     const title = own ? (this.#deps.titleOf(own) ?? "").slice(0, 120) : ""
     const next: Appearance = {
       theme: chosen.name,
-      ...(appearance?.style && { style: appearance.style }),
+      style,
       ...(appearance?.motion !== undefined && { motion: appearance.motion }),
       ...(!builtIn && { custom: chosen }),
-      ...(background && { background }),
       ...(sidebar && { sidebar }),
       ...(own && { by: { thread: own, title, previous: appearance?.by ? appearance.by.previous : previous } }),
     }
@@ -104,7 +100,7 @@ export class AppearanceTool {
     } catch (error) {
       return { refused: "failed", why: error instanceof Error ? error.message : String(error) }
     }
-    return { outcome: "set", theme: chosen.name, background: artStyle(next) ?? appearanceBackground(next), sidebar: sidebar ?? appearanceSidebar(undefined), ...(input.custom !== undefined && input.save && { saved: true as const }), next: "Live now in every window the person has open; they can Undo it in one click." }
+    return { outcome: "set", theme: chosen.name, background: artStyle(next), sidebar: sidebar ?? appearanceSidebar(undefined), ...(input.custom !== undefined && input.save && { saved: true as const }), next: "Live now in every window the person has open; they can Undo it in one click." }
   }
 
   async #values(): Promise<Record<string, JsonValue>> {
