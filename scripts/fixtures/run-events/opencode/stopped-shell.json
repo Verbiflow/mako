@@ -46,7 +46,7 @@
    "run": "thread-run",
    "turn": "request-1",
    "type": "ask.opened",
-   "ask": "approval-ses_d5496a4bfffeftYhaKqUsG92fj:call_1",
+   "ask": "approval-ses_d29572c60ffeLVpVXIqBWC9xaM:call_1",
    "kind": "approval",
    "title": "shell",
    "options": [
@@ -74,7 +74,7 @@
    "waiting": {
     "on": "answer",
     "detail": "shell",
-    "ask": "approval-ses_d5496a4bfffeftYhaKqUsG92fj:call_1"
+    "ask": "approval-ses_d29572c60ffeLVpVXIqBWC9xaM:call_1"
    }
   },
   {
@@ -94,7 +94,7 @@
    "run": "thread-run",
    "turn": "request-1",
    "type": "tool.started",
-   "tool": "ses_d5496a4bfffeftYhaKqUsG92fj:call_1",
+   "tool": "ses_d29572c60ffeLVpVXIqBWC9xaM:call_1",
    "name": "shell",
    "kind": "shell",
    "title": "shell",
@@ -107,7 +107,7 @@
    "run": "thread-run",
    "turn": "request-1",
    "type": "ask.closed",
-   "ask": "approval-ses_d5496a4bfffeftYhaKqUsG92fj:call_1",
+   "ask": "approval-ses_d29572c60ffeLVpVXIqBWC9xaM:call_1",
    "outcome": "answered"
   },
   {
@@ -126,7 +126,7 @@
    "run": "thread-run",
    "turn": "request-1",
    "type": "tool.completed",
-   "tool": "ses_d5496a4bfffeftYhaKqUsG92fj:call_1",
+   "tool": "ses_d29572c60ffeLVpVXIqBWC9xaM:call_1",
    "name": "shell",
    "kind": "shell",
    "title": "tail -f notes.md",
@@ -142,7 +142,7 @@
    "type": "turn.completed",
    "outcome": "completed",
    "spend": {
-    "usd": 0.0028,
+    "usd": 0.0056,
     "estimated": false,
     "harness": "opencode",
     "tokens": {
@@ -163,7 +163,7 @@
    "outcome": "completed",
    "reply": "Following notes.md.",
    "spend": {
-    "usd": 0.0028,
+    "usd": 0.0056,
     "estimated": false
    }
   },

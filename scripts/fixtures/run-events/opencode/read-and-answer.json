@@ -56,7 +56,7 @@
    "run": "thread-run",
    "turn": "request-1",
    "type": "tool.started",
-   "tool": "ses_d54985caaffeD6ove7I2z2mS58:call_1",
+   "tool": "ses_d2958eb79ffebdlOmaFZwgEMVy:call_1",
    "name": "read",
    "kind": "read",
    "title": "read",
@@ -69,7 +69,7 @@
    "run": "thread-run",
    "turn": "request-1",
    "type": "tool.completed",
-   "tool": "ses_d54985caaffeD6ove7I2z2mS58:call_1",
+   "tool": "ses_d2958eb79ffebdlOmaFZwgEMVy:call_1",
    "name": "read",
    "kind": "read",
    "title": "/tmp/mako-pair/project/notes.md",
@@ -115,7 +115,7 @@
    "type": "turn.completed",
    "outcome": "completed",
    "spend": {
-    "usd": 0.0056,
+    "usd": 0.0112,
     "estimated": false,
     "harness": "opencode",
     "tokens": {
@@ -136,7 +136,7 @@
    "outcome": "completed",
    "reply": "The notes say the release ships on Friday, after QA signs off on Thursday.",
    "spend": {
-    "usd": 0.0056,
+    "usd": 0.0112,
     "estimated": false
    }
   },

@@ -1,7 +1,7 @@
 {
   "harness": "opencode",
-  "version": "2.6.7",
-  "on": "2026-12-25",
+  "version": "2.7.0",
+  "on": "2027-01-02",
   "searched": "opencode.exe",
   "probed": 2,
   "missing": [],

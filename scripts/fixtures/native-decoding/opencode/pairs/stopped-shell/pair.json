@@ -1,13 +1,13 @@
 {
   "harness": "opencode",
   "native": {
-    "version": "2.6.7"
+    "version": "2.7.0"
   },
   "about": "Run `tail -f notes.md` in the shell. A long shell command the person stops while it runs.",
   "stores": [
     {
       "reader": "opencode",
-      "path": ".local/share/opencode/opencode.db#v2:ses_d5496a4bfffeftYhaKqUsG92fj",
+      "path": ".local/share/opencode/opencode.db#v2:ses_d29572c60ffeLVpVXIqBWC9xaM",
       "known": [
         {
           "side": "+",
