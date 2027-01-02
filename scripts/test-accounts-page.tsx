@@ -130,14 +130,13 @@ const base = { renewable: true, several: true, inUseShort: false, switching: fal
   assert.match(checkedModelsWords([], false), /reaches no models/)
 }
 
-// The browser's and phone's rows: the same ends, from the account's latest readings.
+// The target's catalog determines the available actions even when several labels are identical.
 {
-  const reading = (usedPercent: number) => ({ harness: "codex", account: "team@example.com", readAt: now, windows: [{ usedPercent, windowMinutes: 300, resetsAt: now + hour }] })
-  assert.deepEqual(webRowEnd({ name: "team", label: "team@example.com", active: true }, true, reading(100), now), { kind: "out", until: now + hour })
-  assert.deepEqual(webRowEnd({ name: "team", label: "team@example.com", active: true }, true, reading(40), now), { kind: "resets", at: now + hour })
-  assert.deepEqual(webRowEnd({ name: "team", label: "team@example.com", active: false }, true, reading(40), now), { kind: "use" })
-  assert.deepEqual(webRowEnd({ name: "team", label: "team@example.com", active: false }, false, undefined, now), { kind: "quiet" })
-  assert.deepEqual(webRowEnd({ name: "work", label: "work@example.com", active: false, signedOut: true }, true, undefined, now), { kind: "signed-out" }, "one signed out there isn't offered")
+  const row = { name: "team", label: "team@example.com", active: true }
+  assert.deepEqual(webRowEnd(row, true), { kind: "quiet" })
+  assert.deepEqual(webRowEnd({ ...row, active: false }, true), { kind: "use" })
+  assert.deepEqual(webRowEnd({ ...row, active: false }, false), { kind: "quiet" })
+  assert.deepEqual(webRowEnd({ ...row, active: false, signedOut: true }, true), { kind: "signed-out" })
   assert.deepEqual([meterName({ windowMinutes: 300 }), meterName({ windowMinutes: 10_080 }), meterName({ windowMinutes: 10_080, scope: "Opus" })], ["5h", "Week", "Opus"])
 }
 

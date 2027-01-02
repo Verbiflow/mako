@@ -8,25 +8,26 @@ import "../web-client/style.css"
 
 /**
  * The phone's Settings › Usage screen (`UsageFrame` around `UsageScreen`) from what the account holds with every Mac asleep: two places' digests,
- * three Claude accounts (one held out by its spent weekly, one read an hour ago), two Codex accounts and a Cursor one.
+ * with recent device observations and an older machine digest whose spend remains.
  * `?theme=light` the light theme, `?mode=none` an account nothing has reported to, `?mode=fail` a read that failed.
  */
 
 const search = new URLSearchParams(location.search)
 applyTheme(search.get("theme") === "light" ? "light" : "dark")
 const now = Date.now()
+const access = Symbol()
 const mode = search.get("mode")
 const read: UsageRead = mode === "fail"
   ? { kind: "failed", why: "The account couldn't be reached." }
   : mode === "none"
-    ? { kind: "read", answer: { places: [] }, at: now }
-    : { kind: "read", answer: phoneUsageAnswer(now), at: now }
+    ? { kind: "read", answer: { places: [] }, at: now, access }
+    : { kind: "read", answer: phoneUsageAnswer(now), at: now, access }
 
 createRoot(document.getElementById("root")!).render(
   <TooltipProvider>
     <div className="flex h-dvh flex-col" data-phone-usage>
       <UsageFrame onBack={() => undefined}>
-        <UsageScreen read={read} />
+        <UsageScreen access={access} read={read} />
       </UsageFrame>
     </div>
   </TooltipProvider>
