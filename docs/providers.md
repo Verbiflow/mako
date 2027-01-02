@@ -3846,8 +3846,9 @@ together; `npx tsx scripts/prove-opencode-first-starts-live.ts --opencode <openc
 ## Starting a Fin only with evidence
 
 Use `agents_start.after` for finish order. Add `requires` when a specific
-receipt must also exist. Every named Fin must finish successfully and every
-requirement must hold together. Both fields work in the same start. This
+receipt must also exist. Every requirement must hold together. A named
+test run can release a step while its Fin still works. All other requirements
+wait for successful completion. Both fields work in the same start. This
 example starts the release notes once the reviewer's exact question has been
 answered with “Ship” by the person and the publisher's change has merged.
 
@@ -3870,6 +3871,24 @@ The Apex passes the exact `ask` ID and option label to `agents_answer`.
 Free text in the desk (even when it repeats the label),
 a different question, a superseded report or an old receipt without a
 recorded selection cannot release the start.
+
+For example, a Fin running tests can give up the simulator before it writes
+its review. Queue the next Fin with this requirement.
+
+```json
+{ "requires": [{ "kind": "test-run", "fin": "layout", "clientKey": "release-7", "ref": "simulator-7" }] }
+```
+
+Once it has released the simulator, layout calls `agents_report` with
+`clientKey: "release-7"`, status `progress` or `done`, and a `test-run` artifact
+whose ref is `simulator-7`. Use a fresh pair for each run. A later report
+doesn't erase the receipt, so a step added later can use the same evidence.
+The next brief carries only that artifact's kind, ref, label and producer
+from the release. A report is a declaration. Mako checks neither test
+success nor resource availability. It doesn't run a script, reserve a device
+or grant access. Each matching start is independent, so queue one successor
+per exclusive slot. Keep the existing `after` requirement as well if the
+producer needs to finish before that successor starts.
 
 For artifacts, use `{"fin":"build","kind":"commit","revision":"<40 lowercase hex digits>"}`
 or `{"fin":"build","kind":"file","ref":"summary.json","sha256":"<64 lowercase hex digits>"}`.

@@ -1560,6 +1560,12 @@ const inputs = {
           .array(
             z.union([
               z.object({
+                kind: z.literal("test-run"),
+                fin: z.string(),
+                clientKey: z.string(),
+                ref: z.string(),
+              }),
+              z.object({
                 kind: z.literal("decision"),
                 fin: z.string(),
                 report: z.string(),

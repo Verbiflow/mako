@@ -28,6 +28,7 @@ let advance = 0
 let reads = 0
 let reading: PullReading | null = { state: "open", head: revision, checks: [], reviews: [], url }
 let paused: Promise<PullReading | null> | undefined
+const handed = Promise.withResolvers<void>()
 let running = Promise.withResolvers<void>()
 const world = new AgentsWorld({
   root, holdMs: 0, now: () => Date.now() + advance,
@@ -38,6 +39,7 @@ const world = new AgentsWorld({
     return paused ?? reading
   },
   script: async turn => {
+    if (turn.text.includes("You're fin:next-run,")) handed.resolve()
     if (turn.text.includes("Await release")) {
       running.resolve()
       await turn.world.hold(turn.conversation)
@@ -52,9 +54,9 @@ try {
   const launches = (name: string) => world.prompts.filter(p => p.text.includes(`You're fin:${name},`)).length
   const settle = () => world.settle(200, 15_000, "ignore")
   const count = (name: string, expected: number) => assert.equal(launches(name), expected, name)
-  const producer = async (name: string, harness = "claude") => {
+  const producer = async (name: string, harness = "claude", touches?: string[]) => {
     running = Promise.withResolvers<void>()
-    const fin = kept(await start(name, undefined, { harness, brief: { objective: "Await release" } }))
+    const fin = kept(await start(name, undefined, { harness, touches, brief: { objective: "Await release" } }))
     assert.ok(fin.conversation)
     await running.promise
     return fin.conversation
@@ -65,6 +67,52 @@ try {
     world.release(id)
     await settle()
   }
+
+  const bench = await producer("bench", "claude", ["lab.ts"])
+  const needRun = { kind: "test-run", fin: "bench", clientKey: "round-7", ref: "lab-7" } as const
+  const args = { clientKey: "next-run", brief: { objective: "Measure" }, requires: [needRun] }
+  assert.deepEqual(startSchema.parse(args), args)
+  assert.match(kept(await start("next-run", [needRun])).why!, /lab-7/)
+  const collision = await start("collision", [needRun], { touches: ["lab.ts"] })
+  assert.ok("refused" in collision && collision.why.includes("lab.ts"), "progress never waives overlap checks")
+  kept(await start("after-both", [needRun], { after: ["bench"], touches: ["lab.ts"] }))
+  kept(await start("withdrawn", [needRun]))
+  kept(await world.agents.stop(apex.caller, { child: "withdrawn", reason: "No longer needed" }))
+  const release = {
+    status: "progress" as const, clientKey: "round-7", summary: "Finished the three checks.",
+    artifacts: [
+      { kind: "test-run" as const, ref: "lab-7", label: "Replay" },
+      { kind: "screenshot" as const, ref: "paired.jpg" },
+      { kind: "link" as const, ref: "https://example.com/network" },
+    ],
+  }
+  const signal = (clientKey: string) => world.agents.report(world.caller(bench), { ...release, clientKey })
+  kept(await signal("other"))
+  count("next-run", 0)
+  const before = world.prompts.length
+  const sent = kept(await signal(release.clientKey))
+  assert.equal(sent.delivered, "none")
+  assert.equal(kept(await signal(release.clientKey)).id, sent.id)
+  await handed.promise
+  count("next-run", 1)
+  count("withdrawn", 0)
+  count("after-both", 0)
+  const prompts = world.prompts.slice(before)
+  assert.equal(prompts.length, 1, "only the next Fin, no coordinating turn")
+  assert.match(prompts[0]!.text, /"kind":"test-run","ref":"lab-7","label":"Replay"/)
+  assert.doesNotMatch(prompts[0]!.text, /paired.jpg|example.com\/network/)
+  console.log("one named test run launches only the matching Fin with no relay")
+  kept(await signal("later"))
+  await result(bench)
+  count("after-both", 1)
+  await world.restart()
+  kept(await start("late-run", [needRun]))
+  assert.ok(kept(await start("next-run", [needRun])).deduped)
+  assert.ok("refused" in await start("mismatch", [{ ...needRun, ref: "paired.jpg" }]))
+  await settle()
+  count("next-run", 1)
+  count("withdrawn", 0)
+  count("late-run", 1)
 
   for (const harness of STARTABLE) {
     const name = "source-" + harness
@@ -111,6 +159,9 @@ try {
   const id = await producer("build")
   const stranger = await world.apex("claude", "full")
   assert.ok("refused" in await world.agents.start(stranger.caller, { brief: { objective: "Wrong scope" }, clientKey: "foreign", cwd: root, requires: [commit(world.store.journalPlacement(id)!.thread)] }))
+  assert.ok("refused" in await world.agents.start(stranger.caller, { brief: { objective: "Other Thread" }, clientKey: "cross", cwd: root,
+    requires: [{ ...needRun, fin: world.store.journalPlacement(bench)!.thread }] }))
+  assert.ok("refused" in await start("remote-run", [needRun], { place: "cloud" }))
   assert.ok("refused" in await start("remote", [commit("build")], { place: "cloud" }))
   for (const invalid of [[commit("missing")], [commit("cycle")], [{ ...commit("build"), revision: "abc" }], [{ ...merge("build"), url: url + "?head=other" }], [merge("build"), { ...merge("build"), head: other }]]) {
     assert.ok("refused" in await start("cycle", invalid))
@@ -125,14 +176,24 @@ try {
   assert.ok("refused" in await start("obsolete", [commit("build")]), "an impossible requirement is refused before queueing")
   const pull = [merge("build")]
   kept(await start("merged", pull))
-  kept(await start("also", pull))
+  // The named progress receipt is durable, but the other prerequisite is still outstanding.
+  kept(await start("also", [...pull, needRun]))
+  const queuedRun = async () => {
+    count("also", 0)
+    assert.deepEqual(kept(await world.agents.read(apex.caller, { child: "also" })).requires, [...pull, needRun])
+  }
   assert.ok(kept(await world.agents.read(apex.caller, { child: "merged" })).text.includes("example/repo#14"))
   await world.agents.pulls.tick()
   assert.equal(reads, 1, "one GitHub reading serves both dependents")
   count("merged", 0)
   advance += FINISHED_CLOSE_MS + 60_000
   assert.ok(!(await world.agents.closeFinished()).includes(world.store.journalPlacement(id)!.thread), "waiting for evidence keeps the source open")
+  await queuedRun()
+  await world.settle() // Deliver earlier refusal notices before measuring recovery.
+  const recovery = world.prompts.length
+  const steers = world.steers.length
   await world.restart()
+  await queuedRun()
   reading = { ...reading, state: "merged" }
   await world.agents.pulls.tick()
   await settle()
@@ -142,7 +203,13 @@ try {
   await settle()
   for (const use of ["merged", "also"]) count(use, 1)
   count("wrong", 0)
-  console.log("ordinary after, scope, revision mismatch, coalesced pull reads and restart")
+  const recovered = world.prompts.slice(recovery)
+  assert.equal(recovered.length, 2, "only the two queued starts, no relay turn across either restart")
+  assert.equal(world.steers.length, steers)
+  const withRun = recovered.filter(prompt => prompt.text.includes('"ref":"lab-7"'))
+  assert.equal(withRun.length, 1, "only the dependent that required the retained run receives it")
+  assert.match(withRun[0]!.text, /You're fin:also,/)
+  console.log("ordinary after, scope, revision mismatch, coalesced pull reads and queued test run across two restarts")
 
   for (const [name, change] of [["stale", { head: other }], ["redirect", { url: url + "1" }], ["closed", { state: "closed" }], ["unknown", { head: undefined }]] as const) {
     reading = { state: "merged", url, head: revision, checks: [], reviews: [], ...change }
