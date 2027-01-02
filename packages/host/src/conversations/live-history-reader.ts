@@ -19,7 +19,7 @@ import { retainedPreview, toolImages } from "./tool-images.js"
 import { answerMedia, type ServedAnswer } from "../media/index.js"
 import { writtenMaskVersion, type WrittenMask } from "../base/written-mask.js"
 import { markPrefix, prefixGap, VIEWS_PER_CONVERSATION } from "./peer-history-prefix.js"
-import { pagedOf, pagedWeight } from "./paged-entries.js"
+import { pagedOf, pagedWeight, withPageReads } from "./paged-entries.js"
 import { PromptIndexes, type NativeEntry, type NativePage } from "./prompt-index.js"
 
 const NATIVE_CHANGED = "The native history changed since this capture. Open the current conversation before loading earlier messages."
@@ -415,7 +415,7 @@ export class LiveHistoryReader {
     }
     this.touchView(token, view, passive)
     if (!held) this.added(view)
-    const captured = historyCapture(token, view.snapshot, this.versions, from, this.pageBlocks(view))
+    const captured = withPageReads(() => historyCapture(token, view.snapshot, this.versions, from, this.pageBlocks(view)))
     const history = captured.history
     if (!history || view.cold?.requestBoundary === undefined) return captured
     const earlier = shownRequests(view.cold.earlierPrompts(history.blockStart, history.blockEnd))
@@ -635,8 +635,9 @@ export class LiveHistoryReader {
             this.reweigh(view)
           }
         }
-        value = input.kind === "range" ? historyRange(input.token, view.snapshot, input.from, input.to, this.versions, this.pageBlocks(view))
-          : historyPage(input.token, view.snapshot, input.before, this.versions, this.pageBlocks(view), input.receiptPrefix)
+        value = withPageReads(() => input.kind === "range"
+          ? historyRange(input.token, view.snapshot, input.from, input.to, this.versions, this.pageBlocks(view))
+          : historyPage(input.token, view.snapshot, input.before, this.versions, this.pageBlocks(view), input.receiptPrefix))
         if (view.cold?.requestBoundary !== undefined)
           value = { ...value, promptRows: shownRequests(view.cold.earlierPrompts(value.history.blockStart, value.history.blockEnd, input.kind === "earlier")) }
       }
