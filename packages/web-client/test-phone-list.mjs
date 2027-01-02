@@ -136,6 +136,20 @@ try {
   assert.ok(beforeList > 0 && beforeList < 500_000, `fetched ${beforeList} bytes of gzipped JS before the list`)
   const first = await rows.count()
   assert.ok(first >= 16 && first < sessions.length / 2, `mounted ${first} rows on launch`)
+  // Chromium may defer :active until lift. The row should light immediately
+  // on touch, and a cancelled press should leave the list alone.
+  const lit = await rows.first().evaluate(node => {
+    const color = getComputedStyle(node).backgroundColor
+    const start = new Event("touchstart", { bubbles: true })
+    Object.defineProperty(start, "touches", { value: [{ clientX: 100, clientY: 200 }] })
+    node.dispatchEvent(start)
+    const pressed = getComputedStyle(node).backgroundColor
+    const cancel = new Event("touchcancel", { bubbles: true })
+    Object.defineProperty(cancel, "touches", { value: [] })
+    node.dispatchEvent(cancel)
+    return pressed !== color && !node.closest("[data-held]")
+  })
+  assert.ok(lit)
   await page.locator("[data-bar-search]").tap()
   await page.getByRole("combobox").fill("Release review 150")
   await page.waitForFunction(() => document.querySelector("#palette-results")?.textContent.includes("Release review 150"))
@@ -166,6 +180,30 @@ try {
   await phone.getByRole("button", { name: "Retry", exact: true }).tap()
   const transcript = phone.locator("[data-transcript-viewport]")
   await transcript.getByText("Thread result").first().waitFor()
+  // A system interruption past the commit point must not navigate, even
+  // when it takes over while the Thread is still sliding into place.
+  const topScreen = phone.locator(".web-screen-top")
+  const address = phone.url()
+  const dragged = await topScreen.evaluate(async node => {
+    const dispatch = (type, x) => {
+      const touch = { clientX: x, clientY: 300, identifier: 1 }
+      const event = new Event(type, { bubbles: true, cancelable: true })
+      Object.defineProperties(event, {
+        touches: { value: type === "touchcancel" ? [] : [touch] },
+        changedTouches: { value: [touch] },
+      })
+      node.dispatchEvent(event)
+    }
+    dispatch("touchstart", 8)
+    dispatch("touchmove", 225)
+    const distance = node.getBoundingClientRect().x
+    dispatch("touchcancel", 225)
+    await Promise.all(node.getAnimations().map(animation => animation.finished))
+    return distance
+  })
+  assert.ok(dragged > 130)
+  assert.equal(await topScreen.evaluate(node => node.getBoundingClientRect().x), 0)
+  assert.equal(phone.url(), address)
   // The component fixture alone cannot catch replacing ScreenStack with a tablet rail.
   const draft = phone.locator(".web-composer-input")
   await draft.fill("Check the second screenshot")

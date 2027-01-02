@@ -391,6 +391,7 @@
     --lm-cut: var(--raised);
   }
   /* A row lights on touch-down and fades back after: the press is seen even on a quick tap. */
+  .web-swipe[data-held] > .web-row,
   .web-row:active {
     @apply bg-fill-selected;
     transition-duration: 0ms;

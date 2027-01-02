@@ -26,6 +26,7 @@ import { awakeMacs, CLOUD_PLACE, defaultPlace, draftProject, macOfFolder, macPro
 import { DeviceProjects, projectLocations, setUpChoice, setUpOf } from "../src/web-client/device-projects"
 import { placeLine } from "@mako/host/contracts/run-places"
 import { addSession, checkStart, startInCloud, startOnDevice, startTuning, withInstead, type OfferedHarness } from "../src/web-client/start"
+import { BackGesture } from "../src/web-client/back-gesture"
 import { ROW, rubberband, SETTLE, springPath } from "../src/web-client/motion"
 import { ACTION_PX, commitDistance, swipeRelease } from "../src/web-client/row-gestures"
 import { isUnread, markSeen, markUnread, noteListed, readStore } from "../src/web-client/read-state"
@@ -1113,6 +1114,26 @@ test("a working row counts its run, and a finished one says Done until it's open
   assert.equal(isUnread(readStore.get(), finished), true, "marked unread by hand")
   markSeen(finished.id, finished.activityAt)
   assert.equal(isUnread(readStore.get(), finished), false, "opened again: the mark goes")
+})
+
+test("edge taps and vertical scrolls leave a phone screen in flight", () => {
+  const gesture = new BackGesture(12, 300, 0)
+  const take = () => assert.fail("no swipe took the screen")
+  assert.equal(gesture.move(14, 301, 10, take), undefined)
+  assert.equal(gesture.move(14, 330, 20, take), undefined)
+  assert.equal(gesture.move(190, 330, 50, take), undefined)
+  assert.equal(gesture.finish(false, 390, 190), undefined)
+})
+
+test("a swipe starts where the screen is drawn, and only a release can go back once", () => {
+  for (const cancelled of [true, false]) {
+    const gesture = new BackGesture(12, 300, 0)
+    assert.equal(gesture.move(50, 300, 20, () => 30), 60)
+    const offset = gesture.move(190, 300, 70, () => assert.fail("already tracking"))
+    assert.equal(offset, 200)
+    assert.equal(gesture.finish(cancelled, 390, offset)?.back, !cancelled)
+    assert.equal(gesture.finish(false, 390, offset), undefined)
+  }
 })
 
 test("a row swiped left opens on Archive past 42% of it, and archives past the full swipe or when thrown", () => {
