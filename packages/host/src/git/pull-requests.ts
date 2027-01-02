@@ -5,8 +5,6 @@ import { GitHubRateLimitError, GitHubRepositoryLookupError, GitHubSignInLocked }
 import type { CheckSummary, GitHubStatus, PullRequest } from "../contracts/git-workspace-search.js"
 import {
   createPull,
-  readyDraft,
-  writableMain,
   editPull,
   failedRunLog,
   failedRuns,
@@ -24,7 +22,6 @@ import {
   rerunFailedJobs,
   type ReviewThread,
 } from "./github.js"
-import type { DeliveryRequest, DeliveryOutcome } from "../contracts/report-actions.js"
 import { GitError, type Git } from "@mako/git"
 import { checkoutStatuses } from "./checkout-status.js"
 import { authorWords, personTokenRefusal, type GitHubPerson, type PersonTokenProblem, type PullRequestAuthor } from "../contracts/github-person.js"
@@ -178,35 +175,6 @@ async function openingBlocker(git: Git, cwd: string, branch: string, base: strin
   const ahead = await count(git, cwd, `refs/remotes/origin/${base}..HEAD`)
   if (ahead === 0) return `${branch} has no commits that ${base} doesn't. Commit the work first.`
   return null
-}
-
-/** This route never chooses another destination or retries a write after losing its reply. */
-export async function deliverRevision(git: Git, cwd: string, request: DeliveryRequest, authorized: () => boolean, personOf?: PersonOf): Promise<DeliveryOutcome> {
-  const { repository, head } = request
-  const blocked: DeliveryOutcome = { state: "blocked", detail: "Verify the checkout, permission, branch protection and exact revision. No alternative route was taken." }
-  const uncertain: DeliveryOutcome = { state: "uncertain", detail: "Verify the remote state before settling. Do not resubmit." }
-  try {
-    const status = await ready(cwd)
-    if (status.repo?.toLowerCase() !== repository || !authorized()) return blocked
-    const acting = await actingAs(personOf, false, repository)
-    if (request.route === "ready-merge") {
-      try {
-        if (!await readyDraft(cwd, repository, request.number, head, authorized)) return blocked
-        return { state: "ready", detail: "Ready at the requested head. Mako tracks checks and the queue." }
-      } catch { return uncertain }
-    }
-    const origin = await git.output(cwd, ["remote", "get-url", "origin"])
-    if (!origin || origin !== await git.output(cwd, ["remote", "get-url", "--push", "--all", "origin"])) return blocked
-    forgetGitHubReads()
-    const base = await writableMain(cwd, repository)
-    if (!base || !await git.succeeds(cwd, ["merge-base", "--is-ancestor", base, head])) return blocked
-    if (await git.output(cwd, ["rev-parse", "HEAD"]) !== head || !authorized()) return blocked
-    try {
-      if (base !== head) await git.run({ cwd, args: ["push", "--no-force", "--no-follow-tags", "origin", `${head}:refs/heads/main`], ...acting?.env && { env: acting.env } })
-      if ((await git.output(cwd, ["ls-remote", "--refs", "origin", "refs/heads/main"])).split("\t")[0] !== head) return uncertain
-      return { state: "delivered", detail: `Verified ${repository}:main at ${head}.` }
-    } catch { return uncertain }
-  } catch { return blocked }
 }
 
 /** Push the branch to its own name on origin, never forcing; a rejection says what to do instead. */

@@ -11,11 +11,11 @@ import { parse as parseYaml } from "yaml"
 import { z } from "zod"
 import { HostStopping } from "@mako/host/base/host-stopping"
 import { platformEnqueue } from "@mako/host/git/integration-queue"
-import { forgetGitHubReads, writableMain } from "@mako/host/git/github"
+import { forgetGitHubReads } from "@mako/host/git/github"
 import { gitActionPrompt, gitCommands, gitRepositoryName, PULL_REQUEST_WRITING, pullBaseFor, type GitCommandFacts } from "@mako/host/contracts/git-actions"
 import { startConversationMcp } from "@mako/host/tools/conversation-mcp"
 import { pullRequestTools, registerPullRequestTools, type ReachableRepository, type RepositoryPlace } from "@mako/host/git/pull-request-tools"
-import { deliverRevision, landPullRequest, mergePullRequest, openedSentence, openPullRequest, pullRequestReport, pullTemplate, rerunFailedChecks, type Landing } from "@mako/host/git/pull-requests"
+import { landPullRequest, mergePullRequest, openedSentence, openPullRequest, pullRequestReport, pullTemplate, rerunFailedChecks, type Landing } from "@mako/host/git/pull-requests"
 import checksFixture from "./fixtures/pull-request-checks.json" with { type: "json" }
 
 const gitRunner = new Git()
@@ -54,14 +54,6 @@ db.calls.push(args.filter((arg) => !arg.startsWith("query=")).join(" "))
 save()
 const [a, b] = args
 if (a === "--version") out("gh version 2.0.0")
-else if (a === "api" && b === "repos/o/r") out({ permissions: { push: true } })
-else if (a === "api" && b === "repos/o/r/branches/main") out({ protected: false, commit: { sha: execFileSync("git", ["rev-parse", "origin/main"], { encoding: "utf8" }).trim() } })
-else if (a === "api" && b === "repos/o/r/rules/branches/main") out([])
-else if (a === "pr" && b === "ready") {
-  const pull = db.pulls.find(entry => entry.number === Number(args[2]))
-  pull.isDraft = false
-  save()
-}
 else if (a === "api" && b === "user") out({ login: "you" })
 else if (a === "api" && b === "graphql") {
   const query = args.find(arg => arg.startsWith("query="))
@@ -363,11 +355,7 @@ try {
   setGithub(db => Object.assign(db.pulls[0]!, { isDraft: true }))
   assert.match((await pullRequestReport(gitRunner, project)).pullRequest?.merge ?? "", /Draft/)
   await assert.rejects(mergePullRequest(project), /Draft/)
-  const draft = { route: "ready-merge", repository: "o/r", conversation: "fixture", number: 100, head: github().pulls[0]!.headRefOid! } as const
-  assert.equal((await deliverRevision(gitRunner, project, draft, () => false)).state, "blocked")
-  assert.equal((await deliverRevision(gitRunner, project, { ...draft, head: "a".repeat(40) }, () => true)).state, "blocked")
-  assert.equal((await deliverRevision(gitRunner, project, draft, () => true)).state, "ready")
-  assert.equal(github().calls.filter(call => call.startsWith("pr ready")).length, 1)
+  setGithub(db => Object.assign(db.pulls[0]!, { isDraft: false }))
   assert.match((await pullRequestReport(gitRunner, project)).pullRequest?.merge ?? "", /when merging is next on full access/)
   setGithub((db) => { db.methods = { squashMergeAllowed: false, mergeCommitAllowed: true, rebaseMergeAllowed: false } })
   await assert.rejects(mergePullRequest(project, "squash"), /doesn't allow squash merges\. It allows: merge\./)
@@ -731,16 +719,6 @@ try {
   assert.equal(await project2.merge("c"), "web: Merged #103 into main (merge). The branch is kept.", "with one left open, it's the one merged")
   await assert.rejects(project2.merge("c"), /^Error: None of this project's repositories has an open pull request:\n- api: .*\n- web: /)
 
-  // A local bare origin and a scripted GitHub only. No server-side bypass, even with permission.
-  const direct = { route: "direct-main", repository: "o/r", conversation: "fixture", head: git(project, "rev-parse", "HEAD") } as const
-  for (const protectedBranch of [true, false]) {
-    assert.equal(await writableMain(project, "o/r", async (_, args) => args[1] === "repos/o/r" ? '{"permissions":{"push":true}}' : args[1]!.endsWith("rules/branches/main")
-      ? '[{"type":"merge_queue"}]' : JSON.stringify({ protected: protectedBranch, commit: { sha: direct.head } })), undefined)
-  }
-  assert.equal((await deliverRevision(gitRunner, project, direct, () => false)).state, "blocked")
-  assert.equal((await deliverRevision(gitRunner, project, { ...direct, head: "a".repeat(40) }, () => true)).state, "blocked")
-  assert.equal((await deliverRevision(gitRunner, project, direct, () => true)).state, "delivered")
-  assert.equal(git(origin, "rev-parse", "main"), direct.head)
   console.log("Git actions: shared base, writing rules and commands; open pushes first and never forces, updates the open one, refuses the default branch and empty branches; status with checks, comments and failed logs; re-run names each run; merge by the shared guard and allowed methods; the tools over HTTP MCP; a project folder's repositories each with its own pull request, named or found, and refused with where each stands when it's ambiguous")
 } finally {
   await agent.close().catch(() => {})

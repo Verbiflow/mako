@@ -1211,7 +1211,7 @@ export const AGENT_TOOLS: readonly AgentToolDefinition[] = [
     filled: [],
     mcp: {
       name: "agents_report",
-      description: `Outcome first. Progress is quiet except handoff.to, waitingOn review or answers. For commands use wait. Reach ${APEX_WORD}s via your lead. ${REPORT_FOLLOW_UP_INSTRUCTIONS}`,
+      description: `Outcome first. Routine progress wakes nobody. For early review use progress with handoff.to (sibling) or waitingOn (PR review). For commands use wait and end your turn. Route ${APEX_WORD} messages through your lead. ${REPORT_FOLLOW_UP_INSTRUCTIONS}`,
       fields: {
         status: "done, failed, blocked, needs-input or progress.",
         summary: "What happened, first sentence first; where to read more.",
@@ -1239,7 +1239,7 @@ export const AGENT_TOOLS: readonly AgentToolDefinition[] = [
     filled: [],
     mcp: {
       name: "agents_settle",
-      description: "Local Fin action from agents_read. On full access after review use {kind:\"land\"} when merging is next. Mako tracks checks and queue. Only on full access by explicit request use {kind:\"deliver\",route,requestedByPerson:true} for ready-merge or direct-main. Defer with reason and resume. Resolve with evidence. Questions use agents_answer.",
+      description: "Settle your local Fin's exact action from agents_read. On full access after review, if merging is next use {kind:\"land\"} for a ready PR. Mako tracks checks and queue. Defer holds with reason and resume. Resolve verified work with evidence. Silent. Only you settle it. Questions use agents_answer.",
       fields: { to: "Your Fin's name or Thread ID.", report: "Exact follow-up report ID from agents_read.", version: "The action's current version, not its target's; a stale one is refused.", target: "The exact {ref,version} returned for this action; it can't be retargeted.", disposition: "A kind and that kind's fields only. Done and verified: {kind:\"resolve\",evidence} (resolve, not done or completed). {kind:\"dismiss\",reason}. {kind:\"reclaim\",reason}: pending under you again. {kind:\"defer\",reason,resume}: still pending. {kind:\"supersede\",report,reason}: the exact newer report of the same Fin whose own follow-up is still pending; otherwise resolve or dismiss. {kind:\"dispatch\"|\"handoff\",to,request}: request is the ID agents_send returned for the work you sent that Fin; pending under it. {kind:\"land\",method?}: on full access, Mako merges this action's pull request at exactly its head once its checks pass, with its base merged in first where that's needed, then resolves it; otherwise it comes back to you with why. Dispatch and handoff grant no permission or merge.", clientKey: "Your key for this: an exact retry returns the first result; changed inputs are refused." },
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },

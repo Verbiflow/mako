@@ -1,4 +1,4 @@
-import { ReportActionTargetSchema, ReportDispositionSchema, type DeliveryRequest, type DeliveryOutcome } from "../contracts/report-actions.js"
+import { ReportActionTargetSchema, ReportDispositionSchema } from "../contracts/report-actions.js"
 import { hostLog, hostWarn } from "../base/host-log.js"
 import type { WaitSubscription, AgentsReportInput, AgentsSettleInput, AgentsSettleResult, AgentsReportResult } from "../contracts/agent-tools.js"
 import { errorMessage } from "../base/error-message.js"
@@ -272,23 +272,7 @@ export class FinReports {
     const store = this.store()!
     const op = `report-action:${apex.thread}:${input.clientKey}`
     let disposition = parsed.data
-    const deliver = this.deps.landing?.deliver
-    let delivery: DeliveryRequest | undefined
-    if (disposition.kind === "deliver") {
-      const conversation = this.index.conversationOf(edge.child)
-      if (!conversation || !deliver || this.states.tierOf(apex) !== "full")
-        return { refused: "access", why: "Explicit delivery requires the local source on full access with a reachable Fin checkout." }
-      const head = target.data.version
-      if (disposition.route === "direct-main") {
-        const repository = /^([a-zA-Z0-9][a-zA-Z0-9-]*\/[a-zA-Z0-9_][a-zA-Z0-9_.-]*):main$/.exec(target.data.ref)?.[1]?.toLowerCase()
-        if (!repository || !/^[a-f0-9]{40}(?:[a-f0-9]{24})?$/.test(head)) return { refused: "conflict", why: "Direct delivery requires owner/repo:main and the exact full commit." }
-        delivery = { route: disposition.route, conversation, repository, head }
-      } else {
-        const pull = landable(target.data)
-        if ("why" in pull || !this.deps.readPull) return { refused: "conflict", why: "Draft delivery requires a readable PR and its full commit." }
-        delivery = { route: disposition.route, conversation, ...pull }
-      }
-    } else if (disposition.kind === "land") {
+    if (disposition.kind === "land") {
       const pull = landable(target.data)
       const why = "why" in pull ? pull.why
         : !this.deps.readPull || !this.deps.landing ? "this host can't merge on GitHub"
@@ -321,22 +305,6 @@ export class FinReports {
     try {
       const resolved = store.resolveReportAction({ parent: apex.thread, child: edge.child, report: input.report, version: input.version,
         target: target.data, disposition, op, at: this.now() })
-      if (delivery && deliver) {
-        if (resolved.deduped) return { ...resolved, action: store.reportAction(input.report) ?? resolved.action }
-        const expected = resolved.action
-        const authorized = () => {
-          const now = store.edges().of(edge.child)
-          return !this.stopped() && now !== undefined && now.parent === apex.thread && !now.remote && !now.placed &&
-            this.states.tierOf(apex) === "full" && this.index.conversationOf(edge.child) === delivery.conversation &&
-            store.reportAction(input.report)?.version === expected.version
-        }
-        const outcome: DeliveryOutcome = await deliver(delivery, authorized).catch(() => ({
-          state: "uncertain" as const, detail: "Verify the remote result. Never resubmit an uncertain delivery.",
-        }))
-        const action = store.finishDelivery(expected, outcome, this.now())
-        if (action.landing) this.landings.begun(action)
-        return { action }
-      }
       // Custody handed to a Fin closed as finished is work it owns again: it's open while it holds any.
       const owner = disposition.kind === "dispatch" || disposition.kind === "handoff" ? store.edges().of(disposition.to) : undefined
       if (owner && closedFinished(owner)) this.deliveries.reopen(owner, "custody of an action")
@@ -344,7 +312,6 @@ export class FinReports {
       if (!resolved.deduped) this.landings.begun(resolved.action)
       return { ...resolved, landing: `Mako merges ${target.data.ref} at ${target.data.version} once its checks pass, then resolves this without waking you. It takes the base in first where that's needed, and its Fin settles a conflict. You hear at once if it can't: a failed or missing check, a requested change, any other new commit, or the merge queue taking it out. Go on with other work; don't wait on it.` }
     } catch (error) {
-      if (delivery && store.hasReportActionOperation(op)) return { refused: "conflict", why: "Read the current action and verify the remote outcome. Do not resend." }
       return { refused: "conflict", why: `Disposition changed nothing: ${errorMessage({ error })}` }
     }
   }

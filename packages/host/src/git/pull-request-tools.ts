@@ -3,8 +3,7 @@ import { readFile } from "node:fs/promises"
 import { basename, join, relative, resolve, sep } from "node:path"
 import { z } from "zod"
 import { MERGE_METHODS, PULL_REQUEST_WRITING, type MergeMethod } from "../contracts/git-actions.js"
-import type { DeliveryRequest, DeliveryOutcome } from "../contracts/report-actions.js"
-import { deliverRevision, landPullRequest, mergePullRequest, namedStatus, openedSentence, openPullRequest, plural, pullRequestReport, pushCommit, rerunFailedChecks, statusIssue, type Landing, type PersonOf, type PullRequestDraft, type PullRequestReport } from "./pull-requests.js"
+import { landPullRequest, mergePullRequest, namedStatus, openedSentence, openPullRequest, plural, pullRequestReport, pushCommit, rerunFailedChecks, statusIssue, type Landing, type PersonOf, type PullRequestDraft, type PullRequestReport } from "./pull-requests.js"
 import { mergeQueueRequired, unqueuePull } from "./github.js"
 import { githubRepository } from "../contracts/projects.js"
 import { PullBases } from "./pull-base.js"
@@ -126,7 +125,6 @@ async function readStatus<T>(target: StatusOptions, read: () => Promise<T>): Pro
 }
 
 export interface PullRequestTools {
-  deliver(request: DeliveryRequest, authorized: () => boolean): Promise<DeliveryOutcome>
   status(conversationId: string, options?: StatusOptions): Promise<string>
   open(conversationId: string, draft: PullRequestDraft & { repository?: string }): Promise<string>
   merge(conversationId: string, options?: { method?: MergeMethod; repository?: string; as?: "app" }): Promise<string>
@@ -310,12 +308,6 @@ export function pullRequestTools(deps: Deps): PullRequestTools {
         : ""
       const fallback = result.author?.as === "person" ? "" : await fallbackNote(conversationId)
       return `${place.repositories.length > 1 ? `${one.name}: ` : ""}${openedSentence(result)}.${fallback}${left}`
-    },
-    async deliver(request, authorized) {
-      const root = await checkoutOf({ repository: request.repository, near: [request.conversation] })
-      const outcome = await deliverRevision(deps.git, root, request, authorized, deps.person)
-      deps.changed()
-      return outcome
     },
     async land(pull, head, method) {
       const root = await checkoutOf(pull)

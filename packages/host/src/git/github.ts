@@ -1575,27 +1575,3 @@ export async function userAvatar(cwd: string, dir: string): Promise<string | und
 export async function rerunFailedJobs(cwd: string, id: number): Promise<void> {
   await gh(cwd, ["run", "rerun", String(id), "--failed"]).catch((cause) => { throw ghFailure(cause) })
 }
-
-
-/** No bypass, including on accounts allowed to ignore protection. Unknown rules never count as permission. */
-export async function writableMain(cwd: string, repo: string, runner: GitHubRunner = gh): Promise<string | undefined> {
-  const path = `repos/${repo}`
-  const permissions = z.object({ permissions: z.object({ push: z.literal(true) }) }).safeParse(JSON.parse(await runner(cwd, ["api", path])))
-  if (!permissions.success) return undefined
-  const branch = z.object({ protected: z.literal(false), commit: z.object({ sha: HeadSchema }) }).safeParse(JSON.parse(await runner(cwd, ["api", `${path}/branches/main`])))
-  if (!branch.success) return undefined
-  const rules = z.array(z.unknown()).parse(JSON.parse(await runner(cwd, ["api", `${path}/rules/branches/main`])))
-  return rules.length ? undefined : branch.data.commit.sha
-}
-
-/** GitHub marks a PR ready by number. Check its revision on both sides of that write. */
-export async function readyDraft(cwd: string, repository: string, number: number, head: string, authorized: () => boolean): Promise<boolean> {
-  forgetGitHubReads()
-  const before = await pullSnapshot(cwd, number)
-  if (before?.headRefOid !== head || before.pull.state !== "open" || !before.pull.draft || !authorized()) return false
-  await gh(cwd, ["pr", "ready", String(number), "--repo", repository])
-  forgetGitHubReads()
-  const after = await pullSnapshot(cwd, number)
-  if (after?.headRefOid !== head || after.pull.state !== "open" || after.pull.draft) throw new Error("Verify readiness and the head on GitHub.")
-  return true
-}

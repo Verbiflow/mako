@@ -6,6 +6,7 @@ import { ThreadIdSchema } from "./thread-identity.js"
 export const ReportActionTargetSchema = z.lazy(() => z.object({ ref: z.string().trim().min(1).max(600), version: z.string().trim().min(1).max(200) }).strict())
 export type ReportActionTarget = z.infer<typeof ReportActionTargetSchema>
 
+/** Read existing delivery observations without granting any write by route. */
 const DeliveryRoute = z.enum(["ready-merge", "direct-main"])
 export const DeliverySchema = z.lazy(() => z.object({
   route: DeliveryRoute,
@@ -14,22 +15,12 @@ export const DeliverySchema = z.lazy(() => z.object({
 }))
 export type Delivery = z.infer<typeof DeliverySchema>
 
-export type DeliveryRequest = { repository: string; conversation: string; head: string } & (
-  | { route: "ready-merge"; number: number }
-  | { route: "direct-main" }
-)
-export interface DeliveryOutcome {
-  state: "ready" | "delivered" | "blocked" | "uncertain"
-  detail: string
-}
-
 export const ReportDispositionSchema = z.lazy(() => z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("resolve"), evidence: z.string().trim().min(1).max(600) }).strict(),
   z.object({ kind: z.literal("reclaim"), reason: z.string().trim().min(1).max(600) }).strict(),
   z.object({ kind: z.literal("dismiss"), reason: z.string().trim().min(1).max(600) }).strict(),
   z.object({ kind: z.literal("defer"), reason: z.string().trim().min(1).max(600), resume: z.string().trim().min(1).max(600) }).strict(),
   z.object({ kind: z.literal("supersede"), report: z.string().min(1).max(600), reason: z.string().trim().min(1).max(600) }).strict(),
-  z.object({ kind: z.literal("deliver"), route: DeliveryRoute, requestedByPerson: z.literal(true) }).strict(),
   /** Mako merges the target's pull request at exactly its version once its checks pass (`LandingSchema`), then resolves it. */
   z.object({ kind: z.literal("land"), method: z.enum(MERGE_METHODS).optional() }).strict(),
   z.object({ kind: z.literal("dispatch"), to: z.string().min(1).max(200), request: z.string().min(1).max(200) }).strict(),
@@ -102,7 +93,7 @@ export function settleCall(action: { to: string; report: string; version: number
 }
 
 /** When a report leaves its lead something to do: in every Fin's brief and `agents_report`'s description. */
-export const REPORT_FOLLOW_UP_INSTRUCTIONS = "Done or failed with work left: action plus local followUp {ref,version}. Use PR URL and full pull_request_status headCommit or for explicit direct push owner/repo:main and full HEAD. Say draft, ready or queued, checks, next step and any pause reason and release condition. For real choices use done with question, options and decides instead."
+export const REPORT_FOLLOW_UP_INSTRUCTIONS = "For done or failed work needing review or action, give action and, for a local parent, followUp {ref,version}. For a PR use its URL and full pull_request_status headCommit. Say draft, ready or queued, checks and next step. If paused, say why and when to resume. Only real choices use done with question, options and decides instead. No followUp for news or progress."
 export const PREVIOUS_REPORT_FOLLOW_UP = "When finished or failed work leaves something to do, add action and followUp {ref, version}: the thing itself and its exact version, such as a pull request and its commit SHA. It stays open until your lead settles that action. News and progress have no followUp, and a decision goes in question."
 /** The line as briefs written before late December 2026 hold it. */
 export const EARLIER_REPORT_FOLLOW_UP = "Local done/failed result leaving a next action: include action plus followUp:{ref,version} naming its stable target/version, such as a PR and exact SHA. Informational completion and progress omit followUp; questions/person decisions use their retained ask. Dispatch/handoff retains pending custody; source Apex explicitly resolves, dismisses or supersedes the exact action."

@@ -5,7 +5,7 @@ import { pullKey, pullRef } from "../contracts/agents.js"
 import type { MergeMethod } from "../contracts/git-actions.js"
 import { droppedFromQueue, outcomeWords, pullOutcome, type PullReading } from "../contracts/pull-waits.js"
 import type { ChildLanding } from "../contracts/native-agents.js"
-import { settleCall, type DeliveryRequest, type DeliveryOutcome, type Landing, type ReportAction, type ReportActionTarget } from "../contracts/report-actions.js"
+import { settleCall, type Landing, type ReportAction, type ReportActionTarget } from "../contracts/report-actions.js"
 import { BaseMovedError, LandWaitError, type LandedPull } from "../git/index.js"
 import type { ThreadStore } from "../threads/index.js"
 import type { PullUpkeep } from "./pull-upkeep.js"
@@ -29,7 +29,6 @@ type LandingAction = ReportAction & { landing: Landing }
 
 /** Merges on GitHub, and leaves a merge queue (`PullRequestTools`). */
 export interface PullLander {
-  deliver?(request: DeliveryRequest, authorized: () => boolean): Promise<DeliveryOutcome>
   land(pull: LandedPull, head: string, method?: MergeMethod): Promise<{ queued: boolean }>
   unqueue(pull: LandedPull): Promise<"out" | "queued" | "merged" | "unknown">
 }
@@ -258,7 +257,7 @@ export class PullLandings {
   }
 
   private async act(action: LandingAction, step: LandingStep, reading: PullReading | null): Promise<void> {
-    if (action.delivery && step.do === "base") return void this.giveBack(action, "the base needs an update. Review the resulting revision before merging")
+    if (action.delivery && (step.do === "base" || step.do === "merge")) return void this.giveBack(action, "this route has no verified person decision for the exact revision. Verify the remote outcome without resending")
     if (step.do === "landed") return void this.finish(action)
     if (step.do === "return") return void this.giveBack(action, step.why)
     if (step.do === "queued") return void this.move(action, { ...action.landing, phase: "queued", at: this.deps.now() })
