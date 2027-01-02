@@ -71,7 +71,7 @@ import { errorMessage } from "../base/error-message.js"
 import { EntrySchema, type Entry } from "@mako/sessions/entries"
 import type { PageCounts } from "../contracts/history-pages.js"
 import { sharedBase } from "./shared-entries.js"
-import { EntryPager, type PagedRows, type PagedTable } from "./paged-entries.js"
+import { comparisonRows, EntryPager, type PagedRows, type PagedTable } from "./paged-entries.js"
 import { atOnce, inSlices, StepsStopped, type Steps } from "@mako/sessions/slices"
 import { holdDue, holdOf, sooner, transferDue } from "../contracts/request-hold.js"
 
@@ -2395,6 +2395,9 @@ function journalRows(connection: () => DatabaseSync, appends: () => ReadonlyMap<
   let block: ReturnType<DatabaseSync["prepare"]> | undefined
   let request: ReturnType<DatabaseSync["prepare"]> | undefined
   return {
+    baseRange(ids) {
+      return comparisonRows(connection(), "base_entries", ids)
+    },
     readRequest(id: string): string | undefined {
       const db = connection()
       if (db !== on) {
@@ -2445,6 +2448,7 @@ function readOnlyRows(path: string): PagedRows {
     return open.rows
   }
   return {
+    baseRange: ids => rows().baseRange!(ids),
     read: (table, row) => rows().read(table, row),
     readRequest: (id) => rows().readRequest(id),
     close() {

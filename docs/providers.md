@@ -3015,6 +3015,10 @@ then weighs what is left; a block only while the journal's rows hold the
 blocks as memory does, a history entry once its row holds it (by identity,
 `LiveJournal.pageBase`). A row is never written over or dropped under a
 paged entry: the journal gives the entry its content back first (`detach`).
+When a refreshed history is compared with the previous one, `sharedEntries`
+reads up to 256 saved rows through one SQLite cursor, stepping one row at a
+time and closing it before yielding. Only the paged getters use that row.
+Deep equality still compares the actual entries, including local edits.
 A closed journal's paged entries read through a connection of their own,
 and its rows written ahead stay, and the file isn't compacted, until the last
 is collected (`LiveJournal.released`); a window's views hold the paged copies
