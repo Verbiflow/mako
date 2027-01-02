@@ -1127,12 +1127,8 @@
     },
     "compatibleChanges": [
       {
-        "sha256": "82e672fc7548b73f23a945394486dfb32453650ffa93c9ca4764494bceac111b",
-        "reason": "Usage metadata is optional. Old digest parsers ignore scopedLimits, and origins are sent only to opt-in readers. scripts/test-usage-provenance.ts covers legacy answers and untrusted bindings."
-      },
-      {
         "sha256": "3323dea2bca10e2502d1139c0401c95186b04f3f8ac68c57780ca871edd81856",
-        "reason": "Only opted-in viewers receive usage origins and account-issued deadlines. Earlier viewers read spend. scripts/test-usage-provenance.ts covers legacy replies and untrusted bindings."
+        "reason": "Existing readers ignore scopedLimits. Only opted-in peers receive origins and delivery deadlines. scripts/test-usage-provenance.ts covers strict legacy negotiation and untrusted bindings."
       }
     ]
   },
