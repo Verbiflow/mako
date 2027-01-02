@@ -1,9 +1,9 @@
 import { createHash } from "node:crypto"
 import { createReadStream } from "node:fs"
 import { open, rm, stat } from "node:fs/promises"
-import { relative } from "node:path"
 import { z } from "zod"
 import { streamsStamp } from "./record-capture.js"
+import { qualify } from "./record-roots.js"
 import type { RecordStore } from "./record-store.js"
 import { STREAMS_ROOT, streamFiles, streamWriterGone, streamWriterOf, type StreamWriter } from "./record-streams.js"
 
@@ -73,6 +73,7 @@ const TAIL = 512
 export async function pruneStreams(store: RecordStore, root: string, memory = new PruneMemory()): Promise<PruneReport> {
   const started = Date.now()
   const found = await streamFiles(root)
+  const roots = [{ name: STREAMS_ROOT, path: root }]
   const report: PruneReport = { files: found.sessions.length, pruned: 0, prunedEnded: 0, bytes: 0, restamped: 0, live: 0, unnamed: 0, notHeld: 0, differs: [], unbound: found.unbound.length, ms: 0 }
   const gone = new Map<string, boolean>()
   const listed = new Set(found.sessions.map((file) => file.path))
@@ -107,7 +108,7 @@ export async function pruneStreams(store: RecordStore, root: string, memory = ne
           continue
         }
       }
-      const key = `${STREAMS_ROOT}:${relative(root, path)}`
+      const key = qualify(roots, path)
       const unit = units.get(key)
       if (!unit || unit.kind === "delete" || unit.size !== info.size) {
         report.notHeld += 1
