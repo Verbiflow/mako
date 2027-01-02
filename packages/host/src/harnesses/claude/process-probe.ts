@@ -3,7 +3,7 @@ import { readdir, readFile, stat } from "node:fs/promises"
 import { homedir } from "node:os"
 import { isAbsolute, join } from "node:path"
 import { z } from "zod"
-import { resolveExecutable } from "../../base/executable.js"
+import { findExecutable } from "../../base/executable.js"
 import { probeOpenFiles } from "../open-files-probe.js"
 import { processIdentityMatches } from "../../base/process-liveness.js"
 import type {
@@ -126,9 +126,10 @@ export function claudeProcessProbeFor(home = homedir()): ProviderProcessProbe {
         return { kind: "available", sessions: [] }
       if (running.kind === "unavailable" && !onWindows())
         return running
-      const command = resolveExecutable("claude")
-      if (!command) return { kind: "unavailable", reason: "unsupported" }
       try {
+        const command = await findExecutable("claude", process.env, homedir(), signal)
+        signal.throwIfAborted()
+        if (!command) return { kind: "unavailable", reason: "unsupported" }
         const { stdout } = await run(command, ["agents", "--json"], {
           maxBuffer: 8 * 1024 * 1024,
           timeout: 4_000,

@@ -3,7 +3,7 @@ import { createRequire } from "node:module"
 import { homedir } from "node:os"
 import { basename, dirname, join } from "node:path"
 import { z } from "zod"
-import { resolveExecutable } from "../../base/executable.js"
+import { findExecutable, resolveExecutable } from "../../base/executable.js"
 import { claudeExecutablePath } from "./sdk-process.js"
 import { onLinux, onWindows } from "../../base/platform.js"
 import { hostLog, hostWarn } from "../../base/host-log.js"
@@ -86,12 +86,13 @@ export function claudeInstall(): HarnessUpdateCommand[] {
 }
 
 /** The user's own `claude`, unless it is the executable sessions already run. */
-export function terminalClaudeExecutable(
+export async function terminalClaudeExecutable(
   env: NodeJS.ProcessEnv = process.env
-): string | null {
-  const terminal = resolveExecutable("claude", env)
+): Promise<string | null> {
+  const terminal = await findExecutable("claude", env)
+  if (!terminal) return null
   const runtime = claudeRuntime(env)
-  if (!terminal || !runtime) return terminal
+  if (!runtime) return terminal
   return sameFile(terminal, runtime.executable) ? null : terminal
 }
 

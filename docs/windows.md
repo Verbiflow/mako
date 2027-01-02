@@ -21,6 +21,12 @@ check sees keeps the message waiting; an unknown location or an incomplete
 registry is no evidence of one, and the message goes
 ([delivery-queue.md](delivery-queue.md), "Who has a session open").
 
+When the Claude Code registry folder is absent, the activity and recovery
+checks look for the terminal CLI. They check PATH and PATHEXT in order
+without holding the host thread on each file check. A cancelled probe
+stops searching before launching the CLI. The startup version check uses
+the same asynchronous lookup. An empty registry still answers on its own.
+
 Grok can also hold a Session without registering it. For a follow-up with
 no matching registry row, the host checks Windows for running Grok CLI
 processes. A Grok process whose Session can't be placed, or a failed process
