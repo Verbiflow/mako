@@ -627,6 +627,76 @@ test("a Fin reopens cold on a verified new owner, including after a peek, withou
   }
 }))
 
+test("removing a device withdraws held pages and rejects late reads before Sessions are unlisted", t => withStorage(async storage => {
+  const before = accountListStore.get()
+  const gateway = new Gateway({ origin: "https://example.test", connect: async () => { throw Error("No network") } })
+  const own = row(40, { runsOn: { kind: "device", deviceId: STUDIO } })
+  const other = row(41, { thread: uuid(41) })
+  const account = uuid(2)
+  const stream = Promise.withResolvers<EventFrame>()
+  const following = Promise.withResolvers<void>()
+  const withdrawn = Promise.withResolvers<void>()
+  const grant = Promise.withResolvers<void>()
+  const requested = Promise.withResolvers<void>()
+  const listed = { sessions: [own, other], seq: 7 }
+  const removed = t.mock.method(gateway.session, "removed", () => {})
+  t.mock.method(gateway, "rest", async (_method: string, path: string) => {
+    if (path === "/v1/previews") {
+      requested.resolve()
+      await grant.promise
+      return { url: "https://files.example.com" }
+    }
+    if (path === "/v1/devices") return { devices: [...devices.values()] }
+    return listed
+  })
+  let followingSettled = false
+  t.mock.method(gateway.session, "subscribe", ({ stream: name }: { stream: string }): Subscription => ({
+    next: () => {
+      if (!name.startsWith("account:") || followingSettled) return new Promise<never>(() => undefined)
+      followingSettled = true
+      following.resolve()
+      return stream.promise
+    },
+    close: () => {},
+  }))
+  const list: AccountList = new AccountList(gateway, account, (device, rows) => {
+    web.withdrawDevice(device, rows)
+    withdrawn.resolve()
+  })
+  const web = new WebConversations({ gateway, deviceId: uuid(7), account, row: id => list.byConversation(id) })
+  t.mock.method(web, "call", async () => ({ thumbnailUrl: "mako-file://asset/fixture/view.jpg" }))
+  let release: (() => void) | undefined
+  try {
+    list.start()
+    await following.promise
+    const session = listedSession(list.byConversation(own.conversation)!, accountListStore.get())
+    release = web.peek(session)
+    applyLiveSnapshot({ ...session.summary, revision: 1, base: null, permissions: [], requests: [], blocks: [{ type: "text", text: "Held" }] })
+    assert.ok(acpStore.get().conversations[own.conversation])
+    const late = web.bridge.readLiveFile(own.conversation, "view.jpg", "preview")
+    await requested.promise
+    stream.resolve({ v: 1, stream: `account:${account}`, seq: 8, at: at(8), event: Payload.of({ type: "device-removed", deviceId: STUDIO, reason: "removed", by: uuid(7) }) })
+    await withdrawn.promise
+    assert.equal(acpStore.get().conversations[own.conversation], undefined)
+    assert.deepEqual(accountListStore.get().rows.map(row => row.session), [other.session])
+    grant.resolve()
+    await assert.rejects(late, /Thread changed/)
+    await list.refresh()
+    assert.equal(list.byConversation(own.conversation), undefined)
+    assert.deepEqual(list.rows().map(row => row.session), [other.session])
+    assert.equal(accountListStore.get().devices.has(STUDIO), false)
+    await list.removeDevice(STUDIO)
+    assert.equal(removed.mock.callCount(), 1)
+    assert.equal(storage.get(`mako:web:list:${account}`)?.includes(own.conversation), false)
+  } finally {
+    release?.()
+    web.stopKeeping()
+    list.stop()
+    gateway.close()
+    accountListStore.set(before)
+  }
+}))
+
 test("a browser drops a page that moved during its read or grant", async t => {
   const before = accountListStore.get()
   const gateway = new Gateway({ origin: "https://example.test", connect: async () => { throw Error("No network") } })
@@ -1349,6 +1419,28 @@ test("a list painted from this browser's last one answers for what it shows unti
     }
   })
 })
+
+test("a confirmed device removal retires cached rows before a first list arrives", t => withStorage(async storage => {
+  const before = accountListStore.get()
+  const gateway = new Gateway({ origin: "https://example.test", connect: async () => { throw Error("No network") } })
+  const shown = row(44, { runsOn: { kind: "device", deviceId: STUDIO } })
+  const cached = JSON.stringify({ at: Date.now(), listings: { sessions: [shown], seq: 1 }, devices: [...devices.values()] })
+  storage.set("mako:web:list:ana", cached)
+  storage.set("mako:web:list:ben", cached)
+  const list = new AccountList(gateway, "ana")
+  try {
+    t.mock.method(gateway, "rest", async () => undefined)
+    assert.ok(list.byConversation(shown.conversation))
+    await list.removeDevice(STUDIO)
+    assert.equal(list.byConversation(shown.conversation), undefined)
+    assert.equal(storage.has("mako:web:list:ana"), false)
+    assert.equal(storage.get("mako:web:list:ben"), cached)
+  } finally {
+    list.stop()
+    gateway.close()
+    accountListStore.set(before)
+  }
+}))
 
 test("a draft is kept by place and by account, and outlives the composer until its message is confirmed sent", async () => {
   await withStorage((storage) => {

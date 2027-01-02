@@ -210,6 +210,11 @@ is open on it:
   - the removed device itself is signed out, which stops its listener and
     closes every session it holds.
 
+  The browser also drops a removed device's Sessions, open pages and
+  thumbnails immediately on successful removal or the account event.
+  It ignores later replies for that device even if the list still names it.
+  A quiet device keeps its offline reading copies.
+
   A device that signs in again is a new device, so a removed one is never
   let back. A device that was offline hears of the removal when its account
   stream catches up.

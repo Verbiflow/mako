@@ -127,6 +127,8 @@ export class AccountList {
   readonly #gateway: Gateway
   readonly #accountId: string
   readonly #list = new AccountSessions()
+  // Device IDs retire permanently. A delayed listing must not restore an explicitly removed owner.
+  readonly #removedDevices = new Set<string>()
   readonly #storageKey: string
   #subscription: Subscription | undefined
   #stopped = false
@@ -150,7 +152,10 @@ export class AccountList {
   /** Devices rows named before the list did, each asked about once. */
   readonly #namedAsked = new Set<string>()
 
-  constructor(gateway: Gateway, accountId: string) {
+  readonly #withdraw?: (device: string, sessions: readonly ListedSession[]) => void
+
+  constructor(gateway: Gateway, accountId: string, withdraw?: (device: string, sessions: readonly ListedSession[]) => void) {
+    this.#withdraw = withdraw
     this.#gateway = gateway
     this.#accountId = accountId
     this.#storageKey = `mako:web:list:${accountId}`
@@ -213,13 +218,18 @@ export class AccountList {
 
   /** Every listed Session, as the list stands now. */
   rows(): ListedSession[] {
-    return [...this.#list.sessions().values()]
+    const rows = [...this.#list.sessions().values()]
+    return this.#removedDevices.size ? rows.filter(row => this.#visible(row)) : rows
+  }
+
+  #visible(row: ListedSession): boolean {
+    return row.runsOn.kind !== "device" || !this.#removedDevices.has(row.runsOn.deviceId)
   }
 
   /** A listed Session by its conversation, as the list stands now. */
   byConversation(conversation: string): ListedSession | undefined {
-    for (const row of this.#list.sessions().values()) if (row.conversation === conversation) return row
-    for (const archived of this.#list.archived().values()) for (const row of archived.sessions) if (row.conversation === conversation) return row
+    for (const row of this.#list.sessions().values()) if (row.conversation === conversation && this.#visible(row)) return row
+    for (const archived of this.#list.archived().values()) for (const row of archived.sessions) if (row.conversation === conversation && this.#visible(row)) return row
     // Until the gateway answers, the rows painted from this browser's last list: a conversation on screen is asked about
     // as it's shown, its Mac's copy read at once if that Mac was off.
     return accountListStore.get().phase === "cached" ? accountListStore.get().rows.find((row) => row.conversation === conversation) : undefined
@@ -244,24 +254,43 @@ export class AccountList {
     this.#devicesAsked = Date.now()
     const { devices } = DevicesSchema.parse(await this.#gateway.rest("GET", "/v1/devices"))
     if (this.#stopped || read !== this.#deviceRead || !current()) return
-    accountListStore.set({ devices: new Map(devices.map((device) => [device.id, device])) })
+    accountListStore.set({ devices: new Map(devices.filter(device => !this.#removedDevices.has(device.id)).map((device) => [device.id, device])) })
     // Whether each is quiet is said of every Mac the account has, one just named included.
     const { phase } = accountListStore.get()
     if (phase === "live" || phase === "reconnecting") this.#publish(phase)
   }
 
-  /** Drop this device from the picker immediately. The account stream removes its Sessions. */
+  /** A successful removal and the account event both withdraw the owner immediately. */
   async removeDevice(id: string): Promise<void> {
     await this.#gateway.rest("DELETE", `/v1/devices/${encodeURIComponent(id)}`)
     this.#removed(id)
   }
 
   #removed(id: string): void {
-    if (this.#stopped) return
-    const devices = new Map(accountListStore.get().devices)
+    const state = accountListStore.get()
+    if (this.#stopped || state.accountId !== this.#accountId || this.#removedDevices.has(id)) return
+    this.#removedDevices.add(id)
     this.#deviceRead++
+    const devices = new Map(state.devices)
     devices.delete(id)
-    accountListStore.set({ devices })
+    const leaving = state.rows.filter(row => !this.#visible(row))
+    const waiting = new Map(state.waiting)
+    for (const row of leaving) waiting.delete(row.session)
+    const quiet = new Map(state.quiet)
+    const quietWhy = new Map(state.quietWhy)
+    const continues = new Set(state.continues)
+    quiet.delete(id)
+    quietWhy.delete(id)
+    continues.delete(id)
+    accountListStore.set({ devices, rows: state.rows.filter(row => this.#visible(row)), waiting, quiet, quietWhy, continues })
+    this.#gateway.session.removed(`d-${id}`)
+    this.#withdraw?.(id, leaving)
+    // Discard even a cached first paint, or a failed replacement could restore the old owner on reload.
+    try {
+      localStorage.removeItem(this.#storageKey)
+    } catch {
+      // Storage may be unavailable. The visible list has already dropped this device.
+    }
     this.save()
   }
 
@@ -303,17 +332,13 @@ export class AccountList {
           if (skipped || lost) webSync.listGap({ after: last, seq: frame.seq, why: skipped ? "skipped" : "lost" })
           last = frame.seq
           webSync.listHeard(frame.seq)
-          if (skipped || lost) break
           const parsed = AccountEventSchema.safeParse(decoded)
+          if (parsed.success && parsed.data.type === "device-removed") this.#removed(parsed.data.deviceId)
+          if (skipped || lost) break
           // A device joining or leaving the account: its name, and whether it's a Mac, are read again at once, so a Mac
           // signing in for the first time shows up as it does.
           if (parsed.success && (parsed.data.type === "device-joined" || parsed.data.type === "device-removed")) {
             if (parsed.data.type === "device-joined") heardDeviceJoined(parsed.data.device)
-            // A removed device's direct connection ends now, not when its token runs out (`DirectRoutedSession.removed`).
-            else {
-              this.#gateway.session.removed(`d-${parsed.data.deviceId}`)
-              this.#removed(parsed.data.deviceId)
-            }
             void this.refreshDevices().catch((error) => this.#failed({ error }))
             continue
           }
@@ -370,7 +395,7 @@ export class AccountList {
   /** A device a listed row runs on that the list hasn't named, if any. */
   #unnamedDevice(): string | undefined {
     const { devices } = accountListStore.get()
-    for (const row of this.#list.sessions().values()) if (row.runsOn.kind === "device" && !devices.has(row.runsOn.deviceId)) return row.runsOn.deviceId
+    for (const row of this.#list.sessions().values()) if (row.runsOn.kind === "device" && this.#visible(row) && !devices.has(row.runsOn.deviceId)) return row.runsOn.deviceId
     return undefined
   }
 
@@ -398,7 +423,13 @@ export class AccountList {
     const waiting = new Map<string, readonly WaitingMessage[]>()
     for (const [session, messages] of this.#list.allWaiting()) waiting.set(session, messages)
     const quiet = new Map<string, string>()
+    const rows: ListedSession[] = []
     for (const row of this.#list.sessions().values()) {
+      if (!this.#visible(row)) {
+        waiting.delete(row.session)
+        continue
+      }
+      rows.push(row)
       if (row.runsOn.kind !== "device") continue
       const since = this.#list.quietSince(row.runsOn.deviceId)
       if (since) quiet.set(row.runsOn.deviceId, since)
@@ -408,13 +439,14 @@ export class AccountList {
       const since = this.#list.quietSince(device)
       if (since) quiet.set(device, since)
     }
+    const places = this.#list.quiet().filter(device => !this.#removedDevices.has(device.deviceId))
     const next: StorePatch<AccountListState> = {
       phase,
-      rows: [...this.#list.sessions().values()],
+      rows,
       waiting,
       quiet,
-      quietWhy: quietReasons(this.#list.quiet()),
-      continues: new Set(this.#list.quiet().flatMap((device) => (device.continues ? [device.deviceId] : []))),
+      quietWhy: quietReasons(places),
+      continues: new Set(places.flatMap((device) => (device.continues ? [device.deviceId] : []))),
       archived: [...this.#list.archived().values()].sort((left, right) => Date.parse(right.archivedAt) - Date.parse(left.archivedAt)),
       asOf: Date.now(),
     }
