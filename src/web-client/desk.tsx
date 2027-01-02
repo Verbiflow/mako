@@ -25,7 +25,6 @@ import { FinTab } from "@/components/stage/child-tabs"
 import { SessionTabList } from "@/components/stage/session-tabs"
 import { RoutedOpenContext } from "@/components/transcript/routed-open"
 import { Welcome } from "@/components/transcript/transcript"
-import { OceanScene } from "@/components/ui/ocean-scene"
 import { WindowBackdrop } from "@/components/ui/window-backdrop"
 import { WorkbenchStrip } from "@/components/stage/stage-strip"
 import { Avatar } from "@/components/ui/avatar"
@@ -685,10 +684,7 @@ function DeskStart({ startIn, onDismiss, onStarted }: { startIn: StartIn | undef
           <span className="truncate">New thread</span>
         </div>
       </WorkbenchStrip>
-      {/* The desktop's opening screen, its pane's own: the engraving under the headline and the composer, whose chips
-          say where it runs and in what. */}
       <div data-slide-anchor="center" className="agent-surface relative isolate flex min-h-0 flex-1 flex-col overflow-hidden">
-        <OceanScene />
         <div className="min-h-0 flex-1 overflow-y-auto">
           <Welcome />
         </div>

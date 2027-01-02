@@ -1,4 +1,3 @@
-import { OceanScene } from "@/components/ui/ocean-scene"
 import { useMemo, type ReactNode } from "react"
 import { ConversationTimeline } from "@/components/transcript/conversation-timeline"
 import { Launcher } from "@/components/transcript/launcher"
@@ -37,12 +36,9 @@ function SessionTranscript({ sessionId }: { sessionId: string | undefined }) {
     <>
       <Slot name="transcript.header" meta={undefined} />
       {exchanges.length === 0 ? (
-        <>
-          <OceanScene />
-          <FolderDrop className="min-h-0 flex-1 overflow-y-auto" data-empty-transcript>
-            <EmptyTranscript />
-          </FolderDrop>
-        </>
+        <FolderDrop className="min-h-0 flex-1 overflow-y-auto" data-empty-transcript>
+          <EmptyTranscript />
+        </FolderDrop>
       ) : (
         <ConversationTimeline
           identity={sessionId ?? "none"}

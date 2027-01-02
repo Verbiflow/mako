@@ -44,8 +44,9 @@ export function followSystemTheme(preferences?: () => Pick<WebPreferences, "set"
   media.addEventListener("change", changed)
   // Before sign-in, only the system theme belongs to this page.
   let shown = current()
+  let palette = webPreferencesStore.get().values.appearance
+  paintAppearance(palette)
   applyTheme(shown)
-  let palette: Appearance | undefined
   let received = false
   const stop = webPreferencesStore.subscribe(() => {
     const { values: { appearance }, read } = webPreferencesStore.get()

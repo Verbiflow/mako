@@ -109,11 +109,11 @@ export interface AppearanceSetInput {
   theme?: string
   /** A palette of its own: `name`, and `dark` and `light` tokens; a mode left out is the palette in effect's. */
   custom?: JsonValue
-  /** What lies behind an empty Thread and shows through glass chrome, by id (`BACKGROUNDS`). */
+  /** The art style for this theme (`ART_STYLES`). */
   background?: string
   /** How the window's chrome sits on it: glass, the background showing through, or solid (`SIDEBARS`). */
   sidebar?: string
-  /** A whole theme by name (`LOOKS`): its palette, background and sidebar together. */
+  /** A built-in theme with glass chrome. */
   look?: string
   /** custom: keep it by name too, so the person and agents can choose it again. */
   save?: boolean
@@ -360,9 +360,9 @@ export const APPEARANCE_SET_TOOL: ThreadToolDefinition = {
     fields: {
       theme: "A palette's name, as a read lists them.",
       custom: "Your own, checked for WCAG AA: {name, seeds: {neutralHue, neutralChroma ≤0.04, neutralChromaLight ≤0.02, accentHue, accentChroma ≤0.16}}, or {name, dark, light}, each {background, surface, text, accent} and optionally raised, popover, muted, faint, border; colours #rrggbb or oklch(L C H); a mode left out stays.",
-      background: "Behind the window, as a read lists them.",
+      background: "Art style, as a read lists them.",
       sidebar: "glass (see-through) or solid.",
-      look: "A theme by name: palette, background and sidebar together.",
+      look: "A built-in theme with glass chrome.",
       save: "custom: true keeps it by name.",
       tokens: "A read: true lists every palette's tokens.",
       clientKey: "Your own key: a repeat is the same change.",

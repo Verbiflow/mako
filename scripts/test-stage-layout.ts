@@ -119,14 +119,13 @@ const threadViewingSource = readFileSync(
   new URL("../src/state/thread-viewing.ts", import.meta.url),
   "utf8"
 )
-// Decorative motion is allowed only on the empty Thread's background layers (the engraving's and Aurora's), paused
+// Decorative motion is allowed only on Classic's background layers, paused
 // until the visible scene opts in. Transcript and workspace chrome must never loop.
 const motionLayers = new Set([
   ".ocean-light",
   ".ocean-light .ocean-engraving",
   ".ocean-grain",
   ".ocean-fin-glint",
-  ".aurora-band",
 ])
 // Loops that exist only while work is in flight. Each names what stops it
 // under reduced motion: a rule of its own, or the global one-iteration rule.
@@ -208,15 +207,6 @@ for (const layer of motionLayers) {
     `${layer} runs only through the scene's motion gate`
   )
   assert.ok(
-    rules.some(
-      ([, selectors, declarations]) =>
-        selectors!.includes(
-          `.agent-surface:has(.composer-input:focus) ${layer}`
-        ) && /animation-play-state:\s*paused\s*;/.test(declarations!)
-    ),
-    `${layer} pauses while composing`
-  )
-  assert.ok(
     reducedMotion.some(
       ([, body]) => body!.includes(layer) && /animation:\s*none\s*;/.test(body!)
     ),
@@ -240,7 +230,9 @@ const oceanSource = readFileSync(
   "utf8"
 )
 // A still background or a caller opting out stops the scene before it starts watching visibility.
-assert.match(oceanSource, /const motion = \(animated \?\? true\) && BACKGROUNDS\.some\(\(each\) => each\.id === background && each\.moves\)/)
+assert.match(oceanSource, /animated: motion = false/)
+assert.match(oceanSource, /document\.activeElement\?\.closest\("\.composer-input, \.web-composer-input"\)/)
+assert.match(oceanSource, /document\.addEventListener\("focusin", focus\)/)
 assert.match(oceanSource, /if \(!motion\) \{\s*element\.removeAttribute\("data-water-moving"\)\s*return\s*\}/)
 assert.match(oceanSource, /const media = matchMedia\("\(prefers-reduced-motion: reduce\)"\)/)
 assert.match(
