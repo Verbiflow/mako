@@ -322,6 +322,31 @@ async function check() {
     await until("document.querySelector('[aria-label=\"Commit message\"]').getBoundingClientRect().height > 60")
     assert.ok(await evaluate("(() => { const box = document.querySelector('[data-commit-box]'); const field = box.querySelector('textarea').getBoundingClientRect(); const commit = [...box.querySelectorAll('button')].find(b => b.textContent.startsWith('Commit all')).getBoundingClientRect(); const generate = box.querySelector('[aria-label^=\"Draft a message\"], [aria-label^=\"Connect an API key\"], [aria-label^=\"Reconnect\"]').getBoundingClientRect(); return Math.abs(commit.top - generate.top) < 4 && commit.top >= field.bottom })()"), "Generate and Commit share the toolbar row under the grown field")
     await capture("commit-grown.png", true)
+    // Keep the model pending while the field is edited. The animation must leave
+    // the original field alone, and release its global stylesheet after fading.
+    const beam = "[data-commit-box] [data-beam]"
+    assert.equal(await evaluate(`document.querySelector('${beam}')`), null)
+    await fixture(`
+      const generate = window.mako.generateCommitMessage
+      window.mako.generateCommitMessage = (...args) => new Promise(resolve => {
+        window.finishGeneration = () => {
+          window.mako.generateCommitMessage = generate
+          resolve(generate(...args))
+        }
+      })
+      const field = document.querySelector('[data-commit-box] textarea')
+      field.focus()
+      field.setSelectionRange(1, 5)
+      window.sameField = () => document.activeElement === field && field.selectionStart === 1 && field.selectionEnd === 5
+      void m.commitDrafts.generate('/fixture/commit')
+    `)
+    await until(`window.finishGeneration && document.querySelector('${beam}[data-active]') !== null`)
+    assert.ok(await evaluate("window.sameField()"))
+    await captureElement("draft-beam.png", "[data-commit-box]")
+    await fixture("return m.commitDrafts.cancel('/fixture/commit')")
+    await evaluate("window.finishGeneration()")
+    await until(`!document.querySelector('${beam}')`)
+    assert.ok(await evaluate("window.sameField()"))
     const submit = await evaluate(
       "[...document.querySelectorAll('[data-commit-box] button')].find(b=>b.textContent.startsWith('Commit all'))?.outerHTML"
     )

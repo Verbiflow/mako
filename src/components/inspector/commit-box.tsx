@@ -60,6 +60,30 @@ export function CommitBox({ staged, total }: { staged: number; total: number }) 
   </div>
 }
 
+// The beam registers CSS properties for the entire document. Mount it only for a
+// draft and its fade, beside the editor so the field keeps focus and selection.
+function DraftBeam({ active }: { active: boolean }) {
+  const theme = useOrbTheme()
+  const [visible, setVisible] = useState(active)
+  if (active && !visible) setVisible(true)
+  if (!visible) return null
+  return (
+    <BorderBeam
+      size="md"
+      colorVariant="mono"
+      theme={theme}
+      active={active}
+      brightness={1.8}
+      borderRadius={0}
+      aria-hidden="true"
+      style={{ position: "absolute", inset: 0, pointerEvents: "none" }}
+      onDeactivate={() => setVisible(false)}
+    >
+      {null}
+    </BorderBeam>
+  )
+}
+
 function CommitEditor({
   staged,
   total,
@@ -71,7 +95,6 @@ function CommitEditor({
   const draftState = useCommitDraft(cwd)
   const message = draftState.text
   const drafting = draftState.requestId !== null
-  const theme = useOrbTheme()
   const { model, label: modelLabel, status: connection } = useResolvedCommitModel()
   const hasModel = Boolean(model)
   const disconnected = connection.kind === "disconnected"
@@ -191,7 +214,7 @@ function CommitEditor({
 
   return (
     <div data-commit-box data-busy={drafting || busy || pushState.kind === "pushing" || undefined} data-drafting={drafting || undefined} className="shrink-0 px-2 pt-2 pb-2">
-      <BorderBeam size="md" colorVariant="mono" theme={theme} active={drafting} brightness={1.8} borderRadius={0}>
+      <div className="relative overflow-hidden">
       <div className="commit-editor relative overflow-hidden bg-raised focus-within:ring-1 focus-within:ring-border">
         <textarea
           aria-label="Commit message"
@@ -356,7 +379,8 @@ function CommitEditor({
           </span>
         </div>
       </div>
-      </BorderBeam>
+      <DraftBeam active={drafting} />
+      </div>
     </div>
   )
 }
