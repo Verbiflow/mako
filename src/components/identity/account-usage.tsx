@@ -55,7 +55,10 @@ function OtherDevice({ account }: { account: ProviderAccount }) {
   const ambiguous = useAccounts(state => state.accounts.some(other => other !== account &&
     other.harness === account.harness && other.portableIdentity === account.portableIdentity))
   const reading = ambiguous ? undefined : verifiedLimit(snapshot, access, account, now)
-  return reading ? <LimitReport reading={reading} source={reading.source} now={now} /> : null
+  if (!reading || !snapshot) return null
+  const sources = snapshot.answer.places.filter(place => place.id === reading.source)
+  const source = sources.length === 1 ? sources[0] : undefined
+  return source?.kind === "device" ? <LimitReport reading={reading} source={source.digest.name} now={now} /> : null
 }
 
 export function AccountLimits({

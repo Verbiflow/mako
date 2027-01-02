@@ -97,7 +97,8 @@ function listen(scope: string, reads: ReturnType<typeof pageRefetch>, bridge: Us
     changed()
   })
   const unhear = bridge.onEvent(event => {
-    if (event.type === "account-catalog" || event.type === "device-trust-changed" ||
+    // The host can withdraw a report without changing any displayed sign-in fields.
+    if (event.type === "cloud-sign-ins" || event.type === "account-catalog" || event.type === "device-trust-changed" ||
         event.type === "cloud-account-event" || event.type === "account-removal") changed()
   })
   const unwatch = reads.onState(() => {

@@ -9,6 +9,7 @@ import { accountsStore } from "../src/state/accounts"
 import { watchUsageReports } from "../src/state/usage-reports"
 import { refreshAccountUsage } from "../src/state/usage"
 import { ViewRefetch } from "../src/lib/view-refetch"
+import type { HostEvent } from "@mako/host/contracts/host-events-boot"
 import type { AccountUsageAnswer } from "@mako/protocol/account-usage"
 import { IdentityMenu } from "../src/components/identity/identity-menu"
 import { cloudAccountStore } from "../src/state/cloud-account"
@@ -193,16 +194,20 @@ try {
   const windows = [{ windowMinutes: 300, usedPercent: 27, resetsAt: null }]
   const answer: AccountUsageAnswer = {
     places: ["Studio", "Laptop"].map(name => ({
-      kind: "device", id: name, digest: { name, at, sources: ["Claude Code"], hours: [[0, 0, 500, 1, 0, 1]],
+      kind: "device", id: `device-${name}`, digest: { name, at, sources: ["Claude Code"], hours: [[0, 0, 500, 1, 0, 1]],
         limits: [{ harness: "claude", account: "ada@example.com", windows, readAt: at - 120_000 }] },
     })),
-    verifiedLimits: [{ harness: "claude", portableIdentity, source: "Office", readAt: at - 420_000, validUntil: at + 5_000, windows }],
+    verifiedLimits: [{ harness: "claude", portableIdentity, source: "device-Studio", readAt: at - 420_000, validUntil: at + 5_000, windows }],
   }
   const late = Promise.withResolvers<AccountUsageAnswer>()
   let requests = 0
   let times = 0
+  const listeners = new Set<(event: HostEvent) => void>()
   const bridge = {
-    onEvent: () => () => {},
+    onEvent(listener: (event: HostEvent) => void) {
+      listeners.add(listener)
+      return () => { listeners.delete(listener) }
+    },
     accountUsagePlaces: async () => {
       requests++
       if (requests === 3) throw new Error("offline")
@@ -213,7 +218,7 @@ try {
   }
   const closeMenu = watchUsageReports("menu", reads, bridge)
   await flush()
-  assert.match(menu(), /Check your sign-in on this device[^]*Reported by Office[^]*7 minutes ago[^]*73% left/)
+  assert.match(menu(), /Check your sign-in on this device[^]*Reported by Studio[^]*7 minutes ago[^]*73% left/)
   assert.equal(times, 0)
   assert.equal(accountsStore.get().usage, usage)
   const closePage = watchUsageReports("settings", reads, bridge)
@@ -221,11 +226,11 @@ try {
   await flush()
   assert.equal(times, 1)
   assert.match(summary(), /Reported by Studio[^]*2 minutes ago[^]*Reported by Laptop[^]*2 minutes ago/)
-  assert.doesNotMatch(summary(), /Office/)
+  assert.doesNotMatch(summary(), /7 minutes ago|device-Studio/)
   accountsStore.set({ usage: { "claude:default": { status: "ok", windows } } })
   assert.doesNotMatch(menu(), /Reported by/)
   accountsStore.set({ usage: { "claude:default": { status: "error" } } })
-  assert.match(menu(), /Usage unavailable on this device[^]*Reported by Office/)
+  assert.match(menu(), /Usage unavailable on this device[^]*Reported by Studio/)
   mock.timers.tick(3_000)
   assert.doesNotMatch(menu(), /Reported by/, "the verified lease expired before the next refresh")
   refreshAccountUsage(reads)
@@ -261,12 +266,21 @@ try {
   mock.timers.tick(2_000)
   await flush()
   assert.match(summary(), /Reported by Studio/)
+  const unchanged: HostEvent = { type: "cloud-sign-ins", signIns: { sharing: true, harnesses: [] } }
+  for (let occurrence = 0; occurrence < 2; occurrence++) {
+    for (const listener of listeners) listener(unchanged)
+    assert.doesNotMatch(summary(), /Reported by/, "even identical sign-in events withdraw the prior generation")
+    mock.timers.tick(2_000)
+    await flush()
+    assert.match(summary(), /Reported by Studio/)
+  }
   const menuReads = requests
   mock.timers.tick(60_000)
   await flush()
   assert.equal(requests, menuReads, "the menu never adds a polling interval")
   assert.doesNotMatch(summary(), /Reported by/, "the previous viewer lease has elapsed")
   closeMenu()
+  assert.equal(listeners.size, 0)
   accountsStore.set(original)
   mock.timers.setTime(1_000_000)
 

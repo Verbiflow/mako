@@ -5369,7 +5369,7 @@ export function mockAccountUsage(now: number, verified = false): AccountUsageAns
   const hour = Math.floor(now / 3_600_000)
   return {
     ...(verified && { verifiedLimits: [{
-      harness: "claude", portableIdentity: "c".repeat(64), source: "Studio Mac",
+      harness: "claude", portableIdentity: "c".repeat(64), source: "device-mac",
       readAt: now - 420_000, validUntil: now + 60_000,
       windows: [{ usedPercent: 27, windowMinutes: 300, resetsAt: now + 3_600_000 }],
     }] }),
