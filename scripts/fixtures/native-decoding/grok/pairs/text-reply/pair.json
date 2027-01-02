@@ -1,13 +1,13 @@
 {
   "harness": "grok",
   "native": {
-    "version": "1.0.116"
+    "version": "1.0.122"
   },
   "about": "Reply with the word amber. A reply of words alone: no reasoning and no tool.",
   "stores": [
     {
       "reader": "grok",
-      "path": ".grok/sessions/%2Ftmp%2Fmako-pair%2Fproject/01a2ac02-5c1f-7f92-ba6b-99c82127ca01/updates.jsonl",
+      "path": ".grok/sessions/%2Ftmp%2Fmako-pair%2Fproject/01a2d6a6-42a9-7c23-921a-9b201ffdd24d/updates.jsonl",
       "known": []
     }
   ]
