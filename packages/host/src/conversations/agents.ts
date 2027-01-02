@@ -771,7 +771,7 @@ export class Agents implements AgentOperations, ConversationChildren {
         leadQuestions: (edge) => this.questions.leadQuestions(edge),
         wakeWaiters: () => this.finWaits.wakeWaiters(),
         resultEndsWait: (child, report) => this.finWaits.resultEndsWait(child, report),
-        finMet: (child, words) => this.finWaits.finMet(child, words),
+        finMet: (child, result) => this.finWaits.finMet(child, result),
         watchFinished: () => this.closing.watchFinished(),
       },
     })

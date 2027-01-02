@@ -23,6 +23,7 @@ export function waitInputError(input: TurnWaitInput): string | undefined {
   if ((input.on?.length ?? 0) > WAIT_ITEMS_MAX) return `A wait names at most ${WAIT_ITEMS_MAX} things.`
   const seen = new Map<string, number>()
   for (const [index, item] of (input.on ?? []).entries()) {
+    if ("sibling" in item && input.on?.length !== 1) return "Wait on one sibling with its exact report key and test run ref."
     const key = selector(item)
     if (!key) return `Invalid event at on[${index}]. Check the target and its length. Name a pull request as owner/name#412, #412 or its URL.`
     const first = seen.get(key)
@@ -38,6 +39,10 @@ export function duplicate(first: number, index: number): string {
 
 /** Use the stored keys before reads or launches. A new command has no job yet, so compare what would run. */
 function selector(item: TurnWaitOn): string | undefined {
+  if ("sibling" in item) {
+    if (!item.sibling.trim() || !item.clientKey.trim() || item.clientKey.length > 200 || !item.testRun.trim() || item.testRun.length > 512) return undefined
+    return JSON.stringify([item.sibling, item.clientKey, item.testRun])
+  }
   if ("fin" in item) return item.fin.trim() ? `fin:${item.fin.trim()}` : undefined
   if ("pull" in item) {
     const ref = pullRef(item.pull)

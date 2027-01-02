@@ -20,7 +20,7 @@ export const LocatorRowSchema = z.lazy(() => z.object({ session_id: z.string(), 
 export const LocatorPathRowSchema = z.lazy(() => z.object({ path: z.string(), harness: z.string() }))
 /** An answered ask's row, read for every row each time a Fin's open asks are read, so its schema is made once. */
 export const AnsweredAskRowSchema = z.lazy(() => z.object({ ask: z.string() }))
-export const ReportStampRowSchema = z.lazy(() => z.object({ seq: z.number(), count: z.number() }))
+export const ReportIdRowSchema = z.lazy(() => z.object({ id: z.string() }))
 export const AsksStampRowSchema = z.lazy(() => z.object({ reports: z.number(), reportCount: z.number(), answers: z.number(), answerCount: z.number(), asides: z.number() }))
 export const DeliveredAtRowSchema = z.lazy(() => z.object({ delivered_at: z.number().nullable() }))
 export const RefusedNoticeRowSchema = z.lazy(() => z.object({ report: z.string() }))

@@ -338,8 +338,6 @@ export class FinWaits {
     const found = new Map<number, TurnWaitItem>()
     for (const on of asked) {
       if (!("sibling" in on)) continue
-      if (asked.length !== 1 || !on.clientKey || on.clientKey.length > 200 || !on.testRun || on.testRun.length > 512)
-        return { refused: "invalid", why: "Wait on one sibling with its exact report key and test run ref." }
       const pair = apex && this.callers.siblingIn(apex, on.sibling)
       if (!pair || apex?.away) return { refused: "unknown-fin", why: "Name another local Fin of the same Thread." }
       const { own, edge } = pair
@@ -821,11 +819,14 @@ export class FinWaits {
   }
 
   /** Progress can meet a named receipt but never an ordinary child wait. */
-  finMet(child: string, words?: string): void {
-    for (const wait of this.store()?.armedTurnWaits() ?? []) {
+  finMet(child: string, result: { progress: string } | { words: string }): void {
+    const store = this.store()
+    if (!store) return
+    const waits = "progress" in result ? store.armedReceiptWaits(result.progress) : store.armedTurnWaits()
+    for (const wait of waits) {
       for (const item of wait.items) {
         if (item.kind === "test-run" && item.child === child) this.checkRun(wait, item)
-        if (words && item.kind === "fin" && item.fin === child) this.turnWaits.met(wait.id, item, words)
+        if ("words" in result && item.kind === "fin" && item.fin === child) this.turnWaits.met(wait.id, item, result.words)
       }
     }
   }

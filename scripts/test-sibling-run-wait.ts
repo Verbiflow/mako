@@ -1,4 +1,5 @@
 import assert from "node:assert/strict"
+import { mock } from "node:test"
 import { join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import { THREAD_TOOLS } from "@mako/host/contracts/thread-tools"
@@ -39,6 +40,11 @@ try {
   assert.ok(armed(cancelled))
   assert.ok("refused" in await world.agents.turnWait(apex.caller, input))
   assert.ok("refused" in await world.agents.turnWait(world.caller(measure), { ...input, on: [{ fin: "baseline" }] }))
+  for (const on of [[item, { fin: "baseline" }], [{ ...item, clientKey: " " }], [{ ...item, testRun: " " }]]) {
+    const invalid = await world.agents.turnWait(world.caller(measure), { ...input, on })
+    assert.ok("refused" in invalid && invalid.refused === "invalid")
+  }
+  assert.ok(armed(measure))
   await world.agents.turnWait(world.caller(cancelled), { action: "cancel" })
   const ordinary = await world.agents.turnWait(apex.caller, { description: "Wait for the final report", on: [{ fin: "baseline" }] })
   assert.ok("outcome" in ordinary && ordinary.outcome === "armed")
@@ -59,10 +65,16 @@ try {
     artifacts: [{ kind: "test-run", ref: item.testRun, label: "Private label" }, { kind: "file", ref: "unrelated.json" }],
   })
   const before = world.prompts.length
+  const scans = mock.method(world.store, "armedTurnWaits")
+  const histories = mock.method(world.store, "reportsOf")
   await release("unrelated")
   assert.ok(armed(measure))
   const sent = await release(item.clientKey)
   assert.ok("delivered" in sent && sent.delivered === "none")
+  assert.equal(scans.mock.callCount(), 0)
+  assert.equal(histories.mock.callCount(), 0)
+  scans.mock.restore()
+  histories.mock.restore()
   const replay = await release(item.clientKey)
   assert.ok("deduped" in replay && replay.deduped)
   await world.settle()
@@ -87,6 +99,22 @@ try {
   const mismatch = await world.agents.turnWait(world.caller(late), { ...input, clientKey: "wrong", on: [{ ...item, testRun: "other" }] })
   assert.ok("outcome" in mismatch && mismatch.outcome === "already-done")
   assert.match(mismatch.met.join(" "), /no release/)
+  // A separate writer changes the armed key while this host is running.
+  const next = await world.agents.turnWait(world.caller(late), { ...input, clientKey: "next", on: [{ ...item, clientKey: "initial" }] })
+  assert.ok("outcome" in next && next.outcome === "armed")
+  const writer = new DatabaseSync(join(root, "threads.sqlite"))
+  writer.prepare("UPDATE turn_waits SET record = json_set(record, '$.items[0].clientKey', ?) WHERE id = ?")
+    .run("changed", armed(late)!.id)
+  writer.close()
+  await release("initial")
+  assert.ok(armed(late))
+  await world.agents.report(world.caller(baseline), { clientKey: "changed", status: "progress", summary: "Other run",
+    artifacts: [{ kind: "test-run", ref: "different" }] })
+  await world.settle()
+  assert.ok(!armed(late))
+  const notes = world.prompts.filter(wake => wake.conversation === late)
+  assert.equal(notes.length, 2)
+  assert.match(notes[1]!.text, /no release/)
   await world.agents.report(world.caller(baseline), { clientKey: "finished", status: "done", summary: "Finished." })
   await world.settle()
   assert.ok(!armed(apex.conversation), "the final report still meets the ordinary child wait")
