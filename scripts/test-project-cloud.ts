@@ -1,7 +1,8 @@
 import assert from "node:assert/strict"
 import { randomUUID } from "node:crypto"
 import { mock } from "node:test"
-import type { Operation } from "@mako/protocol"
+import { DirectRouteGroup, type DirectRoutedSession } from "@mako/protocol/direct-routes"
+import { Payload, type Operation } from "@mako/protocol"
 import { heavy } from "@mako/host/base/heavy-packages"
 import { memorySecrets } from "@mako/host/base/secrets"
 import { memoryAccountEventCursors } from "@mako/host/usage/account-event-cursor"
@@ -44,6 +45,73 @@ try {
   assert.ok(enrolled)
   const target = randomUUID()
   const runtime = "d-" + target
+  // A separate session selects a healthy direct route while the project connection is still opening.
+  const lane = cloud.session()
+  const direct: string[] = []
+  const other: DirectRoutedSession = {
+    ...lane,
+    call: async () => assert.fail("no gateway dispatch"),
+    callDirect: async op => {
+      direct.push(op.id)
+      return { v: op.v, id: op.id, ok: true, value: Payload.of("other") }
+    },
+    routeOf: () => ({ via: "direct", kind: "lan", since: Date.now() }),
+    directRoute: () => undefined,
+    removed() {},
+  }
+  let selected: DirectRoutedSession | undefined
+  const winner = mock.method(DirectRouteGroup.prototype, "selected", () => selected)
+  let changed!: NonNullable<Parameters<CloudAccounts["session"]>[0]>
+  const pending = Promise.withResolvers<never>()
+  const dispatched = Promise.withResolvers<void>()
+  const sentIds: string[] = []
+  let retired = 0
+  const opening = mock.method(cloud, "session", (report: typeof changed) => {
+    changed = report
+    return {
+      ...lane,
+      call: async (op: Operation) => {
+        sentIds.push(op.id)
+        dispatched.resolve()
+        return pending.promise
+      },
+      close: () => { retired++ },
+    }
+  })
+  const lose = () => changed(runtime, { via: "gateway", why: "unreachable", failures: 1 })
+  const fresh = () => enrolled.direct(target, [], () => true)
+  try {
+    const failed = assert.rejects(fresh(), /Direct route unavailable/)
+    selected = other
+    const alongside = fresh()
+    const old = changed
+    lose()
+    await failed
+    assert.equal(await alongside, "other")
+    assert.equal(await fresh(), "other")
+    assert.equal(retired, 1)
+    selected = undefined
+    const uncertain = assert.rejects(fresh(), { code: "host-disconnected", unconfirmed: true })
+    changed(runtime, { via: "direct", kind: "lan", since: Date.now() })
+    old(runtime, { via: "gateway", why: "unreachable", failures: 2 })
+    assert.equal(retired, 1, "a stale callback cannot retire a new opening")
+    await dispatched.promise
+    selected = other
+    lose()
+    assert.equal(await fresh(), "other")
+    pending.reject(new Error("outcome unknown"))
+    await uncertain
+    assert.equal(retired, 2)
+    assert.equal(await fresh(), "other")
+    await assert.rejects(enrolled.direct(target, [], () => false), /Direct route unavailable/)
+    assert.equal(sentIds.length, 1)
+    assert.equal(direct.length, 4)
+    assert.equal(new Set([...direct, ...sentIds]).size, 5)
+  } finally {
+    opening.mock.restore()
+    winner.mock.restore()
+    lane.close()
+  }
   const idle = cloud.session()
   const attempts: string[] = []
   let opens = 0
@@ -64,6 +132,7 @@ try {
       close: () => { closes++ },
     }
   })
+  mock.timers.enable({ apis: ["setTimeout"] })
   try {
     let valid = true
     const first = assert.rejects(enrolled.direct(target, [], () => true))
@@ -73,10 +142,13 @@ try {
     for (const ready of connected) ready()
     await Promise.all([first, second, withdrawn])
     assert.equal(opens, 1)
+    assert.equal(closes, 0)
+    mock.timers.tick(10_000)
     assert.equal(closes, 1)
     assert.equal(attempts.length, 2)
     assert.equal(new Set(attempts).size, 2)
   } finally {
+    mock.timers.reset()
     start.mock.restore()
     idle.close()
   }

@@ -599,6 +599,7 @@ type SignIn = {
 const DIRECT_CALL_IDLE_MS = 10_000
 type DirectCalls = {
   session: ClientSessionOverSockets
+  connected: boolean
   ready: Promise<boolean>
   resolve: (available: boolean) => void
   users: number
@@ -1564,21 +1565,22 @@ export class CloudAccounts {
     if (this.#routes.hasRemoved(runtimeId)) throw new Error("Direct route unavailable")
     const selected = this.#routes.selected(runtimeId)
     const held = this.#directCalls.get(runtimeId)
-    if (selected && !held) return send({ ...selected, call: selected.callDirect })
+    if (selected && !held?.connected) return send({ ...selected, call: selected.callDirect })
     let entry = held
     if (!entry) {
       let resolve!: DirectCalls["resolve"]
       const ready = new Promise<boolean>(done => { resolve = done })
       const session = this.session((id, state) => {
         if (runtimeId !== id) return
-        if (state.via === "direct") resolve(true)
-        else if (state.why !== "asking") {
-          resolve(false)
-          const active = this.#directCalls.get(id)
-          if (active?.ready === ready && !active.users) this.#releaseDirect(id, active)
-        }
+        const active = this.#directCalls.get(id)
+        if (!active || active.ready !== ready) return
+        active.connected = state.via === "direct"
+        if (state.via === "gateway" && state.why === "asking") return
+        resolve(active.connected)
+        // A second session may already be direct. Retire only this opening, even while sends drain.
+        if (!active.connected) this.#releaseDirect(id, active)
       }, runtimeId)
-      entry = { session, ready, resolve, users: 0 }
+      entry = { session, ready, resolve, connected: false, users: 0 }
       this.#directCalls.set(runtimeId, entry)
     }
     entry.users++
@@ -1588,13 +1590,13 @@ export class CloudAccounts {
     signal.addEventListener("abort", stop, { once: true })
     try {
       signal.throwIfAborted()
-      if (!await Promise.race([entry.ready, cancelled])) throw new Error("Direct route unavailable")
+      if (!await Promise.race([entry.ready, cancelled]) || !entry.connected) throw new Error("Direct route unavailable")
       signal.throwIfAborted()
       return await send(entry.session)
     } finally {
       signal.removeEventListener("abort", stop)
       if (!--entry.users && this.#directCalls.get(runtimeId) === entry) {
-        if (!this.#routes.selected(runtimeId)) this.#releaseDirect(runtimeId, entry)
+        if (!entry.connected) this.#releaseDirect(runtimeId, entry)
         else {
           const idle = entry
           entry.timer = setTimeout(() => this.#releaseDirect(runtimeId, idle), DIRECT_CALL_IDLE_MS)
@@ -1608,6 +1610,7 @@ export class CloudAccounts {
     if (this.#directCalls.get(runtimeId) !== entry) return
     this.#directCalls.delete(runtimeId)
     clearTimeout(entry.timer)
+    entry.connected = false
     entry.resolve(false)
     entry.session.close()
   }
