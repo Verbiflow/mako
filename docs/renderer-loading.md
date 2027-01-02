@@ -473,3 +473,13 @@ a person back for thirty seconds touches it the whole time, so coming back from
 hidden is also a moment to look: the page asks for the build at once and, if
 it's newer and nothing has been touched since, reloads before they begin
 (`takeOnReturn`, within three seconds of the return).
+
+### Large desktop replies
+
+Boot, Git status and the file list arrive at the preload as JSON text.
+The sandbox exposes a named, argument-free read for each under
+`window.mako.encodedReads`. The frozen desktop bridge lets `getMako()`
+decode that text in the page, avoiding a second copy of every row across
+context isolation. Each call still asks the host once and propagates the
+same refusal. Direct callers and older preloads keep their decoded methods.
+The web bridge and the host wire are unchanged.

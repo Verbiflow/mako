@@ -196,7 +196,7 @@ try {
     const id = fixture.source.session.id
     const waiting = gate(fixture, "snapshot")
     let permitted = true
-    const capture = recaptureLive(id, () => permitted)
+    const capture = recaptureLive(id, { isCurrent: () => permitted })
     await waiting.arrived
     const updates = LiveUpdateSchema.array().parse([{ kind: "text", id: "text-4", text: " PAST CAPTURE" }])
     fixture.source = { ...fixture.source, revision: 3, blocks: reduceLiveUpdates(fixture.source.blocks, updates) }

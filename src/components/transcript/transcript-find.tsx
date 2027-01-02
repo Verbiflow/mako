@@ -1,5 +1,6 @@
-import { memo, useCallback, useEffect, useRef, useState, type RefObject } from "react"
+import { memo, useCallback, useId, useEffect, useRef, useState, type RefObject } from "react"
 import { ChevronDownIcon, ChevronUpIcon, XIcon } from "lucide-react"
+import type { Navigation } from "./navigator-prompts"
 import { FIND_SOURCE_ATTRIBUTE, findSourceOf, onSourceDrew, type FindSource } from "@/components/transcript/find-sources"
 
 /**
@@ -10,9 +11,37 @@ import { FIND_SOURCE_ATTRIBUTE, findSourceOf, onSourceDrew, type FindSource } fr
  */
 
 /** A match: a range in the drawn text, or offsets in a source's whole text. */
-type Match =
+type RenderedMatch =
   | { kind: "drawn"; range: Range }
   | { kind: "source"; element: Element; source: FindSource; start: number; end: number }
+
+type Match = RenderedMatch | { kind: "prompt"; id: string }
+
+function turnOf(match: Match): string | undefined {
+  if (match.kind === "prompt") return match.id
+  const element = match.kind === "source" ? match.element : match.range.startContainer.parentElement
+  return element?.closest<HTMLElement>("[data-exchange]")?.dataset.exchange
+}
+
+/** Merge one stop per unmounted question with the exact matches on screen. Only turns in the held
+ * window qualify. A jump to an earlier index entry would read every page between it and the window. */
+function withPrompts(root: HTMLElement, query: string, drawn: RenderedMatch[], navigation: Navigation): Match[] {
+  const mounted = new Set(Array.from(root.querySelectorAll<HTMLElement>("[data-exchange]:not([data-unloaded])"), row => row.dataset.exchange))
+  const needle = query.toLowerCase()
+  const found: Match[] = []
+  let at = 0
+  for (const [index, prompt] of navigation.prompts.entries()) {
+    if (!prompt.exchange || mounted.has(prompt.id) || !prompt.label.toLowerCase().includes(needle)) continue
+    while (at < drawn.length) {
+      const id = turnOf(drawn[at]!)
+      const question = id && navigation.active(id)
+      if (question && navigation.indexOf(question) >= index) break
+      found.push(drawn[at++]!)
+    }
+    found.push({ kind: "prompt", id: prompt.id })
+  }
+  return found.concat(drawn.slice(at))
+}
 
 /** Elements whose text runs on into the next text node: a match may cross them, as one in bold mid-sentence does. */
 const BLOCK = "p,li,td,th,pre,div,h1,h2,h3,h4,h5,h6,blockquote,dt,dd,summary,button,label,figcaption,[data-tree-row]"
@@ -36,9 +65,9 @@ function highlights() {
  * read node by node, a run of nodes in one block read as one string; an element that's a find source is read from its
  * source instead, and what it draws is skipped.
  */
-function findMatches(root: Element, needle: string): Match[] {
+function findMatches(root: Element, needle: string): RenderedMatch[] {
   const wanted = needle.toLowerCase()
-  const matches: Match[] = []
+  const matches: RenderedMatch[] = []
   if (!wanted) return matches
   let run: Text[] = []
   let runBlock: Element | null = null
@@ -74,7 +103,7 @@ function findMatches(root: Element, needle: string): Match[] {
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, {
     acceptNode(node) {
       if (node instanceof Element) {
-        if (SKIPPED.has(node.tagName) || node.hasAttribute("hidden") || node.hasAttribute("data-find-skip")) return NodeFilter.FILTER_REJECT
+        if (node.hasAttribute("data-unloaded") || SKIPPED.has(node.tagName) || node.hasAttribute("hidden") || node.hasAttribute("data-find-skip")) return NodeFilter.FILTER_REJECT
         if (node.hasAttribute(FIND_SOURCE_ATTRIBUTE)) {
           const source = findSourceOf(node)
           if (!source) return NodeFilter.FILTER_SKIP
@@ -179,11 +208,17 @@ const QUIET_MS = 90
  * scrolled; `onReveal` tells the transcript a match is being scrolled to, as a reader's own move, so it stops following
  * its end and keeps the place.
  */
-export const TranscriptFind = memo(function TranscriptFind({ viewport, onReveal }: { viewport: RefObject<HTMLElement | null>; onReveal: () => void }) {
+export const TranscriptFind = memo(function TranscriptFind({ viewport, onReveal, timeline }: {
+  viewport: RefObject<HTMLElement | null>
+  onReveal: () => void
+  timeline: RefObject<{ navigation: Navigation; jump: (id: string) => void }>
+}) {
   const [open, setOpen] = useState(false)
   const [query, setQuery] = useState("")
   const [state, setState] = useState<{ count: number; current: number }>({ count: 0, current: -1 })
+  const scopeId = useId()
   const input = useRef<HTMLInputElement>(null)
+  const waiting = useRef<string | undefined>(undefined)
   const matches = useRef<Match[]>([])
   const current = useRef(-1)
   const returnFocus = useRef<HTMLElement | null>(null)
@@ -204,6 +239,7 @@ export const TranscriptFind = memo(function TranscriptFind({ viewport, onReveal 
     }
     const bySource = new Map<FindSource, ReadonlyArray<readonly [number, number]>>()
     matches.current.forEach((match, index) => {
+      if (match.kind === "prompt") return
       if (match.kind === "drawn") return add(match.range, index === current.current)
       const spans = bySource.get(match.source) ?? match.source.drawn()
       bySource.set(match.source, spans)
@@ -218,10 +254,11 @@ export const TranscriptFind = memo(function TranscriptFind({ viewport, onReveal 
   const search = useCallback((needle: string, keep: boolean) => {
     const root = viewport.current
     const before = keep ? matches.current[current.current] : undefined
-    const found = root && needle ? findMatches(root, needle) : []
+    const found = root && needle ? withPrompts(root, needle, findMatches(root, needle), timeline.current.navigation) : []
     let index = found.length ? 0 : -1
     if (before && found.length) {
       const same = found.findIndex((match) =>
+        before.kind === "prompt" ? turnOf(match) === before.id :
         match.kind === "drawn" && before.kind === "drawn"
           ? match.range.compareBoundaryPoints(Range.START_TO_START, before.range) === 0
           : match.kind === "source" && before.kind === "source" && match.element === before.element && match.start === before.start
@@ -230,7 +267,7 @@ export const TranscriptFind = memo(function TranscriptFind({ viewport, onReveal 
     } else if (found.length && root) {
       // A new query starts at the first match from the top of what's in view, as a browser's find does.
       const top = root.getBoundingClientRect().top
-      const first = found.findIndex((match) => match.kind === "source" ? match.element.getBoundingClientRect().bottom >= top : match.range.getBoundingClientRect().bottom >= top)
+      const first = found.findIndex((match) => match.kind === "prompt" ? false : match.kind === "source" ? match.element.getBoundingClientRect().bottom >= top : match.range.getBoundingClientRect().bottom >= top)
       index = first === -1 ? 0 : first
     }
     matches.current = found
@@ -238,13 +275,18 @@ export const TranscriptFind = memo(function TranscriptFind({ viewport, onReveal 
     setState({ count: found.length, current: index })
     light()
     return index
-  }, [viewport, light])
+  }, [viewport, light, timeline])
 
   const show = useCallback((index: number) => {
     const match = matches.current[index]
     const root = viewport.current
     if (!match || !root) return
     reveal.current()
+    waiting.current = match.kind === "prompt" ? match.id : undefined
+    if (match.kind === "prompt") {
+      timeline.current.jump(match.id)
+      return
+    }
     const range = match.kind === "drawn" ? match.range : match.source.reveal(match.start, match.end)
     if (range) {
       // The browser opens a matching disclosure for native Find. Our range walk must do the same before measuring.
@@ -264,7 +306,7 @@ export const TranscriptFind = memo(function TranscriptFind({ viewport, onReveal 
       } else scrollRangeIntoView(range, root)
     }
     light()
-  }, [viewport, light])
+  }, [viewport, light, timeline])
 
   const step = useCallback((by: -1 | 1) => {
     const count = matches.current.length
@@ -275,6 +317,7 @@ export const TranscriptFind = memo(function TranscriptFind({ viewport, onReveal 
   }, [show])
 
   const close = useCallback(() => {
+    waiting.current = undefined
     setOpen(false)
     matches.current = []
     current.current = -1
@@ -334,7 +377,14 @@ export const TranscriptFind = memo(function TranscriptFind({ viewport, onReveal 
     const observer = new MutationObserver((records) => {
       if (records.every((record) => (record.target instanceof Element ? record.target : record.target.parentElement)?.closest(`[${FIND_SOURCE_ATTRIBUTE}]`))) return
       clearTimeout(timer)
-      timer = setTimeout(() => search(query, true), QUIET_MS)
+      timer = setTimeout(() => {
+        const index = search(query, true)
+        // The jump may draw a placeholder before the answer. Only the requested turn can finish it.
+        const selected = matches.current[index]
+        if (!waiting.current) return
+        if (!selected || turnOf(selected) !== waiting.current) waiting.current = undefined
+        else if (selected.kind !== "prompt") show(index)
+      }, QUIET_MS)
     })
     observer.observe(root, { childList: true, subtree: true, characterData: true })
     const stop = onSourceDrew((element) => {
@@ -345,7 +395,7 @@ export const TranscriptFind = memo(function TranscriptFind({ viewport, onReveal 
       stop()
       clearTimeout(timer)
     }
-  }, [open, query, search, light, viewport])
+  }, [open, query, search, show, light, viewport])
 
   useEffect(() => () => {
     const lit = highlights()
@@ -362,13 +412,21 @@ export const TranscriptFind = memo(function TranscriptFind({ viewport, onReveal 
       role="search"
       aria-label="Find in conversation"
       data-transcript-find=""
-      className="absolute top-2 right-4 z-20 flex h-8 items-center gap-1 bg-raised pr-1 pl-2.5 text-ui shadow-(--elevation-raised)"
+      className="absolute top-2 right-4 z-20 flex h-8 max-w-[calc(100%-2rem)] items-center gap-1 bg-raised pr-1 pl-2.5 text-ui shadow-(--elevation-raised)"
     >
+      <span id={scopeId} className="absolute top-full right-0 w-full bg-raised px-2 py-1 text-label text-muted-foreground">
+        Searches loaded question previews and answers on screen.
+      </span>
       <input
         ref={input}
         type="search"
         value={query}
-        onChange={(event) => setQuery(event.target.value)}
+        onChange={(event) => {
+          waiting.current = undefined
+          matches.current = []
+          light()
+          setQuery(event.target.value)
+        }}
         onKeyDown={(event) => {
           if (event.key === "Enter") {
             event.preventDefault()
@@ -387,7 +445,7 @@ export const TranscriptFind = memo(function TranscriptFind({ viewport, onReveal 
         }}
         placeholder="Find"
         aria-label="Find in conversation"
-        aria-describedby="transcript-find-count"
+        aria-describedby={`transcript-find-count ${scopeId}`}
         spellCheck={false}
         autoComplete="off"
         className="w-48 min-w-0 bg-transparent text-ui placeholder:text-faint focus:outline-none [&::-webkit-search-cancel-button]:hidden"

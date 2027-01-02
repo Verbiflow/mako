@@ -1,9 +1,17 @@
 import type { MakoBridge } from "@mako/host/contracts/renderer-bridge"
 import type { HostEvent } from "@mako/host/contracts/host-events-boot"
-import { decodeRuntimeEvent } from "@mako/host/contracts/runtime-value"
+import { decodeRuntimeEvent, decodeRuntimeValue, type EncodedValue } from "@mako/host/contracts/runtime-value"
+
+type EncodedRead = () => Promise<EncodedValue>
+
+function decoded<T>(read: EncodedRead): () => Promise<T> {
+  // SAFETY: the same named host call supplies the text the preload decodes for direct callers.
+  return async () => decodeRuntimeValue(await read()) as T
+}
 
 type WindowBridge = MakoBridge & {
   localWindow?: true
+  encodedReads?: Record<"boot" | "gitStatus" | "listFiles", EncodedRead>
   onEncodedEvent?(listener: (payload: string) => void): () => void
 }
 
@@ -38,6 +46,13 @@ export function getMako(): MakoBridge {
     // new one expects. The preload's is frozen, and a proxy can't answer for a frozen property: it reads a copy, which
     // nothing could change anyway.
     const target = Object.isFrozen(bridge) ? { ...bridge } : bridge
+    // Decode in the page so context isolation only has to copy a string for a whole listing.
+    const reads = bridge.encodedReads
+    if (reads && target !== bridge) {
+      target.boot = decoded(reads.boot)
+      target.gitStatus = decoded(reads.gitStatus)
+      target.listFiles = decoded(reads.listFiles)
+    }
     wrapped = new Proxy(target, {
       // SAFETY: this is what reading the name off the bridge does without the proxy; a name it lacks reads undefined.
       get: (held, key) => (key === "onEvent" ? onEvent : held[key as keyof MakoBridge]),

@@ -2,7 +2,7 @@ import { contextBridge, ipcRenderer, webUtils } from "electron"
 // The bridge alone: the other contracts' schemas are values, and bundling
 // them would put all of zod into every renderer's preload.
 import { interruptionWords, type HostInterruption, type RecoveryHold } from "@mako/host/contracts/host-connection"
-import { createMakoBridge } from "@mako/host/contracts/renderer-bridge"
+import { createMakoBridge, withHostErrors } from "@mako/host/contracts/renderer-bridge"
 import type { HostEvent } from "@mako/host/contracts/host-events-boot"
 import { resolveDeskPreviewUrl } from "@mako/host/contracts/desk-url"
 import { answerCrossesEncoded, decodeRuntimeEvent, decodeRuntimeValue } from "@mako/host/contracts/runtime-value"
@@ -21,18 +21,29 @@ function onEncodedEvent(listener: (payload: string) => void): () => void {
   return () => { ipcRenderer.removeListener("mako:event", receive) }
 }
 
+async function invokeEncoded(channel: string, ...args: unknown[]) {
+  const answer: string | undefined | HostInterruption | RecoveryHold = await ipcRenderer.invoke(channel, ...args)
+  if (answer instanceof Object) {
+    // A held Thread needs its typed outcome in the page. Error loses both fields across context isolation.
+    if (answer.interruption === "held") throw answer
+    throw new Error(interruptionWords(answer))
+  }
+  return answer
+}
+
+// Keep the channel and argument list in the sandbox. Only these three reads can return text to the page.
+const encodedReads = {
+  boot: () => withHostErrors(() => invokeEncoded("mako:boot")),
+  gitStatus: () => withHostErrors(() => invokeEncoded("mako:git-status")),
+  listFiles: () => withHostErrors(() => invokeEncoded("mako:list-files")),
+}
+
 const api = createMakoBridge({
   nativeWindowVideo: true,
   // Main sends each answer as the host encoded it (`answerCrossesEncoded`); this decodes it, once.
   invoke: async (channel, ...args) => {
     if (!answerCrossesEncoded(channel)) return ipcRenderer.invoke(channel, ...args)
-    const answer: string | undefined | HostInterruption | RecoveryHold = await ipcRenderer.invoke(channel, ...args)
-    if (answer instanceof Object) {
-      // A held Thread needs its typed outcome in the page. Error loses both fields across context isolation.
-      if (answer.interruption === "held") throw answer
-      throw new Error(interruptionWords(answer))
-    }
-    return decodeRuntimeValue(answer)
+    return decodeRuntimeValue(await invokeEncoded(channel, ...args))
   },
   // Older pages and direct callers still expect an object.
   onEvent: (listener) => onEncodedEvent((payload) => listener(decodeRuntimeEvent<HostEvent>(payload))),
@@ -47,7 +58,7 @@ const api = createMakoBridge({
     }
   },
 })
-contextBridge.exposeInMainWorld("mako", { ...api, onEncodedEvent, localWindow: true })
+contextBridge.exposeInMainWorld("mako", { ...api, encodedReads, onEncodedEvent, localWindow: true })
 
 // Windows draws the caption buttons over the title strip (`titleBarOverlay`); they take the renderer's theme, which
 // the main process can't see, so this reports it whenever the root's `light` class changes.
