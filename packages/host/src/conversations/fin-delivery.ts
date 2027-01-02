@@ -1,14 +1,15 @@
 import { pullKey, pullRef } from "../contracts/agents.js"
 import { DeliveryRepositorySchema, type DeliveryPull, type FinDelivery, type PullObservation } from "../contracts/fin-delivery.js"
-import { pendingReportAction, type ReportAction } from "../contracts/report-actions.js"
+import { discussionTarget, pendingReportAction, type ReportAction } from "../contracts/report-actions.js"
 import { landable } from "./pull-landings.js"
 
 /** An action covers one revision. A newer head never inherits its predecessor's approval or queue entry. */
-export function finDelivery(actions: readonly ReportAction[], observed: readonly PullObservation[]): FinDelivery | undefined {
+export function finDelivery(actions: readonly ReportAction[], observed: readonly PullObservation[], ownerName?: (id: string) => string | undefined): FinDelivery | undefined {
   const readings = new Map(observed.map(pull => [pullKey(pull), pull]))
   const pulls = new Map<string, DeliveryPull>()
   const dismissed = new Set<string>()
   let other = 0
+  let discussion: FinDelivery["discussion"]
   let handoff: FinDelivery["handoff"]
   for (const action of actions) {
     const target = landable(action.target)
@@ -21,6 +22,10 @@ export function finDelivery(actions: readonly ReportAction[], observed: readonly
       if (key && reading && reading.head === pull?.head &&
         (action.disposition.kind === "dismiss" || action.disposition.kind === "supersede")) dismissed.add(key)
       continue
+    }
+    if (!discussion && discussionTarget(action.target)) {
+      const owner = action.owner === action.parent ? "This Thread" : ownerName?.(action.owner) ?? "Assigned Fin"
+      discussion = { action: action.action.replace(/\s+/g, " ").trim(), owner }
     }
     const sent = !action.landing && !action.returned ? action.delivery?.state : undefined
     const unsettled = sent === "ready" || sent === "delivered" ? "unresolved" : sent
@@ -49,7 +54,7 @@ export function finDelivery(actions: readonly ReportAction[], observed: readonly
     if (!pull.own || pulls.has(key) || dismissed.has(key) || pull.stage === "merged" || pull.stage === "closed") continue
     pulls.set(key, { repository: pull.repository, number: pull.number, stage: pull.stage, at: pull.at })
   }
-  return pulls.size || other ? { pulls: [...pulls.values()], actions: other, ...(handoff && { handoff }) } : undefined
+  return pulls.size || other ? { pulls: [...pulls.values()], actions: other, ...(discussion && { discussion }), ...(handoff && { handoff }) } : undefined
 }
 
 function valid(repository: string, ref: string) {

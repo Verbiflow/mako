@@ -1857,7 +1857,8 @@ export class ThreadStore {
       const kept = this.sql("SELECT record FROM thread_reports WHERE id = ?").get(report.id)
       if (kept) {
         const first = ReportSchema.parse(JSON.parse(RecordRowSchema.parse(kept).record))
-        if (first.status !== report.status || first.summary !== report.summary || first.child !== report.child) throw new ThreadOperationConflictError(report.id)
+        if (first.status !== report.status || first.summary !== report.summary || first.child !== report.child ||
+          (report.id.startsWith("discussion:") && first.action !== report.action)) throw new ThreadOperationConflictError(report.id)
         return { report: first, deduped: true }
       }
       const newest = this.sql("SELECT record FROM thread_reports WHERE child_thread = ? ORDER BY rowid DESC LIMIT 1").get(report.child)

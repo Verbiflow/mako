@@ -774,7 +774,7 @@ export const ArtifactSchema = z.lazy(() => z.object({
 }))
 export type Artifact = z.infer<typeof ArtifactSchema>
 export const ReportSchema = z.lazy(() => z.object({
-  /** Explicit: `report:{child}:{clientKey}`. Implicit: `report:{child}:{turn}`, the request or run whose end it is. */
+  /** Explicit: `report:{child}:{clientKey}` or `discussion:{id}` for a versioned commitment. Implicit: `report:{child}:{turn}`, the request or run whose end it is. */
   id: z.string().min(1).max(600),
   child: ThreadIdSchema,
   status: ReportStatusSchema,

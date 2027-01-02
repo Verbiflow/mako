@@ -906,6 +906,15 @@ that returned (`ReportActionMismatchError`, `test-report-custody.ts`). Only a cl
 disposition is refused as one. A `followUp` on a report that isn't done or failed, or without `action`, says which.
 Dispatch, handoff, deferral and a custodian's result all leave the action pending.
 
+When a local discussion leaves a commitment, report once with a short next step in
+`action` and `followUp: {ref: "discussion:settings-links", version: "1"}`. Use a stable
+topic slug and revision. The same parent, Fin, topic and revision identify one report
+even after a retry. Give changed work a new revision and explicitly supersede the old
+report. Advice alone needs no action. The row opens the source Fin. It shows only
+the newest pending discussion step and its owner. Back returns to that row if it
+still appears in the same list. Opening by keyboard also restores focus. Read all details with
+`agents_read` and settle by exact report, target and action version as usual.
+
 The host counts pending actions once per roster, including a Fin's view of its siblings. It groups
 reports by the original parent and child, so a new parent never inherits the old parent's count.
 A handoff also counts toward the receiving Fin's custody. Only an explicit read needs that Fin's

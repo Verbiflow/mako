@@ -1,4 +1,4 @@
-import { ReportActionTargetSchema, ReportDispositionSchema } from "../contracts/report-actions.js"
+import { discussionTarget, ReportActionTargetSchema, ReportDispositionSchema } from "../contracts/report-actions.js"
 import { hostLog, hostWarn } from "../base/host-log.js"
 import type { WaitSubscription, AgentsReportInput, AgentsSettleInput, AgentsSettleResult, AgentsReportResult } from "../contracts/agent-tools.js"
 import { errorMessage } from "../base/error-message.js"
@@ -183,9 +183,10 @@ export class FinReports {
     if ("refused" in apex) return apex
     const edge = this.store()!.edges().of(apex.thread)
     if (!edge) return { refused: "no-parent", why: `This Thread has no lead: agents_report is for a ${FIN_WORD}, a Thread another one started.` }
-    if (input.followUp !== undefined && (!ReportActionTargetSchema.safeParse(input.followUp).success || !input.action?.trim() || input.question?.trim() || input.decides === "person" || (input.status !== "done" && input.status !== "failed"))) {
+    const target = input.followUp === undefined ? undefined : ReportActionTargetSchema.safeParse(input.followUp).data
+    if (input.followUp !== undefined && (!target || !input.action?.trim() || input.question?.trim() || input.decides === "person" || (input.status !== "done" && input.status !== "failed"))) {
       // Which rule the report broke, with what to send instead: one sentence for all of them left callers guessing.
-      const why = !ReportActionTargetSchema.safeParse(input.followUp).success ? "followUp is {ref, version}: the exact target, such as a PR, and its version, such as the head SHA"
+      const why = !target ? "followUp is {ref, version}: the exact target, such as a PR, and its version, such as the head SHA"
         : input.status !== "done" && input.status !== "failed" ? `followUp goes on a done or failed result, and this report is ${input.status}: leave followUp out${input.status === "blocked" || input.status === "needs-input" ? " and say what you need in question" : ""}, or report done with action and followUp once the work is`
         : !input.action?.trim() ? "followUp needs action: the one next step your lead takes on that target"
         : "followUp is for an action your lead takes; a question, or a decision for the person, is asked with question and options instead: leave followUp out"
@@ -196,15 +197,21 @@ export class FinReports {
     const session = SessionIdSchema.parse(apex.session)
     const owner = this.store()!.execution(session)
     const attempt = this.states.attemptOf(edge)
-    const own = new Set(this.store()!.reportsOf(edge.child).filter((report) => report.question?.trim()).map((report) => report.id))
-    if (input.supersedes && (input.supersedes.length > 8 || input.supersedes.some((id) => !own.has(id)) || (input.supersedes.length > 0 && !input.summary.trim()))) return { refused: "conflict", why: "supersedes needs a reason in summary and at most eight exact question report IDs owned by this Fin." }
+    if (input.supersedes?.length) {
+      const own = new Set(this.store()!.reportsOf(edge.child).filter((report) => report.question?.trim()).map((report) => report.id))
+      if (input.supersedes.length > 8 || input.supersedes.some((id) => !own.has(id)) || !input.summary.trim())
+        return { refused: "conflict", why: "supersedes needs a reason in summary and at most eight exact question report IDs owned by this Fin." }
+    }
     // A done Fin that named its touches: the files it edited outside them, as a line of its digest, never a refusal.
     let outsideTouches: string[] | undefined
     if (input.status === "done" && !edge.placed && edge.asked.touches?.length) {
       const outside = await this.scopeDrift.outsideTouches(edge)
       if (outside.length) outsideTouches = outside.slice(0, 64)
     }
-    const id = `report:${edge.child}:${input.clientKey}`
+    // Repeating a commitment under a fresh tool key must not wake the parent twice.
+    const id = target && discussionTarget(target)
+      ? `discussion:${namedUuid(JSON.stringify([edge.parent, edge.child, target.ref, target.version]))}`
+      : `report:${edge.child}:${input.clientKey}`
     const store = this.stopped() ? undefined : this.store()
     const current = store?.edges().of(edge.child)
     const execution = store?.execution(session)
@@ -226,7 +233,7 @@ export class FinReports {
       ...(input.recommended !== undefined && input.recommended < (input.options?.length ?? 0) && { recommended: input.recommended }),
       ...(input.action && { action: input.action.slice(0, 400) }),
       ...(input.note?.trim() && { note: sharedLine(input.note) }),
-      ...(input.followUp && { followUp: input.followUp }),
+      ...(target && { followUp: target }),
       ...(input.status === "done" && input.question && input.decides && { decides: input.decides }),
       ...(input.status !== "failed" && input.waitingOn?.length && { waitingOn: input.waitingOn.slice(0, WAITING_ON_LIMIT).map(waitingItem) }),
       ...(outsideTouches?.length && { outsideTouches }),

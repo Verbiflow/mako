@@ -22,6 +22,7 @@ export type PullObservation = z.infer<typeof PullObservationSchema>
 export const FinDeliverySchema = z.lazy(() => z.object({
   pulls: z.array(DeliveryPullSchema),
   actions: z.number().int().nonnegative(),
+  discussion: z.object({ action: z.string().max(400), owner: z.string() }).optional(),
   /** Only the outstanding state crosses into the card. Delivery details stay in the action. */
   handoff: z.enum(["sending", "uncertain", "blocked", "unresolved"]).optional(),
 }))

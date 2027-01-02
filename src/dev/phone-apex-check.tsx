@@ -11,6 +11,7 @@ import { acpStore, updateAcpConversation } from "@/state/acp-state"
 import { threadsStore } from "@/state/thread-store"
 import { setVariablesWriter } from "@/state/project-variables"
 import { QuietWhySchema, type ListedSession } from "@mako/protocol/thread-listing"
+import { sessionOf, type WebSession } from "@/web-client/threads"
 import { WebClient, WebClientContext } from "@/web-client/client"
 import { RemoteAppViews } from "@/web-client/app-views"
 import { accountListStore } from "@/web-client/account-list"
@@ -47,7 +48,8 @@ setVariablesWriter(async () => {
   await new Promise((resolve) => setTimeout(resolve, 200))
 })
 threadsStore.set({ descriptors: fixtureHarnesses })
-for (const snapshot of apexSnapshots()) applyLiveSnapshot(snapshot)
+const snapshots = apexSnapshots()
+for (const snapshot of snapshots) applyLiveSnapshot(snapshot)
 // The Apex's host moving its Fins on (an answer, a stop), as the gateway brings its batches to the phone.
 // A Mac that's off sends nothing: its conversation stands as its copy says until it's back (`?listed=off`).
 getMako().onEvent((event) => {
@@ -133,6 +135,12 @@ const client: WebClient = Object.assign(Object.create(WebClient.prototype), {
   gateway: { wake: () => undefined, onSignedOut: () => () => undefined },
   push: { seen: async () => undefined },
   conversations: async () => ({
+    resolveFin: async (root: WebSession, path: readonly string[]) => {
+      const fin = snapshots.find(item => item.threadId === path[0] && item.parent?.thread === root.row.thread)
+      if (path.length !== 1 || !fin?.threadId || !fin.sessionId) return null
+      const child = row(fin.sessionId, fin.threadId, fin.session.id, fin.session.title ?? "Fin", fin.session.harness, "idle", 1)
+      return { ...sessionOf(child, accountListStore.get()), finRoot: root.row }
+    },
     open: (session: { row: { conversation: string } }) => {
       const conversation = session.row.conversation
       acp.activate(personNow(), conversation, false)
