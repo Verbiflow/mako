@@ -58,7 +58,7 @@ export interface AgentsStartInput extends DoorFilled {
   after?: string[]
   /** Files on this computer that go with the brief, by path: a picture as one, any other for the Fin to open. */
   files?: string[]
-  /** All must hold, in addition to ordinary completion. */
+  /** All must hold. A test run can release work during progress. */
   requires?: FinRequirement[]
   /**
    * The repo-relative files or directories it will edit, at most `TOUCHES_LIMIT` of at most `TOUCH_CHARS` each: an
@@ -1056,7 +1056,7 @@ export const AGENT_TOOLS: readonly AgentToolDefinition[] = [
         mode: "background (default): returns at once. wait: only when your next step needs its result. Never wait on work that can run while you do other things.",
         wake: "decisions (default): its result, a block or a question wakes you. never: nothing, and its questions go to the person.",
         timeoutMs: `For wait: at most ${WAIT_LIMIT_MS} (the default).`,
-        requires: "Optional, all required. Each fin must be your existing local Fin and finish. decision uses an exact report ID, option label and by person (desk selection) or apex (agents_answer with ask and exact label). file matches ref and lowercase sha256 on one final file artifact. commit requires a full lowercase SHA in its final commit artifact. merge requires a github.com PR URL in its final artifacts and GitHub verification of the exact merged head. A mismatch stops this start. Use a new clientKey to retry.",
+        requires: "All required, existing local Fins only. test-run matches an explicit progress or done report by clientKey and test-run artifact ref. Use a fresh pair per run. Other kinds also wait for success. decision uses exact report ID, option label and by person (desk) or apex (agents_answer). file matches ref and lowercase sha256 together. commit matches full lowercase SHA. merge matches a github.com PR URL and verified merged head. Use final artifacts. Retry with a new clientKey.",
         after: `${FIN_WORD}s (at most ${AFTER_LIMIT}) that must finish first; if one fails, this doesn't start and you're woken.`,
         touches: `Repo-relative paths it will edit (at most ${TOUCHES_LIMIT}); a start that overlaps your working ${FIN_WORD}s' is refused with options.`,
         proceed: "Only after an overlap refusal: why these don't collide.",

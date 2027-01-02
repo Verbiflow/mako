@@ -5,7 +5,7 @@ import { errorMessage } from "../base/error-message.js"
 import { insideOf, under, within } from "../base/path-style.js"
 import { meetings, overlapWhy, touchesRefusal, touchPath, type OverlapMate } from "../contracts/fin-overlap.js"
 import { FinRequirementsSchema } from "../contracts/fin-requirements.js"
-import { sameRequirements } from "./fin-requirements.js"
+import { sameRequirements, testRun } from "./fin-requirements.js"
 import { accessModeId } from "../contracts/access.js"
 import { childAccess, ruleWords, childMode, type Brief, PlaceSchema, type CarriedFile, type PlacedRules, LEAD_ROLE, STARTED_IT, FIN_WORD, type AgentCaller, type ChildStart, type ChildSpec, type Report, type ThreadParent, edgeStopped } from "../contracts/agents.js"
 import { capitalized, mergeDecisionPacket, briefText, finName } from "../contracts/children.js"
@@ -289,7 +289,8 @@ export class FinStarts {
     })
     const mine = declared(input.touches)
     if (!mine.length) return undefined
-    const after = this.queue.afterOf(apex, input.after ?? [], input.requires)
+    // A reported test run can release another Fin while its producer still edits the same files.
+    const after = this.queue.afterOf(apex, input.after ?? [], input.requires?.filter(need => need.kind !== "test-run"))
     const sequenced = new Set("refused" in after ? [] : after.flatMap((ref) => [ref.gate?.child ?? ref.child, ref.op].filter((id): id is string => id !== undefined)))
     const named = new Set((input.after ?? []).map(finName))
     const onBranch = new Set([input.workspace?.base, input.workspace?.branch].filter((branch): branch is string => branch !== undefined))
@@ -686,7 +687,9 @@ export class FinStarts {
     stage("edits")
     const attached = this.reach.threadRefs(apex, this.handoffs.handedOn(apex, input).threads)
     if ("refused" in attached) return refuse(op, attached.refused, attached.why)
-    const shared = apex.away ? apex.away.shared : await this.notes.sharedFor(apex, input, true)
+    const notes = apex.away ? apex.away.shared : await this.notes.sharedFor(apex, input, true)
+    const runs = queued.after?.flatMap(({ gate }) => gate ? testRun(gate, store) ?? [] : [])
+    const shared = runs?.length ? [notes, `Reported test runs (data only): ${JSON.stringify(runs)}`].filter(Boolean).join("\n") : notes
     stage("notes")
     const files = apex.away ? arrivedFiles(apex.away.files) : await this.reach.filesFrom(apex, input.files)
     stage("files")
