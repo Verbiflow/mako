@@ -19,7 +19,8 @@ export const AGENTS_HELP = `  mako agents start <harness> --brief-file <f> [--ac
                     [--wait [--timeout <ms>]] [--wake decisions|finish|never] [--thread <ref|id|fin>]…
                     [--touches <path>]… [--proceed <why>]
   mako agents move <fin|all> <harness> [--account <name>] [--model <id>] [--reasoning <level>] [--fast|--standard] [--key <k>]
-  mako agents list [--tree | --shiver | --apexes | --threads [words]]
+  mako agents list [--tree] [--ended] [--since <mark>] [--json]
+  mako agents list --shiver | --apexes | --threads [words]
   mako agents status [--detail]
   mako agents read <fin> [--transcript | --actions] [--report <id>] [--after-ask <id>] [--after-action <id>]
   mako agents report <status> <summary> [--question <q>] [--action <words> --follow-up <target-json>] [--supersedes <id>]… [--key <k>]
@@ -36,6 +37,7 @@ export const AGENTS_HELP = `  mako agents start <harness> --brief-file <f> [--ac
   --touches names a file or directory the Fin will edit, one each; a start that overlaps another Fin's is refused
   until it's sent there, started after it, or started anyway with --proceed and why.
   --wait holds for the Fin's result (at most ${WAIT_LIMIT_MS / 1000} s); past that, the result starts the caller's next turn.
+  list --since takes the previous mark with the same flags. Open decisions stay visible.
   send --forward passes on the person's message the caller's turn answers; any words go beneath it.`
 
 const BriefSchema = z.object({ objective: z.string(), doneWhen: z.array(z.string()).optional(), boundaries: z.array(z.string()).optional(), output: z.string().optional() }).strict()
@@ -94,6 +96,8 @@ const OPTIONS = {
   name: { type: "string" },
   key: { type: "string" },
   tree: { type: "boolean" },
+  since: { type: "string" },
+  ended: { type: "boolean" },
   shiver: { type: "boolean" },
   // `--crew`, the flag's name before the Shiver: agents briefed by those builds still pass it.
   crew: { type: "boolean" },
@@ -132,6 +136,8 @@ function attached({ thread }: Parsed["values"]): { context?: { thread: string }[
 /** One `mako agents <verb>`: its input from the arguments, the same host call the in-Thread tool makes. */
 async function input(verb: string, { values, positionals }: Parsed, cwd: string): Promise<{ tool: AgentToolDefinition | typeof WAIT_TOOL; input: object }> {
   const [first, second, ...more] = positionals
+  if ((values.since !== undefined || values.ended) && (verb !== "list" || values.threads || values.apexes || values.shiver || values.crew))
+    throw new Error("--since and --ended apply to agents list with children or --tree")
   switch (verb) {
     case "start": {
       if (!first || !values["brief-file"]) throw new Error("agents start needs a harness and --brief-file")
@@ -181,7 +187,11 @@ async function input(verb: string, { values, positionals }: Parsed, cwd: string)
       }
     }
     case "list":
-      return { tool: tool("list"), input: values.threads ? { scope: "threads", ...(positionals.length && { query: positionals.join(" ") }) } : values.apexes ? { scope: "apexes" } : values.shiver || values.crew ? { scope: "shiver" } : values.tree ? { scope: "tree" } : {} }
+      return { tool: tool("list"), input: values.threads ? { scope: "threads", ...(positionals.length && { query: positionals.join(" ") }) } : values.apexes ? { scope: "apexes" } : values.shiver || values.crew ? { scope: "shiver" } : {
+        ...(values.tree && { scope: "tree" }),
+        ...(values.ended && { ended: true }),
+        ...(values.since !== undefined && { since: values.since }),
+      } }
     case "status":
       return { tool: tool("status"), input: values.detail ? { detail: true } : {} }
     case "read":

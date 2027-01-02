@@ -61,7 +61,7 @@ function needsApex(strip: AgentStrip): boolean {
 
 /** What a listed Fin's change mark reads of its row (`FinChanges`). */
 function stripChange(strip: AgentStrip): ChangeFacts {
-  return { state: strip.state, unconfirmed: strip.unconfirmed, ...(strip.report && { report: { status: strip.report.status, at: strip.report.at } }), ...(strip.openPRs && { pulls: strip.openPRs }), questions: strip.pendingQuestions ?? 0, actions: strip.pendingActions ?? 0, owes: strip.owes ?? 0 }
+  return { state: strip.state, unconfirmed: strip.unconfirmed, report: strip.report, ...(strip.openPRs && { pulls: strip.openPRs }), questions: strip.pendingQuestions ?? 0, actions: strip.pendingActions ?? 0, owes: strip.owes ?? 0 }
 }
 
 function finTopic(edge: ThreadParent): string {
@@ -228,6 +228,8 @@ export class FinViews {
     for (const strip of strips) {
       const awaiting = awaitingByChild.get(strip.child)
       strip.changedAt = this.changes.at(strip.child, { ...stripChange(strip), ...(awaiting && { awaiting }) }, tick)
+      // A device comparing this row needs its exact report too. Keep ordinary full lists small.
+      if (!apex.away && input.since === undefined && strip.report) delete strip.report.id
     }
     const since = this.changes.since(input.since)
     // What needs its Apex is listed whatever changed: a question, an action, a decision, a block (`needsApex`).
@@ -250,6 +252,8 @@ export class FinViews {
   private polled(apex: Apex, listed: AgentsListed, input: AgentsListInput, strips: readonly AgentStrip[], now: number): AgentsListed {
     const working = strips.filter((strip) => !strip.under && (strip.state.kind === "working" || strip.state.kind === "starting" || strip.state.kind === "queued")).map((strip) => strip.name)
     if (!working.length || strips.some(strip => strip.unconfirmed || needsApex(strip))) return listed
+    // A retry after a lost delta still needs every row since the caller’s mark.
+    if (input.since !== undefined && listed.children.length) return { ...listed, next: AFTER_LIST }
     const facts = JSON.stringify([listed.tree, listed.folded ?? null, listed.unchanged ?? null, listed.children.map((strip) => [strip.child, strip.changedAt ?? null, strip.state.kind])])
     const reading = this.pollReading(apex, `agents_list ${input.scope ?? "children"} ${input.ended === true} ${input.since !== undefined}`, facts, now)
     if (reading.since === undefined) return { ...listed, next: AFTER_LIST }
@@ -750,7 +754,7 @@ export class FinViews {
       if (now - moved <= LIST_ENDED_FOR_MS) return undefined
     }
     const pulls = this.index.openPRsOf(edge)
-    return { state, ...(latest && { report: { status: latest.status, at: latest.at } }), ...(pulls.length && { pulls }), questions: 0, actions: 0, owes: this.owed.owesApex(edge) }
+    return { state, ...(latest && { report: { id: latest.id, status: latest.status, at: latest.at } }), ...(pulls.length && { pulls }), questions: 0, actions: 0, owes: this.owed.owesApex(edge) }
   }
 
   private strip(edge: ThreadParent, { state, reading }: FinSnapshot, actions: PendingActionThreads, under?: string): AgentStrip {
@@ -778,7 +782,7 @@ export class FinViews {
       state,
       ...(reading.title && { title: reading.title }),
       ...(reading.toolUses && { toolUses: reading.toolUses }),
-      ...(latest && { report: { status: latest.status, ...(latest.unfinished && { unfinished: true as const }), line: latest.unfinished ? latest.summary.split("\n", 1)[0].slice(0, 400) : reportPhase(latest) ?? latest.status, at: latest.at } }),
+      ...(latest && { report: { id: latest.id, status: latest.status, ...(latest.unfinished && { unfinished: true as const }), line: latest.unfinished ? latest.summary.split("\n", 1)[0].slice(0, 400) : reportPhase(latest) ?? latest.status, at: latest.at } }),
       ...(pendingQuestions && { pendingQuestions }),
       ...(pendingActions && { pendingActions }),
       ...(custodyActions && { custodyActions }),
@@ -965,7 +969,7 @@ export class FinViews {
     // Read as `agents_list` reads its row (`stripChange`), so the two marks agree.
     const changedAt = this.changes.at(edge.child, {
       state, ...(state.kind === "working" && { awaiting: reading.awaiting }),
-      ...(latest && { report: { status: latest.status, at: latest.at } }), ...(held.length && { pulls: held }),
+      ...(latest && { report: { id: latest.id, status: latest.status, at: latest.at } }), ...(held.length && { pulls: held }),
       questions: this.questions.pendingReports(edge).length, actions: acting.get(edge.child)?.reported.get(edge.parent) ?? 0, owes: this.owed.owesApex(edge),
     }, this.changes.tick(this.now()))
     return {

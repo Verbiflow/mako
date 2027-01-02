@@ -21,6 +21,15 @@ import { AgentsWorld, type Script } from "./lib/agents-world.ts"
  */
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
+// Two reports can arrive within one millisecond. A retry of either has the same ID.
+{
+  const changes = new FinChanges()
+  const observe = (id: string) => changes.at("child", { state: { kind: "working" }, report: { id, status: "progress", at: 42 } }, changes.tick(42))
+  const first = observe("0")
+  assert.equal(observe("0"), first)
+  assert.ok(observe("1") > first)
+}
+
 // What counts as a change: a working Fin's next step doesn't, nor a queued one's place in line; a report, a question,
 // an end and a pull request do.
 {
@@ -110,6 +119,12 @@ const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
     assert.ok("children" in moved)
     assert.deepEqual(moved.children.map((strip) => strip.name), ["beta"], "only the Fin that reported")
     assert.equal(moved.unchanged, 2)
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const retry = await world.agents.list(apex.caller, { since: mark })
+      assert.ok("children" in retry)
+      assert.deepEqual(retry.children.map(row => row.report?.id), [reported.id], "retrying the same mark retains the delta")
+    }
+    assert.equal(moved.children[0]?.report?.id, reported.id, "the delta names the exact report for a selective read")
     const after = door()
     const described = after.filter((line) => line.startsWith("- fin:")).map((line) => line.slice("- fin:".length).split(" ")[0])
     assert.deepEqual(described, ["beta"], `the next note describes only what changed: ${after.join("\n")}`)
