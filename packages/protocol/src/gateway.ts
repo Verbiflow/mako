@@ -55,10 +55,13 @@ export interface Subscription {
   close(): void
 }
 
+/** Fresh for each passive route lookup. Only the sending socket records the round trip. */
+export type DiscoveryTiming = { gatewayMs?: number }
+
 export interface ClientSession {
   /** The reply says what happened, including that the gateway refused an operation it couldn't read.
    * Aborting stops waiting locally. It says nothing about whether the operation ran. */
-  call(operation: Operation, signal?: AbortSignal): Promise<Reply>
+  call(operation: Operation, signal?: AbortSignal, timing?: DiscoveryTiming): Promise<Reply>
   /**
    * `places`: a follower's place on each route of a conversation's stream (`StreamCursor.places`), which a session that
    * reaches a device directly resumes the route it takes from, where `after` is the other route's number.

@@ -1,4 +1,4 @@
-import { problemType, type Actor, type ClientSession, type Operation, type Payload, type Problem, type Reply } from "@mako/protocol"
+import { problemType, type Actor, type ClientSession, type DiscoveryTiming, type Operation, type Payload, type Problem, type Reply } from "@mako/protocol"
 import { safeCorrelation } from "./correlation.js"
 import { deferredWhenAsleep, hostCallReplay, receiptOnlyOnLoss } from "./host-call-policy.js"
 import { hostCallInput, hostOperationName, hostOperations, hostReplyValue, isRecoveryProblem, toHostOperation } from "./host-operations.js"
@@ -12,6 +12,7 @@ export type GatewayHostCallsOptions = (
   | { threadId: string }
 ) & {
   actor: Actor
+  timing?: DiscoveryTiming
   history?: boolean
   /** Log every call. Host sessions normally fold similar calls together. */
   trace?: boolean
@@ -101,7 +102,7 @@ export function gatewayHostCalls(session: ClientSession & { operationLog?: Gatew
         const call = operationFields(operation)
         let reply: Reply
         try {
-          const pending = session.call(operation, signal)
+          const pending = session.call(operation, signal, options.timing)
           if (log?.route) log.info("sending operation", { ...call, route: log.route(operation), stage: "send", outcome: "pending" })
           reply = await pending
         } catch {

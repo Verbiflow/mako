@@ -10,7 +10,7 @@ import { MOVE_CHECKPOINT_MAX_BYTES, MoveAnswerSchema, MoveCarrySchema, MoveCheck
 import { RECIPE_WIRE_BYTES, recipeFits } from "../dist/recipes.js"
 import { recipesOverHttp } from "../dist/recipes-http.js"
 import { createFakeGateway } from "../dist/fake-gateway.js"
-import { DIRECT_FRAME_BYTES, DIRECT_SEQ_BASE, directRoutedSession, resumeOn } from "../dist/direct-routes.js"
+import { DIRECT_FRAME_BYTES, DIRECT_SEQ_BASE, DirectRouteGroup, directRoutedSession, resumeOn } from "../dist/direct-routes.js"
 import { sessionStream, streamConversation } from "../dist/socket.js"
 import { AccountSessions } from "../dist/account-sessions.js"
 import { AccountEventSchema } from "../dist/account-events.js"
@@ -1727,6 +1727,65 @@ describe("direct route selection", () => {
     assert.deepEqual(gateway, [first.id], "a disconnect never replays the new operation")
   })
 
+  test("shared discovery carries the initiating measurement but each lane chooses its own socket", async () => {
+    const id = laptop.runtimeId
+    for (const first of [0, 1]) {
+      for (const gatewayMs of [4, 140, undefined]) {
+        for (const directOnly of [false, true]) {
+          const group = new DirectRouteGroup()
+          let lookups = 0
+          const probes = [0, 0]
+          const relayed = []
+          const lanes = probes.map((_, index) => {
+            let now = 0
+            return group.connect({
+              close() {},
+              async call(operation) {
+                relayed.push(operation.id)
+                return answer(operation, "gateway")
+              },
+            }, {
+              directOnly: directOnly && index === 1,
+              now: () => now,
+              learn: async runtimeId => {
+                lookups++
+                return { runtimeId, routes: [lan], gatewayMs }
+              },
+              usable: () => true,
+              open() {
+                const [local, remote] = socketPair()
+                remote.addEventListener("message", ({ data }) => {
+                  assert.equal(data, PING)
+                  probes[index]++
+                  now += 45
+                  remote.send(PONG)
+                })
+                return local
+              },
+            })
+          })
+          try {
+            if (directOnly) {
+              await assert.rejects(lanes[1].call(call(laptop, {})), { name: "LinkClosedError" })
+              assert.deepEqual(relayed, [])
+            }
+            lanes[first].directRoute(id)
+            lanes[1 - first].directRoute(id)
+            await turn()
+            assert.equal(lookups, 1)
+            assert.deepEqual(lanes.map(lane => lane.routeOf(id).via), [
+              gatewayMs === 4 ? "gateway" : "direct",
+              gatewayMs === 4 && !directOnly ? "gateway" : "direct",
+            ])
+            assert.deepEqual(probes, [gatewayMs === 140 ? 2 : 1, gatewayMs === 140 && !directOnly ? 2 : 1])
+          } finally {
+            for (const lane of lanes) lane.close()
+          }
+        }
+      }
+    }
+  })
+
   async function measured(t, gatewayMs) {
     t.mock.timers.enable({ apis: ["setTimeout", "Date"] })
     // Round trips are read on the monotonic clock, which the mock timers don't move.
@@ -1740,6 +1799,7 @@ describe("direct route selection", () => {
     const calls = []
     const direct = []
     const auth = Promise.withResolvers()
+    let measuredMs
     const gateway = clientSessionOverSockets(() => auth.promise)
     owner.addEventListener("message", ({ data }) => {
       if (data === PING) return owner.send(PONG)
@@ -1752,7 +1812,11 @@ describe("direct route selection", () => {
     const session = directRoutedSession(gateway, {
       async learn(runtimeId) {
         const lookup = call(laptop, {}, { op: "host.direct-routes", passive: true })
-        if ((await gateway.call(lookup)).ok) return { runtimeId, routes: [lan] }
+        const timing = {}
+        if ((await gateway.call(lookup, undefined, timing)).ok) {
+          measuredMs = timing.gatewayMs
+          return { runtimeId, routes: [lan], ...timing }
+        }
       },
       usable: () => true,
       open: () => local,
@@ -1765,7 +1829,7 @@ describe("direct route selection", () => {
     assert.deepEqual(calls, ["host.direct-routes", "files.read"], "the first call does not wait for discovery")
     await tick(gatewayMs)
     assert.equal((await first).ok, true)
-    assert.equal(gateway.discoveryRtt(laptop.runtimeId), gatewayMs, "exclude credential refresh")
+    assert.equal(measuredMs, gatewayMs, "exclude credential refresh")
     const pong = async (ms) => {
       await turn()
       await tick(ms)
