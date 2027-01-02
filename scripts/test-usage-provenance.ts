@@ -2,7 +2,8 @@ import assert from "node:assert/strict"
 import { AccountUsageAnswerSchema, placeTotals, type UsageLimitReading } from "@mako/protocol/account-usage"
 import { portableIdentity } from "@mako/host/harnesses/accounts-common"
 import { finLogin, finLoginName } from "@mako/host/contracts/fin-tuning"
-import { reportedLimits, verifiedLimit } from "../src/lib/reported-limits"
+import { DeviceSignInsReadSchema } from "@mako/protocol/device-sign-ins"
+import { nextUsageExpiry, reportedLimits, verifiedLimit } from "../src/lib/reported-limits"
 
 const now = Date.UTC(2026, 11, 14, 12)
 const minute = 60_000
@@ -101,3 +102,14 @@ assert.equal(verifiedLimit(received, access, selected, now + minute), undefined)
 assert.equal(verifiedLimit({ access, answer: { ...wire, verifiedLimits: [verified, verified] } }, access, selected, now), undefined)
 assert.equal(verifiedLimit({ access, answer: { ...wire, verifiedLimits: [{ ...verified, windows: [{ ...window, resetsAt: now }] }] } }, access, selected, now), undefined)
 assert.equal(placeTotals(wire, now - minute, now + 1)[0]?.tokens, 100)
+
+// The old strict peer decoder only accepts the non-negotiated shape. Empty origins acknowledge the capability.
+const peers = { mine: binding.publication, revision: binding.generation, peers: [], renewals: [] }
+const legacyPeers = DeviceSignInsReadSchema.unwrap().omit({ origins: true })
+assert.deepEqual(DeviceSignInsReadSchema.parse(peers), legacyPeers.parse(peers))
+assert.equal(legacyPeers.safeParse({ ...peers, origins: [] }).success, false)
+assert.deepEqual(DeviceSignInsReadSchema.parse({ ...peers, origins: [] }).origins, [])
+assert.equal(nextUsageExpiry(received.answer, now, minute * 2), minute)
+assert.equal(nextUsageExpiry(received.answer, now, 5), 5)
+const resetting = { ...verified, windows: [{ ...window, resetsAt: now + 1 }] }
+assert.equal(nextUsageExpiry({ ...wire, verifiedLimits: [resetting] }, now, minute), 1)
