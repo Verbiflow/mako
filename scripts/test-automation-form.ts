@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { z } from "zod"
-import { accessLoweredWords, cronOf, presetOf } from "@/lib/automation-words"
+import { accessLoweredWords, cronOf, nextRuns, presetOf, runDateTime } from "@/lib/automation-words"
 import { automationForm, clockWords, compareItems, createApprovalWords, durationWords, paragraphs, scheduleWords, secondsWords } from "@/lib/automation-form"
 
 /**
@@ -14,6 +14,17 @@ const LA = "America/Los_Angeles"
 const harnessLabel = (id: string) => (id === "claude" ? "Claude Code" : id)
 /** Fixtures read as the JSON a proposal carries. */
 const JSON_VALUE = z.json()
+
+// Berlin is nine hours ahead of Los Angeles in January, but eight after only the US changes clocks.
+const berlin = "Europe/Berlin"
+const morning = (month: number, day: number) => nextRuns("32 8 * * 1-5", berlin, 1, Date.UTC(2027, month, day))[0]!
+assert.equal(morning(0, 4), Date.UTC(2027, 0, 4, 7, 32))
+const dateAndTime = new Intl.DateTimeFormat(undefined, {
+  timeZone: LA, weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZoneName: "short",
+})
+assert.equal(runDateTime(morning(0, 4), LA), dateAndTime.format(Date.UTC(2027, 0, 4, 7, 32)))
+assert.equal(runDateTime(morning(2, 15), LA), dateAndTime.format(Date.UTC(2027, 2, 15, 7, 32)))
+assert.notEqual(runDateTime(Date.UTC(2027, 10, 7, 8, 30), LA), runDateTime(Date.UTC(2027, 10, 7, 9, 30), LA), "the repeated hour distinguishes daylight and standard time")
 
 // Schedules: as written in the person's own zone, else in their time with the zone as written beside.
 assert.deepEqual(scheduleWords("30 9 * * *", LA, NOW, LA), { text: `Every day at ${clockWords(9, 30)}` })

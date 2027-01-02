@@ -8,9 +8,10 @@ import { WeekLine } from "@/components/automations/automation-week"
 import { RunsOnLine } from "@/components/automations/automation-placement"
 import { ProposalBlock } from "@/components/automations/automation-proposal"
 import { AccessLowered } from "@/components/automations/automation-access"
-import { NextRuns } from "@/components/automations/trigger-fields"
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
+import { everyWhileShown } from "@/lib/window-shown"
 import { Action, Keys, Toggle } from "@/components/ui/kit"
-import { nextRunOf, projectName, standingNote } from "@/lib/automation-words"
+import { nextRunOf, nextRuns, projectName, runDateTime, standingNote } from "@/lib/automation-words"
 import { useApexNamed } from "@/state/apexes"
 import { automationOwner, isUserAutomations } from "@mako/host/contracts/automations"
 import { useHarnessIdentity } from "@/lib/harness-label"
@@ -19,11 +20,7 @@ import { approvedNow, automations, automationView, runsKey, definitionJson, useA
 import { AutomationFormView, DefinitionChange } from "@/components/automations/automation-form-view"
 import { automationsBack, duplicateAutomation, editAutomation, goAutomations } from "@/state/automations-view"
 
-/**
- * One automation: its switch, Run now and Edit at the top; a proposal for it, answerable; then when it runs (each
- * trigger as its sentence, a schedule's next three runs), what it does and starts with, and its runs. Keys: E edits,
- * R runs it now, T turns it on or off, D duplicates; Escape goes back to the list.
- */
+/** Keep the next run and the latest result together. Changes awaiting approval still show the full review. */
 export function AutomationPage({ project, id }: { project: string; id: string }) {
   useHarnessIdentity()
   const view = useAutomations((state) => automationView(state, project, id))
@@ -31,7 +28,9 @@ export function AutomationPage({ project, id }: { project: string; id: string })
   const proposals = useMemo(() => projectProposals?.filter((proposal) => proposal.automation === id && proposal.change !== "create"), [projectProposals, id])
   const shownDefinition = view?.definition
   const shown = useMemo(() => shownDefinition && definitionJson(shownDefinition), [shownDefinition])
-  const [now] = useState(() => Date.now())
+  const [settings, setSettings] = useState(false)
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => everyWhileShown(60_000, () => setNow(Date.now())), [])
   useEffect(() => {
     if (!view) return
     const onKey = (event: KeyboardEvent) => {
@@ -69,13 +68,51 @@ export function AutomationPage({ project, id }: { project: string; id: string })
   const decided = (proposals ?? []).filter((proposal) => proposal.status !== "pending").slice(0, 5)
   return (
     <div data-automation-page={definition.id} className="flex min-h-0 flex-1 flex-col">
-      <header className="flex shrink-0 flex-col gap-2 px-(--automation-gutter) pt-2 pb-4">
+      <header className="flex shrink-0 flex-col gap-2 px-(--automation-gutter) pt-2 pb-2">
         <div className="flex min-w-0 items-center gap-2 text-label text-muted-foreground">
           <button type="button" onClick={automationsBack} aria-label="Back to Automations" title="Back (Esc)" className="pressable -ml-2 flex h-7 shrink-0 items-center gap-1.5 px-2 hover:bg-fill-hover hover:text-foreground">
             <ArrowLeftIcon className="size-3.5" /> Automations
           </button>
           <span aria-hidden>/</span>
           <span className="truncate" title={project}>{projectName(project)}</span>
+          <Popover open={settings} onOpenChange={setSettings}>
+            <PopoverTrigger asChild>
+              <button type="button" data-run-settings className="pressable ml-auto h-7 shrink-0 px-2 text-row hover:bg-fill-hover hover:text-foreground">Run settings</button>
+            </PopoverTrigger>
+            <PopoverContent aria-label="Run settings" align="end" className="max-h-[min(80vh,var(--radix-popover-content-available-height))] w-[min(620px,92vw)] gap-5 overflow-y-auto overscroll-contain p-5">
+              <h2 className="text-title font-semibold wrap-anywhere">{definition.name}</h2>
+              <AutomationFormView after={shown} nameOf={nameOf} cloudRegistered={local.cloudRegistered} inlineGate className="-mx-2" />
+              {settings && next && definition.triggers.map((trigger, index) => trigger.kind === "schedule" ? (
+                <Part key={index} title={`Upcoming runs · ${trigger.timezone}`}>
+                  <ol data-next-runs className="flex flex-col gap-1 text-row">
+                    {nextRuns(trigger.cron, trigger.timezone, 3, now).map(at => {
+                      const localTime = runDateTime(at)
+                      const scheduledTime = runDateTime(at, trigger.timezone)
+                      return (
+                        <li key={at} className="flex flex-wrap gap-x-3">
+                          <span className="tabular">{localTime}</span>
+                          {localTime !== scheduledTime ? <span className="text-muted-foreground">{scheduledTime}</span> : null}
+                        </li>
+                      )
+                    })}
+                  </ol>
+                </Part>
+              ) : null)}
+              <Part title="Shared and local">
+                {isUserAutomations(project) ? (
+                  <p data-automation-page-yours className="text-label leading-relaxed text-muted-foreground">
+                    {view.shipped
+                      ? "This built-in automation uses your own settings. Turning it off stops automatic runs on all your devices."
+                      : "Yours alone: it isn't in any project's files, and its runs work in a Chats folder of their own."}
+                  </p>
+                ) : (
+                  <p className="text-label leading-relaxed text-muted-foreground">
+                    Its definition is in <span className="font-mono">{projectName(project)}/.mako/automations.json</span>, committed with the repo. Whether it's on is yours alone and the same on all your devices: a clone never turns it on for anyone else, and a change to the file after you turned it on pauses it until you approve it.
+                  </p>
+                )}
+              </Part>
+            </PopoverContent>
+          </Popover>
         </div>
         <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
           <h1 className="min-w-0 flex-1 basis-48 wrap-anywhere text-figure font-semibold text-foreground" title={definition.id}>{definition.name}</h1>
@@ -97,7 +134,11 @@ export function AutomationPage({ project, id }: { project: string; id: string })
         </div>
       </header>
       <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
-        <div className="@container/detail flex w-full max-w-[1280px] flex-col gap-5 px-(--automation-gutter) pt-3 pb-10">
+        <div className="@container/detail flex w-full max-w-[1280px] flex-col gap-4 px-(--automation-gutter) pt-1 pb-10">
+          <div className="flex max-w-[80ch] flex-col gap-3">
+            <p className="line-clamp-3 text-ui leading-relaxed wrap-anywhere text-foreground">{definition.prompt.objective}</p>
+            <RunsOnLine view={view} now={now} next={next} />
+          </div>
           {tidy ? (
             <section className="max-w-[800px] bg-raised px-4 py-2" aria-label="Review suggestions">
               <TidyResults run={latest?.endedAt} />
@@ -138,36 +179,9 @@ export function AutomationPage({ project, id }: { project: string; id: string })
             </section>
           ))}
 
-          {/* What each run runs, as the form the editor fills in: its prompt, when, and what it starts with. */}
-          <AutomationFormView after={shown} nameOf={nameOf} cloudRegistered={local.cloudRegistered} afterTriggers={<RunsOnLine view={view} />} className="-mx-2" settingsNote={
-            <>
-              {next && definition.triggers.map((trigger, index) => trigger.kind === "schedule" ? (
-                <div key={index} className="-ml-[22px]">
-                  <NextRuns cron={trigger.cron} timezone={trigger.timezone} />
-                </div>
-              ) : null)}
-              <Part title="Shared and local">
-                {isUserAutomations(project) ? (
-                  <p data-automation-page-yours className="text-label leading-relaxed text-muted-foreground">
-                    {view.shipped
-                      ? "This built-in automation uses your own settings. Turning it off stops automatic runs on all your devices."
-                      : "Yours alone: it isn't in any project's files, and its runs work in a Chats folder of their own."}
-                  </p>
-                ) : (
-                  <p className="text-label leading-relaxed text-muted-foreground">
-                    Its definition is in <span className="font-mono">{projectName(project)}/.mako/automations.json</span>, committed with the repo. Whether it's on is yours alone and the same on all your devices: a clone never turns it on for anyone else, and a change to the file after you turned it on pauses it until you approve it.
-                  </p>
-                )}
-              </Part>
-            </>
-          } />
           <AccessLowered harness={definition.start.harness} access={definition.start.access} />
           <section aria-label="Runs" className="flex min-w-0 flex-col gap-2">
-            <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
-              <h2 className="text-ui font-semibold text-foreground">Runs</h2>
-              <WeekLine week={view.week} />
-            </div>
-            <AutomationRuns key={runsKey(project, id)} project={project} id={id} harness={definition.start.harness} definition={definition} />
+            <AutomationRuns week={<WeekLine week={view.week} />} key={runsKey(project, id)} project={project} id={id} harness={definition.start.harness} definition={definition} />
           </section>
 
           {!tidy && (

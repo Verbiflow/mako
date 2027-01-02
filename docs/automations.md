@@ -11,6 +11,14 @@ separate from the last result. Scheduled includes definitions with a schedule ev
 row to see the fallback order, actual run location, week and run details. In a narrow pane Run now is in
 the row menu. The desktop browser and touch clients have no Automations page.
 
+Open an automation to see the next occurrence in your local time, with its day, date and zone. The
+original recurrence stays in the schedule’s zone. Off and paused automations have no next occurrence.
+Run settings opens the full brief, its configuration and up to three upcoming times per active schedule.
+
+The latest activity comes before History. Quiet skips stay in history when there is a result to show.
+A Loose ends finding opens its Thread from its title. Details shows the full gate key and context.
+Changes awaiting approval remain visible above the run without opening settings.
+
 The desk filters and orders the whole reading before drawing rows. It computes each distinct schedule once for the
 sort and refreshes the order on a new reading or minute. Large lists keep pages near the viewport mounted along with
 the first page, the keyboard selection, focus and any open review. Other pages keep their space so the scrollbar
@@ -570,8 +578,3 @@ Review never creates a link. A live Thread link covers the conversation and its 
 On the desktop, open **Runs**, check the file and choose **Share file…** beside the version you want. Review its filename, version and byte count. Enter the readers’ email addresses and check the expiry before choosing **Create link for 7 days**. Copy the link to share it yourself. Mako sends no invitations.
 
 Each link allows only the named people to sign in and download that exact file, including its full unedited contents. HTML downloads as a file. No Thread, other files, newer revisions or comments come with it. To change readers, stop the link in **Shared links** and create another. Links expire at the displayed time or stop working earlier if the revision leaves account history. Sharing does not extend retention. Stopping access cannot recall downloaded copies.
-
-Open an automation to see its purpose beside the schedule, or above it on a narrow desk. Run settings
-shows three upcoming times for each active schedule, access, ownership, limits and device policy.
-Recent runs precede the notebook. A Loose ends finding opens its Thread from its title. Expand Details on
-a run to inspect the full gate key and context.

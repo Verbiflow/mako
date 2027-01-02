@@ -21,8 +21,7 @@ export const AutomationFormView = memo(function AutomationFormView({
   showName = false,
   nameOf,
   cloudRegistered,
-  afterTriggers,
-  settingsNote,
+  inlineGate = false,
   className,
 }: {
   /** The definition shown: what it says now, or what a delete removes. */
@@ -35,31 +34,14 @@ export const AutomationFormView = memo(function AutomationFormView({
   showName?: boolean
   nameOf?: (handle: string) => string | undefined
   cloudRegistered?: boolean
-  /** More at the end of When it runs (where its runs go, on the automation's page). */
-  afterTriggers?: ReactNode
-  /** On the detail page, keep storage and ownership with the other run settings. */
-  settingsNote?: ReactNode
+  inlineGate?: boolean
   className?: string
 }) {
   const form = useMemo(() => automationForm(after, before, { harnessLabel, ...(nameOf && { nameOf }), ...(cloudRegistered !== undefined && { cloudRegistered }) }), [after, before, nameOf, cloudRegistered])
   const compared = before !== undefined
   const folds = (changed: boolean, settings: boolean) => (fold === "unchanged" ? !changed : fold === "settings" ? settings : false)
-  const settings = (
-    <>
-      {form.sections.map((section) => (
-        <Section key={section.key} part={section.key} title={section.title} changed={section.changed} folded={folds(section.changed, true)} summary={sectionSummary(section.fields)}>
-          <dl className="flex flex-col gap-px">
-            {section.fields.map((field) => (
-              <Field key={field.label} field={field} />
-            ))}
-          </dl>
-        </Section>
-      ))}
-      {form.gate ? <Details gate={form.gate} open={form.gate.changed} inline={Boolean(settingsNote)} /> : null}
-    </>
-  )
   return (
-    <div data-automation-form data-form-compared={compared || undefined} className={cn("flex flex-col gap-5", settingsNote && "@3xl/detail:grid @3xl/detail:grid-cols-[minmax(0,1.55fr)_minmax(0,1fr)] @3xl/detail:gap-x-10 [&_h3]:font-semibold", className)}>
+    <div data-automation-form data-form-compared={compared || undefined} className={cn("flex flex-col gap-5", className)}>
       {showName || form.name.mark !== "same" ? (
         <dl className="flex flex-col gap-px">
           <Field field={form.name} />
@@ -81,18 +63,18 @@ export const AutomationFormView = memo(function AutomationFormView({
               <Trigger key={`${item.mark}:${index}`} item={item} />
             ))}
           </ul>
-          {afterTriggers}
         </Section>
       ) : null}
-      {settingsNote ? (
-        <details className="col-span-full px-2">
-          <summary className="w-fit cursor-pointer py-1 text-ui font-medium text-muted-foreground hover:text-foreground">Run settings</summary>
-          <div className="-mx-2 mt-3 flex max-w-[816px] flex-col gap-5">
-            <div className="flex flex-col gap-4 px-2">{settingsNote}</div>
-            {settings}
-          </div>
-        </details>
-      ) : settings}
+      {form.sections.map((section) => (
+        <Section key={section.key} part={section.key} title={section.title} changed={section.changed} folded={folds(section.changed, true)} summary={sectionSummary(section.fields)}>
+          <dl className="flex flex-col gap-px">
+            {section.fields.map((field) => (
+              <Field key={field.label} field={field} />
+            ))}
+          </dl>
+        </Section>
+      ))}
+      {form.gate ? <Details gate={form.gate} open={form.gate.changed} inline={inlineGate} /> : null}
     </div>
   )
 })

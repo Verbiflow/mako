@@ -4,7 +4,7 @@ import { outputHistory, type FileVersion } from "@/lib/automation-outputs"
 import { Action } from "@/components/ui/kit"
 import { RunResult } from "./run-result"
 import { hasResult, previousResults } from "@/lib/automation-results"
-import { memo, useEffect, useState } from "react"
+import { memo, useEffect, useState, type ReactNode } from "react"
 import { ChevronRightIcon, ExternalLinkIcon, GitPullRequestIcon } from "lucide-react"
 import { isUserAutomations, type AutomationOutput, type AutomationDefinition, type AutomationRun } from "@mako/host/contracts/automations"
 import { LooseEndItems } from "@/components/automations/loose-end-items"
@@ -23,7 +23,7 @@ import { desktop } from "@/state/desktop"
  * status, what started it, its gate's key and context, its result and pull request, and its Thread to open. Skips in
  * a row fold into one line that opens to show each.
  */
-export function AutomationRuns({ project, id, harness, definition }: { project: string; id: string; harness?: string; definition?: Pick<AutomationDefinition, "start"> }) {
+export function AutomationRuns({ project, id, harness, definition, week }: { week: ReactNode; project: string; id: string; harness?: string; definition?: Pick<AutomationDefinition, "start"> }) {
   const [account, setAccount] = useState<AutomationOutput[]>([])
   const [reading, setReading] = useState<"idle" | "loading" | "failed" | "loaded">("idle")
   async function refresh() {
@@ -49,9 +49,20 @@ export function AutomationRuns({ project, id, harness, definition }: { project: 
   const previous = previousResults(runs)
   const results = runs.filter(run => hasResult(run) || byRun.has(run.occurrence))
   const visible = resultsOnly && results.length ? results : runs
+  // Keep quiet skips in chronological history so they don't displace a result or a waiting run.
+  const latest = visible.find(run => run.external || hasResult(run) || byRun.has(run.occurrence) || (run.status !== "gate-skipped" && run.status !== "skipped")) ?? visible[0]
+  const history = visible.filter(run => run !== latest)
   return (
-    <>
-      <div className="flex flex-wrap items-center gap-3 text-label text-faint">
+    <div data-automation-runs={visible.length} className="flex flex-col gap-2">
+      {latest ? (
+        <section key={latest.occurrence} data-latest-run aria-label="Latest activity" className="-mx-2 bg-surface/55">
+          <RunRow files={byRun.get(latest.occurrence)} previous={previous.get(latest)} run={latest} harness={harness} definition={definition} />
+        </section>
+      ) : null}
+      <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 text-label text-faint">
+        <h2 className="text-ui font-semibold text-foreground">History</h2>
+        {week}
+        <span className="flex-1" />
         {!tidy && (
           <Action tone="quiet" size="xs" data-read-outputs disabled={reading === "loading"} onClick={() => void refresh()}>
             {reading === "loading" ? "Checking account…" : reading === "failed" ? "Retry account files" : reading === "loaded" ? "Refresh account files" : "Check account files"}
@@ -79,14 +90,14 @@ export function AutomationRuns({ project, id, harness, definition }: { project: 
           ))}
         </details>
       )}
-      <ol data-automation-runs={visible.length} className="-mx-2 flex flex-col">
-        {foldSkips(visible).map((entry) => (
+      <ol className="-mx-2 flex flex-col">
+        {foldSkips(history).map((entry) => (
           <li key={entry.kind === "run" ? entry.run.occurrence : `skips:${entry.runs[0]!.occurrence}`}>
             {entry.kind === "run" ? <RunRow files={byRun.get(entry.run.occurrence)} previous={previous.get(entry.run)} run={entry.run} harness={harness} definition={definition} /> : <SkipFold entry={entry} harness={harness} />}
           </li>
         ))}
       </ol>
-    </>
+    </div>
   )
 }
 
@@ -142,21 +153,21 @@ const RunRow = memo(function RunRow({ run, files, previous, harness, definition 
         <div className="flex min-w-0 flex-1 flex-col gap-0.5">
           <div className="flex min-w-0 flex-wrap items-center gap-x-2">
             <span className={cn("shrink-0 text-ui font-medium", TONE_TEXT[status.tone])}>{status.label}</span>
-            <span className="min-w-0 truncate text-label text-muted-foreground" title={causeWords(run.cause)}>
+            <span className="min-w-0 truncate text-row text-muted-foreground" title={causeWords(run.cause)}>
               {causeWords(run.cause)}
             </span>
             {run.usage ? (
-              <span data-run-usage={run.usage.tokens} className="ml-auto shrink-0 tabular text-label text-faint" title="Tokens its turns used">
+              <span data-run-usage={run.usage.tokens} className="ml-auto shrink-0 tabular text-row text-muted-foreground" title="Tokens its turns used">
                 ~{Math.max(1, Math.round(run.usage.tokens / 1000))}k tokens
               </span>
             ) : null}
-            <span className={cn("shrink-0 tabular text-label text-faint", !run.usage && "ml-auto")} title={new Date(runAt(run)).toLocaleString()}>
+            <span className={cn("shrink-0 tabular text-row text-muted-foreground", !run.usage && "ml-auto")} title={new Date(runAt(run)).toLocaleString()}>
               {whenAgo(runAt(run))}
             </span>
           </div>
           {run.external ? <RequestStatus request={run.external.request} /> : null}
           {placed ? <p data-run-placed className="text-label text-muted-foreground">{placed}</p> : null}
-          {line && !review ? <p data-run-line className={cn("text-label leading-relaxed", status.tone === "negative" ? "text-negative/90" : status.tone === "caution" ? "text-caution" : "text-muted-foreground", !open && "line-clamp-2")}>{line}</p> : null}
+          {line && !review ? <p data-run-line className={cn("text-ui leading-relaxed", status.tone === "negative" ? "text-negative/90" : status.tone === "caution" ? "text-caution" : "text-muted-foreground", !open && "line-clamp-2")}>{line}</p> : null}
           {review && <RunResult run={run} previous={previous} />}
           <OutputFiles files={files} />
           {thread && run.report?.decision !== "silent" ? <LooseEndItems run={run} /> : null}
@@ -244,7 +255,7 @@ function SkipFold({ entry, harness }: { entry: Extract<RunEntry, { kind: "skips"
           {status.label} {entry.runs.length} times
         </span>
         <span className="min-w-0 flex-1 truncate text-label text-faint">{runLine(first) ?? ""}</span>
-        <span className="shrink-0 tabular text-label text-faint">
+        <span className="shrink-0 tabular text-row text-muted-foreground">
           {whenAgo(runAt(last))} – {whenAgo(runAt(first))}
         </span>
         <ChevronRightIcon className={cn("size-3 shrink-0 text-faint transition-transform duration-150", open && "rotate-90")} />

@@ -7,7 +7,8 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { PlaceMark } from "@/components/ui/place-mark"
 import { Action, Toggle } from "@/components/ui/kit"
 import { cloudAllowed, nextPlace, placeName, runsOnLine, waitingRun } from "@/lib/automation-placement-words"
-import { nextRunOf, nextRunTitle, zoneWeekdayClock } from "@/lib/automation-words"
+import { type NextRun, runDateTime, triggersLine, zoneWords } from "@/lib/automation-words"
+import { scheduleWords } from "@/lib/automation-form"
 import { cn } from "@/lib/utils"
 import { automations } from "@/state/automations"
 import { usePlaceChoices, type PlaceChoice } from "@/state/automation-places"
@@ -97,11 +98,8 @@ export function PlacementFields({ place, away, grace, onChange }: { place: strin
   )
 }
 
-/**
- * Under an automation's triggers: "Runs on Studio · else another device · else the cloud · else waits up to 12 h", a
- * control whose popover changes it, and where its next run would go now: "Next: Mon 9:00 on Studio".
- */
-export function RunsOnLine({ view }: { view: AutomationView }) {
+/** Show the local occurrence before its original recurrence. The device opens the full fallback order. */
+export function RunsOnLine({ view, now, next }: { view: AutomationView; now: number; next: NextRun | undefined }) {
   const { choices, self, signedIn } = usePlaceChoices()
   // `here` is the device that turned it on: seen from another, it's that device by name.
   const home = view.local.switched?.home
@@ -111,38 +109,46 @@ export function RunsOnLine({ view }: { view: AutomationView }) {
   const place = (picked: string, order: AwayStep[]) =>
     void automations.setPlacement(view.project, definition.id, picked === definition.start.place ? start.place : picked === "here" && definition !== view.definition && self ? `device:${self}` : picked, order)
   const [open, setOpen] = useState(false)
-  const [now] = useState(() => Date.now())
-  const next = nextRunOf(view, now)
+  const triggers = definition.triggers.filter(trigger => trigger.kind !== "manual")
+  const schedules = triggers.filter(trigger => trigger.kind === "schedule")
+  const source = schedules.find(trigger => trigger.timezone === next?.zone && trigger.cron === next?.cron) ?? schedules[0]
+  const cadence = source ? scheduleWords(source.cron, source.timezone, now, source.timezone).text : undefined
+  const original = source && cadence
+    ? cadence.includes(source.timezone) ? cadence : `${cadence} ${zoneWords(source.timezone)}`
+    : triggersLine(definition)
+  const placement = runsOnLine(definition, self, now)
   const devices = signedIn ? choices.filter((choice) => choice.kind !== "cloud").map((choice) => ({ name: choice.name, online: choice.online, self: choice.self })) : undefined
   return (
-    <div data-runs-on className="mt-1 flex flex-col gap-0.5 px-2">
-      <Popover open={open} onOpenChange={setOpen}>
-        <PopoverTrigger asChild>
-          <button
-            type="button"
-            data-runs-on-line
-            aria-haspopup="dialog"
-            title="Change where it runs"
-            className="pressable -mx-1.5 flex min-w-0 items-center gap-1 self-start px-1.5 py-0.5 text-left text-ui text-foreground hover:bg-fill-hover"
-          >
-            <span className="min-w-0">{runsOnLine(definition, self, now)}</span>
-            <ChevronDownIcon aria-hidden className={cn("size-3 shrink-0 text-faint transition-transform duration-150", open && "rotate-180")} />
-          </button>
-        </PopoverTrigger>
-        <PopoverContent align="start" side="bottom" className="w-80 p-1.5" data-runs-on-popover>
-          <PlacementFields
-            place={definition.start.place}
-            away={away}
-            grace={automationGrace(definition, now)}
-            onChange={place}
-          />
-        </PopoverContent>
-      </Popover>
-      {next ? (
-        <span data-runs-on-next className="text-label text-faint" title={nextRunTitle(next)}>
-          Next: {zoneWeekdayClock(next.at, next.zone)} {nextPlace(definition, devices, self)}
-        </span>
-      ) : null}
+    <div data-runs-on className="flex min-w-0 flex-col items-start gap-1">
+      <div className="flex flex-wrap items-center gap-x-2 text-ui">
+        {next ? (
+          <time data-runs-on-next dateTime={new Date(next.at).toISOString()} className="font-medium text-foreground">Next {runDateTime(next.at)}</time>
+        ) : view.standing === "paused" ? <span className="text-caution">Paused</span> : null}
+        <Popover open={open} onOpenChange={setOpen}>
+          <PopoverTrigger asChild>
+            <button
+              type="button"
+              data-runs-on-line
+              aria-haspopup="dialog"
+              title={placement} aria-label={`Change where it runs. ${placement}`}
+              className="pressable -mx-1.5 flex min-w-0 items-center gap-1 self-start px-1.5 py-0.5 text-left text-ui text-foreground hover:bg-fill-hover"
+            >
+              <span className="min-w-0">{next ? nextPlace(definition, devices, self) : placement}</span>
+              <ChevronDownIcon aria-hidden className={cn("size-3 shrink-0 text-faint transition-transform duration-150", open && "rotate-180")} />
+            </button>
+          </PopoverTrigger>
+          <PopoverContent align="start" side="bottom" className="w-80 p-1.5" data-runs-on-popover>
+            <p data-placement-summary className="p-2 text-label text-muted-foreground">{placement}</p>
+            <PlacementFields
+              place={definition.start.place}
+              away={away}
+              grace={automationGrace(definition, now)}
+              onChange={place}
+            />
+          </PopoverContent>
+        </Popover>
+      </div>
+      <span className="text-row wrap-anywhere text-muted-foreground">{original}{source?.runWhen ? `, only if ${source.runWhen}` : null}{source && triggers.length > 1 ? " · More triggers in Run settings" : null}</span>
     </div>
   )
 }
