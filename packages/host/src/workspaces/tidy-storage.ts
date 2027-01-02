@@ -18,6 +18,7 @@ interface Sources {
   copies(thread: ThreadId): Promise<number | undefined>
   title(thread: ThreadId): string | undefined
   done(thread: ThreadId): boolean
+  checkoutState?(thread: ThreadId): { quietAt?: number; held: boolean; done?: "request" | "status" }
   hold(row: ThreadFootprint): Promise<string | undefined>
   consumers(): Map<string, Set<string>>
 }
@@ -174,6 +175,20 @@ export class TidyStorageReview {
         project: info?.project, reserved: info?.reserved, bytes: row?.parts.worktree, partial: row?.partial,
       }
     })
-    this.report = { at, threads, checkouts, caches, attention, checked: this.#offset, total: ranked.length, remaining: rows.length - threads.length, pending: names.length - caches.length }
+    // Count only this pass's bounded sample. Missing evidence never implies inactivity.
+    const sample = { sampled: 0, unknown: 0, recent: 0, quiet: 0, held: 0, requested: 0, statusOnly: 0 }
+    if (sources.checkoutState) for (const { row } of batch) {
+      if (!row.parts.worktree) continue
+      sample.sampled++
+      const state = sources.checkoutState(row.thread)
+      const registration = registrations?.get(row.thread)
+      if (state.quietAt === undefined || !Number.isFinite(state.quietAt) || state.quietAt <= 0 || state.quietAt > at) sample.unknown++
+      else if (at - state.quietAt < 7 * DAY) sample.recent++
+      else sample.quiet++
+      if (state.held || !registration || registration.reserved || threads.find(item => item.thread === row.thread)?.hold) sample.held++
+      if (state.done === "request") sample.requested++
+      if (state.done === "status") sample.statusOnly++
+    }
+    this.report = { at, ...(sample.sampled && { worktreeCheck: sample }), threads, checkouts, caches, attention, checked: this.#offset, total: ranked.length, remaining: rows.length - threads.length, pending: names.length - caches.length }
   }
 }

@@ -1,3 +1,4 @@
+import { worktreeHolds } from "./worktree-hold.js"
 import { lstat, realpath, readFile } from "node:fs/promises"
 import { join, normalize, resolve } from "node:path"
 import type { Git } from "@mako/git"
@@ -62,7 +63,7 @@ export class WorktreeSources {
   dependency(checkout: string, members: readonly { path: string }[]): string | undefined {
     const used = this.index()
     if (used.has(checkoutKey(checkout)) || members.some(member => used.has(checkoutKey(member.path))))
-      return "Another Thread needs this checkout as its project. Keep it until that Thread no longer depends on it."
+      return worktreeHolds.dependency
     return undefined
   }
 

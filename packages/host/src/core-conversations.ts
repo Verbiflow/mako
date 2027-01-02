@@ -420,7 +420,6 @@ export async function openCoreConversations({ late, workspaces, controlSessions,
       late.titles?.turnEnded(id)
       late.threadIndex?.journalChanged(id)
       workspaces.worktrees?.turnEnded(cwd)
-      workspaces.retention?.changed()
       workspaces.scratch?.changed()
       workspaces.threadData?.changed()
     },

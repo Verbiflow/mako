@@ -1,3 +1,4 @@
+import { WorktreeHold } from "./worktree-hold.js"
 import type { DeliveryPull } from "../contracts/fin-delivery.js"
 import { retirementAdmin } from "./retirement-admin.js"
 import { Protection } from "./done-retirement.js"
@@ -2580,7 +2581,7 @@ export class ThreadWorktreeService {
     const approval = authorization && "heads" in authorization ? authorization : undefined
     const checkPolicy = authorization && "checkPolicy" in authorization ? authorization.checkPolicy : undefined
     const { attached, receipts, checkout, home, together } = await this.made(path)
-    // A repository whose state the account holds whole (a cold Thread's, `cold-worktrees.ts`) goes even with work in it.
+    // A repository whose state the account holds whole (a legacy checkpoint) goes even with work in it.
     if (checkpoints && (retirement !== "finished" || together.some((worktree) => !checkpoints.has(worktree.path))))
       throw new Error("Every repository of a checkout leaving with checkpoints needs its own; this checkout was kept.")
     if (await retirementPending(checkout) || this.sources.retiredAt(checkout))
@@ -2589,8 +2590,7 @@ export class ThreadWorktreeService {
       throw new Error("Files outside the repositories keep this project checkout.")
     const held = await this.held(checkout, checkpoints ? [] : together)
     if (held) throw new Error(held)
-    const dependency = this.sources.dependency(checkout, together)
-    if (dependency) throw new Error(dependency)
+    this.checkDependency(checkout, together)
     for (const member of together) if (retirement || await present(member.path)) await verifySource(this.git, member)
     // Only commits survive this retirement. An ignored install can hold the sole copy of a patch.
     if (retirement && !checkpoints) {
@@ -3087,18 +3087,16 @@ export class ThreadWorktreeService {
     return moved
   }
 
-  /**
-   * One repository of a cold Thread's checkout as it stands, as a move's checkpoint (`move-checkpoint.ts`): its commits no
-   * remote has, its index, its files, and every ignored file an install or a build doesn't make again (`rebuildable`), so
-   * nothing of it is lost when it goes. Installs and build output aren't carried; they're made again. Into `folder`,
-   * which the caller removes.
-   */
+  checkDependency(checkout: string, members: readonly { path: string }[]): void {
+    if (this.sources.dependency(checkout, members)) throw new WorktreeHold("dependency")
+  }
+
+  /** A checkpoint must cover the whole repository, including ignored files. */
   async coldCapture(worktree: ThreadWorktree, folder: string): Promise<ColdCapture> {
     const checkout = worktreeCheckout(worktree)
     if (await retirementPending(checkout) || this.sources.retiredAt(checkout))
       throw new Error("An unfinished retirement keeps this checkout.")
-    const dependency = this.sources.dependency(checkout, [worktree])
-    if (dependency) throw new Error(dependency)
+    this.checkDependency(checkout, [worktree])
     await verifySource(this.git, worktree)
     return captureColdRepository(this.git, worktree, folder, await this.installOutputs(checkout, worktree.path))
   }

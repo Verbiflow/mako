@@ -25,7 +25,6 @@ export function declareWorktreeMethods(methods: MethodTable, worktrees: ThreadWo
   methods.handle("mako:worktree-retention-set", async (settings: WorktreeRetentionEdit): Promise<WorktreeRetentionReport> => {
     if (!retention) throw new Error(UNAVAILABLE)
     await retention.configure(settings)
-    retention.changed()
     return report()
   })
   // A retired worktree made again now, as its Thread's next message would: on its branch, with its saved work.

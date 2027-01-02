@@ -74,7 +74,7 @@ function CopyRow({ copy, title, context }: { copy: Copy; title: string; context:
           <p id={label} className="text-ui font-medium text-foreground">{title}</p>
           <p className="mt-0.5">{context}</p>
           {!review?.removed && <p className="mt-1 tabular-nums">
-            {size ? `${formatBytes(size)} on disk${copy.partial && !review?.allocatedBytes ? " (partial)" : ""}` : "Size unknown"}
+            {size ? `${formatBytes(size)} ${review?.allocatedBytes ? "allocated" : "estimated"}${copy.partial && !review?.allocatedBytes ? " (partial)" : ""}` : "Size unknown"}
             {!review && (copy.reserved ? " · Check for interrupted cleanup" : " · Not checked")}
           </p>}
         </div>
@@ -183,9 +183,18 @@ export function TidyStorageList({ report }: { report: TidyStorage }) {
     members.push(row)
     families.set(row.family, members)
   }
-  if (!families.size && !report.caches.length && !report.checkouts?.length) return null
+  const check = report.worktreeCheck
+  if (!check && !families.size && !report.caches.length && !report.checkouts?.length) return null
   return (
     <section data-tidy-storage className="mb-4 min-w-0 text-label text-muted-foreground">
+      {check ? (
+        <div className="mb-3">
+          <p className="text-ui font-medium text-foreground">Worktrees on this device · {formatAgo(report.at)}</p>
+          <p>Sampled {plural(check.sampled, "Thread")} · {check.quiet} quiet for at least 7 days · {check.recent} more recent · {check.unknown} unknown</p>
+          <p>{check.held} with known holds · {check.requested} with a Done request · {check.statusOnly} marked Done without a request</p>
+          <p>This review checks local activity only. It doesn’t remove files or verify cloud recovery.</p>
+        </div>
+      ) : null}
       {localScratchAvailable() ? <FinCheckouts key={report.at} report={report} /> : null}
       {report.choice ? (
         <div className="border-t border-border py-2">
@@ -194,7 +203,7 @@ export function TidyStorageList({ report }: { report: TidyStorage }) {
           <ScratchChoice key={report.choice.thread} thread={report.choice.thread} />
         </div>
       ) : null}
-      <details className="border-t border-border pt-2">
+      {families.size || report.caches.length ? <details className="border-t border-border pt-2">
         <summary className="cursor-pointer text-ui font-medium text-foreground">Storage by Thread and shared build files</summary>
         <p className="my-2">These estimates can include shared files. Removing a copy may free less space.</p>
         {report.caches.map(cache => (
@@ -210,7 +219,7 @@ export function TidyStorageList({ report }: { report: TidyStorage }) {
         </div>
         {limit < families.size ? <Action size="xs" onClick={() => setLimit(limit + 8)}>Show more Threads</Action> : null}
         {report.remaining ? <p>{plural(report.remaining, "Thread")} outside this detail view. Family estimates include all measured members.</p> : null}
-      </details>
+      </details> : null}
     </section>
   )
 }

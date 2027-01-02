@@ -133,7 +133,6 @@ export async function openConversationTools({ methods, deviceInventory, publicat
     archivedThread: ({ conversationId, sessionId }) => {
       control.current()?.simulators.releaseThread({ ...(conversationId && { conversation: conversationId }), ...(sessionId && { session: sessionId }) })
       if (conversationId) void late.conversations?.agents?.archived(conversationId)
-      workspaces.retention?.changed()
       workspaces.scratch?.changed()
       workspaces.threadData?.changed()
     },

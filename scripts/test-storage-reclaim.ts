@@ -18,7 +18,7 @@ import { UpdateBuildCopies } from "@mako/host/usage/storage-collectors"
 import { Git } from "@mako/git"
 import { TreeWalks } from "@mako/host/workspaces/tree-walks"
 import { ThreadScratch } from "@mako/host/workspaces/thread-scratch"
-import { ColdWorktrees } from "@mako/host/workspaces/cold-worktrees"
+import { ColdWorktrees } from "./lib/cold-worktrees.ts"
 import { WorktreeRetention } from "@mako/host/workspaces/worktree-retention"
 
 /**
@@ -370,7 +370,7 @@ test("old app data: its own pass removes what goes now, logs what went, and leav
   } finally { stop() }
 })
 
-test("worktrees: an archived Thread's is retired like a finished Fin's; uncommitted or unpushed work never is", async () => {
+test("worktrees: archived and finished checkouts require selection; uncommitted or unpushed work never is", async () => {
   const base = join(root, "worktrees")
   const checkouts = join(base, "checkouts")
   const ids = { clean: thread(), dirty: thread(), unpushed: thread(), personal: thread() }
@@ -382,7 +382,7 @@ test("worktrees: an archived Thread's is retired like a finished Fin's; uncommit
     await utimes(join(path, "file"), new Date(Date.now() - 30 * DAY), new Date(Date.now() - 30 * DAY))
     rows.push({ path, thread: id, repoRoot: join(base, "repo"), project: join(base, "repo"), branch: name, base: "0".repeat(40), createdAt: Date.now() - 30 * DAY })
   }
-  const removed: Array<[string, boolean, boolean | undefined]> = []
+  const removed: string[] = []
   const retention = new WorktreeRetention({
     file: join(base, "settings.json"), root: checkouts, worktrees: () => rows, finished: () => Date.now() - 20 * DAY,
     archived: (id) => id !== ids.personal, title: (id) => `Thread ${id.slice(0, 4)}`,
@@ -394,20 +394,18 @@ test("worktrees: an archived Thread's is retired like a finished Fin's; uncommit
       ignored: [],
     }),
     fetch: async () => {},
-    remove: async (path, finished, person) => { removed.push([path, finished, person]) },
+    remove: async (path, check) => { await check(); removed.push(path) },
   })
   const items = await retention.items()
   const classOf = (name: string) => items.find((item) => item.path === join(checkouts, name))?.class
-  assert.deepEqual(["clean", "dirty", "unpushed", "personal"].map(classOf), ["now", "keep", "keep", "approve"])
+  assert.deepEqual(["clean", "dirty", "unpushed", "personal"].map(classOf), ["approve", "keep", "keep", "approve"])
 
-  await retention.run()
-  assert.deepEqual(removed, [[join(checkouts, "clean"), true, undefined]], "the pass retires the archived Thread's clean, pushed one, recorded to be made again")
-  removed.length = 0
-  const asked = items.filter((item) => item.class !== "now")
-  const outcome = await retention.reclaim(asked.map((item) => ({ ...item, class: "approve" })), "approve")
-  assert.deepEqual(removed, [[join(checkouts, "personal"), true, true]], "with the OK only the clean, pushed one goes")
-  assert.match(String(outcome.get(`worktrees:${join(checkouts, "dirty")}`)), /uncommitted/)
-  assert.match(String(outcome.get(`worktrees:${join(checkouts, "unpushed")}`)), /remote/)
+  await retention.reclaim(items, "now")
+  assert.deepEqual(removed, [])
+  const outcome = await retention.reclaim(items.map((item) => ({ ...item, class: "approve" })), "approve")
+  assert.deepEqual(removed, [join(checkouts, "clean"), join(checkouts, "personal")], "with the OK only the clean, pushed one goes")
+  assert.match(String(outcome.get(items.find(item => item.thread === ids.dirty)!.id)), /uncommitted/)
+  assert.match(String(outcome.get(items.find(item => item.thread === ids.unpushed)!.id)), /remote/)
   retention.close()
 })
 
@@ -426,7 +424,7 @@ test("one checkout gets one inspection result and Keep all survives queued and l
   await symlink(join(base, "package"), join(checkouts, "linked", "node_modules", "pkg"), "junction")
   const owner = (id: ThreadId) => rows.find(row => row.thread === id)?.branch
   const removed: string[] = []
-  let captures = 0, changeAtDelete = false
+  let captures = 0, sends = 0, fetches = 0, changeAtDelete = false
   const shared = {
     root: checkouts, worktrees: () => rows, now: () => now, openFiles: async () => [],
     using: async (path: string) => path === join(checkouts, "active") ? ["busy"] : [],
@@ -434,12 +432,15 @@ test("one checkout gets one inspection result and Keep all survives queued and l
   const retention = new WorktreeRetention({
     ...shared, file: join(base, "settings.json"), finished: () => 1,
     archived: id => owner(id) === "archived", closedFinished: id => owner(id) === "finished",
-    repository: async row => ({
-      head: "a".repeat(40), remote: true, blocked: row.branch === "dirty" ? "Uncommitted work." : null,
-      ignored: row.branch === "ignored" ? ["private"] : [],
-    }),
-    fetch: async () => {},
-    remove: async (path, _finished, _person, check) => {
+    repository: async (row, refresh) => {
+      await refresh("common")
+      return {
+        head: "a".repeat(40), remote: true, blocked: row.branch === "dirty" ? "Uncommitted work." : null,
+        ignored: row.branch === "ignored" ? ["private"] : [],
+      }
+    },
+    fetch: async () => { fetches++ },
+    remove: async (path, check) => {
       if (changeAtDelete) await retention.configure({ kind: "mode", mode: "preview", finishedFins: false })
       await check()
       removed.push(path)
@@ -448,7 +449,7 @@ test("one checkout gets one inspection result and Keep all survives queued and l
   const cold = new ColdWorktrees({
     ...shared, scratch: join(base, "scratch"), settings: () => retention.settings(),
     quietAt: () => 1, leadsOpenFins: () => false, title: () => undefined,
-    account: () => ({ unavailable: async () => undefined, send: async () => assert.fail(), heldBytes: async () => null }),
+    account: () => ({ unavailable: async () => undefined, send: async () => { sends++ }, heldBytes: async () => null }),
     capture: async () => { captures++; throw new Error("Unexpected capture") },
     retire: async () => assert.fail(),
   })
@@ -460,22 +461,30 @@ test("one checkout gets one inspection result and Keep all survives queued and l
   assert.equal(plan.items.length, rows.length)
   assert.equal(plan.items.reduce((sum, item) => sum + (item.bytes ?? 0), 0), rows.length * 2048)
   assert.deepEqual(rows.map(row => plan.items.find(item => item.path === row.path)?.class),
-    ["approve", "now", "now", "approve", "keep", "keep", "keep", "keep"])
+    ["approve", "approve", "approve", "approve", "keep", "keep", "keep", "keep"])
   const stale = await cold.items()
-  assert.equal(stale.filter(item => item.class === "now").length, rows.length - 1)
+  const legacyOnly = new MakoStorage({
+    roots: [], collectors: () => [], emit: () => {}, reclaimers: () => [cold],
+  })
+  assert.deepEqual((await legacyOnly.plan()).items, [], "no upload fallback when ordinary review is unavailable")
+  assert.equal((await legacyOnly.reclaim("approve", stale.map(item => item.id))).removed.length, 0)
+  assert.equal(stale.filter(item => item.class === "approve").length, rows.length - 1)
   assert.equal((await storage.reclaim("now", stale.map(item => item.id))).unmatched, rows.length)
-  changeAtDelete = true
-  const ids = plan.items.filter(item => item.class === "now").map(item => item.id)
+  const ids = plan.items.filter(item => item.class === "approve").map(item => item.id)
+  await storage.watch()
   assert.equal((await storage.reclaim("now", ids)).removed.length, 0)
+  assert.equal((await storage.reclaim("approve", ids, "low disk")).removed.length, 0)
+  assert.deepEqual(removed, [])
+  assert.deepEqual([captures, sends, fetches], [0, 0, 0], "age, old statuses and low disk cannot capture, upload or fetch")
+  changeAtDelete = true
+  assert.equal((await storage.reclaim("approve", ids)).removed.length, 0)
   assert.equal((await retention.settings()).finishedFins, false)
+  assert.equal(fetches, 1, "only explicit Maintenance confirmation refreshes Git")
   changeAtDelete = false
   // An interrupted two-file save may leave the earlier checkout mode beside the new keep flag.
   await writeFile(join(base, "settings.json"), JSON.stringify({ mode: "checkout", days: 7, kept: [] }))
   const oldPersonal = plan.items.find(item => item.path === join(checkouts, "personal"))!
   assert.equal((await storage.reclaim("approve", [oldPersonal.id])).removed.length, 0, "an earlier review cannot override Keep all")
-  assert.equal(await cold.run(), 0)
-  await cold.reclaim(stale)
-  await retention.run()
   await storage.watch()
   assert.equal(captures, 0)
   assert.deepEqual(removed, [])
@@ -508,7 +517,7 @@ function fakeStore(store: ReclaimStore, items: ReclaimItem[], disk: { free: numb
 }
 
 const row = (store: ReclaimStore, name: string, gb: number, kind: ReclaimItem["class"], usedDaysAgo: number): ReclaimItem => ({
-  id: `${store}:/${name}`, store, path: `/${name}`, label: name, bytes: gb * GB, usedAt: Date.now() - usedDaysAgo * DAY, class: kind, reason: kind,
+  id: `${store === "cold" ? "cold-records" : store}:/${name}`, store, path: `/${name}`, label: name, bytes: gb * GB, usedAt: Date.now() - usedDaysAgo * DAY, class: kind, reason: kind,
 })
 
 test("persistent disk pressure revisits a failed backup check without repeating the warning", async (t) => {
@@ -516,7 +525,7 @@ test("persistent disk pressure revisits a failed backup check without repeating 
   const total = 926 * GB
   const disk = { free: 2 * GB }
   const events: HostEvent[] = []
-  const blocked = new Set(["cold:/history"])
+  const blocked = new Set(["cold-records:/history"])
   const store = fakeStore("cold", [
     row("cold", "history", 5, "now", 20),
     row("cold", "active", 10, "keep", 30),
@@ -527,14 +536,14 @@ test("persistent disk pressure revisits a failed backup check without repeating 
     disk: async () => ({ freeBytes: disk.free, totalBytes: total }),
   })
   await storage.watch()
-  assert.deepEqual(store.asked, ["cold:/history"])
+  assert.deepEqual(store.asked, ["cold-records:/history"])
   blocked.clear()
   t.mock.timers.tick(10 * 60_000)
   await storage.watch()
   assert.equal(store.asked.length, 1, "the disk check is cheaper than another full preview")
   t.mock.timers.tick(50 * 60_000)
   await storage.watch()
-  assert.deepEqual(store.asked, ["cold:/history", "cold:/history"])
+  assert.deepEqual(store.asked, ["cold-records:/history", "cold-records:/history"])
   assert.equal(disk.free, 7 * GB)
   assert.equal(storage.report().reclaims[0]?.removed[0]?.label, "history")
   assert.equal(events.length, 1, "the warning stays quiet while the disk is still low")
@@ -553,16 +562,16 @@ test("the disk budget frees what is expendable now, oldest first, until the disk
     measure: async () => new Map(), measureFolder: async () => 0, disk: async () => ({ freeBytes: disk.free, totalBytes: total }),
   })
   await storage.watch()
-  assert.deepEqual([...worktrees.asked, ...scratch.asked], ["worktrees:/oldest", "scratch:/old", "scratch:/newer"], "oldest first, and only until over the line with room")
+  assert.deepEqual([...worktrees.asked, ...scratch.asked], ["scratch:/old", "scratch:/newer"], "oldest first, and only until over the line with room")
   assert.ok(disk.free >= low, "the disk is back over the line")
   assert.equal(events.length, 1)
   const notice = events[0]
   assert.ok(notice?.type === "notice" && notice.level === "info", "told, not warned")
-  assert.match(notice.message, /Free space increased by 27\.0 GB after Mako removed 1 worktree, 2 Threads' scratch/)
+  assert.match(notice.message, /Free space increased by 24\.0 GB after Mako removed 2 Threads' scratch/)
   assert.deepEqual(notice.action, { label: "See what went", does: "open-storage" })
   const report = storage.report()
   assert.equal(report.reclaims[0]?.trigger, "low disk")
-  assert.equal(report.reclaims[0]?.removed.length, 3, "Settings › Maintenance lists the pass as one")
+  assert.equal(report.reclaims[0]?.removed.length, 2, "Settings › Maintenance lists the pass as one")
 
   // Nothing expendable left that frees enough: what needs the OK and what's kept stay, and the person is warned.
   disk.free = low + 5 * GB
@@ -610,10 +619,12 @@ test("the person's removal goes within what they agreed to", async () => {
   const plan = await storage.plan()
   const ids = plan.items.map((item) => item.id)
   await storage.reclaim("now", ids)
-  assert.deepEqual(store.asked, ["worktrees:/now"], "Remove under Safe to remove now takes only those")
-  await storage.reclaim("approve", ids)
-  assert.deepEqual(store.asked, ["worktrees:/now", "worktrees:/ok"], "Needs your OK adds those; Kept never goes")
-  assert.deepEqual((await storage.plan()).items.map((item) => item.label), ["kept"])
+  assert.deepEqual(store.asked, [], "even an old worktree verdict needs approval")
+  // Tear seed 3456. A low-disk attempt cannot take the selection, and repeated approval consumes it once.
+  await storage.reclaim("now", ids, "low disk")
+  await Promise.all([storage.reclaim("approve", ids), storage.reclaim("approve", ids)])
+  assert.deepEqual(store.asked, ["worktrees:/ok"], "Needs your OK adds those; Kept never goes")
+  assert.deepEqual((await storage.plan()).items.map((item) => item.label).sort(), ["kept", "now"])
 })
 
 test("update builds: a build copy no build has used for two weeks goes, the one in use stays", async () => {

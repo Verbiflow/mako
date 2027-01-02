@@ -12,17 +12,11 @@ import { ThreadIdSchema, type ThreadId } from "@mako/host/contracts/thread-ident
 import { PROJECT_CHECKOUT_FILE, projectCheckoutText, type RetiredWork, type ThreadWorktree, type WorktreeRestored } from "@mako/host/contracts/thread-worktrees"
 import { FINISHED_CLOSE_MS } from "@mako/host/conversations/fin-states"
 import { ThreadWorktreeService } from "@mako/host/workspaces/thread-worktrees"
-import { MIN_RETIREMENT_PASS_MS, WorktreeRetention, WorktreeRetentionSettingsSchema } from "@mako/host/workspaces/worktree-retention"
+import { WorktreeRetention, WorktreeRetentionSettingsSchema } from "@mako/host/workspaces/worktree-retention"
 import { AgentsWorld } from "./lib/agents-world.ts"
 
 /**
- * The worktrees of Fins closed as finished go by themselves, and come back (`npm run test:thread-worktrees`).
- *
- * On 2026-11-17 no settings file had ever chosen removal, so nothing was ever removed: 76 worktrees belonged to open
- * Fins, 37 of them to Fins that finished over a week before. Now the checkout of a Fin Mako closed as finished is
- * retired in the default mode too, under every guard a checkout's retirement has, and nothing else changes.
- *
- * The pass, on fakes: with nothing chosen, a finished Fin's clean, pushed, quiet checkout goes, and no other Thread's;
+ * Only a reviewed checkout can go. Even for an old finished Fin,
  * each guard still keeps it (uncommitted or unpushed work, private ignored files, a process or an open file, the quiet
  * days, a folder shared or kept, several repositories); the person's switch keeps them all, in a file a build from
  * before it never reads, beside settings that build still parses; a Fin opened again as it goes is kept.
@@ -89,7 +83,7 @@ try {
       await writeFile(join(folder, "node_modules", "example", "index.js"), "module.exports = 1")
       await writeFile(join(folder, "source.ts"), "export {}")
     }
-    let now = Date.now()
+    const now = Date.now()
     const old = new Date(now - 8 * 86_400_000)
     for (const folder of [path, own]) await utimes(join(folder, "source.ts"), old, old)
     const row = (at: string, of: ThreadId): ThreadWorktree => ({ thread: of, path: at, project: at, repoRoot: at, branch: "fin/work", base: "a", createdAt: 1 })
@@ -99,27 +93,26 @@ try {
     let users: string[] = [], open: string[] = []
     let blocked: string | null = null, remote = true, ignored: string[] = []
     let kept: RetiredWork | undefined
-    let reads = 0
     let onUse: (() => void) | undefined
-    const removed: { path: string; finished: boolean }[] = []
-    /** Whether each removal kept a record to make the worktree again, and what each removed. */
-    const recorded = (): boolean[] => removed.map((each) => each.finished)
-    const paths = (): string[] => removed.map((each) => each.path)
+    const removed: string[] = []
     const file = join(root, "pass", "settings.json")
     const retention = new WorktreeRetention({
       file, root: checkouts, worktrees: () => rows, finished: () => finished,
       closedFinished: (of) => closed.has(of),
       using: async () => { onUse?.(); return users }, openFiles: async () => open,
-      repository: async (_row, refresh) => { reads++; await refresh("common"); return { head: "a", blocked, remote, ...(kept && { kept }), ignored } },
-      fetch: async () => {}, remove: async (at, fin) => { removed.push({ path: at, finished: fin }) },
+      repository: async (_row, refresh) => { await refresh("common"); return { head: "a", blocked, remote, ...(kept && { kept }), ignored } },
+      fetch: async () => {}, remove: async (at, check) => { await check(); removed.push(at) },
       now: () => now,
     })
-    const run = () => { now += MIN_RETIREMENT_PASS_MS; return retention.run() }
+    const approve = async (at: string) => {
+      const item = (await retention.items()).find(item => item.path === at)!
+      return (await retention.reclaim([item], "approve")).get(item.id)
+    }
     assert.deepEqual(await retention.settings(), { mode: "preview", days: 7, kept: [] }, "nothing was ever chosen")
     const plan = async (at = path) => (await retention.preview()).checkouts.find((each) => each.path === at)!
     const keeps = async (what: string, why: RegExp) => {
       const before = removed.length
-      const report = await run()
+      const report = await retention.preview()
       assert.equal(removed.length, before, `${what}: nothing is removed`)
       const planned = report.checkouts.find((each) => each.path === path) ?? await plan()
       assert.match(planned.skip ?? planned.checkoutSkip ?? "", why, `${what}: ${JSON.stringify(planned)}`)
@@ -142,7 +135,7 @@ try {
     await keeps("commits no fetched remote ref holds", /not reachable/)
     // Commits only in this Mac's repository: a ref of Mako's would keep them, so they go only with the person's OK.
     kept = "local"
-    const localRun = await run()
+    const localRun = await retention.preview()
     assert.equal(removed.length, 0, "Mako's own pass never retires commits that are only on this Mac")
     assert.equal(localRun.checkouts.find((each) => each.path === path)?.localOnly, true)
     assert.equal((await retention.items()).find((each) => each.path === path)?.class, "approve", "they wait for the person's OK")
@@ -181,8 +174,8 @@ try {
     // is recorded as made from that one and names the project.
     await writeFile(join(several, PROJECT_CHECKOUT_FILE), projectCheckoutText(join(root, "pass", "home")))
     await utimes(join(several, PROJECT_CHECKOUT_FILE), old, old)
-    await run()
-    assert.deepEqual(removed, [{ path: several, finished: true }], "a finished Fin's checkout of several repositories goes, kept on record")
+    assert.equal(await approve(several), true)
+    assert.deepEqual(removed, [several], "a finished Fin's checkout of several repositories goes, kept on record")
     removed.length = 0
     console.log("retired: a checkout of several repositories, on record")
     await writeFile(join(several, PROJECT_CHECKOUT_FILE), `${JSON.stringify({ project: join(root, "pass", "home"), notes: "mine" })}\n`)
@@ -196,10 +189,6 @@ try {
     assert.deepEqual(await retention.settings(), { mode: "preview", days: 7, kept: [], finishedFins: false })
     assert.deepEqual(WorktreeRetentionSettingsSchema.parse(JSON.parse(await readFile(file, "utf8"))), { mode: "preview", days: 7, kept: [] }, "a build from before the switch still reads the settings")
     assert.deepEqual(JSON.parse(await readFile(join(root, "pass", "settings-fins.json"), "utf8")), { keep: true })
-    const readsOff = reads
-    await run()
-    assert.deepEqual(removed, [])
-    assert.equal(reads, readsOff, "turned off, the pass reads nothing, as preview always did")
     assert.equal((await plan()).finished, undefined)
     await retention.configure({ kind: "mode", mode: "preview", finishedFins: true })
     assert.equal(existsSync(join(root, "pass", "settings-fins.json")), false, "turned on again, the file goes")
@@ -207,35 +196,31 @@ try {
     // A Fin opened again while its retirement is checked keeps its checkout.
     let uses = 0
     onUse = () => { if (++uses === 3) closed = new Set() }
-    const reopened = await run()
+    assert.match(String(await approve(path)), /opened again|conditions changed/)
     assert.deepEqual(removed, [])
-    assert.match(reopened.checkouts.find((each) => each.path === path)?.skip ?? "", /opened again|conditions changed/)
     onUse = undefined
-    closed = new Set()
-    const readsOpen = reads
-    await run()
-    assert.equal(reads, readsOpen, "with no Fin closed as finished, the default pass reads nothing")
     closed = new Set([thread])
 
-    // Nothing holds it: it goes, by default, and nothing else does.
+    // A finished Fin still requires a selection.
     assert.equal((await plan()).finished, true)
     assert.equal((await plan()).checkoutSkip, null)
     assert.equal((await plan(own)).finished, undefined)
     assert.deepEqual(removed, [], "a preview removes nothing")
-    const passed = await run()
-    assert.deepEqual(removed, [{ path, finished: true }], "the finished Fin's checkout is retired, to be made again when it's reached")
-    assert.deepEqual(passed.checkouts.map((each) => each.path), [path], "the person's own Thread's checkout isn't looked at in preview")
+    assert.equal(await approve(path), true)
+    assert.deepEqual(removed, [path], "the finished Fin's checkout is retired, to be made again when it's reached")
     assert.equal(existsSync(join(own, "node_modules")), true)
     await rm(join(own, "node_modules"), { recursive: true })
-    // Where the person chose checkout removal every finished Thread's goes, each kept on record.
+    // Earlier saved settings cannot authorize checkout retirement.
     removed.length = 0
     await retention.configure({ kind: "mode", mode: "checkout", finishedFins: true })
-    await run()
-    assert.deepEqual(paths(), [path, own])
-    assert.deepEqual(recorded(), [true, true], "each is made again when it's reached, the person's own Thread's too")
+    const items = await retention.items()
+    await retention.reclaim(items, "now")
+    assert.deepEqual(removed, [])
+    await retention.reclaim(items, "approve")
+    assert.deepEqual(removed.sort(), [path, own].sort())
     retention.close()
   }
-  console.log("the pass: a finished Fin's checkout goes by default under every guard, and nothing else does")
+  console.log("the pass: a finished Fin needs explicit approval and every guard")
 
   // ── The worktree ──
   {

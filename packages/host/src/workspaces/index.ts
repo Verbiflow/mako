@@ -1,3 +1,4 @@
+import { WorktreeHold } from "./worktree-hold.js"
 import { TidyStorageReview } from "./tidy-storage.js"
 import { declareDoneMethods } from "./done-methods.js"
 import { inspectDoneScratch } from "./done-scratch.js"
@@ -8,9 +9,8 @@ import type { PullRequest } from "../contracts/git-workspace-search.js"
 import { RecipeRefresh } from "./setup-runs.js"
 import type { PriorityClass } from "../contracts/leases.js"
 import { AppDataRetention } from "./app-data-retention.js"
-import { ColdWorktrees } from "./cold-worktrees.js"
 import { openFilePaths, windowsTreeFiles, type OpenFiles } from "./open-files.js"
-import { ColdCheckpoints, retiredCounts, savedWorktrees, type ColdAccountReader } from "./cold-checkpoint-store.js"
+import { ColdCheckpoints, savedWorktrees, type ColdAccountReader } from "./cold-checkpoint-store.js"
 import { turnOf } from "../base/poll-answers.js"
 import { ThreadScratch, threadArchived, SCRATCH_PASS_MS, threadDataAncestorsClosed } from "./thread-scratch.js"
 import { declareThreadScratchMethods } from "./thread-scratch-methods.js"
@@ -31,7 +31,7 @@ import { declareSessionMethods, type SessionMethodsDeps } from "./session-method
 import type { MethodTable } from "../base/methods.js"
 import type { HostJobs, JobDemand } from "../base/host-jobs.js"
 import { TreeWalks } from "./tree-walks.js"
-import { WorktreeRetention, WORKTREE_RETENTION_MS } from "./worktree-retention.js"
+import { WorktreeRetention } from "./worktree-retention.js"
 import { SUMMARY_PASS_MS } from "./thread-worktrees.js"
 import { hostLog, hostWarn } from "../base/host-log.js"
 import { onMac, onWindows } from "../base/platform.js"
@@ -73,7 +73,7 @@ export { sessionRetentionDays } from "./worktree-retention.js"
 import { commandEnvironment, environmentTools, registerEnvironmentTools, type EnvironmentTools } from "./environment-tools.js"
 import { registerVariableTools, type ProjectVariables, type VariableAsking } from "./project-variables.js"
 import { spareInstaller } from "./spare-install.js"
-import { isSpareCheckout, ownBytes } from "./worktree-carry.js"
+import { isSpareCheckout } from "./worktree-carry.js"
 import { CheckoutBorrowing } from "./checkout-borrowing.js"
 import { SharedInstalls } from "./shared-installs.js"
 import { AppKeySchema, type AppKey } from "../contracts/thread-environments.js"
@@ -183,7 +183,7 @@ export interface Workspaces {
   worktrees: ThreadWorktreeService | null
   /** What the person set for each project in Settings › Projects & Git (the branch its new Threads start from). */
   projectSettings: ProjectSettingsDeps | null
-  /** Automatic retirement is off until the person enables it in Settings, but for the worktrees of Fins closed as finished. */
+  /** Checkout review and explicit Maintenance removal. */
   retention: WorktreeRetention | null
   scratch: ThreadScratch | null
   threadData: ThreadScratch | null
@@ -195,8 +195,6 @@ export interface Workspaces {
   doneBuilds: string | undefined
   /** What agents left in `thread-data/<app key>` before scratch had a root of its own; Settings › Maintenance removes it. */
   appData: AppDataRetention | null
-  /** Cold Threads' worktrees, kept as checkpoints on this Mac (and the account on the cloud plan). */
-  cold: ColdWorktrees | null
   /** Retired worktrees kept for their Thread's next message, as Settings lists them. */
   saved: (() => Promise<SavedWorktree[]>) | null
   /** The recipe Mako keeps for each project, one file per repository, outside every checkout. */
@@ -241,7 +239,7 @@ interface WorkspacesDeps {
   settleJournals?(): Promise<void>
   archived?(conversation: string): boolean | undefined
   scratchOwner?(thread: ThreadId): { quietAt: number; finishedAt?: number } | undefined
-  /** The account, for a second copy of cold Threads' checkpoints (`ColdCheckpoints`); read at each pass. */
+  /** Fallback reader for existing checkpoints. */
   coldAccount?(): ColdAccountReader | undefined
   finished?(thread: ThreadId): number | undefined
   /** Conversations mid-turn in a worktree. */
@@ -417,7 +415,7 @@ export function openWorkspaces(deps: WorkspacesDeps): Workspaces {
     return async (hold: string) => {
       if (at === undefined || !deps.retirementUsers || (await openFiles(hold)).some(file => pathInside(hold, file) || pathInside(path, file)) ||
         (await deps.retirementUsers(path, thread)).length || (await deps.retirementUsers(hold, thread)).length || activity() !== at)
-        throw new Error("The Thread resumed or its checkout is open. Its files were kept.")
+        throw new WorktreeHold("checkout-guard")
     }
   }
   // The retention passes' walks of whole trees share one worker, off the main thread.
@@ -445,14 +443,10 @@ export function openWorkspaces(deps: WorkspacesDeps): Workspaces {
     repository: (worktree, refresh) => worktrees.retirementRepository(worktree, refresh),
     fetch: (common) => worktrees.retirementFetch(common),
     openFiles,
-    remove: async (path, finished, person, check) => {
+    remove: async (path, check) => {
       const member = store.worktrees().find((row) => worktreeCheckout(row) === path)
       if (!member) throw new Error("The checkout is no longer registered.")
-      // Read again as it goes: a Fin opened since, or a Thread brought back, is no longer one whose worktree is Mako's
-      // to retire by itself.
-      if (finished && !person && !closedFinished(store.edges().of(member.thread)) && !threadArchived(store, deps.archived, member.thread))
-        throw new Error("The Fin was opened again or the Thread brought back; its checkout was kept.")
-      await worktrees.remove(member.path, finished ? "finished" : true, undefined, checkoutGuard(path, member.thread, () => deps.finished?.(member.thread)), { checkPolicy: check })
+      await worktrees.remove(member.path, "finished", undefined, checkoutGuard(path, member.thread, () => deps.finished?.(member.thread)), { checkPolicy: check })
     },
     walks,
   }) : null
@@ -567,6 +561,7 @@ export function openWorkspaces(deps: WorkspacesDeps): Workspaces {
       let working = new Set<ThreadId>()
       let edges = store.edges()
       let actions = store.pendingActionThreads()
+      const quiet = new Map<ThreadId, number>()
       tidyStorage = new TidyStorageReview({
         root: buildCaches,
         position: join(shared, "tidy-storage-position"),
@@ -575,6 +570,7 @@ export function openWorkspaces(deps: WorkspacesDeps): Workspaces {
           working = new Set(deps.workingThreads?.())
           edges = store.edges()
           actions = store.pendingActionThreads()
+          quiet.clear()
           return measuring.list(false)
         },
         measure: path => walks.cache(path),
@@ -594,6 +590,14 @@ export function openWorkspaces(deps: WorkspacesDeps): Workspaces {
         closed: thread => closedFinished(edges.of(thread)),
         title: thread => store.thread(thread)?.title,
         done: thread => deps.currentMark?.(thread)?.status === "done",
+        checkoutState: thread => {
+          const owner = deps.checkoutOwner?.(thread)
+          return {
+            quietAt: owner && quiet.get(thread),
+            held: !owner || actions.has(thread) || working.has(thread) || edges.children(thread).some(edge => edge.closedAt === undefined),
+            done: owner?.status === "done" ? (owner.by === "person" && owner.doneRequest ? "request" : "status") : undefined,
+          }
+        },
         hold: async ({ thread, parts }) => {
           if (kept.has(thread)) return "Kept in retention settings."
           if (working.has(thread)) return "Work is active."
@@ -618,7 +622,10 @@ export function openWorkspaces(deps: WorkspacesDeps): Workspaces {
             id = edge.parent
           }
           if (id !== thread && !deps.finished?.(id)) return "The parent is open or its completion is unknown."
-          if (!deps.scratchOwner?.(thread)) return "Active, elsewhere or ownership unknown."
+          const owner = deps.scratchOwner?.(thread)
+          if (!owner) return "Active, elsewhere or ownership unknown."
+          // Reuse the bounded activity check. An earlier hold leaves the age unknown.
+          quiet.set(thread, owner.quietAt)
         },
       })
     }
@@ -633,38 +640,11 @@ export function openWorkspaces(deps: WorkspacesDeps): Workspaces {
   // Reconsider registered worlds left by a crash once conversations have opened, then hourly; with them, what Threads
   // left in their data folders before scratch had a place of its own, once it's expendable now.
   if (scratch) deps.jobs.every("retire owned Thread scratch", SCRATCH_PASS_MS, async () => { await scratch?.run(); await threadData?.run(); await appData?.run() }, { firstAfterMs: 60_000 })
-  if (retention && !deps.readOnly) deps.jobs.every("retire finished Thread worktrees", WORKTREE_RETENTION_MS, async () => { await retention.run() })
-  // Checkpoints are kept on this Mac first, so a quiet Thread's worktree goes without the cloud plan, and in the account too when it can.
+  // Restore existing checkpoints without registering a checkpoint writer for cleanup.
   const checkpoints = shared ? new ColdCheckpoints(join(shared, "cold-checkpoints", "held"), () => deps.coldAccount?.()) : undefined
-  const cold = worktrees && store && shared && retention && checkpoints && !deps.readOnly ? new ColdWorktrees({
-    root: worktrees.root,
-    worktrees: () => store.worktrees(),
-    settings: () => retention.settings(),
-    quietAt: (thread) => deps.scratchOwner?.(thread)?.quietAt,
-    leadsOpenFins: (thread) => store.edges().children(thread).some((edge) => edge.closedAt === undefined),
-    title: (thread) => store.thread(thread)?.title,
-    using: (path) => {
-      if (!deps.retirementUsers) throw new Error("Live-use checks are unavailable.")
-      return deps.retirementUsers(path)
-    },
-    openFiles,
-    account: () => checkpoints,
-    capture: (worktree, folder) => worktrees.coldCapture(worktree, folder),
-    reanchor: () => worktrees.reanchorStranded(),
-    retired: () => retiredCounts(store.retiredWorktrees(), checkpoints),
-    size: (path) => ownBytes(path),
-    retire: async (path, checkpoints, check) => {
-      const member = store.worktrees().find((row) => worktreeCheckout(row) === path)
-      if (!member) throw new Error("The checkout is no longer registered.")
-      await worktrees.remove(member.path, "finished", checkpoints, checkoutGuard(path, member.thread, () => deps.scratchOwner?.(member.thread)?.quietAt), { checkPolicy: check })
-    },
-    scratch: join(shared, "cold-checkpoints"),
-    retries: join(shared, "cold-worktree-retries.json"),
-  }) : null
   if (worktrees && checkpoints) worktrees.followColdCheckpoints((sha256, file) => checkpoints.read(sha256, file))
-  // Hourly, a few at a time. Checkpoints no retired worktree names any longer go a week after they were kept.
-  if (cold && checkpoints && store) deps.jobs.every("take cold Threads' worktrees to the account", WORKTREE_RETENTION_MS, async () => {
-    await cold.run()
+  // Checkpoints no retired worktree names any longer go a week after they were kept.
+  if (worktrees && retention && checkpoints && store) deps.jobs.every("sweep unreferenced worktree checkpoints", 60 * 60_000, async () => {
     await checkpoints.sweep(new Set(store.retiredWorktrees().flatMap((row) => (row.repositories ?? [row]).flatMap((member) => member.checkpoint ? [member.checkpoint.sha256] : []))))
   }, { firstAfterMs: 30 * 60_000 })
   // Windows hear the summaries as they change, rather than each asking every half minute: each one as it's read
@@ -676,7 +656,6 @@ export function openWorkspaces(deps: WorkspacesDeps): Workspaces {
     worktrees.followSummaryChanges((changes) => {
       emit({ type: "worktree-summary-changes", ...changes })
       if (!deps.readOnly) markMergedDone(deps.store, changes.changed, emit)
-      retention?.changed()
       scratch?.changed()
       threadData?.changed()
     })
@@ -713,7 +692,6 @@ export function openWorkspaces(deps: WorkspacesDeps): Workspaces {
     done,
     doneBuilds,
     appData,
-    cold,
     saved: store && checkpoints ? () => savedWorktrees(store.retiredWorktrees(), checkpoints, (thread) => store.thread(thread)?.title) : null,
     where: deps.where,
     approvals: deps.approvals,
