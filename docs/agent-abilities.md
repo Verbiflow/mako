@@ -241,7 +241,7 @@ Settings labels known unmatched projects as device-only. The absence of that lab
 receipt. An offline edit may reach another device later. A Thread receives changed standing rules with
 its next message after the change arrives. Forget removes a lesson from recall, leaving earlier messages intact.
 
-A signed-in device keeps scoped Markdown, the `rule-layers.json` compatibility copy and its sync journal under
+A signed-in device keeps scoped Markdown, the `rule-layers.json` index and its sync journal under
 `rules/<hash of cloud origin and account ID>/`. Signing out returns to the separate local files. Older files with
 no recorded owner stay there, including unsent edits. Signing back in to the same account restores its own edits,
 even after the device has enrolled again. A response from an earlier enrollment cannot fill the new one's files.

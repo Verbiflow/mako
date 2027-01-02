@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto"
 import { readFile } from "node:fs/promises"
 import { z } from "zod"
-import { MemoryFiles, memoryProjection, MemoryFilesSchema, memoryIndexPath } from "../base/memory-files.js"
+import { MemoryFiles, readMemoryIndex, memoryFields, memoryIndexPath } from "../base/memory-files.js"
 import type { MemoryScope } from "../contracts/memory.js"
 import { GATE_CONTEXT_LIMIT } from "./automation-defaults.js"
 import { memoryCandidates } from "../contracts/memory-recall.js"
@@ -31,11 +31,7 @@ export interface MemoryTidyReading {
 const GROUPS_A_RUN = 6
 const LESSONS_A_GROUP = 4
 
-const LayersFileSchema = z.lazy(() => z.object({
-  version: z.literal(1),
-  memories: z.array(z.unknown()).optional(),
-  memoryFiles: MemoryFilesSchema.optional(),
-}).transform((file, context) => memoryProjection(file, context)))
+const LayersFileSchema = z.lazy(() => z.object(memoryFields).transform(readMemoryIndex))
 
 export async function readMemoryTidy(userRoot: string, covered: ReadonlySet<string> = new Set()): Promise<MemoryTidyReading> {
   const path = memoryIndexPath(userRoot)
