@@ -2436,7 +2436,9 @@ containers sharing one store through a mount don't exclude each other; that
 is left so, since each container keeps its own `~/.mako`. A stream file goes once the store holds it whole
 (`record-stream-prune.ts`) and its launch is over: its last line is `ended`,
 which each driver writes when its launch's process or SDK stream ends
-(`NativeStream.ended`), or else its writer's process is gone. Pruning
+(`NativeStream.ended`), or else its writer's process is gone. Without an end marker the reader checks
+the first 4 KiB for the writer, reading up to 256 KiB if the header continues.
+An incomplete header cannot establish that the writer is gone. Pruning
 restamps the session, so no capture follows (a removed stream file is no
 write to the catalog's watch, which on Linux heard the prune's own removals),
 and `readStreamOriginal` reads

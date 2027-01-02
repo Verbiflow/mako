@@ -210,18 +210,26 @@ export function streamWriterGone(root: string, writer: StreamWriter): boolean {
 const StreamHeaderSchema = z.lazy(() => z.object({ capture: z.number(), writer: StreamWriterSchema.optional() }))
 /** A header names the driver's session settings; none comes near this. */
 const HEADER_LIMIT = 256 * 1024
+const HEADER_PREFIX = 4096
 
 /** The writer a stream's header names; null for a stream from before writers were named, or one whose header can't be read. */
 export async function streamWriterOf(path: string): Promise<StreamWriter | null> {
   const handle = await open(path, "r").catch(() => null)
   if (!handle) return null
   try {
-    const buffer = Buffer.alloc(HEADER_LIMIT)
-    const { bytesRead } = await handle.read(buffer, 0, HEADER_LIMIT, 0)
-    const end = buffer.subarray(0, bytesRead).indexOf(10)
-    if (end < 0) return null
-    const header = StreamHeaderSchema.safeParse(JSON.parse(buffer.subarray(0, end).toString("utf8")))
-    return header.success ? header.data.writer ?? null : null
+    // Most headers fit in the first page. Read a longer one in one piece from the same handle.
+    for (const size of [HEADER_PREFIX, HEADER_LIMIT]) {
+      const buffer = Buffer.alloc(size)
+      const { bytesRead } = await handle.read(buffer, 0, size, 0)
+      const end = buffer.subarray(0, bytesRead).indexOf(10)
+      if (end < 0) {
+        if (bytesRead < size) return null
+        continue
+      }
+      const header = StreamHeaderSchema.safeParse(JSON.parse(buffer.subarray(0, end).toString("utf8")))
+      return header.success ? header.data.writer ?? null : null
+    }
+    return null
   } catch {
     return null
   } finally {
