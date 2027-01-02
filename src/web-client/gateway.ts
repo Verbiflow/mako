@@ -104,6 +104,7 @@ export class Gateway {
   #asking: Promise<WebConnection> | undefined
   readonly #signedOut = new Set<() => void>()
   readonly #reach: () => DirectRoutedSession
+  readonly #removed = new Set<string>()
   #uploads: DirectRoutedSession | undefined
   #uploadsRest: ReturnType<typeof setTimeout> | undefined
 
@@ -151,7 +152,17 @@ export class Gateway {
         changed: (runtimeId, state) => CONSOLE_LOG.info("a device is reached another way", { runtime: runtimeId, via: state.via, ...(state.via === "direct" ? { kind: state.kind } : { why: state.why }) }),
       })
     }
-    this.session = reach()
+    const main = reach()
+    // Bulk traffic uses separate sockets, but a removal belongs to the entire sign-in.
+    this.session = {
+      ...main,
+      removed: (runtimeId) => {
+        if (this.#removed.has(runtimeId)) return
+        this.#removed.add(runtimeId)
+        main.removed(runtimeId)
+        this.#uploads?.removed(runtimeId)
+      },
+    }
     this.#reach = reach
   }
 
@@ -163,7 +174,11 @@ export class Gateway {
   get uploads(): DirectRoutedSession {
     if (this.#ended) throw new SignedOutError()
     clearTimeout(this.#uploadsRest)
-    return (this.#uploads ??= this.#reach())
+    if (!this.#uploads) {
+      this.#uploads = this.#reach()
+      for (const runtimeId of this.#removed) this.#uploads.removed(runtimeId)
+    }
+    return this.#uploads
   }
 
   /** Nothing is being sent: the files' own sockets close, unless another file is picked within `UPLOADS_REST_MS`. */
