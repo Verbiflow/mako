@@ -11,6 +11,7 @@ import { ruleParts, type MemoryRecallResult, type MemorySaveResult } from "@mako
 import type { Memory } from "@mako/host/contracts/memory"
 import type { Actor } from "@mako/host/contracts/thread-identity"
 import { memoryCandidates, recallMemories } from "@mako/host/contracts/memory-recall"
+import { withLessonSources } from "@mako/host/contracts/memory-sources"
 import { ProposalCards, type ConfigProposalsDeps } from "@mako/host/base/config-proposals"
 import { Apexes, type ApexesDeps } from "@mako/host/conversations/apexes"
 import { MemoryMerges } from "@mako/host/conversations/memory-merges"
@@ -62,6 +63,16 @@ try {
   assert.equal(recallMemories(full, {}).found[0]?.confirmedAt, Math.max(...full.map((memory) => memory.confirmedAt)), "no words: the newest")
   assert.equal(recallMemories([{ ...full[10]!, supersededBy: "x" }], { query: "migrations" }).found.length, 0, "a replaced lesson is never recalled")
   assert.equal(recallMemories(full, { query: "deploying" }).found[0]?.topic.startsWith("deploys"), true, "a word's ending doesn't hide it")
+
+  const page = "https://example.com/a"
+  const dotted = { ...full[0]!, lesson: `[Spec](${page}.)suffix` }
+  const plain = { ...full[1]!, lesson: `[Spec](${page})` }
+  assert.deepEqual(recallMemories([plain, dotted], { query: page }).found, [plain])
+  assert.deepEqual(recallMemories([plain, dotted], { query: page + "." }).found, [dotted])
+  assert.equal(withLessonSources("Keep.", [dotted, plain, { lesson: `<${page}.> [Spec](${page}.)` }]), `Keep. <${page}.> <${page}>`)
+  assert.equal(withLessonSources("Keep.", [{ lesson: "https://example.com/guide_(wide)). [https://example.com/x]" }]),
+    "Keep. <https://example.com/guide_(wide)> <https://example.com/x>")
+  assert.equal(withLessonSources("Keep.", [{ lesson: `[Spec](${page}. "Title") [More](${page}_(v2)).` }]), `Keep. <${page}.> <${page}_(v2)>`)
 
   // ── The service: saved by a Thread, recalled with where it came from, merged only with the person's yes ──
   const store = new ThreadStore(join(root, "threads.sqlite"), { now })
