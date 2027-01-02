@@ -5,6 +5,8 @@ import type { AgentsRespondInput, ChildState } from "@mako/host/contracts/agents
 import { CHILD_GROUPS, childGroup, childStateOf, membershipLine, type ChildGroup, rollup, rollupChip, rollupLabel, rollupLine } from "@mako/host/contracts/children"
 import type { FinReportCard } from "@mako/host/contracts/fin-reports"
 import type { NativeAgent } from "@mako/host/contracts/native-agents"
+import { discussionBack, takeDiscussion } from "@/components/viewer/discussion-return"
+import { moveIntent, personNow } from "@/state/screen-origin"
 import { NeedsRow, SettledLine, ShiverCard, ShiverLineRow } from "@/components/viewer/shiver-card"
 import { wakeReader } from "@/components/transcript/use-wake-reports"
 import { FinReports } from "@/components/transcript/fin-report"
@@ -168,6 +170,20 @@ assert.match(text(needs(byName(children, "sheet-motion"))), /Approve: npm ci All
     assert.doesNotMatch(rendered, /Open handoff|data-fin-answer|github.com/)
     assert.equal(rendered.match(/data-shiver-row=/g)?.length, 1)
   }
+  const back = discussionBack("parent", fin.child!.thread, 14, true)
+  back(personNow())
+  assert.equal(takeDiscussion("other visit", work), undefined)
+  const long = buildRows([...Array.from({ length: 379 }, () => apexFin(1, { kind: "working" })), fin], false)
+  const place = takeDiscussion("parent", long)
+  assert.equal(place?.index, 381)
+  assert.equal(place?.keyboard, true)
+  assert.equal(takeDiscussion("parent", work), undefined, "only once")
+  back(personNow())
+  moveIntent()
+  assert.equal(takeDiscussion("parent", work), undefined, "a newer open wins")
+  back()
+  assert.equal(takeDiscussion("parent", buildRows([apexFin(1, { kind: "working" })], false)), undefined)
+  assert.equal(takeDiscussion("parent", work), undefined, "a missing row cannot steal focus later")
   fin.child!.delivery.actions = 2
   assert.match(text(line(fin)), /1 more action/)
   delete fin.child!.delivery

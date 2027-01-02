@@ -1,3 +1,4 @@
+import { discussionBack, useDiscussionReturn } from "./discussion-return"
 import { LimitNoticeRow } from "./limit-notice"
 import {
   lazy,
@@ -53,7 +54,7 @@ import { ASK_TOUCH } from "@/lib/ask-card"
 import { cn } from "@/lib/utils"
 import { finActionOwner, useAcp, useRailAcp } from "@/state/acp-state"
 import { stopFins } from "@/state/live-stop"
-import { scopedAcp, useConversationScope } from "@/state/conversation-scope"
+import { scopedAcp, TranscriptPaneContext, useConversationScope } from "@/state/conversation-scope"
 import { useThreads } from "@/state/threads"
 import {
   apexConversation,
@@ -267,7 +268,7 @@ export const ShiverLineRow = memo(function ShiverLineRow({
   compact,
 }: {
   agent: NativeAgent
-  onOpen: (agent: NativeAgent) => void
+  onOpen: (agent: NativeAgent, source?: HTMLButtonElement, keyboard?: boolean) => void
   /** The Apex's conversation, for the row's actions; none where the window can't act on its Fins (the web's). */
   conversation?: string
   /** The Apex's conversation wherever the row is, for the Cancel of a pull request Mako is landing. */
@@ -306,7 +307,7 @@ export const ShiverLineRow = memo(function ShiverLineRow({
       data-openable={openable}
       aria-disabled={openable ? undefined : true}
       title={evidence ?? (openable ? undefined : NOT_OPENABLE)}
-      onClick={() => onOpen(agent)}
+      onClick={event => onOpen(agent, discussion && openable ? event.currentTarget : undefined, event.detail === 0)}
       className={cn(
         "pressable group flex w-full gap-2 px-1.5 text-left",
         discussion ? "items-start" : "items-center",
@@ -488,12 +489,22 @@ function ShiverCardBody({
   const jump = workJump(openWork, visible)
   // A Fin opens in place on the desk; the web's Thread screen opens it by its own address.
   const routed = use(RoutedOpenContext)
+  const pane = use(TranscriptPaneContext)
+  const session = useAcp(state => scopedAcp(state, scope)?.key)
+  const parent = JSON.stringify([pane, thread, session])
+  useDiscussionReturn(parent, rows, virtualizer)
   const onOpen = useCallback(
-    (agent: NativeAgent) => {
-      if (routed) routed(agent)
-      else if (thread) openFinInApex(thread, apexTitle, agent)
+    (agent: NativeAgent, source?: HTMLButtonElement, keyboard = false) => {
+      const box = scroller.current
+      const back = source && box && agent.child
+        ? discussionBack(parent, agent.child.thread, source.getBoundingClientRect().top - box.getBoundingClientRect().top, keyboard)
+        : undefined
+      if (routed) {
+        if (pane) back?.()
+        routed(agent)
+      } else if (thread) openFinInApex(thread, apexTitle, agent, back)
     },
-    [routed, thread, apexTitle]
+    [routed, thread, apexTitle, parent, pane]
   )
   const stoppable = conversation ? stopCounts(children).reached : 0
   // On the phone one tap stops every Fin; it asks first there, where a thumb brushes it easily.

@@ -514,8 +514,19 @@ async function checkOpen() {
       const box = row.closest("[data-shiver-scroller]").getBoundingClientRect()
       return r.top >= box.top && r.bottom <= box.bottom && row.clientWidth === row.scrollWidth && r.height >= 44
     })()`, "the long discussion action fits the phone")
+    const discussionTop = `(() => {
+      const row = document.querySelector("[data-discussion]")
+      return row && row.getBoundingClientRect().top - row.closest("[data-shiver-scroller]").getBoundingClientRect().top
+    })()`
+    const from = await evaluate(discussionTop)
     await tap("[data-discussion]")
     await until("document.body.innerText.includes('Each link needs a destination')", "the original discussion opens")
+
+    await tap("[data-back-to-apex]")
+    await until(`${discussionTop} !== null && Math.abs(${discussionTop} - ${from}) < 2`, "Back restores the discussion among 380 Fins")
+    assert.equal(await evaluate("document.activeElement.matches('input,textarea,[contenteditable=true]')"), false)
+    await tap("[data-shiver-jump]")
+    await until("document.querySelector('[data-shiver-scroller]')?.scrollTop === 0", "Back to top still wins")
 
     // An Apex opened while its Mac is off, the page holding nothing it read there: its digest is what the account lists
     // on its row, as its Mac last said it, with nothing in it to act on and nothing but the bar's moon and the composer

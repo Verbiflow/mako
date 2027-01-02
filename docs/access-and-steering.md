@@ -911,7 +911,8 @@ When a local discussion leaves a commitment, report once with a short next step 
 topic slug and revision. The same parent, Fin, topic and revision identify one report
 even after a retry. Give changed work a new revision and explicitly supersede the old
 report. Advice alone needs no action. The row opens the source Fin. It shows only
-the newest pending discussion step and its owner. Read all details with
+the newest pending discussion step and its owner. Back returns to that row if it
+still appears in the same list. Opening by keyboard also restores focus. Read all details with
 `agents_read` and settle by exact report, target and action version as usual.
 
 The host counts pending actions once per roster, including a Fin's view of its siblings. It groups

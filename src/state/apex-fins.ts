@@ -171,6 +171,7 @@ export interface FinInApex {
   apexTitle: string
   child: string
   shown: boolean
+  onBack?: (by: Origin) => void
 }
 
 interface ApexViewState {
@@ -185,7 +186,7 @@ let pick = 0
 let cancelPending: (() => void) | undefined
 
 /** Open `child` in place, inside the Apex's Thread: its live conversation, else its saved transcript. */
-export function openFinInApex(apex: string, apexTitle: string, child: NativeAgent): void {
+export function openFinInApex(apex: string, apexTitle: string, child: NativeAgent, onBack?: FinInApex["onBack"]): void {
   cancelPending?.()
   // The person's open, from the moment they click: another device's Fin can take seconds to resolve, and an open the
   // window held for its listing mustn't take the screen meanwhile (`open-when-listed.ts`), nor one they made since.
@@ -228,7 +229,7 @@ export function openFinInApex(apex: string, apexTitle: string, child: NativeAgen
       if (held && (held.threadId !== thread || held.sessionId !== summary.sessionId || !held.elsewhere ||
           held.harness !== summary.session.harness)) throw new Error("The conversation changed. Open the Thread again.")
       if (!held) listLive([summary])
-      apexViewStore.set({ open: { apex, apexTitle, child: thread, shown: false } })
+      apexViewStore.set({ open: { apex, apexTitle, child: thread, shown: false, onBack } })
       // The host just rechecked the exact Session. A retained copy stays on screen until its owner returns.
       const quiet = acpStore.get().conversations[parent]?.quietSince
       const retained = quiet !== undefined && summary.quietSince === quiet && held?.hydrated && held.copy
@@ -241,7 +242,7 @@ export function openFinInApex(apex: string, apexTitle: string, child: NativeAgen
       const notice = toast.error("Couldn’t open this Fin", {
         description,
         duration: ACTION_TOAST_MS,
-        action: { label: "Try again", onClick: () => { if (current()) openFinInApex(apex, apexTitle, child) } },
+        action: { label: "Try again", onClick: () => { if (current()) openFinInApex(apex, apexTitle, child, onBack) } },
       })
       if (!offline) return
       // Only the last selection may follow its parent's return. A refusal or uncertain answer never retries.
@@ -269,7 +270,7 @@ export function openFinInApex(apex: string, apexTitle: string, child: NativeAgen
     void resolve().catch(failed)
     return
   }
-  apexViewStore.set({ open: { apex, apexTitle, child: thread, shown: false } })
+  apexViewStore.set({ open: { apex, apexTitle, child: thread, shown: false, onBack } })
   if (opening.kind === "conversation") acp.open(by, opening.key)
   else void threads.view(by, opening.ref, "native")
 }
@@ -286,7 +287,11 @@ export function backToApex(): void {
   const conversation =
     Object.values(state.conversations).find((candidate) => candidate.threadId === open.apex && candidate.sessionId === last) ??
     apexConversation(state, open.apex)
-  if (conversation) acp.open(personNow(), conversation.key)
+  if (conversation) {
+    const by = personNow()
+    open.onBack?.(by)
+    acp.open(by, conversation.key)
+  }
 }
 
 /** Keeps the Fin view honest: it ends once anything else is on screen, a saved conversation with no Thread of its own too. */
