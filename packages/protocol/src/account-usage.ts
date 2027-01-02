@@ -65,11 +65,13 @@ export type UsageBinding = z.infer<typeof UsageBindingSchema>
 /** No display label or credential identifier travels with a bound observation. */
 export const ScopedLimitSchema = z.lazy(() => UsageLimitReadingSchema.unwrap().omit({ account: true }).extend({
   binding: UsageBindingSchema,
+  /** Set only on delivery. The account replaces any sender value with the earliest authorization deadline. */
+  validUntil: Count.optional(),
 }))
 export type ScopedLimit = z.infer<typeof ScopedLimitSchema>
 
 /** Only the receiving host supplies the login after checking the local import. Never accepted from a digest. */
-export type VerifiedUsageLimit = Omit<ScopedLimit, "binding"> & {
+export type VerifiedUsageLimit = Omit<ScopedLimit, "binding" | "validUntil"> & {
   portableIdentity: string
   source: string
   validUntil: number
