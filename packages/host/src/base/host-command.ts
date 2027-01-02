@@ -8,6 +8,7 @@ import { isBatchFile, windowsLaunch } from "./windows-launch.js"
 import { windowsHelper } from "./windows-helper.js"
 import { makoLocalFolder } from "./kept-pipe.js"
 import { preferKilledForMemory } from "./memory-kills.js"
+import { startSpawnTiming, finishSpawnTiming } from "./spawn-timing.js"
 import { isProbe } from "./probe-programs.js"
 import type { AwakeClockOptions } from "./awake-clock.js"
 
@@ -97,7 +98,14 @@ export function hostExecFile(file: string, args: readonly string[], options: Com
 // SAFETY: the underlying runner preserves Node's stdio overloads; this wrapper only registers ownership.
 const hostSpawn = ((...args: Parameters<typeof spawn>) => {
   hostStopping()?.signal.throwIfAborted()
-  const child = processRunner.spawn(...(onWindows() ? windowsSpawn(args) : args))
+  const launch = onWindows() ? windowsSpawn(args) : args
+  const timing = startSpawnTiming()
+  let child: ChildProcess
+  try {
+    child = processRunner.spawn(...launch)
+  } finally {
+    if (timing) finishSpawnTiming(timing, args[0], Array.isArray(args[1]) ? args[1] : [])
+  }
   followHostChild(child, args[0])
   return child
 }) as typeof spawn

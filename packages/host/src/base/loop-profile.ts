@@ -111,6 +111,11 @@ export function loopSlices(profile: CpuProfile, minMs: number, frames = 8): Loop
   return found
 }
 
+/** The four shared spawn wrappers can fill four slots before the first caller appears. */
+export function heldLoopSlices(profile: CpuProfile): LoopSlice[] {
+  return loopSlices(profile, 100, 8)
+}
+
 /** Each frame's milliseconds across `slices`, most first: what held the loop, all told. */
 export function heldBy(slices: readonly LoopSlice[], top = 25): { frame: string; ms: number; slices: number }[] {
   const total = new Map<string, { ms: number; slices: number }>()
@@ -198,7 +203,7 @@ export class HeldLoopProfiler {
       await new Promise<void>((resolve) => setTimeout(resolve, this.windowMs).unref())
       if (this.session !== session) return
       const { profile } = z.object({ profile: CpuProfileSchema }).parse(await session.post("Profiler.stop"))
-      this.report(loopSlices(profile, 100, 4), this.windowMs)
+      this.report(heldLoopSlices(profile), this.windowMs)
     } finally {
       session.disconnect()
       if (this.session === session) this.session = undefined
