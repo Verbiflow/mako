@@ -154,6 +154,26 @@ assert.match(compactWording, /^Which tone for the quiet-hours notice\? Plain or 
 assert.doesNotMatch(compactWording, /codex · gpt-5\.6-sol/i, "the compact card drops the harness and model line")
 assert.match(text(needs(byName(children, "sheet-motion"))), /Approve: npm ci Allow once Refuse/)
 
+// One tap opens the source Fin. Its discussion is ordinary work, never a request for permission.
+{
+  const fin = apexFin(0, { kind: "ended", outcome: "done" })
+  const discussion = { action: "Map links to settings pages", owner: "Routing" }
+  fin.child!.delivery = { actions: 1, pulls: [], discussion }
+  const work = buildRows([fin], false)
+  assert.equal(openWorkIndex(work), 0)
+  assert.equal(work.length, 2)
+  for (const compact of [false, true]) {
+    const rendered = draw(<ShiverLineRow agent={fin} compact={compact} onOpen={() => undefined} />)
+    assert.match(text(rendered), /Map links to settings pages .*Routing/)
+    assert.doesNotMatch(rendered, /Open handoff|data-fin-answer|github.com/)
+    assert.equal(rendered.match(/data-shiver-row=/g)?.length, 1)
+  }
+  fin.child!.delivery.actions = 2
+  assert.match(text(line(fin)), /1 more action/)
+  delete fin.child!.delivery
+  assert.equal(buildRows([fin], false)[0]?.kind, "settled")
+}
+
 // Runtime and delivery vary independently. The fold loses neither active work nor an unfinished handoff.
 {
   const mixed = Array.from({ length: 380 }, (_, index) => {
@@ -182,6 +202,9 @@ assert.match(text(needs(byName(children, "sheet-motion"))), /Approve: npm ci All
   const queued = line(mixed[2]!)
   assert.match(queued, /href="https:\/\/github.com\/example\/app\/pull\/371"/)
   assert.match(queued, /Queued · /)
+  const visibleStamp = queued.match(/>Queued · [^<]+</)?.[0]
+  assert.ok(visibleStamp)
+  assert.doesNotMatch(visibleStamp, /\d:\d{2} [AP]M/, "the clock and day period stay together")
   assert.doesNotMatch(queued, /In merge queue/)
   const long = buildRows([...Array.from({ length: 379 }, (_, index) => ({ ...mixed[0]!, nativeId: String(index) })), mixed[2]!], false)
   const heading = openWorkIndex(long)

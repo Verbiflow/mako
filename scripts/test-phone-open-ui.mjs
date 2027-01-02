@@ -503,6 +503,20 @@ async function checkOpen() {
     await until(`${questions}[11].getBoundingClientRect().bottom <= innerHeight && ${questions}[11].getBoundingClientRect().top > 44`, "the last question scrolls into view")
     await capture("apex-digest-last-question.png")
 
+    // A discussion commitment is one row. Its normal Fin route opens the source in one tap.
+    await navigate(window, `${new URL("scripts/phone-apex.html", process.env.MAKO_OPEN_URL).href}?app=apex&open=${APEX_THREAD}&fins=delivery&fincount=380&longstep=1`)
+    await until("document.querySelector('[data-shiver-jump]')?.innerText.includes('Open work')", "open work jump")
+    await tap("[data-shiver-jump]")
+    await until(`(() => {
+      const row = document.querySelector("[data-discussion]")
+      if (!row || !row.innerText.includes("Map links to settings pages")) return false
+      const r = row.getBoundingClientRect()
+      const box = row.closest("[data-shiver-scroller]").getBoundingClientRect()
+      return r.top >= box.top && r.bottom <= box.bottom && row.clientWidth === row.scrollWidth && r.height >= 44
+    })()`, "the long discussion action fits the phone")
+    await tap("[data-discussion]")
+    await until("document.body.innerText.includes('Each link needs a destination')", "the original discussion opens")
+
     // An Apex opened while its Mac is off, the page holding nothing it read there: its digest is what the account lists
     // on its row, as its Mac last said it, with nothing in it to act on and nothing but the bar's moon and the composer
     // saying the Mac is off; the Mac back, its row's word replaces it in place and the moon goes.

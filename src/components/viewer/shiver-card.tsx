@@ -203,7 +203,11 @@ const observedTime = new Intl.DateTimeFormat(undefined, { month: "short", day: "
 
 function stageLabel(pull: DeliveryPull) {
   if (pull.stage !== "queued" || pull.at === undefined) return STAGES[pull.stage]
-  return `Queued · ${observedTime.format(pull.at)}`
+  // A time and its day period belong on one line, even beside two phone controls.
+  const stamp = observedTime.formatToParts(pull.at).map((part, index, parts) =>
+    part.type === "literal" && parts[index + 1]?.type === "dayPeriod" ? part.value.replace(/\s/g, "\u00a0") : part.value
+  ).join("")
+  return `Queued · ${stamp}`
 }
 
 function PullLink({ pull }: { pull: DeliveryPull }) {
@@ -224,6 +228,7 @@ const HANDOFF = {
 } satisfies Record<NonNullable<FinDelivery["handoff"]>, string>
 
 function deliveryLine(delivery: FinDelivery) {
+  if (delivery.discussion) return delivery.discussion.action
   if (delivery.handoff) return HANDOFF[delivery.handoff]
   const first = delivery.pulls[0]
   return [first && stageLabel(first), delivery.actions ? delivery.actions === 1 ? "Open handoff" : `${delivery.actions} open handoffs` : ""].filter(Boolean).join(" · ")
@@ -281,6 +286,8 @@ export const ShiverLineRow = memo(function ShiverLineRow({
   const waited = useTickingText(ticking, (now) => (ticking ? finLine(state, now) ?? "" : ""))
   const leadQuestion = openAsk(state)
   const delivery = agent.child?.delivery
+  const discussion = !leadQuestion && delivery?.discussion
+  const remaining = delivery ? delivery.actions - 1 : 0
   const line = leadQuestion ? finLine(state) : delivery ? deliveryLine(delivery) : landing ? landingLine(landing) : ticking ? waited : finLine(state)
   const evidence = state.kind === "queued" ? state.evidence : undefined
   const lead = leadQuestion?.on === "lead"
@@ -293,6 +300,7 @@ export const ShiverLineRow = memo(function ShiverLineRow({
       type="button"
       data-shiver-row={agent.child?.thread}
       data-child-group={group}
+      data-discussion={discussion ? true : undefined}
       data-child-state={state.kind}
       data-quiet={quiet || undefined}
       data-openable={openable}
@@ -300,56 +308,67 @@ export const ShiverLineRow = memo(function ShiverLineRow({
       title={evidence ?? (openable ? undefined : NOT_OPENABLE)}
       onClick={() => onOpen(agent)}
       className={cn(
-        "pressable group flex w-full items-center gap-2 px-1.5 text-left",
+        "pressable group flex w-full gap-2 px-1.5 text-left",
+        discussion ? "items-start" : "items-center",
         !acts && "hover:bg-fill-hover",
-        compact ? "min-h-8 py-1.5 pointer-coarse:min-h-11" : "h-8",
+        compact || discussion ? "min-h-8 py-1.5 pointer-coarse:min-h-11" : "h-8",
         !openable && "cursor-default hover:bg-transparent",
         !openable && !evidence && "opacity-60",
       )}
     >
       <FinMark agent={agent} state={state} cut="var(--surface)" />
-      <span
-        className={cn(
-          "flex min-w-0 flex-1",
-          compact ? "flex-col" : "items-center gap-2"
-        )}
-      >
-        <span
-          className={cn(
-            "shrink-0 truncate text-ui",
-            group === "done" ? "text-foreground/70" : "text-foreground",
-            compact ? "" : "max-w-[42%]"
-          )}
-        >
-          {agent.title}
-        </span>
-        <span className="flex min-w-0 flex-1 items-center gap-1.5 text-label text-faint">
-          {lead ? (
-            <CornerUpLeftIcon className="size-3 shrink-0" aria-hidden />
-          ) : null}
-          {moved ? (
-            <span data-fin-moved title={moved} className="flex min-w-0 items-center gap-1">
-              <ArrowRightLeftIcon className="size-3 shrink-0" aria-hidden />
-              <span className="min-w-0 truncate">
-                {moved.split(":")[0]}
-                {line ? " ·" : null}
-              </span>
-            </span>
-          ) : null}
-          {landing && !delivery ? (
-            <GitPullRequestIcon className="size-3 shrink-0" aria-hidden />
-          ) : null}
-          {sharing ? (
-            <span data-fin-sharing title={sharing} className="max-w-[45%] min-w-0 shrink-0 truncate">
-              {sharing}
-              {line ? " ·" : null}
-            </span>
-          ) : null}
-          <span className={cn("min-w-0", (evidence || delivery) && compact ? "break-words" : "truncate", evidence && "text-muted-foreground")} title={line}>
-            {line}
+      {discussion ? (
+        <span className="flex min-w-0 flex-1 flex-col gap-0.5 wrap-anywhere">
+          <span className="text-ui font-medium text-foreground">{discussion.action}</span>
+          <span className="text-label text-muted-foreground">
+            {agent.title} · <span className="sr-only">Owner </span>{discussion.owner}{" "}
+            {remaining > 0 && <span className="inline-block">· {remaining === 1 ? "1 more action" : `${remaining} more actions`}</span>}
           </span>
         </span>
-      </span>
+      ) : (
+        <span
+          className={cn(
+            "flex min-w-0 flex-1",
+            compact ? "flex-col" : "items-center gap-2"
+          )}
+        >
+          <span
+            className={cn(
+              "shrink-0 truncate text-ui",
+              group === "done" ? "text-foreground/70" : "text-foreground",
+              compact ? "" : "max-w-[42%]"
+            )}
+          >
+            {agent.title}
+          </span>
+          <span className="flex min-w-0 flex-1 items-center gap-1.5 text-label text-faint">
+            {lead ? (
+              <CornerUpLeftIcon className="size-3 shrink-0" aria-hidden />
+            ) : null}
+            {moved ? (
+              <span data-fin-moved title={moved} className="flex min-w-0 items-center gap-1">
+                <ArrowRightLeftIcon className="size-3 shrink-0" aria-hidden />
+                <span className="min-w-0 truncate">
+                  {moved.split(":")[0]}
+                  {line ? " ·" : null}
+                </span>
+              </span>
+            ) : null}
+            {landing && !delivery ? (
+              <GitPullRequestIcon className="size-3 shrink-0" aria-hidden />
+            ) : null}
+            {sharing ? (
+              <span data-fin-sharing title={sharing} className="max-w-[45%] min-w-0 shrink-0 truncate">
+                {sharing}
+                {line ? " ·" : null}
+              </span>
+            ) : null}
+            <span className={cn("min-w-0", (evidence || delivery) && compact ? "break-words" : "truncate", evidence && "text-muted-foreground")} title={line}>
+              {line}
+            </span>
+          </span>
+        </span>
+      )}
       {ticking || landing || delivery ? null : (
         <ShiverElapsed
           agent={agent}
@@ -446,6 +465,8 @@ function ShiverCardBody({
   const counts = useRailAcp(state => threadRollup(state, thread))
   const { virtualizer, items, totalSize, visible } = useVirtualRows({
     count: rows.length,
+    // Leave the heading in view as the phone measures the newly mounted rows.
+    scrollPaddingStart: compact ? 16 : 0,
     getScrollElement: () => scroller.current,
     estimateSize: (index) => {
       const row = rows[index]

@@ -74,6 +74,7 @@ const LANDINGS = new Map<string, ChildLanding>(new URLSearchParams(globalThis.lo
   ["pull-refresh", { pull: "#366", phase: "merging" }],
 ] : [])
 /** `&fincount=200`: that many Fins under the Apex in place of the twelve, in every state, for a long Overview. */
+const LONG_STEP = new URLSearchParams(globalThis.location?.search).has("longstep")
 const FIN_COUNT = Number(new URLSearchParams(globalThis.location?.search).get("fincount") ?? 0)
 
 /** The twelve, as the prototype has them: 2 need you, 5 working (one asking its Apex), 2 queued, 3 done. */
@@ -264,7 +265,13 @@ export function apexFin(index: number, state: ChildState = CHILDREN[index]!.stat
       { repository: "example/kit", number: 102, stage: "review" },
     ] }
     if (fixture.name === "composer-chips") entry.child.delivery = { actions: 0, pulls: [{ repository: "example/app", number: 366, stage: "checks" }] }
-    if (fixture.name === "deep-links") entry.child.delivery = { actions: 1, pulls: [] }
+    if (fixture.name === "deep-links" && state.kind === "idle") entry.child.delivery = {
+      actions: LONG_STEP ? 2 : 1, pulls: [],
+      discussion: {
+        action: LONG_STEP ? "Map links to settings pages before moving notification preferences to the new account screen" : "Map links to settings pages",
+        owner: "This Thread",
+      },
+    }
   }
   if (LANDINGS.has(fixture.name) && entry.child) entry.child.landing = LANDINGS.get(fixture.name)
   const limited = LIMIT_SCENE && entry.child ? LIMIT_FINS.get(fixture.name) : undefined
@@ -312,7 +319,7 @@ export function apexThreadSpend(): ThreadSpend {
 export function apexFins(): NativeAgent[] {
   if (FIN_COUNT > 1 && new URLSearchParams(globalThis.location?.search).get("fins") === "delivery") {
     const active = Array.from({ length: FIN_COUNT - 1 }, (_, index) => benchChild(index, { kind: "working" }))
-    return [...active, apexFin(CHILDREN.findIndex(child => child.name === "swipe"))]
+    return [...active, apexFin(CHILDREN.findIndex(child => child.name === (LONG_STEP ? "deep-links" : "swipe")))]
   }
   if (FIN_COUNT > 0) return Array.from({ length: FIN_COUNT }, (_, index) => benchChild(index, CHURN[index % CHURN.length]!))
   return CHILDREN.map((_, index) => apexFin(index))
@@ -681,6 +688,7 @@ export function finSnapshot(index: number): LiveSnapshot {
       { type: "user", text: request.text, requestId: request.id },
       { type: "text", text: fixture.said ?? `Starting on it: ${fixture.objective.charAt(0).toLowerCase()}${fixture.objective.slice(1)}` },
       { type: "tool", id: `apex-fin-read-${index}`, toolKind: "read", title: "Read src/web-client/sheet.tsx", input: "{\"path\":\"src/web-client/sheet.tsx\"}", output: "export function Sheet() {}", status: "completed" },
+      ...(fixture.name === "deep-links" ? [{ type: "text" as const, text: "Each link needs a destination. Map links to settings pages first, starting with notifications and privacy. Keep existing links working during the move." + (LONG_STEP ? " Also test the old links after the move." : "") }] : []),
       ...(index === SHEET_MOTION
         ? [
           { type: "user" as const, text: `${passedOn(YOUR_LEAD)}\n${ROUTED_WORDS}\n\n${PASSED_ON_NOTE}\nIt shows on the 11-inch iPad in landscape, after your last change.`, steeringFor: request.id, at: ROUTED_AT },

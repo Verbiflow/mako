@@ -1,4 +1,4 @@
-import { EARLIER_REPORT_FOLLOW_UP, PREVIOUS_REPORT_FOLLOW_UP, REPORT_FOLLOW_UP_INSTRUCTIONS } from "./report-actions.js"
+import { EARLIER_REPORT_FOLLOW_UP, PREVIOUS_REPORT_FOLLOW_UP, PR_REPORT_FOLLOW_UP, REPORT_FOLLOW_UP_INSTRUCTIONS } from "./report-actions.js"
 import { z } from "zod"
 import { localWords } from "@mako/protocol/computer-words"
 import { LISTED_AFTER, LISTED_FINS, LISTED_WAITING_ON, type ListedFin, type ListedFinState } from "@mako/protocol/thread-listing"
@@ -286,6 +286,7 @@ export const PROOF_OF_DONE = "Prove significant work: show a feature, UI change 
 /** Lines of a brief as earlier builds wrote them, which a card leaves out as it leaves out today's. */
 const EARLIER_BRIEF_LINES: ReadonlySet<string> = new Set([
   EARLIER_REPORT_FOLLOW_UP,
+  PR_REPORT_FOLLOW_UP,
   PREVIOUS_REPORT_FOLLOW_UP,
   "Your final report reads: Outcome / PR / Needs / Cost / Lesson.",
   "Prove significant work works: for a feature, UI or UX change, or an interaction bug, show it with Mako Control, a recording for anything interactive and a screenshot for a static result, and attach it to your report. Skip proof for questions, chat and small or non-visual changes; a greeting or a quick answer never gets a recording.",

@@ -73,11 +73,16 @@ export class FinRows {
     this.childMoved(edge, false)
   }
 
+  private ownerName(parent: string, id: string) {
+    const edge = this.store()?.edges().of(id)
+    return edge?.parent === parent ? edge.name : undefined
+  }
+
   private delivery(edge: ThreadParent) {
     if (edge.remote || edge.placed) return
     if (this.deliveries.get(edge.child)?.parent !== edge.parent) {
       const facts = this.store()?.finDeliveryOf(edge.parent, edge.child).get(edge.child)
-      this.deliveries.set(edge.child, { parent: edge.parent, delivery: facts && finDelivery(facts.actions, facts.pulls) })
+      this.deliveries.set(edge.child, { parent: edge.parent, delivery: facts && finDelivery(facts.actions, facts.pulls, id => this.ownerName(edge.parent, id)) })
     }
     return this.deliveries.get(edge.child)?.delivery
   }
@@ -132,7 +137,7 @@ export class FinRows {
       const deliveries = store.finDeliveryOf(thread)
       for (const edge of children) {
         const facts = deliveries.get(edge.child)
-        this.deliveries.set(edge.child, { parent: edge.parent, delivery: facts && finDelivery(facts.actions, facts.pulls) })
+        this.deliveries.set(edge.child, { parent: edge.parent, delivery: facts && finDelivery(facts.actions, facts.pulls, id => this.ownerName(edge.parent, id)) })
       }
     }
     const agents = [...children.map((edge) => this.entryOf(edge)), ...queued]
