@@ -1,10 +1,11 @@
+import type { BoundSlot, SharedSlot } from "./scoped-usage.js"
 import type { DeviceAccount, DeviceAccounts } from "./device-accounts.js"
 import { createHash, randomUUID } from "node:crypto"
 import { DeviceSignInsWriteSchema, type DeviceSignInsRead, type DeviceSignInsWrite } from "@mako/protocol/device-sign-ins"
 
 type Entry = DeviceSignInsWrite["entries"][number]
 export interface DeviceSignInStore {
-  deviceSignIns(known?: string): Promise<DeviceSignInsRead | undefined>
+  deviceSignIns(known?: string, needOrigins?: boolean): Promise<DeviceSignInsRead | undefined>
   publishDeviceSignIns(write: DeviceSignInsWrite): Promise<void>
 }
 
@@ -12,6 +13,7 @@ export interface DeviceSignInStore {
 export class DeviceSignInSync {
   #sent?: { revision: string; fingerprint: string }
   #known?: string
+  #origins?: DeviceSignInsRead["origins"]
   #peers: Entry[] = []
   readonly local: DeviceAccounts
   readonly #store: DeviceSignInStore
@@ -29,6 +31,7 @@ export class DeviceSignInSync {
 
   async clear(): Promise<void> {
     this.#known = undefined
+    this.#origins = undefined
     this.#peers = []
     if (await this.local.apply([])) this.#changed()
   }
@@ -46,15 +49,33 @@ export class DeviceSignInSync {
     mayRefresh: (entry: DeviceAccount) => boolean | Promise<boolean>,
     prepare?: (local: DeviceAccount[], held: DeviceSignInsRead) => Promise<Pick<DeviceSignInsWrite, "entries" | "renewals">>,
     confirmed?: (renewals: NonNullable<DeviceSignInsWrite["renewals"]>) => Promise<void>,
-  ): Promise<void> {
+    owner?: string,
+  ): Promise<BoundSlot[]> {
     if (await this.local.clearForeign?.()) this.#changed()
-    const held = await this.#store.deviceSignIns(this.#known)
-    if (!held) return
-    if (held.peers) this.#peers = held.peers
-    else if (!this.#known || held.revision !== this.#known) throw new Error("Incomplete device sign-in list")
+    // A gateway upgrade need not change the sign-in revision. Ask on the ordinary
+    // check and keep sending known so older gateways still return a short response.
+    const held = await this.#store.deviceSignIns(this.#known, !!owner && !!this.#known && !this.#origins)
+    if (!held) {
+      this.#origins = undefined
+      return []
+    }
+    if (held.peers) {
+      this.#peers = held.peers
+      this.#origins = held.origins?.length === held.peers.length ? held.origins : undefined
+    } else {
+      if (!this.#known || held.revision !== this.#known) throw new Error("Incomplete device sign-in list")
+      if (held.origins?.length !== 0) this.#origins = undefined
+    }
     this.#known = held.revision ?? undefined
-    if (await this.local.apply(this.#peers.map(entry => ({ ...entry, harness: entry.signIn.harness })))) this.#changed()
-    const local = await this.local.list(mayRefresh, !!prepare)
+    const slots: BoundSlot[] = []
+    const published = new Map<Entry["signIn"], SharedSlot>()
+    const peers = this.#peers.map(entry => ({ ...entry, harness: entry.signIn.harness }))
+    if (await this.local.apply(peers, (index, slot) => {
+      const binding = this.#origins?.[index]
+      if (binding && binding.owner !== owner && binding.generation === held.revision)
+        slots.push({ ...slot, binding, mine: false })
+    })) this.#changed()
+    const local = await this.local.list(mayRefresh, !!prepare, (entry, slot) => published.set(entry.signIn, slot))
     const { entries, renewals } = prepare ? await prepare(local, held) : { entries: local.map(({ account, id, kind, signIn }) => ({ account, id, kind, signIn })) }
     if (entries.length || held.mine) await this.#publish(held.mine, entries, renewals)
     await confirmed?.(renewals ?? [])
@@ -69,6 +90,15 @@ export class DeviceSignInSync {
         }
       }
     }
+    // Only the next GET proves both that our exact list landed and which global generation contains it.
+    const { mine: publication, revision: generation } = held
+    if (!owner || !this.#origins || !generation) return []
+    if ((entries.length || publication) && this.#sent?.revision !== publication) return []
+    if (publication) entries.forEach(({ signIn }, index) => {
+      const slot = published.get(signIn)
+      if (slot) slots.push({ ...slot, binding: { owner, publication, index, generation }, mine: true })
+    })
+    return slots
   }
 
   async #publish(expected: string | null, entries: Entry[], renewals?: DeviceSignInsWrite["renewals"]): Promise<void> {

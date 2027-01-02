@@ -52,6 +52,31 @@ export const UsageLimitReadingSchema = z.lazy(() => z.object({
 }))
 export type UsageLimitReading = z.infer<typeof UsageLimitReadingSchema>
 
+/** A position in an existing device publication, valid only in this account's current sharing generation.
+ * Only devices that already exchanged that entry can resolve it. It never authorizes a sign-in. */
+export const UsageBindingSchema = z.lazy(() => z.strictObject({
+  owner: z.string().min(1).max(128),
+  publication: z.uuid(),
+  index: z.int().min(0).max(127),
+  generation: z.uuid(),
+}))
+export type UsageBinding = z.infer<typeof UsageBindingSchema>
+
+/** No display label or credential identifier travels with a bound observation. */
+export const ScopedLimitSchema = z.lazy(() => UsageLimitReadingSchema.unwrap().omit({ account: true }).extend({
+  binding: UsageBindingSchema,
+  /** Set only on delivery. The account replaces any sender value with the earliest authorization deadline. */
+  validUntil: Count.optional(),
+}))
+export type ScopedLimit = z.infer<typeof ScopedLimitSchema>
+
+/** Only the receiving host supplies the login after checking the local import. Never accepted from a digest. */
+export type VerifiedUsageLimit = Omit<ScopedLimit, "binding" | "validUntil"> & {
+  portableIdentity: string
+  source: string
+  validUntil: number
+}
+
 /** What one place sends of itself. */
 export const UsageDigestSchema = z.lazy(() => z.object({
   /** The place as the person knows it: the device's name, or the cloud machine's Thread. */
@@ -61,6 +86,7 @@ export const UsageDigestSchema = z.lazy(() => z.object({
   sources: z.array(z.string().min(1).max(64)).max(64),
   hours: z.array(UsageHourSchema).max(USAGE_DIGEST_ROWS),
   limits: z.array(UsageLimitReadingSchema).max(32),
+  scopedLimits: z.array(ScopedLimitSchema).max(32).optional(),
 }).refine((digest) => digest.hours.every(([, source]) => source < digest.sources.length), "An hour names a source the digest lists"))
 export type UsageDigest = z.infer<typeof UsageDigestSchema>
 
@@ -73,7 +99,7 @@ export const UsagePlaceSchema = z.lazy(() => z.object({
 export type UsagePlace = z.infer<typeof UsagePlaceSchema>
 
 export const AccountUsageAnswerSchema = z.lazy(() => z.object({ places: z.array(UsagePlaceSchema) }))
-export type AccountUsageAnswer = z.infer<typeof AccountUsageAnswerSchema>
+export type AccountUsageAnswer = z.infer<typeof AccountUsageAnswerSchema> & { verifiedLimits?: VerifiedUsageLimit[] }
 
 /** A place's spend over a span, as a row the desk and the phone both show. */
 export interface PlaceTotal {

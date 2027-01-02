@@ -176,9 +176,13 @@ function parseClaudeLogin(contents: string): Pick<HarnessAccount, "email" | "ide
   const user = stringValue(account?.get("accountUuid"))
   return {
     ...(email !== undefined && { email }),
-    ...(organization?.trim() && user?.trim() && { portableIdentity: portableIdentity("claude", user, organization) }),
+    ...claudeIdentity(user, organization),
     ...((organization ?? user) !== undefined && { identity: `claude:${organization ?? ""}:${user ?? ""}` }),
   }
+}
+
+function claudeIdentity(user?: string, organization?: string) {
+  return user?.trim() && organization?.trim() ? { portableIdentity: portableIdentity("claude", user, organization) } : {}
 }
 
 interface ClaudeCredential {
@@ -937,7 +941,7 @@ export function claudeAccountCapability(root: AccountRoot): SelectableAccountCap
         const principal = claudeMirror.principal(payload)
         if (!signIn.success || !principal || claudeRefreshToken(payload)) return null
         const organization = stringValue(signIn.data.account?.organizationUuid)
-        return { kind: "chain", principal: JSON.stringify([organization, principal]), payload: signIn.data, expiresAt: instant(signIn.data.oauth.expiresAt) }
+        return { kind: "chain", principal: JSON.stringify([organization, principal]), ...claudeIdentity(signIn.data.account?.accountUuid, organization), payload: signIn.data, expiresAt: instant(signIn.data.oauth.expiresAt) }
       },
       offlineEligible(payload) {
         const account = DeviceAccess.safeParse(payload).data?.account
@@ -978,9 +982,10 @@ export function claudeAccountCapability(root: AccountRoot): SelectableAccountCap
       update: (name, signIn) => writeDeviceAccess(accountBase(root, name), signIn.payload.oauth),
     },
     cloudSignIn: claudeCloudSignIn,
-    credentialRevision: async (name, base = process.env, hold = unheld) => {
+    credentialRevision: async (name, base = process.env, hold = unheld, confirm) => {
       const env = accountBase(root, name, base)
       const state = await readOptionalFile(claudeState(env))
+      confirm?.(state ? parseClaudeLogin(state).portableIdentity : undefined)
       return credentialFingerprint([defaultHome(env), env.USER ?? null,
         await signedInPrincipal(env, hold),
         // A first startup creates non-auth state; absent identity and an empty projection are the same principal.

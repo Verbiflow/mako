@@ -1,12 +1,10 @@
 import type { KeyboardEvent } from "react"
 import type { PlaceHarness } from "@mako/host/contracts/place-harnesses"
-import type { UsageLimitReading } from "@mako/protocol/account-usage"
 import type { HarnessUpdates } from "@mako/host/contracts/harness-updates"
 import type { AccountProviderInfo, AccountUsage, UsageWindow } from "@/lib/types"
 import type { ProviderAccount } from "@/state/accounts"
 import { authName, isSignedOut, providerName } from "@/lib/account-identity"
 import type { AccountHealth } from "@/lib/account-health"
-import { meterLeft } from "@/lib/meter-left"
 
 /*
  * Settings › Accounts' rules, apart from what draws them: what each account row says at its end, each harness's
@@ -185,16 +183,7 @@ export function checkedModelsWords(models: readonly { id: string; name?: string 
   return `Reaches ${count}: ${shown.join(", ")}${more > 0 ? ` and ${more.toLocaleString()} more` : ""}`
 }
 
-/** What a web account row says at its end, the same table as the desk's (`rowEnd`), from what a Mac tells another device. */
-type WebRowEnd = { kind: "signed-out" } | { kind: "out"; until: number } | { kind: "resets"; at: number } | { kind: "use" } | { kind: "quiet" }
-
-export function webRowEnd(account: PlaceHarness["accounts"][number], several: boolean, reading: UsageLimitReading | undefined, now: number): WebRowEnd {
-  if (account.signedOut) return { kind: "signed-out" }
-  const windows = reading?.windows ?? []
-  const out = windows.flatMap((window) => (meterLeft(window, now) === 0 && window.resetsAt !== null ? [window.resetsAt] : [])).sort((left, right) => right - left)[0]
-  if (out !== undefined) return { kind: "out", until: out }
-  if (!account.active && several) return { kind: "use" }
-  const soonest = windows.map((window) => window.resetsAt).filter((at): at is number => at !== null && at > now).sort((left, right) => left - right)[0]
-  return account.active && soonest !== undefined ? { kind: "resets", at: soonest } : { kind: "quiet" }
+/** Browser actions use only the selected device's catalog. A usage report never authorizes switching. */
+export function webRowEnd(account: PlaceHarness["accounts"][number], several: boolean) {
+  return { kind: account.signedOut ? "signed-out" : !account.active && several ? "use" : "quiet" } as const
 }
-

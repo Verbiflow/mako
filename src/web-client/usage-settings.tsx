@@ -3,13 +3,11 @@ import { ChevronLeftIcon } from "lucide-react"
 import {
   AccountUsageAnswerSchema,
   ACCOUNT_USAGE_PATH,
-  latestLimits,
   placePeriods,
   placeTotals,
   usageWindowSince,
   type AccountUsageAnswer,
   type AccountUsageWindow,
-  type UsageLimitReading,
 } from "@mako/protocol/account-usage"
 import { errorMessage } from "@mako/host/contracts/error-message"
 import { USAGE_SHOWN_MS } from "@mako/host/contracts/account-usage"
@@ -17,27 +15,28 @@ import { everyWhileShown, onWindowShown } from "@/lib/window-shown"
 import { formatTokens, formatUsd } from "@/lib/format"
 import { ACCOUNT_SINCE } from "@/lib/account-usage-words"
 import { poolWindows, shortLabel, type PoolAccount } from "@/lib/usage-pool"
+import { useMinuteClock } from "@/lib/minute-clock"
+import { nextUsageExpiry, reportedLimits, type ReportedLimit } from "@/lib/reported-limits"
 import { planText, readingAgeText } from "@/lib/usage-window"
 import { ListCard, Segmented } from "@/components/ui/kit"
 import { PoolMeter } from "@/components/usage/pool-meter"
 import { UsageChart } from "@/components/settings/usage-chart"
 import type { UsageSeries } from "@/components/settings/usage-figures"
 import { useWebClient } from "./client"
-import { useAccountList } from "./account-list"
+import { accountListStore, useAccountList } from "./account-list"
 import { macCall } from "./start"
 import { WebHarnessIcon } from "./harness-icon"
 import { webHarnessLabel } from "./labels"
 import { Group, Row } from "./settings-rows"
 
-export type UsageRead = { kind: "asking" } | { kind: "read"; answer: AccountUsageAnswer; at: number } | { kind: "failed"; why: string }
+export type UsageRead = { kind: "asking" } | { kind: "read"; answer: AccountUsageAnswer; at: number; access?: symbol; epoch?: symbol; checked?: number } | { kind: "failed"; why: string }
 
 /** How long after telling the account's hosts it looks the screen reads the account again: their round and upload. */
 const LOOKED_READ_MS = 6_000
 
 /**
  * Settings › Usage on the phone and in the browser, from the account itself with every Mac asleep: each harness's plan
- * windows as the desk's Settings › Usage draws them (`PoolMeter`), from each account's latest reading by any place
- * (`latestLimits`), then what every place spent over the chosen span, as a chart and a row a place (`placeTotals`).
+ * windows as the desk's Settings › Usage draws them (`PoolMeter`), separately for each reporting place, then what every place spent over the chosen span, as a chart and a row a place (`placeTotals`).
  *
  * While it shows, it says so to every Mac of the account that's up, as a desk's window says so to its own host
  * (`mako:usage-shown` through the gateway, `UsageViewers`, the same minute and 150 s lapse): each reads the accounts
@@ -46,18 +45,51 @@ const LOOKED_READ_MS = 6_000
  */
 export function UsageSettings() {
   const client = useWebClient()
+  const phase = useAccountList(state => state.phase)
+  if (phase === "signed-out") return null
+  return <UsageForClient key={JSON.stringify([client.account.id, client.deviceId])} live={phase === "live"} />
+}
+
+function UsageForClient({ live }: { live: boolean }) {
+  const client = useWebClient()
   const [read, setRead] = useState<UsageRead>({ kind: "asking" })
+  const epoch = useAccountList(state => state.usageEpoch)
   const devices = useAccountList((state) => state.devices)
   const hosts = useMemo(() => [...devices.values()].filter((device) => device.id !== client.deviceId && device.link?.up === true && !device.link.quiet).map((device) => device.id).sort().join(" "), [devices, client.deviceId])
+  const { access, macs } = useMemo(() => ({ access: live ? Symbol() : undefined, macs: hosts ? hosts.split(" ") : [] }), [live, hosts])
   useEffect(() => {
-    let current = true
-    const load = () =>
-      client.gateway.rest("GET", ACCOUNT_USAGE_PATH).then(
-        (body) => current && setRead({ kind: "read", answer: AccountUsageAnswerSchema.parse(body), at: Date.now() }),
-        // A read again that fails keeps what the screen shows; only the first says so.
-        (error) => current && setRead((shown) => shown.kind === "read" ? shown : { kind: "failed", why: errorMessage({ error }) })
-      )
-    const macs = hosts ? hosts.split(" ") : []
+    if (!access) return
+    let generation = 0
+    let expiry: ReturnType<typeof setTimeout> | undefined
+    const load = async () => {
+      const request = ++generation
+      const epoch = accountListStore.get().usageEpoch
+      const started = performance.now()
+      try {
+        const body = await client.gateway.rest("GET", ACCOUNT_USAGE_PATH + "?limits=2")
+        if (request !== generation) return
+        const answer = AccountUsageAnswerSchema.parse(body)
+        const at = Date.now()
+        const received = performance.now()
+        clearTimeout(expiry)
+        // Expire locally even if the next visible read stalls. The spend chart keeps its own timestamp.
+        function update() {
+          const elapsed = performance.now()
+          const now = Math.max(Date.now(), at + Math.floor(elapsed - received))
+          const lease = USAGE_SHOWN_MS - (elapsed - started)
+          const delay = nextUsageExpiry(answer, now, lease)
+          setRead({ kind: "read", answer, at, access: delay > 0 ? access : undefined, epoch, checked: now })
+          if (delay > 0) expiry = setTimeout(update, Math.ceil(delay))
+        }
+        update()
+      } catch (error) {
+        if (request !== generation) return
+        clearTimeout(expiry)
+        setRead(shown => shown.kind === "read"
+          ? { ...shown, access: undefined }
+          : { kind: "failed", why: errorMessage({ error }) })
+      }
+    }
     let later: ReturnType<typeof setTimeout> | undefined
     const tell = (shown: boolean) => {
       // A look wakes nothing: a Mac asleep or gone says nothing, and the screen reads what the account holds.
@@ -73,17 +105,24 @@ export function UsageSettings() {
     if (macs.length) later = setTimeout(() => void load(), LOOKED_READ_MS)
     const stopLooking = everyWhileShown(USAGE_SHOWN_MS, look)
     const unheard = onWindowShown((shown) => {
-      if (!shown) tell(false)
+      if (!shown) {
+        generation++
+        clearTimeout(expiry)
+        clearTimeout(later)
+        setRead(shown => shown.kind === "read" ? { ...shown, access: undefined } : shown)
+        tell(false)
+      }
     })
     return () => {
-      current = false
+      generation++
+      clearTimeout(expiry)
       clearTimeout(later)
       stopLooking()
       unheard()
       tell(false)
     }
-  }, [client, hosts])
-  return <UsageScreen read={read} />
+  }, [client, macs, access])
+  return <UsageScreen read={read} access={read.kind === "read" && read.epoch === epoch ? access : undefined} />
 }
 
 /**
@@ -128,44 +167,55 @@ const INK = ["bg-foreground/80", "bg-foreground/58", "bg-foreground/42", "bg-for
 const REST = "usage-dither"
 
 /** What the account's usage read, drawn: the same whichever way it was read, so a fixture draws it too. */
-export function UsageScreen({ read }: { read: UsageRead }) {
+export function UsageScreen({ read, access }: { read: UsageRead; access?: symbol }) {
+  const clock = useMinuteClock()
   const [span, setSpan] = useState<AccountUsageWindow>("month")
   if (read.kind === "asking") return <Group title="Usage"><Row label="Reading your account's usage…" /></Group>
   if (read.kind === "failed") return <Group title="Usage"><Row label="Usage couldn't be read" detail={read.why} /></Group>
+  const now = Math.max(clock, read.at, read.checked ?? 0)
+  const limits = reportedLimits(read.access ? { answer: read.answer, access: read.access } : undefined, access, now)
   return (
     <>
-      <PlanLimits limits={latestLimits(read.answer)} now={read.at} />
+      <PlanLimits limits={limits} now={now} empty={!read.answer.places.length} />
       <Spend answer={read.answer} now={read.at} span={span} onSpan={setSpan} />
     </>
   )
 }
 
-/** Each harness's windows, pooled across the accounts any place read, and who each account is under them. */
-function PlanLimits({ limits, now }: { limits: UsageLimitReading[]; now: number }) {
+/** A display label cannot establish that reports from different places belong to one login. */
+function PlanLimits({ limits, now, empty }: { limits: ReportedLimit[]; now: number; empty: boolean }) {
   const harnesses = useMemo(() => {
-    const by = new Map<string, UsageLimitReading[]>()
-    for (const reading of limits) by.set(reading.harness, [...(by.get(reading.harness) ?? []), reading])
+    const by = new Map<string, ReportedLimit[]>()
+    for (const reading of limits) {
+      const key = JSON.stringify([reading.place.kind, reading.place.id, reading.harness])
+      const group = by.get(key)
+      if (group) group.push(reading)
+      else by.set(key, [reading])
+    }
     return [...by.entries()]
   }, [limits])
   if (!harnesses.length)
     return (
       <Group title="Plan limits">
-        <Row label="No plan limits read yet" detail="They appear once a computer of yours runs an agent." />
+        <Row
+          label={empty ? "No recent plan limits" : "Plan limits unavailable here"}
+          detail="To check a login’s limits, open Settings › Usage on a computer signed in to that agent account."
+        />
       </Group>
     )
   return (
     <section className="flex flex-col gap-5" aria-labelledby="phone-usage-limits" data-phone-usage-limits>
       <h2 id="phone-usage-limits" className="text-label font-medium text-faint">Plan limits</h2>
-      {harnesses.map(([harness, readings]) => <HarnessLimits key={harness} harness={harness} readings={readings} now={now} />)}
-      <p className="-mt-2 text-label text-faint">As the computer that last used each account read them.</p>
+      {harnesses.map(([key, readings]) => <HarnessLimits key={key} harness={readings[0]!.harness} readings={readings} now={now} />)}
+      <p className="-mt-2 text-label text-faint">Reports are grouped by computer. Check individual logins in Settings › Usage on the computer that uses them.</p>
     </section>
   )
 }
 
-function HarnessLimits({ harness, readings, now }: { harness: string; readings: UsageLimitReading[]; now: number }) {
-  const accounts: PoolAccount[] = readings.map((reading) => ({
-    key: `${reading.harness}:${reading.account}`,
-    label: reading.account,
+function HarnessLimits({ harness, readings, now }: { harness: string; readings: ReportedLimit[]; now: number }) {
+  const accounts: PoolAccount[] = readings.map((reading, index) => ({
+    key: `${reading.harness}:${index}`,
+    label: reading.label,
     ...(reading.plan && { plan: reading.plan }),
     windows: reading.windows,
     readAt: reading.readAt,
@@ -177,7 +227,8 @@ function HarnessLimits({ harness, readings, now }: { harness: string; readings: 
       <h3 className="flex items-center gap-2 text-label font-medium text-muted-foreground">
         <WebHarnessIcon harness={harness} className="size-3.5" />
         {webHarnessLabel(harness)}
-        {accounts.length > 1 ? <span className="font-normal text-faint">{accounts.length} accounts</span> : null}
+        <span className="min-w-0 truncate font-normal text-faint">{readings[0]!.place.name}</span>
+        {accounts.length > 1 ? <span className="font-normal text-faint">{accounts.length} reports</span> : null}
       </h3>
       <ListCard className="flex flex-col gap-6 px-4 py-4">
         {pools.map((pool) => <PoolMeter key={pool.key} pool={pool} now={now} form="phone" named={pool.segments.length === 1 && pooled > 1 ? shortLabel(pool.segments[0]!.account, accounts) : undefined} />)}
@@ -185,7 +236,7 @@ function HarnessLimits({ harness, readings, now }: { harness: string; readings: 
             give way before the address. */}
         <ul className="-mb-1 flex flex-col">
           {accounts.map((account) => {
-            const age = readingAgeText(account.readAt, now)
+            const age = readingAgeText(account.readAt, now) ?? "Read <5m ago"
             return (
               <li key={account.key} className="flex min-h-9 items-center gap-3 text-label" data-usage-account={account.label}>
                 <span className="max-w-[calc(100%-4.5rem)] shrink-0 truncate text-muted-foreground">{account.label}</span>

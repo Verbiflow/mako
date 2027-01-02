@@ -218,7 +218,7 @@ function End({ end, account, use }: { end: RowEnd; account: ProviderAccount; use
         </Action>
       )
     case "signed-out":
-      return <span className="text-label text-caution">Signed out</span>
+      return <span className="text-label text-caution">{account.signedOut ? "Signed out" : "Check sign-in here"}</span>
     case "out":
       return <span className="text-label text-caution">{end.until !== null ? `Out until ${limitTime(end.until, now)}` : "Out of usage"}</span>
     case "resets":

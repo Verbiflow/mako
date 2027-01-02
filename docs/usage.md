@@ -106,6 +106,24 @@ words and the near-limit warning. The picker's bar and its reset (`WindowBar`,
 (`meterBarCode`), and the reading (`usage-meter.ts`), its words
 (`usage-meter-words.ts`) and `UsageMeter` load with the views that draw them.
 
+The desktop account menu reads each login from the host serving that desk.
+A missing credential for a usage check asks the person to check the sign-in
+on that device. Only a profile marked signed out says so. A failed read
+says usage is unavailable, and a reading kept for five minutes or longer
+shows its age, including on another login's one-line row. Removing a login,
+signing out or changing the principal under a saved name drops its readings
+and pending requests before the new list appears. A matching display label
+in another device's digest cannot establish that it is the same login.
+
+When a local usage check lacks credentials or fails, the menu and Usage can
+show a separate report from another device. The host must verify the exact
+login and the desk must find a single match. The report names its source and
+age. It never changes the local sign-in message, account choice or pooled
+meters. The menu shares the Usage reader and starts no periodic reads of its own.
+The mock desk shows this case with `?mock&cloud=signed-in&usage-report`.
+While connected to Mako, “Usage across your account” opens the account
+section of Settings › Usage without changing the login in use.
+
 Settings › Usage reads each window on its own (`PoolMeter`,
 `components/usage/pool-meter.tsx`, from `lib/usage-pool.ts`): what's left as a
 figure ("58% left"), then what the next reset gives back and when ("+20% in
@@ -127,12 +145,15 @@ Settings › Usage (`view.usage`, on the desk and in a laptop's browser), and th
 palette finds Usage by that command, its key beside it.
 
 The phone's and the browser's Settings › Usage (`web-client/usage-settings.tsx`)
-read only what the account keeps, so they work with every Mac asleep: each
-harness's windows pooled the same way (`PoolMeter form="phone"`, a row a
-finger's height for each account under its bar, each opening its card) from
-each account's latest reading by any place (`latestLimits`), the accounts with
-their plans and readings' ages, then what every place spent over 24 hours, 7
-or 30 days: a figure, the desk's own chart drawn from the digests' hours
+read the account digest even when every desktop is asleep. Each place has
+its own pool per harness (`PoolMeter form="phone"`). A report names the
+place and gives the age of its provider reading. Labels identify neither a
+unique login across devices nor a login in the browser’s account picker.
+Older computers can supply these unbound reports. New computers send
+login readings only for an existing shared sign-in. A browser has no local
+import to verify that login. When no recent report can be shown, the page
+points to Settings › Usage on a computer using the login. It makes no claim
+about the sign-in state. Spend over 24 hours, 7 or 30 days uses the desk's chart of the digests' hours
 (`placePeriods`), and a row a place (`placeTotals`). Under a finger it's a
 screen of its own (`UsagePage`, `settings/usage`), titled Usage and opened
 from Settings' Usage row or a `mako:settings` asking for usage, so it has the
@@ -144,6 +165,16 @@ names' column as wide as the longest, the figures' as wide as the widest, and
 the reset's column what's left, so it gives way before an address does.
 `scripts/phone-usage.html` draws it from a fixture (`src/dev/phone-usage-fixture.ts`).
 `test-account-limits-ui.tsx` (in `test:accounts`) holds it.
+
+When the sign-in revision is unchanged but a computer has no usage bindings,
+it sends `origins=missing` with its ordinary `limits=2` sign-in check. Older
+services still use the cached revision. A compatible service can return the
+current list with its origins. On later cache hits it acknowledges the list
+with empty origins and no peers. Losing that acknowledgement discards the
+bindings without clearing local meters. This optional query and reply reuse
+the existing wire format and require no new polling or sign-in publication.
+If no recent report is available, check Usage on the computer using that
+login. Account spending stays visible independently of these reports.
 
 ### Keeping local sign-ins current
 
@@ -264,7 +295,12 @@ opens, when it returns to view, on reconnect and each minute while visible.
 Read usage again refreshes local spend, account snapshots and machine time.
 It does not ask other devices to publish. The time beside a device is when
 it made its digest. The cloud row shows the latest report across machines.
-A failed read keeps the previous figures for that enrollment until a retry.
+Across your account keeps each place’s plan reports separate, even when
+the labels match. A failed read keeps spend for that enrollment and drops
+the reports. Disconnecting, hiding the window or changing the login list also
+drops them. Each report lasts at most a minute between account reads and
+expires sooner at its validity deadline or when the provider reading reaches
+30 minutes. A reset removes that window and ends a verified login report.
 Signing out or changing enrollments clears account figures and machine titles.
 The browser also refreshes while visible. The account has no individual call IDs, model
 breakdown, paths or file changes in these digests. Live context and the

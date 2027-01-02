@@ -68,6 +68,8 @@ interface ListFailure {
  */
 export interface AccountListState {
   accountId?: string
+  /** In-memory only. A reply requested before a change cannot describe current usage access. */
+  usageEpoch?: symbol
   phase: "starting" | "cached" | "live" | "reconnecting" | "signed-out"
   rows: readonly ListedSession[]
   waiting: ReadonlyMap<string, readonly WaitingMessage[]>
@@ -186,6 +188,7 @@ export class AccountList {
   park(): void {
     if (this.#parked || this.#stopped) return
     this.#parked = true
+    accountListStore.set({ usageEpoch: Symbol() })
     this.#letGo = this.#subscription
     this.#subscription?.close()
   }
@@ -282,7 +285,7 @@ export class AccountList {
     quiet.delete(id)
     quietWhy.delete(id)
     continues.delete(id)
-    accountListStore.set({ devices, rows: state.rows.filter(row => this.#visible(row)), waiting, quiet, quietWhy, continues })
+    accountListStore.set({ usageEpoch: Symbol(), devices, rows: state.rows.filter(row => this.#visible(row)), waiting, quiet, quietWhy, continues })
     this.#gateway.session.removed(`d-${id}`)
     this.#withdraw?.(id, leaving)
     // Discard even a cached first paint, or a failed replacement could restore the old owner on reload.
@@ -334,6 +337,9 @@ export class AccountList {
           webSync.listHeard(frame.seq)
           const parsed = AccountEventSchema.safeParse(decoded)
           if (parsed.success && parsed.data.type === "device-removed") this.#removed(parsed.data.deviceId)
+          if (skipped || lost || (parsed.success && (parsed.data.type === "sign-ins-changed" || parsed.data.type === "device-trust-changed"))) {
+            accountListStore.set({ usageEpoch: Symbol() })
+          }
           if (skipped || lost) break
           // A device joining or leaving the account: its name, and whether it's a Mac, are read again at once, so a Mac
           // signing in for the first time shows up as it does.
@@ -372,7 +378,7 @@ export class AccountList {
           return
         }
         this.#failed({ error })
-        if (accountListStore.get().phase === "live") accountListStore.set({ phase: "reconnecting" })
+        if (accountListStore.get().phase === "live") accountListStore.set({ phase: "reconnecting", usageEpoch: Symbol() })
       }
       await this.#pause(followAgainInMs(failures++))
     }

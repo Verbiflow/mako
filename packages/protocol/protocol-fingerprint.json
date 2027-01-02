@@ -4,7 +4,7 @@
       "PROTOCOL_VERSION": 1,
       "LINK_VERSION": 48
     },
-    "sha256": "f55ea28981466f96e522378d4cd00dcbf14dcfed0f4213648b810b68dc75010d",
+    "sha256": "3323dea2bca10e2502d1139c0401c95186b04f3f8ac68c57780ca871edd81856",
     "keys": {
       "access-choices:ACCESS_CHOICES_MAX": "e29c9c180c6279b0",
       "access-choices:ACCESS_CHOICES_PATH": "6760ec130fb00f9a",
@@ -48,15 +48,17 @@
       "account-usage:ACCOUNT_WINDOW_DAYS.month": "624b60c58c9d8bfb",
       "account-usage:ACCOUNT_WINDOW_DAYS.quarter": "69f59c273b6e669a",
       "account-usage:ACCOUNT_WINDOW_DAYS.week": "7902699be42c8a8e",
-      "account-usage:AccountUsageAnswerSchema": "9145dffe4dafca04",
+      "account-usage:AccountUsageAnswerSchema": "3d4001d707170046",
+      "account-usage:ScopedLimitSchema": "7c09a0909c03bbd4",
       "account-usage:USAGE_DIGEST_DAYS": "8241649609f88ccd",
       "account-usage:USAGE_DIGEST_HOURS": "a15faf6f6c7e4c11",
       "account-usage:USAGE_DIGEST_ROWS": "b090147020e03353",
-      "account-usage:UsageDigestSchema": "068916a791c9f29f",
+      "account-usage:UsageBindingSchema": "25f1470a1f7b205c",
+      "account-usage:UsageDigestSchema": "fe174ab11d76b775",
       "account-usage:UsageHourSchema": "3b16e261fadc02a6",
       "account-usage:UsageLimitReadingSchema": "e84a42480438a435",
       "account-usage:UsageLimitWindowSchema": "1548bf1d18dc7341",
-      "account-usage:UsagePlaceSchema": "f1205864ceee5df7",
+      "account-usage:UsagePlaceSchema": "f4926f128cf1ecdb",
       "apex-cloud:ACCOUNT_APEXES_LISTED": "51e8ea280b44e169",
       "apex-cloud:APEX_CLOUD_FIN_CALL_BYTES": "50b4b069390c1d79",
       "apex-cloud:APEX_CLOUD_FIN_CALL_OP": "9ec80722893519ad",
@@ -468,7 +470,7 @@
       "device-runs:ApiRunHandedSchema": "520c9d20d4bc65c2",
       "device-runs:ApiRunStartSchema": "9684fb3e26dffa82",
       "device-runs:ApiRunStartedSchema": "676f72a0fd4aa2cc",
-      "device-sign-ins:DeviceSignInsReadSchema": "35c21f989689b885",
+      "device-sign-ins:DeviceSignInsReadSchema": "747bd71dd2cf4893",
       "device-sign-ins:DeviceSignInsWriteSchema": "024b6cf7da91f18e",
       "device-trust:CarriedAuthSchema": "b4f763765a7952ff",
       "device-trust:DEVICE_CAPABILITIES[0]": "5e87f618bd8837e8",
@@ -1123,7 +1125,12 @@
       "wake:WakeMediumSchema": "b4ebf49c01dad4a1",
       "wake:WakeSendAnswerSchema": "e147887a7baf014e"
     },
-    "compatibleChanges": []
+    "compatibleChanges": [
+      {
+        "sha256": "3323dea2bca10e2502d1139c0401c95186b04f3f8ac68c57780ca871edd81856",
+        "reason": "Existing readers ignore scopedLimits. Only opted-in peers receive origins and delivery deadlines. scripts/test-usage-provenance.ts covers strict legacy negotiation and untrusted bindings."
+      }
+    ]
   },
   "public-api": {
     "versions": {

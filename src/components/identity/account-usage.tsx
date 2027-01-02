@@ -1,4 +1,7 @@
 import { type ReactNode } from "react"
+import { verifiedLimit } from "@/lib/reported-limits"
+import { useAccountReports, useUsageReports } from "@/state/usage-reports"
+import { LimitReport } from "@/components/usage/limit-report"
 import { openAccountRow } from "@/state/account-row"
 import { useMinuteClock } from "@/lib/minute-clock"
 import { CheckIcon, ChevronDownIcon, RotateCcwIcon } from "lucide-react"
@@ -42,6 +45,22 @@ import { limitTime } from "@/lib/account-health"
 
 type Density = "menu" | "page"
 
+function needsReport(account: ProviderAccount, usage: AccountUsage | undefined) {
+  return account.portableIdentity && !account.missing && !account.removing && !account.signedOut &&
+    (usage?.status === "missing-credentials" || usage?.status === "error")
+}
+
+function OtherDevice({ account }: { account: ProviderAccount }) {
+  const { snapshot, access, now } = useUsageReports(state => state)
+  const ambiguous = useAccounts(state => state.accounts.some(other => other !== account &&
+    other.harness === account.harness && other.portableIdentity === account.portableIdentity))
+  const reading = ambiguous ? undefined : verifiedLimit(snapshot, access, account, now)
+  if (!reading || !snapshot) return null
+  const sources = snapshot.answer.places.filter(place => place.id === reading.source)
+  const source = sources.length === 1 ? sources[0] : undefined
+  return source?.kind === "device" ? <LimitReport reading={reading} source={source.digest.name} now={now} /> : null
+}
+
 export function AccountLimits({
   density,
   pool,
@@ -52,6 +71,9 @@ export function AccountLimits({
 }) {
   useUsageShown()
   const groups = useAccounts(accountGroups)
+  const needed = useAccounts(state => density === "menu" && state.accounts.some(account =>
+    needsReport(account, state.usage[usageKey(account.harness, account.name)])))
+  useAccountReports("menu", needed)
   const loaded = useAccounts((state) => state.loadedAt !== undefined)
   if (groups.length === 0)
     return loaded ? (
@@ -215,7 +237,7 @@ function PageAccount({
           ) : added || (renewed && !signedOut) ? (
             <Chip tone="positive" className="shrink-0 animate-enter">{added ? "New" : "Signed in"}</Chip>
           ) : signedOut ? (
-            <Chip tone="caution" className="shrink-0">Signed out</Chip>
+            <Chip tone="caution" className="shrink-0">{account.signedOut ? "Signed out" : "Check sign-in"}</Chip>
           ) : null}
         </span>
         {detail ? (
@@ -280,7 +302,7 @@ function PageAccount({
       ) : account.missing || (renewing && signedOut) ? null : signedOut && renewable && account.source === "mako" ? (
         <div className={cn("mt-2.5 flex items-center gap-3", switchable && "pl-7")}>
           <span className="min-w-0 flex-1 text-label leading-snug text-faint">
-            This {label} login expired or was signed out.
+            This {label} {account.signedOut ? "login expired or was signed out." : "sign-in is unavailable on this device."}
           </span>
           {meters ? (
             <Action size="xs" tone="tonal" onClick={() => openAccountRow(account.harness)} className="relative z-10">
@@ -300,10 +322,11 @@ function PageAccount({
         </div>
       ) : quietUsage && !usage ? null : (
         <div className={cn(switchable && "pl-7", quietUsage && "animate-enter")}>
-          {pooled && usage?.status === "ok" && usage.windows.length ? null : <UsageLines usage={usage} label={label} active={Boolean(account.active)} density="page" className="mt-3" />}
+          {pooled && usage?.status === "ok" && usage.windows.length ? null : <UsageLines usage={usage} label={label} account={account} density="page" className="mt-3" />}
           <AccountFooter usage={usage} account={account} label={label} density="page" className={pooled ? "mt-1.5" : "mt-2.5"} />
         </div>
       )}
+      {meters && needsReport(account, usage) ? <OtherDevice account={account} /> : null}
     </div>
   )
 }
@@ -360,7 +383,8 @@ function MenuHarness({ group }: { group: AccountGroup }) {
       </h3>
       {sole ? (
         <div className="px-2">
-          <UsageLines usage={soleUsage} label={provider.label} active={Boolean(sole.active)} density="menu" className="mt-1" />
+          <UsageLines usage={soleUsage} label={provider.label} account={sole} density="menu" className="mt-1" />
+          {needsReport(sole, soleUsage) ? <OtherDevice account={sole} /> : null}
           <AccountFooter usage={soleUsage} account={sole} label={provider.label} density="menu" className="mt-1" />
         </div>
       ) : (
@@ -417,7 +441,8 @@ function MenuAccount({
       ) : (
         heading
       )}
-      <UsageLines usage={usage} label={label} active={Boolean(account.active)} density="menu" className="mt-0.5" />
+      <UsageLines usage={usage} label={label} account={account} density="menu" className="mt-0.5" />
+      {needsReport(account, usage) ? <OtherDevice account={account} /> : null}
       <AccountFooter usage={usage} account={account} label={label} density="menu" className="mt-1" />
     </div>
   )
@@ -431,31 +456,40 @@ function MenuChoice({ account, label }: { account: ProviderAccount; label: strin
   const busyText = useAccounts((state) => state.busyText)
   const now = useMinuteClock()
   const window = usage?.status === "ok" ? bindingWindow(windowsAt(usage.windows, now)) : undefined
+  const age = usage?.status === "ok" ? readingAgeText(usage.readAt, now) : null
   return (
-    <div
-      className={cn(
-        "relative flex h-7 items-center gap-3 px-2 transition-colors duration-100 hover:bg-fill-hover has-[>button:active:not(:disabled)]:bg-fill-selected",
-        busy && busy !== key && "opacity-60"
-      )}
-    >
-      <SwitchButton account={account} label={label} disabled={Boolean(busy)} className="min-w-0 flex-1">
-        <span className="block truncate text-ui text-foreground/75">
-          {busy === key ? <Shimmer text={busyText ?? "Switching…"} /> : accountIdentity(account)}
-        </span>
-      </SwitchButton>
-      <span
-        className="shrink-0 text-label text-faint tabular"
-        title={usage && usage.status !== "ok" ? statusText(usage, label, Boolean(account.active)) : undefined}
+    <>
+      <div
+        className={cn(
+          "relative flex h-7 items-center gap-3 px-2 transition-colors duration-100 hover:bg-fill-hover has-[>button:active:not(:disabled)]:bg-fill-selected",
+          busy && busy !== key && "opacity-60"
+        )}
       >
-        {account.removing ? (
-          "Removing"
-        ) : window ? (
-          <MenuChoiceLeft window={window} now={now} />
-        ) : usage ? (
-          shortStatus(usage)
-        ) : null}
-      </span>
-    </div>
+        <SwitchButton account={account} label={label} disabled={Boolean(busy)} className="min-w-0 flex-1">
+          <span className="block truncate text-ui text-foreground/75">
+            {busy === key ? <Shimmer text={busyText ?? "Switching…"} /> : accountIdentity(account)}
+          </span>
+        </SwitchButton>
+        <span
+          className="shrink-0 text-label text-faint tabular"
+          title={!account.signedOut && usage && usage.status !== "ok" ? statusText(usage, label, Boolean(account.active)) : undefined}
+        >
+          {account.removing ? (
+            "Removing"
+          ) : account.signedOut ? (
+            "Signed out here"
+          ) : window ? (
+            <>
+              <MenuChoiceLeft window={window} now={now} />
+              {age ? ` · ${age}` : null}
+            </>
+          ) : usage ? (
+            shortStatus(usage)
+          ) : null}
+        </span>
+      </div>
+      {needsReport(account, usage) ? <div className="px-2"><OtherDevice account={account} /></div> : null}
+    </>
   )
 }
 
@@ -525,18 +559,20 @@ function SwitchMark({ account, busy }: { account: ProviderAccount; busy: boolean
 function UsageLines({
   usage,
   label,
-  active,
+  account,
   density,
   className,
 }: {
   usage: AccountUsage | undefined
   label: string
-  /** The account in use, which is read again while a usage surface is open (`useUsageShown`); another only as one opens. */
-  active: boolean
+  account: ProviderAccount
   density: Density
   className?: string
 }) {
   const now = useMinuteClock()
+  if (account.missing || account.removing) return null
+  if (account.signedOut)
+    return <span className={cn("block text-label text-faint", className)}>Signed out on this device</span>
   if (!usage)
     return (
       <span className={cn("flex h-5 items-center gap-3", className)} aria-label="Loading usage">
@@ -550,7 +586,7 @@ function UsageLines({
         className={cn("block text-label text-faint", className)}
         title={usage.status === "error" ? usage.detail : undefined}
       >
-        {statusText(usage, label, active)}
+        {statusText(usage, label, Boolean(account.active))}
       </span>
     )
   if (usage.windows.length === 0)
@@ -681,18 +717,18 @@ function statusText(usage: AccountUsage, label: string, active: boolean): string
   if (usage.status === "stale-token")
     return usage.detail ?? `Usage appears the next time ${label} runs`
   if (usage.status === "missing-credentials")
-    return "Signed out — sign in to see usage"
+    return "Check your sign-in on this device to see usage"
   if (usage.status === "unavailable")
     return usage.detail ?? "Usage isn't available for this login"
-  return active ? "Couldn't read usage. Mako tries again while this is open." : "Couldn't read usage. Mako tries again when you next open this."
+  return active ? "Usage unavailable on this device. Mako will retry while this is open." : "Usage unavailable on this device. Mako will retry when you reopen this."
 }
 
 /** The same states in the few words a one-line row has room for. */
 function shortStatus(usage: AccountUsage): string {
   if (usage.status === "stale-token") return "Reads after its next run"
-  if (usage.status === "missing-credentials") return "Signed out"
+  if (usage.status === "missing-credentials") return "Check sign-in here"
   if (usage.status === "unavailable") return "No limits for this login"
-  if (usage.status === "error") return "Couldn't read usage"
+  if (usage.status === "error") return "Usage unavailable"
   return "No limits reported"
 }
 

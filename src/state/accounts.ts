@@ -169,7 +169,12 @@ const scopedReads = new Map<string, number>()
 const probes = new Map<string, symbol>()
 const cooldownReads = new Map<string, symbol>()
 
+function canReadUsage(account: ProviderAccount): boolean {
+  return !account.missing && !account.signedOut && !account.removing
+}
+
 function readUsage(account: ProviderAccount) {
+  if (!canReadUsage(account)) return
   const key = usageKey(account.harness, account.name)
   const probe = Symbol()
   probes.set(key, probe)
@@ -180,7 +185,9 @@ function readUsage(account: ProviderAccount) {
       setUsage(account.harness, account.name, value)
       if (accountsStore.get().cooldowns[key]?.length) readCooldowns(account.harness, account.name)
     })
-    .catch(() => {})
+    .catch(() => {
+      if (probes.get(key) === probe) setUsage(account.harness, account.name, { status: "error" })
+    })
   readCooldowns(account.harness, account.name)
 }
 
@@ -274,21 +281,20 @@ export const accounts = {
       // A peer edit can beat a complete list. Replace only the providers this read still owns.
       const state = accountsStore.get()
       const incoming = catalog.accounts.filter(entry => current(entry.harness))
-      const listed = incoming.filter(entry => !entry.missing)
-      const keys = new Set(listed.map(entry => usageKey(entry.harness, entry.name)))
+      const listed = incoming.filter(canReadUsage)
+      const byKey = new Map(listed.map(entry => [usageKey(entry.harness, entry.name), entry]))
       const previous = new Map(state.accounts.filter(entry => current(entry.harness)).map(entry => [usageKey(entry.harness, entry.name), entry]))
-      for (const [key] of previous) if (!keys.has(key)) forgetReading(key)
+      // Clear a previous principal's reading before publishing a new account under the same name.
+      for (const [key, old] of previous) {
+        const account = byKey.get(key)
+        if (!account || old.identity !== account.identity || old.email !== account.email || old.portableIdentity !== account.portableIdentity) forgetReading(key)
+      }
       accountsStore.set({
         ...(!harness && { providers: catalog.providers }),
         accounts: [...state.accounts.filter(entry => !current(entry.harness)), ...incoming],
       })
-      for (const account of listed) {
-        const key = usageKey(account.harness, account.name)
-        const old = previous.get(key)
-        const replaced = old && (old.identity !== account.identity || old.email !== account.email || old.portableIdentity !== account.portableIdentity || old.signedOut !== account.signedOut)
-        if (replaced) forgetReading(key)
-        if (account.removing) continue
-        if (!harness || (changedName ? account.name === changedName : account.active) || replaced || !old || !state.usage[key]) readUsage(account)
+      for (const [key, account] of byKey) {
+        if (!harness || (changedName ? account.name === changedName : account.active) || !previous.has(key) || !accountsStore.get().usage[key]) readUsage(account)
       }
     } catch (error) {
       if (harness ? !current(harness) : fullRead !== read) return
@@ -304,7 +310,7 @@ export const accounts = {
   },
 
   cooldownChanged(harness: string, name: string) {
-    if (hasBridge() && accountsStore.get().accounts.some(entry => entry.harness === harness && entry.name === name && !entry.missing))
+    if (hasBridge() && accountsStore.get().accounts.some(entry => entry.harness === harness && entry.name === name && canReadUsage(entry)))
       readCooldowns(harness, name)
   },
 
@@ -344,7 +350,7 @@ export const accounts = {
   /** A live session reported its account's limits; no request needed. */
   observed(harness: AccountProvider, name: string, usage: AccountUsage) {
     const state = accountsStore.get()
-    if (!state.accounts.some((entry) => entry.harness === harness && entry.name === name && !entry.missing)) return
+    if (!state.accounts.some((entry) => entry.harness === harness && entry.name === name && canReadUsage(entry))) return
     if (!setUsage(harness, name, usage)) return
     probes.delete(usageKey(harness, name))
     readCooldowns(harness, name)
@@ -358,7 +364,7 @@ export const accounts = {
   spent(harness: AccountProvider, name?: string) {
     if (!hasBridge() || accountsStore.get().loadedAt === undefined) return
     for (const account of accountsStore.get().accounts) {
-      if (account.harness !== harness || (name && account.name !== name) || account.missing || account.removing) continue
+      if (account.harness !== harness || (name && account.name !== name)) continue
       readUsage(account)
     }
   },

@@ -1,39 +1,31 @@
-import { useEffect, useId, useState } from "react"
-import { latestLimits, placeTotals, usageWindowSince, type AccountUsageAnswer } from "@mako/protocol/account-usage"
+import { useEffect } from "react"
+import { placeTotals, usageWindowSince } from "@mako/protocol/account-usage"
 import { Eyebrow } from "@/components/ui/kit"
 import { HarnessIcon } from "@/components/ui/provider-icon"
-import { watchAccountUsage } from "@/state/usage"
+import { useAccountReports, useUsageReports } from "@/state/usage-reports"
+import { reportedLimits } from "@/lib/reported-limits"
+import { LimitReport } from "@/components/usage/limit-report"
 import { cloudAccount, useCloudAccount } from "@/state/cloud-account"
 import type { CloudMachineTimeView } from "@mako/host/contracts/cloud-machines"
 import { formatTokens, formatUsd } from "@/lib/format"
 import { formatSpan } from "@/lib/format-span"
 import { usePrefs } from "@/state/prefs"
-import { accountLimitWords, ACCOUNT_SINCE } from "@/lib/account-usage-words"
+import { ACCOUNT_SINCE } from "@/lib/account-usage-words"
 
 /** Changing the enrollment discards the old totals, plan labels and machine Thread titles in the same render. */
 export function AccountSpend() {
   const account = useCloudAccount((state) => state.account)
   useEffect(() => cloudAccount.load(), [])
-  if (account?.state.status !== "signed-in") return null
-  const signed = account.state
-  const scope = JSON.stringify([account.cloud, signed.account.id, signed.device.id, signed.device.createdAt])
-  return <AccountReading key={scope} joined={Date.parse(signed.device.createdAt)} connected={signed.connection === "connected"} />
-}
-
-function AccountReading({ joined, connected }: { joined: number; connected: boolean }) {
-  const id = useId()
+  useAccountReports("settings")
   const windowId = usePrefs((prefs) => prefs.usageWindow)
-  const [read, setRead] = useState<{ answer?: AccountUsageAnswer | null; failed: boolean; at: number }>()
-  const [machines, setMachines] = useState<CloudMachineTimeView | null>(null)
-  useEffect(() => watchAccountUsage(id, (answer) => {
-    const at = Date.now()
-    setRead((previous) => ({ answer: answer === undefined ? previous?.answer : answer, failed: answer === undefined, at }))
-  }, setMachines), [id, connected])
+  const { read, machines, snapshot, access, now: reportTime } = useUsageReports(state => state)
+  if (account?.state.status !== "signed-in") return null
+  const joined = Date.parse(account.state.device.createdAt)
   const answer = read?.answer
   const now = read?.at ?? 0
   const since = usageWindowSince(windowId, now)
   const places = answer ? placeTotals(answer, since, now + 1) : []
-  const limits = answer ? latestLimits(answer) : []
+  const limits = reportedLimits(snapshot, access, reportTime)
   const machineTime = machines && (machines.ms > 0 || machines.running > 0) ? machines : undefined
   return (
     <section aria-labelledby="usage-account" className="flex flex-col gap-2" data-usage-account>
@@ -67,15 +59,20 @@ function AccountReading({ joined, connected }: { joined: number; connected: bool
       ) : null}
       {limits.length ? (
         <ul className="flex flex-col bg-shell/55 px-1.5 py-1" data-usage-account-limits>
-          {limits.map((reading) => (
-            <li key={`${reading.harness}:${reading.account}`} className="flex items-center gap-2 px-1.5 py-1">
+          {limits.map((reading, index) => (
+            <li key={`${reading.place.id}:${index}`} className="flex items-center gap-2 px-1.5 py-1">
               <HarnessIcon harness={reading.harness} className="size-3.5" />
-              <span className="min-w-0 truncate text-ui">{reading.account}</span>
-              <span className="flex-1" />
-              <span className="shrink-0 text-label text-faint tabular-nums">{accountLimitWords(reading, now)}</span>
+              <span className="min-w-0 flex-1">
+                <span className="block truncate text-ui">{reading.label}</span>
+                <LimitReport source={reading.place.name} reading={reading} now={reportTime} />
+              </span>
             </li>
           ))}
         </ul>
+      ) : answer && !read?.failed ? (
+        <p className="text-ui leading-relaxed text-faint">
+          No recent plan limits are available here. Check Usage on the computer that uses the login.
+        </p>
       ) : null}
       {machineTime ? <MachineTime time={machineTime} /> : null}
     </section>

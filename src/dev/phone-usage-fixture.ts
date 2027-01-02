@@ -8,7 +8,7 @@ const DAY = 24 * HOUR
  * What the account holds of its places for the phone's Settings › Usage fixture and its test: a Mac and a cloud
  * machine, a month of hours, and the plans each last read.
  */
-export function phoneUsageAnswer(now: number): AccountUsageAnswer {
+export function phoneUsageAnswer(now: number, spendOnly = false): AccountUsageAnswer {
   const hours = (sources: number, seed: number): [number, number, number, number, number, number][] => {
     const rows: [number, number, number, number, number, number][] = []
     for (let back = 0; back < 30 * 24; back += 3) {
@@ -29,10 +29,10 @@ export function phoneUsageAnswer(now: number): AccountUsageAnswer {
         kind: "device",
         digest: {
           name: "Studio Mac",
-          at: now - 4 * MINUTE,
+          at: now - MINUTE,
           sources: ["Claude Code", "Codex", "Mako: Commit messages"],
           hours: hours(3, 0),
-          limits: [
+          limits: spendOnly ? [] : [
             {
               harness: "claude",
               account: "personal@example.com",
@@ -48,7 +48,7 @@ export function phoneUsageAnswer(now: number): AccountUsageAnswer {
               harness: "claude",
               account: "team@example.com",
               plan: "team",
-              readAt: now - 62 * MINUTE,
+              readAt: now - 12 * MINUTE,
               windows: [
                 { usedPercent: 12, windowMinutes: 300, resetsAt: now + 3 * HOUR + 40 * MINUTE },
                 { usedPercent: 44, windowMinutes: 10_080, resetsAt: now + 5 * DAY },
@@ -72,10 +72,10 @@ export function phoneUsageAnswer(now: number): AccountUsageAnswer {
         kind: "machine",
         digest: {
           name: "Refactor the composer",
-          at: now - 40 * MINUTE,
+          at: now - 32 * MINUTE,
           sources: ["Claude Code", "Codex"],
           hours: hours(2, 9),
-          limits: [
+          limits: spendOnly ? [] : [
             {
               harness: "claude",
               account: "work@example.com",

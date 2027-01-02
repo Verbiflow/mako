@@ -1,3 +1,5 @@
+import "./test-usage-provenance.ts"
+import { randomUUID } from "node:crypto"
 import assert from "node:assert/strict"
 import { appendFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
@@ -201,6 +203,30 @@ try {
   } finally {
     mock.timers.reset()
   }
+
+  // A withdrawn publication drops out while the token is being obtained. Spend still goes through.
+  const scoped = [{ harness: "example", readAt: NOW, windows: limits[0]!.windows,
+    binding: { owner: "device", generation: randomUUID(), publication: randomUUID(), index: 0 } }]
+  const delivered: UsageDigest[] = []
+  const withdrawing = new UsageDigestUpload({
+    now: () => NOW, limits: () => [], scopedLimits: () => scoped, read: async () => summary,
+    destination: () => ({
+      name: "Device", since: NOW,
+      send: async (digest, dispatch) => {
+        if (delivered.length) scoped.length = 0
+        dispatch?.()
+        delivered.push(digest)
+        return "sent"
+      },
+    }),
+  })
+  await withdrawing.sendNow()
+  await withdrawing.sendNow()
+  withdrawing.close()
+  assert.equal(delivered[0]?.scopedLimits?.length, 1)
+  assert.deepEqual(delivered[0]?.limits, [])
+  assert.equal(delivered[1]?.scopedLimits, undefined)
+  assert.deepEqual(delivered[1]?.hours, mac.hours)
 
   // A failed send needs one fresh snapshot on reconnect, even with no further turns. Changing enrollment
   // during a ledger read discards it, including limits that would identify the previous account.

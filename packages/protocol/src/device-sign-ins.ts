@@ -1,4 +1,5 @@
 import { z } from "zod"
+import { UsageBindingSchema } from "./account-usage.js"
 
 /** Separate from machine sign-ins. Only the enrollment that owns a set may replace it. */
 export function deviceSignInsPath(account: string): string {
@@ -43,6 +44,8 @@ export const DeviceSignInsReadSchema = z.lazy(() => z.strictObject({
   mine: z.uuid().nullable(),
   revision: z.uuid().nullable(),
   peers: z.array(Entry).optional(),
+  /** Aligned to peers only when the caller requests usage provenance. */
+  origins: z.array(UsageBindingSchema.nullable()).optional(),
   // Only in response to renewals=1. An older gateway cannot accept grants.
   renewals: z.array(z.strictObject({
     grant: z.uuid(),

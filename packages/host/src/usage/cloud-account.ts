@@ -1128,15 +1128,16 @@ export class CloudAccounts {
   /** Keep the same enrollment from before the ledger read through delivery, even across token rotation. */
   usageDestination(): UsageDestination | undefined {
     if (!this.#stored || this.#closed) return undefined
-    const scope = eventScope(this.#stored)
+    const scope = this.#enrollment
+    if (!scope) return undefined
     const since = Date.parse(scope.createdAt)
     if (!Number.isFinite(since)) return undefined
     return {
       name: this.#stored.device.name,
       since,
-      send: async (digest) => {
-        if (!this.#stored || !hasEventScope(this.#stored, scope) || this.#closed) return "unserved"
-        const response = await this.#call("usage.put", "PUT", ACCOUNT_USAGE_PATH, digest, false, [404])
+      send: async (digest, beforeDispatch) => {
+        if (this.#gone(scope) || this.#closed) return "unserved"
+        const response = await this.#call("usage.put", "PUT", ACCOUNT_USAGE_PATH, digest, false, [404], undefined, scope, beforeDispatch)
         return response.status === 404 ? "unserved" : "sent"
       },
     }
@@ -1145,11 +1146,11 @@ export class CloudAccounts {
   /** A read started under another enrollment can no longer fill this window. */
   async accountUsage(): Promise<AccountUsageAnswer | null> {
     await this.#ready
-    if (!this.#stored) return null
-    const scope = eventScope(this.#stored)
-    const response = await this.#call("usage.read", "GET", ACCOUNT_USAGE_PATH, undefined, false, [404])
+    const scope = this.#enrollment
+    if (!scope || this.#gone(scope)) return null
+    const response = await this.#call("usage.read", "GET", ACCOUNT_USAGE_PATH + "?limits=2", undefined, false, [404], undefined, scope)
     const answer = response.status === 404 ? null : AccountUsageAnswerSchema.parse(await response.json())
-    return this.#stored && hasEventScope(this.#stored, scope) ? answer : null
+    return this.#gone(scope) || this.#closed ? null : answer
   }
 
   /** The account's cloud machine time by Thread over the last week; null from a cloud that doesn't keep it, or signed out. */
@@ -1454,9 +1455,9 @@ export class CloudAccounts {
   }
 
   /** A gateway before device sharing has no such route. Its absence never means a peer signed out. */
-  async deviceSignIns(known?: string): Promise<DeviceSignInsRead | undefined> {
+  async deviceSignIns(known?: string, needOrigins?: boolean): Promise<DeviceSignInsRead | undefined> {
     const path = deviceSignInsPath(this.#accountId())
-    const response = await this.#call("sign-ins.devices", "GET", `${path}?renewals=1${known ? `&known=${known}` : ""}`, undefined, false, [404])
+    const response = await this.#call("sign-ins.devices", "GET", `${path}?renewals=1&limits=2${needOrigins ? "&origins=missing" : ""}${known ? `&known=${known}` : ""}`, undefined, false, [404])
     if (response.status === 404) return undefined
     return DeviceSignInsReadSchema.parse(await response.json())
   }
@@ -3240,7 +3241,7 @@ export class CloudAccounts {
   async #call(route: CloudRoute, method: CloudRequest["method"], path: string, body?: JsonValue | FileBody | Question, retried = false, answers: readonly number[] | "any" = [], correlationId?: string, original?: AccountEventScope, beforeDispatch?: () => void): Promise<CloudResponse> {
     // Bind the first dispatch and its retry before token acquisition can yield to another sign-in.
     const checkReply = route === "project.coordinate" || route === "shares.output" || route === "automations.notebook" || route.startsWith("artifacts.") || route.startsWith("variables.") || route.startsWith("github-account.") || route.startsWith("sign-ins.") || route === "rules.read" || route === "rules.write" || route === "sessions.list" || route === "sessions.retained" || route.startsWith("messages.")
-    const guarded = checkReply || finAdmission(route) || path === ACCOUNT_USAGE_PATH
+    const guarded = checkReply || finAdmission(route) || route === "usage.put" || route === "usage.read"
     const scope = original ?? (guarded ? this.#enrollment : undefined)
     if (guarded && (!scope || this.#closed)) throw new Removed()
     this.#checkEnrollment(scope)
@@ -3257,6 +3258,7 @@ export class CloudAccounts {
     }
     // This build reads a borrower in no project (a cloud Thread in no repository): the broker leaves none out of its answers.
     if (path.startsWith("/v1/borrow/")) init.headers[PROJECTLESS_READER.header] = PROJECTLESS_READER.value
+    beforeDispatch?.()
     if (body instanceof FileBody) {
       // Bytes, such as a move's checkpoint: streamed with their length, given as long as their size needs.
       init.headers["content-type"] = "application/octet-stream"
@@ -3270,7 +3272,6 @@ export class CloudAccounts {
       init.body = JSON.stringify(body instanceof Question ? body.json : body)
     }
     if (body instanceof Question || ((method === "GET" || method === "HEAD") && body === undefined)) init.reads = true
-    beforeDispatch?.()
     const response = await this.#fetch(route, new URL(path, this.#require()), init, correlationId, answers === "any" ? [] : answers, scope)
     // An answer dropped here is never read: its body is let go at once, so it holds no connection (a list on a slow
     // link answered after a sign-out kept its socket paused, and the pool's close waiting on it).
