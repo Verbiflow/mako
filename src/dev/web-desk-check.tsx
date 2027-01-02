@@ -20,7 +20,7 @@ import { RemoteAppViews } from "@/web-client/app-views"
 import { WebApp } from "@/web-client/app"
 import type { WebRoute } from "@/web-client/route"
 import { webSetup } from "@/web-client/setup-source"
-import { applyTheme } from "@/web-client/theme"
+import { followFixtureAppearance } from "./web-fixture-appearance"
 import type { WebSession } from "@/web-client/threads"
 import { fixtureHarnesses } from "./harness-fixtures"
 import { BUSY_CWD, BUSY_SESSIONS, BUSY_THREAD, BUSY_TITLE, busyActivity, busySnapshot } from "./mock-busy-thread"
@@ -48,7 +48,7 @@ import "../web-client/style.css"
  */
 
 const search = new URLSearchParams(location.search)
-applyTheme(search.get("theme") === "light" ? "light" : "dark")
+followFixtureAppearance(search)
 
 const mock = installMockBridge()
 /** The Mac's own host, as its window reaches it: what a host call from this browser reaches through the gateway. */

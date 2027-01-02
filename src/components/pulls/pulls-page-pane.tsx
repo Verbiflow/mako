@@ -1,6 +1,6 @@
 import { useMemo, useRef, useState } from "react"
 import { RotateCwIcon, SlidersHorizontalIcon } from "lucide-react"
-import { multiRepositoryKeys, needsYou, repositoryKey, type BoardIssue, type BoardPull } from "@mako/host/contracts/project-pulls"
+import { multiRepositoryKeys, needsYou, problemWords, repositoryKey, type BoardIssue, type BoardPull } from "@mako/host/contracts/project-pulls"
 import { ListPage, ListSearch, ListToolbar, ViewChips, type ListView } from "@/components/ui/list"
 import { useListBulk } from "@/components/ui/use-list-bulk"
 import { useListKeys } from "@/components/ui/use-list-keys"
@@ -71,13 +71,14 @@ export function PullsPage({ given }: { given?: readonly string[] }) {
   const shown = selected ? byKey.get(selected) : undefined
 
   const openPulls = pulls.rows.filter((row) => row.state === "open")
+  const openIssues = issues.rows.filter(row => row.state === "open").length
   const needs = openPulls.filter(needsYou).length
   const mine = openPulls.filter((row) => row.mine).length
   const views: ListView<Filter>[] = [
     { value: "all", label: "All", count: openPulls.length || undefined },
     { value: "needs", label: "Needs you", count: needs || undefined, attention: true },
     { value: "mine", label: "Mine", count: mine || undefined },
-    { value: "issues", label: "Issues", count: issues.rows.filter((row) => row.state === "open").length || undefined },
+    { value: "issues", label: "Issues", count: openIssues || undefined },
   ]
   const pick = (next: Filter) => {
     setFilter(next)
@@ -123,11 +124,12 @@ export function PullsPage({ given }: { given?: readonly string[] }) {
 
   const repositories = board.repositories.length
   const projectCount = board.projects.filter((project) => project.repositories.length).length
-  const summary = board.loading && !board.rows.length
+  const noSource = !board.loading && !repositories && !board.rows.length
+  const summary = noSource ? undefined : board.loading && !board.rows.length
     ? "Reading…"
     : [
-      needs ? `${needs} ${needs === 1 ? "needs" : "need"} you` : undefined,
-      `${openPulls.length} open`,
+      kind === "pulls" && needs ? `${needs} ${needs === 1 ? "needs" : "need"} you` : undefined,
+      kind === "pulls" ? `${openPulls.length} open` : `${openIssues} open ${openIssues === 1 ? "issue" : "issues"}`,
       `${repositories} ${repositories === 1 ? "repository" : "repositories"} in ${projectCount} ${projectCount === 1 ? "project" : "projects"}`,
     ].filter(Boolean).join(" · ")
 
@@ -139,8 +141,7 @@ export function PullsPage({ given }: { given?: readonly string[] }) {
             bulk={bulk}
             title="Pull requests"
             summary={summary}
-            summaryTone={needs ? "attention" : "faint"}
-            actions={
+            actions={folders.length ? (
               <>
                 <IconAction
                   size="sm"
@@ -155,18 +156,19 @@ export function PullsPage({ given }: { given?: readonly string[] }) {
                 </IconAction>
                 <IconAction size="sm" label="Read again" keys={["R"]} onClick={() => void readBoard(folders, kind, "refresh")}><RotateCwIcon /></IconAction>
               </>
-            }
+            ) : null}
             toolbar={
               <ListToolbar>
                 <ViewChips views={views} value={filter} onChange={pick} label="Show" />
-                <ListSearch ref={search} className="w-32 ml-auto @lg/list:w-48" placeholder="Search" value={query} onChange={(event) => setQuery(event.target.value)} aria-label="Search" />
+                <ListSearch ref={search} placeholder="Search" value={query} onChange={(event) => setQuery(event.target.value)} aria-label="Search" />
               </ListToolbar>
             }
           >
             <ProblemLines repositories={board.repositories} folders={folders} kind={kind} />
-            {rows.length === 0 && !board.loading ? (
+            {rows.length === 0 && !board.loading && (board.rows.length > 0 || !board.repositories.some(repository => repository.problem)) ? (
               <p data-board-empty className="py-16 text-center text-ui text-faint">
-                {query ? `Nothing matches "${query}"` : filter === "needs" ? "Nothing needs you" : filter === "mine" ? "None of yours are open" : kind === "pulls" ? "No open pull requests" : "No open issues"}
+                {noSource ? board.problem ? problemWords(board.problem) : "No GitHub repositories in these projects"
+                  : query ? `Nothing matches "${query}"` : filter === "needs" ? "Nothing needs you" : filter === "mine" ? "None of yours are open" : kind === "pulls" ? "No open pull requests" : "No open issues"}
               </p>
             ) : (
               <BoardList

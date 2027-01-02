@@ -69,21 +69,21 @@ export function IssueGlyph({ issue }: { issue: BoardIssue }) {
 }
 
 /**
- * `✓ 7`, `✕ 2/7`, a turning `3/7` while they run; nothing when the head reports none or wasn't read. `passed` false
+ * `✓ 7`, `✕ 2/7`, a turning `3/7` while they run; nothing when the head reports none or wasn't read. `compact`
  * leaves out checks that all passed, where the row's glyph and section already say so.
  */
-function ChecksCell({ pull, passed = true }: { pull: BoardPull; passed?: boolean }) {
+function ChecksCell({ pull, compact = false }: { pull: BoardPull; compact?: boolean }) {
   if (pull.state !== "open") return null
   const words = checksWords(pull.checks)
-  if (!words || (!passed && words.tone === "positive")) return null
+  if (!words || (compact && words.tone === "positive")) return null
   const Icon = words.tone === "positive" ? CheckIcon : XIcon
   const checks = pull.checks!
   const title = checks.failed ? `${checks.failed} of ${checks.total} checks failing` : checks.running ? `${checks.running} of ${checks.total} checks running` : `All ${checks.total} checks passed`
   return (
-    <span title={title} className={cn("tabular flex shrink-0 items-center gap-0.5 text-label",
+    <span title={title} aria-label={title} className={cn("tabular flex shrink-0 items-center gap-0.5 text-label",
       words.tone === "positive" ? "text-positive" : words.tone === "negative" ? "text-negative" : "text-faint")}>
       {words.tone === "faint" ? <Spinner aria-hidden className="size-3" /> : <Icon aria-hidden className="size-3" />}
-      {words.tone === "positive" ? null : words.text}
+      {compact ? words.text : checks.running && !checks.failed ? `${checks.running} running` : `${words.text} ${checks.failed ? "failed" : "passed"}`}
     </span>
   )
 }
@@ -145,18 +145,31 @@ export function PullRow({ pull, selected, multi, width, onSelect, onOpen, wide }
       selected={selected}
       data-pull={pull.key}
       data-pull-section={pullSection(pull)}
-      className={wide ? undefined : DENSE_ROW}
+      className={wide ? "h-auto min-h-14 py-2" : DENSE_ROW}
       onClick={onSelect}
       onDoubleClick={onOpen}
       onKeyDown={(event) => { if (!wide && event.key === " ") { event.preventDefault(); onOpen() } }}
     >
       <PullGlyph pull={pull} />
-      <span style={{ width }} className="tabular shrink-0 text-label text-faint">{rowCode(pull, multi)}</span>
-      {wide && pull.author ? <span className="hidden w-24 shrink-0 truncate text-label text-muted-foreground @lg/list:block">{pull.author}</span> : null}
-      <span className={cn(ROW_TITLE, !wide && "text-row", "flex-1", pull.state !== "open" && "text-foreground/70")}>{pull.title}</span>
-      {note ? <span data-pull-note className={cn(ROW_META, "hidden shrink-0 @md/list:block", needsYou(pull) && "text-attention/90")}>{note}</span> : null}
-      {wide?.project ? <span className={cn(ROW_META, "hidden max-w-32 shrink-0 @xl/list:block")}>{wide.project}</span> : null}
-      <ChecksCell pull={pull} passed={Boolean(wide)} />
+      {wide ? (
+        <div className="min-w-0 flex-1">
+          <div className={cn("truncate text-ui font-medium", pull.state !== "open" && "text-muted-foreground")} title={pull.title}>{pull.title}</div>
+          <div className="flex flex-wrap items-center gap-x-2 text-label text-muted-foreground">
+            <span className="tabular max-w-full truncate">{rowCode(pull, multi)}</span>
+            {pull.mine || pull.author ? <span data-pull-author className="max-w-32 truncate" title={pull.author}>{pull.mine ? "You" : pull.author}</span> : null}
+            {wide.project ? <span className={cn(ROW_META, "hidden max-w-32 @2xl/list:block")}>{wide.project}</span> : null}
+            {note && (pull.reviewRequested || pull.fixing || pullTrouble(pull) !== "checks") ? <span data-pull-note className={cn("max-w-full truncate", needsYou(pull) && "text-attention")}>{note}</span> : null}
+            <ChecksCell pull={pull} />
+          </div>
+        </div>
+      ) : (
+        <>
+          <span style={{ width }} className="tabular shrink-0 text-label text-faint">{rowCode(pull, multi)}</span>
+          <span className={cn(ROW_TITLE, "flex-1 text-row", pull.state !== "open" && "text-foreground/70")}>{pull.title}</span>
+          {note ? <span data-pull-note className={cn(ROW_META, "hidden shrink-0 @md/list:block", needsYou(pull) && "text-attention/90")}>{note}</span> : null}
+          <ChecksCell pull={pull} compact />
+        </>
+      )}
       <RowEnd
         className={wide ? "w-14" : "w-10"}
         age={<span className={cn(ROW_AGE, "w-auto")}>{age(pull)}</span>}
@@ -203,7 +216,7 @@ export function ProblemLines({ repositories, folders, kind }: { repositories: re
     <div data-board-problems className="flex flex-col pb-1">
       {failed.map((repository) => (
         <p key={repository.name} data-board-problem={repository.name} className="flex min-h-8 items-center gap-2 px-2 text-label text-faint">
-          <span className="min-w-0 flex-1 truncate" title={`${repository.name} couldn't be read: ${problemWords(repository.problem!)}`}>
+          <span className="min-w-0 flex-1 wrap-anywhere" title={`${repository.name} couldn't be read: ${problemWords(repository.problem!)}`}>
             <span className="text-muted-foreground">{repository.name}</span> couldn't be read: {problemWords(repository.problem!)}
           </span>
           <ProblemFix repository={repository} folders={folders} kind={kind} />

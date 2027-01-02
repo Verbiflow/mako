@@ -6,6 +6,11 @@ This page holds prompt-driven recurring work run as Threads. It was a section of
 
 The list, templates, editor and automation details start at the same left gutter on a wide desk. Run comparisons can use the full page width while the brief and editor stay narrower.
 
+A row shows the trigger and preferred device together. The next scheduled time, switch state or pause stays
+separate from the last result. Scheduled includes definitions with a schedule even when they are off. Open a
+row to see the fallback order, actual run location, week and run details. In a narrow pane Run now is in
+the row menu. The desktop browser and touch clients have no Automations page.
+
 The desk filters and orders the whole reading before drawing rows. It computes each distinct schedule once for the
 sort and refreshes the order on a new reading or minute. Large lists keep pages near the viewport mounted along with
 the first page, the keyboard selection, focus and any open review. Other pages keep their space so the scrollbar

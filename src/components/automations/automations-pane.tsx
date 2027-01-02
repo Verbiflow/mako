@@ -277,7 +277,7 @@ function AutomationsList() {
     },
   })
 
-  const summary = [total ? `${total} ${total === 1 ? "automation" : "automations"}` : undefined, on ? `${on} on` : undefined, proposed ? `${proposed} ${proposed === 1 ? "proposal" : "proposals"} to decide` : undefined].filter(Boolean).join(" · ")
+  const summary = [total ? `${total} ${total === 1 ? "automation" : "automations"}` : undefined, total ? `${on} enabled` : undefined, proposed ? `${proposed} ${proposed === 1 ? "proposal" : "proposals"} to decide` : undefined].filter(Boolean).join(" · ")
   const views = [
     ...FILTERS.map((view) => ({ ...view, count: counts[view.value], attention: view.value === "needs" })),
     // One view an Apex that owns any, by its name: what goes to it.
@@ -294,8 +294,7 @@ function AutomationsList() {
         scrollRef={list}
         onFocusCapture={pane.onFocus}
         title="Automations"
-        summary={<span data-automations-summary>{summary || "Nothing runs on its own yet"}</span>}
-        summaryTone={proposed ? "attention" : "faint"}
+        summary={loaded && !failed && summary ? <span data-automations-summary>{summary}</span> : undefined}
         actions={
           <Action data-automation-new onClick={() => goAutomations({ kind: "new" })} title="New automation (N)">
             <PlusIcon />
@@ -304,7 +303,7 @@ function AutomationsList() {
           </Action>
         }
         toolbar={
-          empty || !loaded ? undefined : (
+          empty || failed || !loaded ? undefined : (
             <ListToolbar>
               <ViewChips views={views} value={filter} onChange={(value) => automationsViewStore.set({ filter: value })} />
               <ListSearch
@@ -335,7 +334,10 @@ function AutomationsList() {
             <Skeleton className="h-10 w-full" />
           </div>
         ) : failed ? (
-          <p data-automations-failed className="pt-16 text-center text-ui text-negative">Mako couldn't read automations: {failed}</p>
+          <div data-automations-failed className="flex flex-col items-start gap-2 px-2 pt-6">
+            <p role="status" className="text-ui break-words text-negative">Mako couldn't read automations. {failed}</p>
+            <Action size="sm" onClick={() => void automations.load(true)}>Try again</Action>
+          </div>
         ) : empty ? (
           <>
             {yours.length ? (

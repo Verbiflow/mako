@@ -1,3 +1,4 @@
+import { checkPageMaterial } from "./lib/list-page-material.mjs"
 import assert from "node:assert/strict"
 import { spawn } from "node:child_process"
 import { mkdirSync } from "node:fs"
@@ -118,7 +119,7 @@ async function checkWindow() {
   const open = async (url) => {
     await navigate(window, url)
     await until(`document.querySelector('[data-rail-top-row="automations"]') !== null`, "the rail")
-    await evaluate(`import('/src/state/prefs.ts').then(({prefsStore}) => prefsStore.set({railWidth: 264, theme: 'dark'}))`)
+    await evaluate(`import('/src/state/prefs.ts').then(({prefsStore}) => prefsStore.set({railWidth: 264}))`)
     await until(`import('/src/state/automations.ts').then(({ automationsStore }) => automationsStore.get().loaded)`, "automations read")
   }
   const ROW = (id) => `[data-automation-row$="#${id}"]`
@@ -173,14 +174,19 @@ async function checkWindow() {
   const attention = await evaluate(`document.querySelectorAll('[data-automations-group="needs"] [data-list-row]').length`)
   assert.equal(await text('[data-list-view="needs"] span'), String(attention), "the chip counts every decision")
   // Grouped by what each needs: Needs you (a proposal, a pause, a failure, a refused registration), Up next by its next
-  // run, then what's off or paused; one line each, the project a cell of its own.
+  // run, then what's off or paused; each with a trigger, preferred device and result.
   const groups = await evaluate(`[...document.querySelectorAll('[data-automations-group]')].map((node) => ({ group: node.dataset.automationsGroup, rows: [...node.querySelectorAll('[data-automation-row]')].map((row) => row.dataset.automationRow.split('#')[1]) }))`)
   assert.deepEqual(groups.map((group) => group.group), ["yours", "needs", "next", "paused", "elsewhere", "templates"], `the groups: ${jsString(groups)}`)
   assert.equal(groups.reduce((sum, group) => sum + group.rows.length, 0), 14, `every automation once: ${jsString(groups)}`)
   assert.deepEqual(groups[0].rows, ["loose-ends", "agent-friction"], "the person's own first, above every project's")
   assert.ok(["nightly-ci-triage", "weekly-deps", "slack-questions"].every((id) => groups[1].rows.includes(id)), `what needs you: ${jsString(groups[1])}`)
   const heights = await evaluate(`[...document.querySelectorAll('[data-automations-group="next"] [data-automation-row]')].map((row) => Math.round(row.getBoundingClientRect().height))`)
-  assert.ok(heights.length > 0 && heights.every((height) => height === 40), `Up next rows are one 40px line: ${heights}`)
+  assert.ok(heights.length > 0 && heights.every((height) => height >= 56 && height <= 64), `Up next rows fit two lines: ${heights}`)
+  assert.ok(await evaluate(`[...document.querySelectorAll('[data-automation-row]')].every(row =>
+    ["when", "device", "next", "last"].every(key => {
+      const cell = row.querySelector("[data-automation-" + key + "]")
+      return cell?.offsetWidth && cell.innerText.trim() && cell.innerText !== "—"
+    }))`), "every automation names its trigger, device, next state and result")
   const soonest = await evaluate(`[...document.querySelectorAll('[data-automations-group="next"] [data-automation-row]')].map((row) => row.querySelector('[data-automation-next]').title)`)
   console.log("UP NEXT", jsString(soonest))
   const standings = await evaluate(`[...new Set([...document.querySelectorAll('[data-automation-standing]')].map((node) => node.dataset.automationStanding))].sort()`)
@@ -192,7 +198,8 @@ async function checkWindow() {
   assert.equal((await when("release-notes")).text, "On release")
   assert.match((await when("release-notes")).title, /When a release is published in Verbiflow\/mako/)
   assert.equal(await evaluate(`document.querySelector('[data-automation-key$="#nightly-ci-triage"] [data-automation-last="fired"]')?.innerText`), "Running")
-  assert.match(await text(`[data-automation-key$="#weekly-deps"] [data-automation-fix]`), /Paused after 3 failed runs[\s\S]*Turn on/, "a pause says why, with Turn on")
+  assert.match(await text(`[data-automation-key$="#weekly-deps"] [data-automation-fix]`), /3 failed runs in a row[\s\S]*Turn on/, "a pause says why, with Turn on")
+  assert.match(await text('[data-automation-key$="#broken-links"] [data-automation-fix]'), /Definition changed since approval[\s\S]*Review/)
   // What waits on the cloud resolves by itself: its tip, never a line.
   assert.match((await when("check-failed-fix")).title, /waits for the cloud account to register it/)
   assert.equal(await evaluate(`document.querySelector('[data-automation-key$="#check-failed-fix"] [data-automation-fix]')`), null)
@@ -202,6 +209,7 @@ async function checkWindow() {
   assert.equal(await evaluate(`document.querySelectorAll('[data-automation-proposed="pr-review-digest"]').length`), 1, "a proposed new one is a row of its own")
   // A file in the first shape still reads: that's the log's, not a note on the list.
   assert.equal(await evaluate(`document.querySelector('[data-automations-file]')`), null, "no note for a file that reads")
+  await checkPageMaterial(evaluate, until, "[data-automations]")
   await capture("list-all.png")
   console.log("PASS: the rail opens the list: grouped by what each needs, one line each, short schedules, one fix per row")
 
@@ -264,7 +272,7 @@ async function checkWindow() {
     await until(`document.querySelector('[data-automations="list"]') !== null`, "Escape back to the list")
     await until(`document.activeElement?.matches('[data-automation-row]')`, "focus back on a row")
     await press(key)
-    await until(`document.querySelector('[data-list-view="${filter}"][aria-selected="true"]') !== null`, `${filter} by its key`)
+    await until(`document.querySelector('[data-list-view="${filter}"][aria-pressed="true"]') !== null`, `${filter} by its key`)
     if (filter === "needs") assert.equal(await evaluate(`document.querySelectorAll('[data-automations-group="needs"] [data-list-row]').length`), attention)
     await capture(`list-${filter}.png`)
   }
@@ -526,9 +534,9 @@ async function checkWindow() {
   assert.doesNotMatch(await text('[data-automation-proposed="pr-review-digest"] [data-proposal]'), /off until you turn it on/)
   await evaluate(`document.querySelector('[data-automation-proposed="pr-review-digest"] [data-proposal]').scrollIntoView({ block: 'start' })`)
   await capture("create-proposal-dark.png")
-  await evaluate(`import('/src/state/prefs.ts').then(({prefsStore}) => prefsStore.set({theme: 'light'}))`)
+  await checkPageMaterial(evaluate, until, "[data-automations]", "light")
   await capture("create-proposal-light.png")
-  await evaluate(`import('/src/state/prefs.ts').then(({prefsStore}) => prefsStore.set({theme: 'dark'}))`)
+  await checkPageMaterial(evaluate, until, "[data-automations]")
   await click('[data-automation-proposed="pr-review-digest"] [data-proposal-answer="decline"]')
   await until(`document.querySelector('[data-automation-proposed]') === null`, "the declined create leaves")
   assert.equal(await store(`state.projects[0].proposals.find((each) => each.id === 'p-pr-digest').status`), "declined")
@@ -757,6 +765,14 @@ async function checkWindow() {
   await press("Enter")
   await until(`!document.querySelector('[data-automations]') && document.querySelector('.composer-input')?.value === "Make an automation that every morning, summarise yesterday's merged pull requests"`, "a new Thread asking for it")
   console.log("PASS: the empty state asks what should run on its own and starts a Thread with it; templates under it")
+
+  await open(`${base}?mock&app=automations&tidy`)
+  await click('[data-rail-top-row="automations"]')
+  await until(`document.querySelector('${ROW("tidy-finished-work")}') !== null`, "Tidy listed")
+  await click(ROW("tidy-finished-work"))
+  await until(`document.querySelector('[data-automation-page="tidy-finished-work"]') !== null`, "Tidy details")
+  assert.equal(await evaluate("document.querySelectorAll('[data-automation-page] [data-next-runs]').length"), 0, "off schedules have no upcoming runs")
+  assert.match(await text("[data-automation-page]"), /Undo reopens the Thread but can’t restore deleted files/)
 
   await open(`${base}?mock&app=automations&tidy=offline&findings`)
   await evaluate(`import('/src/components/inbox/open-inbox.ts').then(({ openInbox }) => openInbox())`)

@@ -63,7 +63,7 @@ export function AutomationPage({ project, id }: { project: string; id: string })
   const { definition, local } = view
   const tidy = isUserAutomations(project) && id === "tidy-finished-work"
   const latest = view.lastRun
-  const next = nextRunOf(view, now)
+  const next = local.enabled ? nextRunOf(view, now) : undefined
   const note = standingNote(view)
   const pending = (proposals ?? []).filter((proposal) => proposal.status === "pending")
   const decided = (proposals ?? []).filter((proposal) => proposal.status !== "pending").slice(0, 5)
@@ -75,8 +75,12 @@ export function AutomationPage({ project, id }: { project: string; id: string })
         </button>
         <div className="min-w-0 flex-1 basis-40">
           <h1 className="truncate text-title font-semibold text-foreground">{definition.name}</h1>
-          <p className="truncate text-label text-faint">
-            {projectName(project)} · {definition.id} · {next ? <span data-page-next title={nextRunTitle(next)}>next {zoneDate(next.at, next.zone)}</span> : local.enabled ? (view.standing === "paused" ? "paused" : definition.triggers.some((trigger) => trigger.kind !== "manual") ? "starts when its triggers fire" : "only by Run now") : "off"}
+          <p className="truncate text-label text-muted-foreground" title={definition.id}>
+            {projectName(project)}
+            {next ? <span data-page-next title={nextRunTitle(next)}> · Next {zoneDate(next.at, next.zone)}</span>
+              : view.standing === "paused" ? " · Paused"
+              : view.standing === "unsupported" ? " · Unavailable"
+              : local.enabled && definition.triggers.every(trigger => trigger.kind === "manual") ? " · Manual only" : null}
           </p>
         </div>
         <label className="flex items-center gap-2 pr-1 text-label text-muted-foreground" title="On or off, on all your devices (T)">
@@ -99,9 +103,9 @@ export function AutomationPage({ project, id }: { project: string; id: string })
             <section className="max-w-[800px] bg-raised px-4 py-2" aria-label="Review suggestions">
               <TidyResults run={latest?.endedAt} />
               <p className="pb-1 text-label leading-relaxed text-muted-foreground">
-                {local.enabled ? "On allows scheduled checks." : "Scheduled checks are off by default. Run now checks once."}
+                {next ? "Scheduled checks are on." : "No checks are scheduled to run. Run now checks once."}
                 {definition.notificationDelivery === "silent" ? " New suggestions stay here." : " New suggestions appear in Inbox under Proposed."}
-                {" Only you can mark selected Threads Done. This moves them out of active work and can start cleanup on the owning device."}
+                {" Tidy never archives or deletes Threads. Marking one Done can remove its verified worktree and disposable scratch files on the owning device. Undo reopens the Thread but can’t restore deleted files."}
               </p>
             </section>
           ) : latest?.status === "completed" && latest.report?.items ? (
@@ -136,7 +140,7 @@ export function AutomationPage({ project, id }: { project: string; id: string })
           ))}
 
           {/* What each run runs, as the form the editor fills in: its prompt, when, and what it starts with. */}
-          <AutomationFormView after={shown} nameOf={nameOf} cloudRegistered={local.cloudRegistered} triggerExtra={nextRunsOf} afterTriggers={<RunsOnLine view={view} />} className="-mx-2 max-w-[816px]" />
+          <AutomationFormView after={shown} nameOf={nameOf} cloudRegistered={local.cloudRegistered} triggerExtra={next ? nextRunsOf : undefined} afterTriggers={<RunsOnLine view={view} />} className="-mx-2 max-w-[816px]" />
           <AccessLowered harness={definition.start.harness} access={definition.start.access} />
           <Part title="Shared and local">
             {isUserAutomations(project) ? (

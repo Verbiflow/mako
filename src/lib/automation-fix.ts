@@ -23,7 +23,15 @@ export function automationFix(view: AutomationView, proposals: readonly Automati
   if (pending.length)
     return { text: pending.length === 1 ? PROPOSAL_CHANGE_WORDS[pending[0]!.change] : `${pending.length} changes proposed`, tone: "attention", action: { kind: "review", label: "Review proposal", run: review } }
   if (view.local.cloudIssue) return { text: standingNote(view)?.text ?? view.local.cloudIssue, tone: "negative", action: { kind: "open", label: "Open", run: () => showAutomation(personNow(), project, id) } }
-  if (view.standing === "paused" && view.local.paused) return { text: view.local.paused.reason, tone: "caution", action: { kind: "turn-on", label: "Turn on", run: () => void automations.setEnabled(project, id, true) } }
+  if (view.standing === "paused" && view.local.paused) {
+    const { paused, failures } = view.local
+    if (paused.kind === "failures") {
+      const text = failures > 1 ? `${failures} failed runs in a row` : "Run failed"
+      return { text, tone: "caution", action: { kind: "turn-on", label: "Turn on", run: () => void automations.setEnabled(project, id, true) } }
+    }
+    const text = paused.kind === "changed" ? "Definition changed since approval" : "Invalid definition"
+    return { text, tone: "caution", action: { kind: "open", label: "Review", run: () => showAutomation(personNow(), project, id) } }
+  }
   const last = view.lastRun
   if (last && (last.status === "failed" || last.status === "failed-to-start"))
     return {

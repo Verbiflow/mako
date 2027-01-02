@@ -8,8 +8,8 @@ import { cn } from "@/lib/utils"
 
 /*
  * The list pages' one grammar (the Inbox, Automations, pull requests): a page whose title, summary and toolbar sit in
- * the same column beside the rail and stay as it scrolls; sections under a quiet header that folds; rows of one
- * height, told apart by a fill (`--fill-hover` under the pointer, `--fill-selected` for the keyboard's row) and never
+ * the same column beside the rail and stay as it scrolls; sections under a quiet header that folds; rows
+ * told apart by a fill (`--fill-hover` under the pointer, `--fill-selected` for the keyboard's row) and never
  * a box. Optional cells hide by the list's own width (`@container/list`), not the window's. `useListKeys` gives every
  * page the same keys.
  */
@@ -59,16 +59,20 @@ export function ListPage({
     <div ref={scrollRef} data-list-scroller className={cn("min-h-0 flex-1 overflow-y-auto overscroll-contain", className)} {...props}>
       <div className="@container/list flex w-full max-w-[1280px] flex-col px-[clamp(0.5rem,calc(2vw_-_0.5rem),1.5rem)] pb-16">
         <header ref={header} data-list-header className="sticky top-0 z-10 flex flex-col bg-surface pt-4 pb-1">
-          <div className="flex min-h-8 items-center gap-3 px-2">
-            <h1 className="min-w-0 flex-1 truncate text-title font-semibold text-foreground">{title}</h1>
-            {actions}
+          <div className={cn("flex min-h-8 items-center px-2", bulk || summary ? "flex-wrap gap-x-2" : "gap-3")}>
+            <h1 className={cn("min-w-0 truncate text-title font-semibold text-foreground", !bulk && !summary && "flex-1")}>{title}</h1>
+            {bulk || summary ? (
+              <div className="order-last -mx-2 flex min-w-0 basis-full flex-col @xl/list:order-none @xl/list:mx-0 @xl/list:flex-1">
+                {bulk}
+                {summary ? (
+                  <p data-list-summary className={cn("px-2 text-label", bulk && "flex min-h-7 items-center [[data-list-bulk]+&]:hidden", summaryTone === "attention" ? "text-attention" : "text-muted-foreground")}>
+                    {summary}
+                  </p>
+                ) : null}
+              </div>
+            ) : null}
+            {actions && (bulk || summary) ? <div className="ml-auto flex items-center gap-1">{actions}</div> : actions}
           </div>
-          {bulk}
-          {summary ? (
-            <p data-list-summary className={cn("px-2 text-label", bulk && "flex min-h-7 items-center [[data-list-bulk]+&]:hidden", summaryTone === "attention" ? "text-attention" : "text-faint")}>
-              {summary}
-            </p>
-          ) : null}
           {toolbar}
         </header>
         {children}
@@ -80,7 +84,7 @@ export function ListPage({
 /** The row under the title: view chips on the left, search and the page's controls on the right. */
 export function ListToolbar({ className, children, ...props }: ComponentProps<"div">) {
   return (
-    <div data-list-toolbar className={cn("flex min-h-11 flex-wrap items-center gap-1 py-2", className)} {...props}>
+    <div data-list-toolbar className={cn("flex min-h-11 items-center gap-1 py-2", className)} {...props}>
       {children}
     </div>
   )
@@ -97,14 +101,13 @@ export interface ListView<V extends string> {
 /** A page's views as chips; number keys 1–9 pick them (`useListKeys`'s `views`). The chosen one is a fill, not a box. */
 export function ViewChips<V extends string>({ views, value, onChange, label = "Show" }: { views: readonly ListView<V>[]; value: V; onChange: (value: V) => void; label?: string }) {
   return (
-    <div role="tablist" aria-label={label} className="flex min-w-0 items-center gap-0.5 overflow-x-auto">
+    <div role="group" aria-label={label} className="flex min-w-0 items-center gap-0.5 overflow-x-auto">
       {views.map((view, index) => (
         <button
           key={view.value}
           type="button"
-          role="tab"
           data-list-view={view.value}
-          aria-selected={view.value === value}
+          aria-pressed={view.value === value}
           title={index < 9 ? `${view.label} (${index + 1})` : view.label}
           onClick={() => onChange(view.value)}
           className={cn(
@@ -123,7 +126,7 @@ export function ViewChips<V extends string>({ views, value, onChange, label = "S
 /** The page's search: a quiet field, filled only under the pointer or while typing; `/` reaches it. */
 export function ListSearch({ ref, className, ...props }: ComponentProps<"input">) {
   return (
-    <label className={cn("flex h-7 w-full @lg/list:ml-auto @lg/list:w-52 min-w-0 items-center gap-1.5 px-2 text-faint transition-colors duration-100 hover:bg-fill-hover focus-within:bg-fill-hover", className)}>
+    <label className={cn("ml-auto flex h-7 w-28 shrink-0 focus-within:w-36 @lg/list:w-44 @lg/list:focus-within:w-44 min-w-0 items-center gap-1.5 px-2 text-faint transition-colors duration-100 hover:bg-fill-hover focus-within:bg-fill-hover", className)}>
       <SearchIcon aria-hidden className="size-3.5 shrink-0" />
       <input ref={ref} type="text" spellCheck={false} className="min-w-0 flex-1 bg-transparent text-label text-foreground placeholder:text-faint focus:outline-none" {...props} />
       <Keys keys={["/"]} />
