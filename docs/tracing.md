@@ -47,6 +47,26 @@ device that answers checks it as a `mako:trace-lines` read before it reads anyth
 The web app and the phone can't read a device's logs. Every line is scrubbed and masked again as it's read
 (`scrubSecrets`, `maskWritten`), so a secret held after a line was written still leaves masked.
 
+## Slow process launches
+
+A `loop slow synchronous spawn` warning measures the main thread's synchronous
+process runner call inside `hostSpawn`. It starts after Windows command resolution
+and ends before child registration with the host. It excludes waiting for the
+command to finish. Separate calls to fork or start a job helper directly bypass
+this measurement.
+
+`elapsedMs` is wall time. Where the runtime supplies a thread clock,
+`threadCpuMs` counts user and system CPU on that thread alone. A large gap can
+include waiting or time off CPU. The warning gives fixed family and operation
+labels for Git instruction reads and PowerShell process and listener queries.
+Other commands use `other`. It includes no command text or request identity.
+Only calls of at least 250 ms qualify, at most once per family and operation
+in ten seconds.
+
+The held-loop profile keeps the eight busiest host frames per slice to show
+callers beyond the launch wrappers. Frame times are inclusive. Count each
+slice once, even when several frames cover the same samples.
+
 ## What is kept
 
 `@mako/sessions/process-log` writes the host's log and the sync reader's. A log rotates at 4 MB into
