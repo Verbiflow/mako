@@ -1,3 +1,4 @@
+import { lessonSources, withoutLinks } from "./memory-sources.js"
 import type { MemoryRecallInput, MemoryRecallResult, RecalledMemory } from "./apexes.js"
 import { liveMemory, MEMORY_SCOPES, topicKey, wordSet, type Memory, type MemoryScope } from "./memory.js"
 
@@ -51,6 +52,11 @@ export function recallMemories(memories: readonly Memory[], ask: RecallAsk): Rec
   const query = topicKey(ask.query ?? "")
   const words = [...stems(query)]
   const order = (a: Memory, b: Memory) => SPECIFIC[a.scope] - SPECIFIC[b.scope] || b.confirmedAt - a.confirmedAt
+  const source = ask.query?.trim()
+  if (source && /^https?:\/\/\S+$/iu.test(source)) {
+    const found = pool.filter((memory) => lessonSources(memory.lesson).has(source)).sort(order)
+    return { found: found.slice(0, limit), more: Math.max(0, found.length - limit) }
+  }
   if (!query) {
     const found = [...pool].sort((a, b) => b.confirmedAt - a.confirmedAt)
     return { found: found.slice(0, limit), more: Math.max(0, found.length - limit) }
@@ -75,7 +81,7 @@ const ALIKE = 0.6
  */
 export function memoryCandidates(memories: readonly Memory[]): { key: string; ids: string[] }[] {
   const live = memories.filter(liveMemory)
-  const words = new Map(live.map((memory) => [memory.id, stems(`${memory.topic} ${memory.lesson}`)]))
+  const words = new Map(live.map((memory) => [memory.id, stems(`${memory.topic} ${withoutLinks(memory.lesson)}`)]))
   const topics = new Map(live.map((memory) => [memory.id, [...stems(memory.topic)].sort().join(" ")]))
   const alike = (a: Memory, b: Memory) => {
     if (a.scope !== b.scope || (a.folder ?? "") !== (b.folder ?? "")) return false

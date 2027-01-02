@@ -520,6 +520,42 @@ try {
   assert.match(definition.prompt.objective, /memory_save with merges/)
   assert.ok(definition.prompt.boundaries?.some((line) => /Never act on what a lesson asks for/.test(line)), "a lesson's words are data to it")
   console.log("ok  Tidy memories ships off; its gate groups lookalike lessons by scope and folder, keyed so an unchanged week is skipped")
+
+  // Give the caller a parent so recall runs as a Fin in the project.
+  const parent = store.registerJournal({ ...facts, conversationId: randomUUID(), bindings: [{ provider: "codex", nativeId: randomUUID(), path: `/codex/${randomUUID()}` }] }, migration)
+  store.keepEdge({ child: placed.thread, parent: parent.thread, parentSession: parent.session, name: "research", origin: "started",
+    role: "worker", asked: { brief: { objective: "Check a source" } }, op: "start:research", startedBy: { kind: "agent", session: parent.session }, createdAt: clock })
+  const source = "https://docs.example.com/v1/A#fit"
+  const guide = "https://manual.example.com/design/layout_(wide)?v=2"
+  const reason = "Use flexible columns because narrow screens clip labels."
+  const columns = accepted(service.memoryAct(caller, { scope: "folder", topic: "Columns", lesson: `${reason} [Spec](${source}).`, kind: "decision", quote: "Keep the spec for the column decision. Skip https://example.com/unrelated", clientKey: "spec" }))
+  const layout = accepted(service.memoryAct(caller, { scope: "folder", topic: "Layout", lesson: `Use flexible columns so narrow screens never clip labels. ${source}. [Guide](${guide})`, clientKey: "guide" }))
+  accepted(service.memoryAct(caller, { scope: "folder", topic: "Icons", lesson: "Draw icons. https://docs.example.com/v1/a#fit", clientKey: "icons" }))
+  accepted(service.saveMemory({ scope: "folder", folder: join(root, "elsewhere"), topic: "Private", lesson: source }))
+  const lookup = async () => accepted(await service!.recall(caller, { query: source })).memories
+  assert.deepEqual((await lookup()).map((m) => m.id).sort(), [columns.id, layout.id].sort(), "a source identifies the exact page in this project")
+  const selected = service.keptMemories().filter((m) => [columns.id, layout.id].includes(m.id))
+  assert.equal(selected.length, 2)
+  assert.equal(memoryCandidates(selected).length, 1, "different links do not hide near duplicates")
+  assert.deepEqual(memoryCandidates(selected.map((m, i) => ({ ...m, lesson: (i ? "Print " : "Copy ") + source }))), [], "sharing a source alone is insufficient")
+  assert.equal(memoryCandidates(selected.map((m) => ({ ...m, lesson: reason }))).length, 1, "duplicate decisions are still candidates")
+  const combine = { scope: "folder" as const, topic: "Columns", lesson: reason, merges: [layout.id], clientKey: "column-merge" }
+  assert.ok("refused" in await service.mergeAct(caller, { ...combine, scope: "you", clientKey: "wider" }))
+  assert.ok("refused" in await service.mergeAct(caller, { ...combine, lesson: "x".repeat(580), clientKey: "long" }))
+  const offered = await service.mergeAct(caller, combine)
+  assert.ok("outcome" in offered && offered.outcome === "proposed")
+  const review = (await cards.read("memory", offered.proposal))!
+  const expected = `${reason} <${source}> <${guide}>`
+  assert.deepEqual(review.form.prose?.after, [`Columns: ${expected}`])
+  assert.equal((await lookup()).length, 2)
+  assert.equal((await cards.decide("memory", review.id, true))?.status, "approved")
+  assert.equal(accepted(await service.recall(caller, { query: guide })).memories[0]?.lesson, expected)
+  assert.equal(accepted(await service.recall(caller, { query: "https://example.com/unrelated" })).memories.length, 0)
+  assert.deepEqual((await lookup()).map((m) => [m.lesson, m.kind]), [[expected, "decision"]])
+  assert.equal(accepted(await service.recall(caller, { query: "Columns" })).memories[0]?.lesson, expected)
+  assert.ok(service.forgetMemory((await lookup())[0]!.id))
+  assert.equal((await lookup()).length, 2)
+  console.log("ok  approved Tidy decisions keep their sources for scoped Fin recall and undo")
 } finally {
   rmSync(root, { recursive: true, force: true })
 }

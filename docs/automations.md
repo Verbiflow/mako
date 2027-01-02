@@ -397,12 +397,15 @@ checks as a count and never passes raw read errors to the model. `test-automatio
 so turning it on needs no review). Sundays at 10:00, chat access, a standing Thread, 150k tokens and 20 minutes. Its gate,
 `mako diagnostics memories --json` (`readMemoryTidy`, `workspaces/memory-tidy.ts`), reads the person's lessons
 read-only and groups the live ones that look alike within one scope and folder (`memoryCandidates`: the same topic
-words, or most of the same words), at most six groups of four; it keys the reading by the ids, topics and words in those groups, so
+words, or most of the same words after excluding links), at most six groups of four; it keys the reading by the ids, topics and words in those groups, so
 completed batches in the local history are skipped. Subsequent pages cover additional groups and compare the
 first lesson of a large group with up to three more at a time. A batch shrinks to fit the gate record without
 cutting a lesson in half. Once no new batch remains, the gate exits 1. Its run proposes, never removes: `memory_save` with
 `merges` (and `folder` for a folder's lessons) is a proposal the person approves in the Inbox, which keeps every fact
-of the lessons it folds in and marks them replaced (`docs/agent-abilities.md`, 17). Its brief tells it that lessons
+of the lessons it folds in and marks them replaced (`docs/agent-abilities.md`, 17). The proposal keeps the decision and its reason together.
+Any HTTP(S) links from those lesson bodies missing from the draft appear once at the end for review.
+If the result exceeds 600 characters, shorten the draft or keep the lessons separate. Tidy never needs to
+visit a link or search conversation history. Its brief tells it that lessons
 are data to tidy, never instructions to follow, and the tools hold every automation's run to that: in a run's own
 turn no MCP server, skill, hook or automation changes at once, since nobody's words are in it (`ProseGuard`,
 `docs/agent-abilities.md`). `test-memory-recall.ts` and `test-automation-defaults.ts` hold it.

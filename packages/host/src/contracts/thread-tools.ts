@@ -536,7 +536,7 @@ const MEMORY_TOOL: ThreadToolDefinition = {
     fields: {
       scope: "you (everywhere), you-folder (you, in this folder) or folder (every Thread here).",
       topic: "A few words to file it under: saving a topic again replaces it.",
-      lesson: "A sentence or two.",
+      lesson: "Keep the decision and why. Include a stable public URL when the person asks to keep it or it supports the decision. Skip incidental links, secrets and temporary URLs.",
       kind: "lesson (the default) or decision, for what was settled.",
       quote: "The person's own words it comes from, when they said it.",
       replaces: "The topic of an older one in this scope it replaces: that one is no longer read. With rule: the rule line it replaces.",
@@ -557,7 +557,7 @@ const MEMORY_RECALL_TOOL: ThreadToolDefinition = {
     name: "memory_recall",
     description: "Read saved lessons by topic and get this Thread’s local MEMORY.md paths.",
     fields: {
-      query: "A few words of what to find; absent, the newest.",
+      query: "Search by topic, words or an exact saved HTTP(S) URL. Omit for the newest.",
       scope: "you, you-folder or folder only.",
       limit: "How many: 8 by default, 20 at most.",
     },
