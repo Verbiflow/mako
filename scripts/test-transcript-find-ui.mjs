@@ -268,7 +268,9 @@ async function checkFind() {
   }
   // A matching label is in the window, but its body and its DOM row are both gone.
   await navigate(window, `${process.env.MAKO_UI_TEST_URL}?mock&app=long-thread&questions=240`)
-  await until("Boolean(window.longScene)", "the mock long Thread")
+  // The bridge starts before the desk has listed the Thread that open looks up.
+  await until(`Promise.all([import('/src/dev/mock-long-thread.ts'), import('/src/state/acp-state.ts')])
+    .then(([{ LONG_CONVERSATION: id }, { acpStore }]) => Boolean(acpStore.get().conversations[id]))`, "the long Thread listed")
   await evaluate(`(async () => {
     const { LONG_CONVERSATION: id } = await import('/src/dev/mock-long-thread.ts')
     const { acpStore } = await import('/src/state/acp-state.ts')
