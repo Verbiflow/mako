@@ -325,6 +325,12 @@ still waits as long for the host; the person sees their desk while it does.
 
 ## The phone's web client
 
+A tap or a vertical scroll at the left edge lets an opening screen finish
+moving. A rightward drag takes it at its current position. If the browser
+cancels the gesture or another finger joins, the Thread stays open. A
+completed swipe returns through the existing history entry. Phone navigation
+uses a shorter spring than sheets, and skips the spring under reduced motion.
+
 The web app keeps its one-screen stack when a touch phone rotates past
 768 CSS pixels wide. A screen with a short side below 600 CSS pixels still
 uses the phone shell in landscape. The screen size stays independent of the
