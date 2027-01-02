@@ -253,6 +253,7 @@ try {
     await tick()
     assert.match(led.notes()[0] ?? "", /didn't land: it has a newer commit, b{40}/)
     assert.equal(github.times(230), 0)
+    assert.equal(delivery(led)?.pulls[0]?.stage, "changed", "the approved head cannot label a newer head")
   }
 
   // Its Fin reports again: what the lead read isn't its last word, so the landing ends, said with that report.
@@ -306,11 +307,12 @@ try {
     kept(await lands.settle())
     await world.settle(100)
     assert.deepEqual(lands.row(), { pull: "#260", phase: "queued" })
-    assert.deepEqual(delivery(lands), { pulls: [{ repository: "acme/app", number: 260, stage: "queued" }], actions: 0 })
+    assert.deepEqual(delivery(lands), { pulls: [{ repository: "acme/app", number: 260, stage: "queued", at: action(lands).landing!.at }], actions: 0 })
     await tick()
     github.set(260, { state: "merged", mergeQueue: undefined })
     await tick()
     assert.deepEqual([action(lands).disposition.kind, github.times(260), lands.notes().length], ["resolve", 1, 0])
+    assert.equal(delivery(lands), undefined, "the queue's next reading retires the merged pull")
 
     join(261)
     const dropped = await lead(261)
@@ -405,6 +407,18 @@ try {
     await world.settle(100)
     assert.equal(asked.notes().length, 1, "told once, across restarts")
   }
+  {
+    github.put(309, { checks: [check("lint", "running")] })
+    const fin = await lead(309)
+    kept(await fin.settle())
+    await world.settle(100)
+    assert.equal(delivery(fin)?.pulls[0]?.stage, "checks")
+    github.set(309, { state: "merged" })
+    await tick()
+    assert.equal(delivery(fin), undefined, "a merge elsewhere disappears on the existing watch's next refresh")
+    assert.equal(github.times(309), 0)
+  }
+
   // A branch merge and a report can refer to the same PR. Only an exact receipt closes that handoff.
   {
     const fin = await lead(310)
@@ -418,13 +432,25 @@ try {
     read("open")
     await world.restart()
     assert.equal(delivery(fin)?.pulls[0]?.stage, "queued")
-    world.agents.observeDelivery(fin.child, "https://github.com/other/app/pull/310", HEAD, "merged", false)
+    world.agents.observeDelivery(fin.child, "https://github.com/third/app/pull/310", HEAD, "merged", false)
     assert.equal(delivery(fin)?.pulls[0]?.stage, "queued")
+    const at = Date.now() + offset
+    world.agents.observeDelivery(fin.child, url, HEAD, "queued", false, at + 1, true)
+    assert.equal(delivery(fin)?.pulls[0]?.at, at + 1)
+    world.agents.observeDelivery(fin.child, url, HEAD, "open", false, at + 3, true)
+    world.agents.observeDelivery(fin.child, url, HEAD, "queued", true, at + 2, true)
+    assert.equal(delivery(fin)?.pulls[0]?.stage, "open", "an older reply cannot restore queue membership")
+    world.agents.observeDelivery(fin.child, "https://github.com/other/app/pull/310", HEAD, "draft", true, at + 4)
+    assert.deepEqual(delivery(fin)?.pulls.map(pull => pull.repository), ["acme/app", "other/app"])
+    world.agents.observeDelivery(fin.child, "https://github.com/other/app/pull/310", HEAD, "closed", true, at + 5)
+    assert.equal(delivery(fin)?.pulls.length, 1)
+    offset += 100
     read("open", NEWER)
     assert.equal(delivery(fin)?.pulls[0]?.stage, "changed")
     await fin.again("next-head")
     assert.equal(delivery(fin)?.pulls[0]?.stage, "open")
-    read("merged", NEWER)
+    world.agents.observeDelivery(fin.child, url, NEWER, "merged", false)
+    world.agents.observeDelivery(fin.child, url, NEWER, "queued", true, at + 6)
     assert.equal(delivery(fin), undefined)
     await world.restart()
     assert.equal(delivery(fin), undefined, "a superseded action cannot pin a merged PR")

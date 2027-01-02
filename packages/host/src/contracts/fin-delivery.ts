@@ -6,13 +6,15 @@ export const DeliveryRepositorySchema = z.string().max(256).regex(/^[\w-][\w.-]*
 export const DeliveryPullSchema = z.object({
   repository: DeliveryRepositorySchema,
   number: z.number().int().positive(),
+  at: z.number().min(0).max(8.64e15).optional(),
   stage: z.enum(["draft", "open", "checks", "failed", "review", "changes", "queued", "requested", "waiting", "returned", "changed", "unknown", "closed", "merged"]),
 })
 export type DeliveryPull = z.infer<typeof DeliveryPullSchema>
 
 export const PullObservationSchema = z.lazy(() => DeliveryPullSchema.extend({
   head: z.string().min(1).max(128),
-  at: z.number(),
+  at: z.number().min(0).max(8.64e15),
+  queueKnown: z.boolean().optional(),
   own: z.boolean(),
 }))
 export type PullObservation = z.infer<typeof PullObservationSchema>

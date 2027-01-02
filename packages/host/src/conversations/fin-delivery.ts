@@ -27,16 +27,21 @@ export function finDelivery(actions: readonly ReportAction[], observed: readonly
     readings.delete(key)
     if (reading?.head === head && (reading.stage === "merged" || reading.stage === "closed")) continue
     const landing = action.landing
+    const newerQueue = reading?.queueKnown && landing && reading.at > landing.at
     const stage = reading && reading.head !== head ? "changed"
       : action.returned || landing?.phase === "returned" ? "returned"
+      : newerQueue ? reading.stage
       : landing?.phase === "queued" ? "queued"
       : landing?.phase === "merging" ? "requested"
       : landing && (!reading || reading.stage === "open") ? "waiting" : reading?.stage ?? "unknown"
-    pulls.set(key, { repository: target.repository, number: target.number, stage })
+    const at = stage === "queued" && landing?.phase === "queued"
+      ? Math.max(landing.at, reading?.stage === "queued" ? reading.at : 0)
+      : stage === "returned" && action.returned ? action.updatedAt : reading?.at ?? landing?.at
+    pulls.set(key, { repository: target.repository, number: target.number, stage, ...(at !== undefined && { at }) })
   }
   for (const [key, pull] of readings) {
     if (!pull.own || pull.stage === "merged" || pull.stage === "closed") continue
-    pulls.set(key, { repository: pull.repository, number: pull.number, stage: pull.stage })
+    pulls.set(key, { repository: pull.repository, number: pull.number, stage: pull.stage, at: pull.at })
   }
   return pulls.size || other ? { pulls: [...pulls.values()], actions: other } : undefined
 }
@@ -46,8 +51,8 @@ function valid(repository: string, ref: string) {
     (!ref.includes("://") || /^https:\/\/github\.com\//i.test(ref.trim()))
 }
 
-export function observedPull(url: string, head: string | undefined, stage: DeliveryPull["stage"], at: number, own: boolean): PullObservation | undefined {
+export function observedPull(url: string, head: string | undefined, stage: DeliveryPull["stage"], at: number, own: boolean, queueKnown = false): PullObservation | undefined {
   const ref = pullRef(url)
   if (!ref?.repository || !ref.url || !valid(ref.repository, url) || !head || !/^[a-f0-9]{40}(?:[a-f0-9]{24})?$/.test(head)) return
-  return { repository: ref.repository, number: ref.number, head, stage, at, own }
+  return { repository: ref.repository, number: ref.number, head, stage, at, own, ...(queueKnown && { queueKnown }) }
 }

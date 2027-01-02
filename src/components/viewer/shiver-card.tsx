@@ -23,6 +23,8 @@ import { useVirtualRows } from "@/lib/virtual-rows"
 import { finMoved } from "@/state/fin-moved"
 import {
   ArrowRightLeftIcon,
+  ArrowDownIcon,
+  ArrowUpIcon,
   ChevronRightIcon,
   CornerUpLeftIcon,
   CircleAlertIcon,
@@ -40,7 +42,7 @@ import { FIN_WORD, finsWord } from "@mako/host/contracts/agents"
 import { isLimitAsk } from "@mako/host/contracts/fin-fallback"
 import type { DeliveryPull, FinDelivery } from "@mako/host/contracts/fin-delivery"
 import type { NativeAgent } from "@mako/host/contracts/native-agents"
-import { buildRows, shiverRowKey, waitsOutside, type ShiverRow } from "@/lib/shiver-rows"
+import { buildRows, openWorkIndex, shiverRowKey, waitsOutside, workJump, type ShiverRow } from "@/lib/shiver-rows"
 import { FinMark } from "@/components/stage/child-tabs"
 import { NOT_OPENABLE } from "@/components/rail/apex-asks"
 import { RoutedOpenContext } from "@/components/transcript/routed-open"
@@ -179,7 +181,7 @@ export const ShiverElapsed = memo(function ShiverElapsed({
 
 const STAGES = {
   draft: "Draft", open: "Open", checks: "Checks running", failed: "Checks failed",
-  review: "Needs review", changes: "Changes requested", queued: "In merge queue",
+  review: "Needs review", changes: "Changes requested", queued: "Last seen queued",
   requested: "Merge requested", waiting: "Waiting to merge", returned: "Returned for review",
   changed: "Head changed", unknown: "Status unknown", closed: "Closed", merged: "Merged",
 } satisfies Record<DeliveryPull["stage"], string>
@@ -196,9 +198,16 @@ function stageIcon(stage: DeliveryPull["stage"]) {
   }
 }
 
+const observedTime = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })
+
+function stageLabel(pull: DeliveryPull) {
+  if (pull.stage !== "queued" || pull.at === undefined) return STAGES[pull.stage]
+  return `Queued · ${observedTime.format(pull.at)}`
+}
+
 function PullLink({ pull }: { pull: DeliveryPull }) {
   const Icon = stageIcon(pull.stage)
-  const label = `${pull.repository}#${pull.number} · ${STAGES[pull.stage]}`
+  const label = `${pull.repository}#${pull.number} · ${STAGES[pull.stage]}${pull.at === undefined ? "" : ` · ${observedTime.format(pull.at)}`}`
   return (
     <a href={`https://github.com/${pull.repository}/pull/${pull.number}`} target="_blank" rel="noreferrer noopener"
       title={label} aria-label={label} className="flex min-h-8 shrink-0 items-center gap-1 px-1.5 text-label text-muted-foreground hover:text-foreground hover:underline pointer-coarse:min-h-11">
@@ -209,7 +218,7 @@ function PullLink({ pull }: { pull: DeliveryPull }) {
 
 function deliveryLine(delivery: FinDelivery) {
   const first = delivery.pulls[0]
-  return [first && STAGES[first.stage], delivery.actions ? delivery.actions === 1 ? "Open handoff" : `${delivery.actions} open handoffs` : ""].filter(Boolean).join(" · ")
+  return [first && stageLabel(first), delivery.actions ? delivery.actions === 1 ? "Open handoff" : `${delivery.actions} open handoffs` : ""].filter(Boolean).join(" · ")
 }
 
 function DeliveryLinks({ delivery, detail = false }: { delivery: FinDelivery; detail?: boolean }) {
@@ -217,15 +226,15 @@ function DeliveryLinks({ delivery, detail = false }: { delivery: FinDelivery; de
   const [first, ...rest] = delivery.pulls
   return (
     <div className={cn("flex shrink-0 flex-col items-end text-label text-muted-foreground", !detail && "max-w-[60%]")}>
-      <div className="flex items-center">
+      <div className="flex max-w-full items-center">
         {detail && deliveryLine(delivery)}
         {first && <PullLink pull={first} />}
         {rest.length > 0 && <button type="button" aria-expanded={expanded} aria-label="More pull requests" onClick={() => setExpanded(!expanded)}
           className="pressable min-h-8 min-w-8 hover:text-foreground pointer-coarse:min-h-11 pointer-coarse:min-w-11">+{rest.length}</button>}
       </div>
       {expanded && rest.map(pull => (
-        <div key={`${pull.repository}#${pull.number}`} className="flex items-center">
-          {STAGES[pull.stage]}<PullLink pull={pull} />
+        <div key={`${pull.repository}#${pull.number}`} className="flex max-w-full items-center">
+          {stageLabel(pull)}<PullLink pull={pull} />
         </div>
       ))}
     </div>
@@ -324,7 +333,7 @@ export const ShiverLineRow = memo(function ShiverLineRow({
               {line ? " ·" : null}
             </span>
           ) : null}
-          <span className={cn("min-w-0", evidence && compact ? "break-words" : "truncate", evidence && "text-muted-foreground")} title={line}>
+          <span className={cn("min-w-0", (evidence || delivery) && compact ? "break-words" : "truncate", evidence && "text-muted-foreground")} title={line}>
             {line}
           </span>
         </span>
@@ -423,7 +432,7 @@ function ShiverCardBody({
   const [settledOpen, setSettledOpen] = useState(false)
   const rows = useMemo(() => buildRows(children, settledOpen), [children, settledOpen])
   const counts = useRailAcp(state => threadRollup(state, thread))
-  const { virtualizer, items, totalSize } = useVirtualRows({
+  const { virtualizer, items, totalSize, visible } = useVirtualRows({
     count: rows.length,
     getScrollElement: () => scroller.current,
     estimateSize: (index) => {
@@ -442,6 +451,8 @@ function ShiverCardBody({
     },
   })
   const measureRow = useRowRef(virtualizer)
+  const openWork = useMemo(() => openWorkIndex(rows), [rows])
+  const jump = workJump(openWork, visible)
   // A Fin opens in place on the desk; the web's Thread screen opens it by its own address.
   const routed = use(RoutedOpenContext)
   const onOpen = useCallback(
@@ -469,10 +480,7 @@ function ShiverCardBody({
       className="mt-2 flex animate-in flex-col duration-200 ease-[var(--ease-out)] fade-in-0"
     >
       <header
-        className={cn(
-          "flex items-center gap-2.5",
-          compact ? "px-1.5 py-2" : "px-1.5 py-2"
-        )}
+        className="flex flex-wrap items-center gap-2.5 px-1.5 py-2"
       >
         <LiveMark state="idle" className="live-mark-still" cut="var(--surface)" />
         <span data-fin-counts={rollupLabel(counts)} className="shrink-0 text-ui font-medium whitespace-nowrap text-foreground">
@@ -481,6 +489,13 @@ function ShiverCardBody({
         <span className="sr-only">
           {rollupLine(counts)}
         </span>
+        {jump && (
+          <button type="button" data-shiver-jump={jump.index} onClick={() => virtualizer.scrollToIndex(jump.index, { align: "start" })}
+            className={cn("pressable flex items-center gap-1 px-1 text-label text-muted-foreground hover:text-foreground", ASK_TOUCH)}>
+            {jump.index ? <ArrowDownIcon aria-hidden className="size-3" /> : <ArrowUpIcon aria-hidden className="size-3" />}
+            {jump.label}
+          </button>
+        )}
         <span className="flex-1" />
         {thread && conversation ? <ConversationButton key={conversation} thread={thread} conversation={conversation} title={apexTitle} compact={compact} /> : null}
         {stoppable ? (

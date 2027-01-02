@@ -157,7 +157,7 @@ export class PullWatch {
       }
       if (this.watched.get(key) !== watched) continue
       // Not what GitHub says of merging it: that comes and goes each time the base moves, and the pull request hasn't changed.
-      const seen = reading ? JSON.stringify({ ...reading, merge: undefined }) : undefined
+      const seen = reading ? JSON.stringify({ ...reading, merge: undefined, observedAt: undefined }) : undefined
       const changed = seen !== undefined && seen !== watched.seen
       if (seen !== undefined) watched.seen = seen
       watched.everyMs = changed ? PULL_WATCH_EVERY_MS : Math.min(watched.everyMs * 2, PULL_WATCH_MAX_MS)

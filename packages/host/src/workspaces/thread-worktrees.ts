@@ -1853,7 +1853,7 @@ export class ThreadWorktreeService {
     for (const repoRoot of new Set(targets.map((worktree) => worktree.repoRoot))) {
       const known = await this.repositoryFacts(repoRoot, true, all, reads)
       facts.set(repoRoot, known)
-      const reading: PullsReading = { pulls: this.pullsIn(repoRoot, pullsOf, await this.repositoryPoints(repoRoot, all, known, reads)) }
+      const reading: PullsReading = { pulls: this.pullsIn(repoRoot, pullsOf, await this.repositoryPoints(repoRoot, all, known, reads), all) }
       void reading.pulls.then((read) => {
         reading.read = { pulls: read }
         this.pullsSaid.set(repoRoot, read)
@@ -2057,7 +2057,7 @@ export class ThreadWorktreeService {
     const facts = await this.repositoryFacts(worktree.repoRoot, false, worktrees, reads)
     const head = await worktreeHead(worktree.path, facts.tips, reads)
     const points = await this.repositoryPoints(worktree.repoRoot, worktrees, facts, reads)
-    const pulls = await this.pullsIn(worktree.repoRoot, pullsOf, points, worktree.branch)
+    const pulls = await this.pullsIn(worktree.repoRoot, pullsOf, points, [worktree], worktree.branch)
     const summary = await this.branchSummary(worktree, pulls, facts, head, { idle: false })
     const target = await this.targets.get(path)
     if (target === undefined) return { ...summary, startedFrom: worktree.start?.from ?? null }
@@ -2114,7 +2114,7 @@ export class ThreadWorktreeService {
     return this.pullStates.get(key)
   }
 
-  finPull?: (child: string, url: string, head: string | undefined, stage: DeliveryPull["stage"], own: boolean) => void
+  finPull?: (child: string, url: string, head: string | undefined, stage: DeliveryPull["stage"], own: boolean, at: number) => void
 
   private readonly pullsChanged: (repoRoot: string) => Promise<void>
   private readonly pullInvalidations = new Map<string, Promise<void>>()
@@ -2150,7 +2150,7 @@ export class ThreadWorktreeService {
 
   private readonly pullsVisible: () => boolean
 
-  private pullsIn(repoRoot: string, pullsOf: PullsOf | undefined, { heads: liveHeads, branches: liveBranches }: RepositoryPoints, branch?: string) {
+  private pullsIn(repoRoot: string, pullsOf: PullsOf | undefined, { heads: liveHeads, branches: liveBranches }: RepositoryPoints, trees: readonly ThreadWorktree[], branch?: string) {
     // Local file and Thread events still update summaries with no window; GitHub waits for a viewer.
     if (!this.pullsVisible()) return Promise.resolve(this.pullsRead.get(repoRoot) ?? null)
     const now = Date.now()
@@ -2173,17 +2173,36 @@ export class ThreadWorktreeService {
     const pulls = Promise.resolve(this.pullInvalidations.get(repoRoot)).then(() => pullsOf?.(repoRoot, liveHeads, liveBranches, include) ?? null).catch(() => null)
     // A single status can take a completed snapshot or share the GitHub reader's per-PR
     // cache. Never wait for a whole pass or publish a partial answer as the next snapshot.
-    if (include) return pulls
+    if (include) return pulls.then(read => {
+      if (read) this.observePulls(repoRoot, trees, read, liveBranches, now)
+      return read
+    })
     const snapshot = { at: now, ready: false, heads: new Set(liveHeads), branches: new Map(liveBranches), pulls }
     this.branchPulls.set(repoRoot, snapshot)
     void pulls.then((read) => {
       if (!read || this.branchPulls.get(repoRoot) !== snapshot) return
       snapshot.ready = true
+      this.observePulls(repoRoot, trees, read, liveBranches, now)
       this.pullsRead.set(repoRoot, read)
       this.pullStates = undefined
       this.keep()
     })
     return pulls
+  }
+
+  /** Only a repository read can advance the observation, never a re-render of its cached summary. */
+  private observePulls(root: string, trees: readonly ThreadWorktree[], pulls: readonly WorktreeBranchPull[], heads: ReadonlyMap<string, string>, at: number): void {
+    if (!this.finPull || !pulls.length) return
+    const previous = new Map(this.pullsRead.get(root)?.map(pull => [pull.url, pull]))
+    const owners = new Map(trees.filter(tree => tree.repoRoot === root).map(tree => [tree.branch, tree.thread]))
+    for (const pull of pulls) {
+      const prior = previous.get(pull.url)
+      if (prior?.head === pull.head && prior.state === pull.state && prior.checks === pull.checks && prior.branch === pull.branch) continue
+      const child = owners.get(pull.branch)
+      if (!child) continue
+      const stage = pull.state !== "open" ? pull.state : pull.checks === "running" ? "checks" : pull.checks === "failed" ? "failed" : "open"
+      this.finPull(child, pull.url, pull.head, stage, heads.get(pull.branch) === pull.head, at)
+    }
   }
 
   /** Counts and landing depend on the commits alone, so even a cold branch lookup needs no file walk. */

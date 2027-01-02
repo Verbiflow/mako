@@ -2041,11 +2041,12 @@ export class ThreadStore {
       const row = this.sql("SELECT record FROM fin_delivery_pulls WHERE child = ? AND parent = ? AND pull = ?").get(child, parent, key)
       if (row) {
         const last = PullObservationSchema.parse(JSON.parse(RecordRowSchema.parse(row).record))
-        if (last.head === pull.head && (last.stage === "queued" || last.stage === "requested") &&
+        if (!pull.queueKnown && last.head === pull.head && (last.stage === "queued" || last.stage === "requested") &&
           (pull.stage === "open" || pull.stage === "checks" || pull.stage === "review")) return false
         if (last.at > pull.at || last.stage === "merged") return false
         pull.own ||= last.own
-        if (last.head === pull.head && last.stage === pull.stage && last.own === pull.own) return false
+        if (last.head === pull.head && last.stage === pull.stage && last.own === pull.own &&
+          last.at === pull.at && last.queueKnown === pull.queueKnown) return false
       }
       this.sql("INSERT INTO fin_delivery_pulls(child,parent,pull,record) VALUES (?,?,?,?) ON CONFLICT(child,parent,pull) DO UPDATE SET record=excluded.record")
         .run(child, parent, key, JSON.stringify(pull))

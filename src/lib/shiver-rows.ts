@@ -45,3 +45,15 @@ export function buildRows(children: readonly NativeAgent[], settledOpen: boolean
 export function waitsOutside(state: ChildState): boolean {
   return state.kind === "idle" && Boolean(state.waitingOn?.length)
 }
+
+/** Use the visible range, excluding the rows drawn ahead of a scroll. */
+export function openWorkIndex(rows: readonly ShiverRow[]): number {
+  return rows.findIndex(row => row.kind === "heading" && row.group === "idle")
+}
+
+export function workJump(heading: number, visible: { startIndex: number; endIndex: number } | null) {
+  if (!visible) return
+  if (heading <= 0) return
+  if (visible.endIndex <= heading || visible.startIndex > heading + 1) return { index: heading, label: "Open work" }
+  if (visible.startIndex > 0) return { index: 0, label: "Back to top" }
+}

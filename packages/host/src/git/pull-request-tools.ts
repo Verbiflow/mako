@@ -52,7 +52,7 @@ interface Deps {
   place(conversationId: string): Promise<RepositoryPlace>
   /** A pull request changed: cached pull requests are forgotten and windows read GitHub again. */
   changed(): void
-  observed?(conversation: string, url: string, head: string | undefined, stage: DeliveryPull["stage"], own: boolean): void
+  observed?(conversation: string, url: string, head: string | undefined, stage: DeliveryPull["stage"], own: boolean, at: number): void
   /** On a cloud machine: whether its pull requests go as its person, asked before each write; undefined elsewhere. */
   person?: PersonOf
   /** On a cloud machine: who its pull requests go as, as its agent last wrote it (`machinePullRequestsAs`); undefined elsewhere. */
@@ -190,14 +190,14 @@ function standing(report: PullRequestReport): string {
 /** How an agent reads GitHub without tripping its limits: Mako's tools and waits first, and slow, shared polling only when it must. */
 
 export function pullRequestTools(deps: Deps): PullRequestTools {
-  const observed = (conversation: string, own: boolean) => (pull: PullRequest, head: string | undefined, receipt?: "queued" | "requested") => {
+  const observed = (conversation: string, own: boolean, at = deps.now?.() ?? Date.now()) => (pull: PullRequest, head: string | undefined, receipt?: "queued" | "requested") => {
     const stage = pull.state !== "open" ? pull.state : receipt ?? (pull.draft ? "draft"
       : pull.reviewDecision === "changes" ? "changes"
       : pull.checks.some(check => check.state === "failed" || check.state === "cancelled") ? "failed"
       : pull.checks.some(check => check.state === "running") ? "checks"
       : pull.reviewDecision === "required" ? "review" : "open")
     try {
-      deps.observed?.(conversation, pull.url, head, stage, own)
+      deps.observed?.(conversation, pull.url, head, stage, own, at)
     } catch {
       hostWarn("agents", "could not record a pull request reading")
     }

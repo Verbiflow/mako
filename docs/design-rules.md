@@ -85,9 +85,10 @@ This page holds tokens, chrome, motion and component rules (docs/design.md is th
   work and waits visible. Only the remaining inactive Fins fold under Finished. A single row per Fin keeps
   every choice and the existing landing Cancel control. The header leaves the detailed rollup to screen readers.
   Pull links show the last stage the host observed. Only a confirmed queue receipt or queue reading says
-  “In merge queue”. A changed head never inherits that receipt. A merge or closure at the reported head
+  when it was queued. The timestamp stays fixed until another confirmation. A changed head never inherits that receipt. A merge or closure at the reported head
   retires the link without settling the report action on anyone's behalf. The view starts no GitHub reads.
-  `&fins=delivery` on the mock Apex scene shows a mixed roster.
+  On overflow the header jumps to Open work and back to the top. `&fins=delivery` on the mock Apex scene
+  shows a mixed roster. Add `&fincount=380` for one open handoff after 379 working Fins.
 - **A Fin's row says how long it has stood as it does, never how old it is.** `childSince` is the one rule, carried
   as the entry's `since`: a working Fin's current turn, from when its request was dispatched (`dispatchedAt`), since a
   message can wait long after it's admitted; one waiting on its own Fins from when its turn ended; each other state

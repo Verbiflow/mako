@@ -11,7 +11,7 @@ import { FinReports } from "@/components/transcript/fin-report"
 import { TranscriptSourceContext } from "@/components/transcript/source-context"
 import { APEX_CONVERSATION, APEX_THREAD, APEX_TITLE, apexFin, apexFins, apexSnapshot, apexSummaries, benchApexes } from "@/dev/mock-apex-thread"
 import { reconcileRoster } from "@/lib/native-roster"
-import { buildRows, shiverRowKey } from "@/lib/shiver-rows"
+import { buildRows, openWorkIndex, shiverRowKey, workJump } from "@/lib/shiver-rows"
 import { stopFins } from "@/state/live-stop"
 import { acpStore, threadChildren } from "@/state/acp-state"
 import { answerFin, personAsks } from "@/state/fin-asks"
@@ -145,7 +145,7 @@ assert.match(text(needs(byName(children, "sheet-motion"))), /Approve: npm ci All
     fin.nativeId = `delivery-${index}`
     if (group === 1) fin.child!.delivery = { actions: 1, pulls: [] }
     if (group === 2) fin.child!.delivery = { actions: 0, pulls: [
-      { repository: "example/app", number: 371, stage: "queued" }, { repository: "example/api", number: 371, stage: "draft" },
+      { repository: "example/app", number: 371, stage: "queued", at: 1_700_000_000_000 }, { repository: "example/api", number: 371, stage: "draft" },
     ] }
     return fin
   })
@@ -155,7 +155,15 @@ assert.match(text(needs(byName(children, "sheet-motion"))), /Approve: npm ci All
   assert.match(text(line(mixed[1]!)), /Open handoff/)
   const queued = line(mixed[2]!)
   assert.match(queued, /href="https:\/\/github.com\/example\/app\/pull\/371"/)
-  assert.match(queued, /In merge queue/)
+  assert.match(queued, /Queued · /)
+  assert.doesNotMatch(queued, /In merge queue/)
+  const long = buildRows([...Array.from({ length: 379 }, (_, index) => ({ ...mixed[0]!, nativeId: String(index) })), mixed[2]!], false)
+  const heading = openWorkIndex(long)
+  assert.equal(heading, 380)
+  assert.deepEqual(workJump(heading, { startIndex: 0, endIndex: 3 }), { index: heading, label: "Open work" })
+  assert.equal(workJump(heading, { startIndex: 378, endIndex: 381 })?.index, 0)
+  assert.equal(workJump(heading, { startIndex: 0, endIndex: 381 }), undefined)
+  assert.equal(workJump(-1, { startIndex: 0, endIndex: 3 }), undefined)
   assert.match(queued, /aria-label="More pull requests"/)
   assert.doesNotMatch(queued, /data-land-cancel/)
   assert.equal(buildRows([apexFin(0, { kind: "ended", outcome: "failed", unfinished: true })], false)[0]?.kind, "heading")

@@ -102,9 +102,11 @@ export function finPulls({ deps, observed, store, now, index, states, read, wait
 }
 
 /** The one read every watch and landing goes through, with what it says of a Fin's pull request kept. */
-export function readingFor(read: (target: PullTarget) => Promise<PullReading | null>, upkeep: () => PullUpkeep) {
+export function readingFor(read: (target: PullTarget) => Promise<PullReading | null>, upkeep: () => PullUpkeep, now: () => number) {
   return async (target: PullTarget): Promise<PullReading | null> => {
-    const reading = await read(target)
+    const observedAt = now()
+    const result = await read(target)
+    const reading = result && { ...result, observedAt: result.observedAt ?? observedAt }
     if (reading) await upkeep().saw(reading).catch((error: Error) => hostWarn("agents", "a reading couldn't be kept for a Fin's pull request", { error: errorMessage({ error }) }))
     return reading
   }

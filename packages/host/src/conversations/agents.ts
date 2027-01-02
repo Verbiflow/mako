@@ -387,7 +387,7 @@ export class Agents implements AgentOperations, ConversationChildren {
       collided: (a, b, files, first) => this.news.tellCollision(a, b, files, first),
       ...(deps.collideMs !== undefined && { burstMs: deps.collideMs }),
     })
-    const read = deps.readPull && readingFor(this.pullFacts.keeping(deps.readPull), () => this.upkeep)
+    const read = deps.readPull && readingFor(this.pullFacts.keeping(deps.readPull), () => this.upkeep, () => this.now())
     const pullsWaited = () => (read ? [...this.pullWaits.waits(), ...this.landings.waits()] : [])
     const watching = deps.jobs.demand("pull requests Fins wait on")
     this.pullWaits = new PullWaits({
@@ -1379,15 +1379,15 @@ export class Agents implements AgentOperations, ConversationChildren {
     const stage = reading.state !== "open" ? reading.state : reading.draft ? "draft" : reading.mergeQueue?.queued ? "queued"
       : reading.mergeQueue?.removed ? "returned" : reading.checks.some(check => check.state === "failed" || check.state === "cancelled") ? "failed"
       : reading.checks.some(check => check.state === "running") ? "checks" : "open"
-    this.observeDelivery(child, reading.url, reading.head, stage, false)
+    this.observeDelivery(child, reading.url, reading.head, stage, false, reading.observedAt, Boolean(reading.mergeQueue))
   }
 
-  observeDelivery(child: string, url: string, head: string | undefined, stage: DeliveryPull["stage"], own: boolean): void {
+  observeDelivery(child: string, url: string, head: string | undefined, stage: DeliveryPull["stage"], own: boolean, at = this.now(), queueKnown = false): void {
     try {
       const store = this.store()
       const edge = store?.edges().of(child)
       if (this.stopped || !store || !edge || edge.remote || edge.placed) return
-      const pull = observedPull(url, head, stage, this.now(), own)
+      const pull = observedPull(url, head, stage, at, own, queueKnown)
       if (pull && store.observeFinPull(edge.parent, child, pull)) this.rows.deliveryChanged(edge)
     } catch {
       // A successful GitHub write must never look like a failure the caller could repeat.
