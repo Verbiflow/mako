@@ -50,10 +50,8 @@ export function bindGates(needs: FinRequirement[], resolve: (fin: string) => Thr
   return bound
 }
 
-/** Only the declared artifact goes with the next brief. A sibling's other work and messages stay out. */
-export function testRun(gate: Gate, store: Source) {
-  const { child, need } = gate
-  if (need.kind !== "test-run") return
+/** Undefined while the report is missing, null if the named receipt cannot match. */
+export function testRunReceipt(child: string, need: { clientKey: string; ref: string }, store: Source) {
   const id = `report:${child}:${need.clientKey}`
   // Waiting rows refresh often. Check the indexed ID before loading a producer's history.
   if (!store.hasReport(id)) return
@@ -61,7 +59,13 @@ export function testRun(gate: Gate, store: Source) {
   if (!report) return null
   const item = !report.implicit && (report.status === "progress" || report.status === "done")
     ? report.artifacts?.find(item => item.kind === "test-run" && item.ref === need.ref) : undefined
-  return item ? { fin: need.fin, kind: item.kind, ref: item.ref, label: item.label } : null
+  return item ?? null
+}
+
+export function testRun({ child, need }: Gate, store: Source) {
+  if (need.kind !== "test-run") return
+  const item = testRunReceipt(child, need, store)
+  return item && { fin: need.fin, kind: item.kind, ref: item.ref, label: item.label }
 }
 
 /** A choice is a durable receipt of an actual selection. Free text and undelivered claims cannot satisfy it. */
@@ -69,7 +73,7 @@ export function evidence(gate: Gate, store: Source, latest: Report | undefined, 
   const { child, need } = gate
   if (need.kind === "test-run") {
     // A later progress update must not erase the release, even after a restart.
-    const item = testRun(gate, store)
+    const item = testRunReceipt(child, need, store)
     if (item === undefined) return done ? { refused: "Finished without the named test run." } : { waiting: `Waiting for test run ${need.ref}` }
     if (!item) return { refused: "The named report did not supply the requested test run. Check the result." }
     return

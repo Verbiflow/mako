@@ -3890,6 +3890,28 @@ or grant access. Each matching start is independent, so queue one successor
 per exclusive slot. Keep the existing `after` requirement as well if the
 producer needs to finish before that successor starts.
 
+If the next Fin has already started, it can arm its own `wait` instead.
+For the same example it calls the following before ending its turn.
+
+```json
+{
+  "description": "Wait for the simulator handoff",
+  "clientKey": "wait-for-layout-7",
+  "on": [{ "sibling": "layout", "clientKey": "release-7", "testRun": "simulator-7" }]
+}
+```
+
+Use the sibling item alone. The inner key identifies the report, the outer
+key identifies the wait. Only `reported` confirms the match. A matching
+receipt already on disk returns immediately. Otherwise the existing wait
+delivers one notice to this Fin, including after a restart. A timeout,
+a mismatch or an end without the receipt does not release the slot.
+The notice carries no report text, file paths or labels from the producer.
+The host checks the original local siblings and parent again before delivery.
+Cancel or replace this wait like any other. Ordinary `{fin}` waits still
+watch only the caller's own children. This mechanism neither sends a sibling
+message nor changes message limits.
+
 For artifacts, use `{"fin":"build","kind":"commit","revision":"<40 lowercase hex digits>"}`
 or `{"fin":"build","kind":"file","ref":"summary.json","sha256":"<64 lowercase hex digits>"}`.
 The producing Fin must include the matching commit ref or file ref and digest

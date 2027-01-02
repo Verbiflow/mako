@@ -6504,6 +6504,11 @@ const inputs = {
         on: z
           .array(
             z.union([
+              z.object({
+                sibling: z.string(),
+                clientKey: z.string(),
+                testRun: z.string(),
+              }),
               z.object({ fin: z.string() }),
               z.object({
                 pull: z.string(),

@@ -266,9 +266,9 @@ export class TurnWaits {
   }
 
   /** At a note's handoff: it goes only while its wait wasn't cancelled since it fired. Any other request goes. */
-  admits(request: string): boolean {
+  admits(request: string, inScope?: (wait: TurnWait) => boolean): boolean {
     const wait = this.deps.store()?.turnWaitOfRequest(request)
-    return !wait || wait.cancelled === undefined
+    return !wait || (wait.cancelled === undefined && (!inScope || inScope(wait)))
   }
 
   /** On the host's start: sends once what fired and wasn't delivered, fires what came due while it was down, and times the rest. */

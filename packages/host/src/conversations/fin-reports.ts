@@ -59,7 +59,7 @@ interface FinReportsEngine {
   leadQuestions(edge: ThreadParent): readonly Report[]
   wakeWaiters(): void
   resultEndsWait(child: string, report: Report): string | undefined
-  finMet(child: string, words: string): void
+  finMet(child: string, words?: string): void
   watchFinished(): void
 }
 
@@ -376,7 +376,7 @@ export class FinReports {
     this.rows.childMoved(edge, false)
     this.engine.wakeWaiters()
     this.finStarts.checkHolds(edge.child)
-    if (report.status !== "progress") this.engine.finMet(edge.child, `${reportWord(report)}: ${firstLine(report.summary)}`)
+    this.engine.finMet(edge.child, report.status === "progress" ? undefined : `${reportWord(report)}: ${firstLine(report.summary)}`)
     this.pulls.refresh()
     this.queue.recheckEvidence(edge.child)
     return kept

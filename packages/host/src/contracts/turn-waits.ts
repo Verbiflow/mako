@@ -43,6 +43,9 @@ export function shiverWaitSeconds(step: number): number {
 }
 
 const TurnWaitItemSchema = z.lazy(() => z.discriminatedUnion("kind", [
+  /** Both local edges must still belong to this parent when the notice goes. */
+  z.object({ kind: z.literal("test-run"), parent: z.string().uuid(), child: z.string().uuid(), name: z.string().min(1).max(200),
+    source: z.string().max(512), recipient: z.string().max(512), clientKey: z.string().min(1).max(200), ref: z.string().min(1).max(512) }),
   /** A Fin of this Thread: its next report, or its end. `fin` is its Thread, `name` how the note names it. */
   z.object({ kind: z.literal("fin"), fin: z.string().min(1).max(200), name: z.string().min(1).max(200) }),
   /** A pull request by its `pullKey`, until its checks settle, a review lands or it merges; merged or closed ends any. */
@@ -70,6 +73,7 @@ export type CheckWatch = Pick<Extract<TurnWaitItem, { kind: "check" }>, "target"
 
 /** An item's key in its wait: what `met` names it by. */
 export function turnWaitItemKey(item: TurnWaitItem): string {
+  if (item.kind === "test-run") return JSON.stringify([item.kind, item.child, item.clientKey, item.ref])
   if (item.kind === "fin") return `fin:${item.fin}`
   if (item.kind === "pull") return `pull:${item.pull}`
   if (item.kind === "device") return `device:${item.device}:${item.ask}`
@@ -80,6 +84,7 @@ export function turnWaitItemKey(item: TurnWaitItem): string {
 
 /** How an item reads in a note and on the person's waiting line. */
 export function turnWaitItemWords(item: TurnWaitItem): string {
+  if (item.kind === "test-run") return `${item.name} test run ${item.ref}`
   if (item.kind === "fin") return `fin:${item.name}`
   if (item.kind === "pull") return item.until ? `${item.pull} ${item.until}` : item.pull
   if (item.kind === "device") return `the person's answer on ${item.device}`

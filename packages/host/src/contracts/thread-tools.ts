@@ -227,7 +227,7 @@ export type AutomationActResult =
  * starts it; `job` names one already running), or a script that's true once it exits 0. `device` runs a command or a
  * script on another of the person's devices.
  */
-export type TurnWaitOn = { fin: string } | { pull: string; until?: "checks" | "review" | "merge" } | { check: "quick" | "full"; target?: string } | { device: string; ask: string } | TurnWaitScript
+export type TurnWaitOn = { sibling: string; clientKey: string; testRun: string } | { fin: string } | { pull: string; until?: "checks" | "review" | "merge" } | { check: "quick" | "full"; target?: string } | { device: string; ask: string } | TurnWaitScript
 
 /** What a wait runs, or follows: a shell command or a script, in the Thread's folder unless `cwd` says another. */
 export type TurnWaitScript = { run: string; cwd?: string; device?: string } | { job: string; device?: string } | { passes: string; every?: number; cwd?: string; device?: string }
@@ -477,7 +477,7 @@ export const WAIT_TOOL: ThreadToolDefinition = {
     fields: {
       action: "start (the default), cancel, list, or hold: wait here up to 30 s for a report from Fins named in on ({fin} only; all yours when absent).",
       description: "Required to start. Give 5 to 10 words the person reads while it waits, \"Waiting for CI on #412\".",
-      on: "start: what to wait on, up to 16: {fin: name}; {pull: \"owner/name#412\", until: checks|review|merge}; {check: quick|full} for an app_check left running; {device, ask} for the person's answer on a device; {run: \"npm test\"}, answered with its exit code and output; {job} for one already running; {passes: \"curl -sf localhost:3000\"}, tried every 2 s unless every says. run and passes take cwd and device, and run with this Thread's access, in sh (cmd on Windows).",
+      on: "start: what to wait on, up to 16: {fin: name} for your child; alone, {sibling: name, clientKey: reportKey, testRun: artifactRef} for an exact local sibling progress or done receipt. Only reported confirms the match; {pull: \"owner/name#412\", until: checks|review|merge}; {check: quick|full} for an app_check left running; {device, ask} for the person's answer on a device; {run: \"npm test\"}, answered with its exit code and output; {job} for one already running; {passes: \"curl -sf localhost:3000\"}, tried every 2 s unless every says. run and passes take cwd and device, and run with this Thread's access, in sh (cmd on Windows).",
       seconds: "start: how long to wait, at most 604800 (7 days); with on, the longest. Or at, as an ISO time.",
       at: "start: an ISO time to wake at, within 7 days; not with seconds.",
       returnWhen: "start: any (the default) or all.",

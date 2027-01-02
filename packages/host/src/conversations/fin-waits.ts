@@ -10,6 +10,7 @@ import { isBackgroundProcess } from "../contracts/native-agents.js"
 import { heldWork } from "../contracts/background-work.js"
 import type { LiveRequest } from "../contracts/live-conversations.js"
 import type { ThreadStore } from "../threads/index.js"
+import { testRunReceipt } from "./fin-requirements.js"
 import { namedUuid } from "./cloud-moves.js"
 import { MET_WORDS_MAX, type PullWaits } from "./agent-pull-waits.js"
 import type { QuietWatch } from "./fin-quiet.js"
@@ -33,6 +34,8 @@ import type { FinRows } from "./fin-rows.js"
 import type { FinCallers } from "./fin-callers.js"
 import type { FinDeliveries } from "./fin-deliveries.js"
 import type { FinTurns } from "./fin-turns.js"
+
+type RunWait = Extract<TurnWaitItem, { kind: "test-run" }>
 
 /** The Shiver check-in's wait ID seed (`turn_waits.id`), as stored since before the Shiver was named: kept for its stored IDs. */
 const SHIVER_WAIT_KEY = "crew"
@@ -201,7 +204,7 @@ export class FinWaits {
 
   /** At a request's handoff: a pull request's note goes only while its wait holds, and is retired once it doesn't. */
   admits(conversation: string, request: Pick<LiveRequest, "id" | "actor">): boolean {
-    if (isTurnWaitNote(request)) return this.turnWaits.admits(request.id) && !this.turns.reportAskAnswered(conversation, request)
+    if (isTurnWaitNote(request)) return this.turnWaits.admits(request.id, wait => this.inScope(wait)) && !this.turns.reportAskAnswered(conversation, request)
     if (!isPullNote(request)) return true
     const child = this.index.childOfConversation(conversation)
     const kept = child ? this.store()?.pullWakeOfRequest(child, request.id) : undefined
@@ -333,6 +336,20 @@ export class FinWaits {
     const met: Record<string, TurnWaitMet> = {}
     const asked = input.on ?? []
     const found = new Map<number, TurnWaitItem>()
+    for (const on of asked) {
+      if (!("sibling" in on)) continue
+      if (asked.length !== 1 || !on.clientKey || on.clientKey.length > 200 || !on.testRun || on.testRun.length > 512)
+        return { refused: "invalid", why: "Wait on one sibling with its exact report key and test run ref." }
+      const pair = apex && this.callers.siblingIn(apex, on.sibling)
+      if (!pair || apex?.away) return { refused: "unknown-fin", why: "Name another local Fin of the same Thread." }
+      const { own, edge } = pair
+      const item: RunWait = { kind: "test-run", parent: own.parent, child: edge.child, name: edge.name,
+        source: edge.op, recipient: own.op, clientKey: on.clientKey, ref: on.testRun }
+      if (!this.sameSiblings(thread, item)) return { refused: "access", why: "Both Fins must still belong to the same local Thread." }
+      found.set(0, item)
+      const words = this.runOutcome(item)
+      if (words) met[turnWaitItemKey(item)] = { at: this.now(), words }
+    }
     let at: number | undefined
     if (input.at !== undefined) {
       at = Date.parse(input.at)
@@ -592,6 +609,8 @@ export class FinWaits {
 
   /** Watches a wait's app checks and asks on devices again; one that's gone was over `meanwhile`, which its wait hears. */
   private rewatch(wait: TurnWait, meanwhile: string): void {
+    const receipt = wait.items[0]
+    if (receipt?.kind === "test-run" && !wait.met[turnWaitItemKey(receipt)]) this.checkRun(wait, receipt)
     const items = wait.items.filter((item): item is WatchedItem =>
       (item.kind === "device" || item.kind === "check") && !wait.met[turnWaitItemKey(item)])
     if (!items.length || this.shutdown.signal.aborted) return
@@ -643,6 +662,10 @@ export class FinWaits {
   async deliverWait(wait: TurnWait): Promise<"taken" | "later"> {
     const due = wait.fired
     if (!due) return "taken"
+    if (!this.inScope(wait)) {
+      this.turnWaits.cancel(wait.id, "stop")
+      return "taken"
+    }
     let fired = due
     // The Shiver check-in says how the Shiver stands as it's due, only once one of them has been quiet past QUIET_MS:
     // a Shiver still showing work is armed again at the same step, a turn under way ends by arming the next, and a Shiver
@@ -764,8 +787,46 @@ export class FinWaits {
     return ended.length ? ended.join("; ") : undefined
   }
 
-  /** A Fin's result or end meets every turn wait naming it. */
-  finMet(child: string, words: string): void {
-    this.turnWaits.metWhere((item) => item.kind === "fin" && item.fin === child, words)
+  private inScope(wait: TurnWait): boolean {
+    return wait.items.every(item => item.kind !== "test-run" || this.sameSiblings(wait.thread, item))
+  }
+
+  private sameSiblings(thread: string, item: RunWait): boolean {
+    const edges = this.store()!.edges()
+    const own = edges.of(thread)
+    const source = edges.of(item.child)
+    return thread !== item.child && own?.parent === item.parent && source?.parent === item.parent &&
+      own.op === item.recipient && source.op === item.source &&
+      !own.remote && !own.placed && !edgeStopped(own) && !source.remote && !source.placed
+  }
+
+  private runOutcome(item: RunWait): string | undefined {
+    const store = this.store()!
+    const source = store.edges().of(item.child)
+    if (!source || edgeStopped(source)) return "stopped without release"
+    const receipt = testRunReceipt(item.child, item, store)
+    if (receipt) return "reported"
+    if (receipt === null) return "report did not match, no release"
+    if (this.states.stateOf(source).kind === "ended") return "ended without release"
+    return undefined
+  }
+
+  private checkRun(wait: TurnWait, item: RunWait): void {
+    if (!this.sameSiblings(wait.thread, item)) {
+      this.turnWaits.cancel(wait.id, "stop")
+      return
+    }
+    const words = this.runOutcome(item)
+    if (words) this.turnWaits.met(wait.id, item, words)
+  }
+
+  /** Progress can meet a named receipt but never an ordinary child wait. */
+  finMet(child: string, words?: string): void {
+    for (const wait of this.store()?.armedTurnWaits() ?? []) {
+      for (const item of wait.items) {
+        if (item.kind === "test-run" && item.child === child) this.checkRun(wait, item)
+        if (words && item.kind === "fin" && item.fin === child) this.turnWaits.met(wait.id, item, words)
+      }
+    }
   }
 }
