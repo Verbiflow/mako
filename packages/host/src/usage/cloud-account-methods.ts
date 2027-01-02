@@ -39,6 +39,8 @@ import type { SessionListings } from "@mako/protocol/thread-listing"
 import type { WaitingInput, WaitingMessage } from "@mako/protocol/waiting"
 import type { AccessChoices as AccountAccessChoices, AccessChoicesAnswer } from "@mako/protocol/access-choices"
 import type { AccountPreferences, PreferencesAccount } from "../contracts/preferences.js"
+import { hostClient } from "../base/host-client.js"
+import type { PeerOffer } from "../contracts/direct-peer.js"
 import type { DirectTail } from "../contracts/direct-routes.js"
 import type { SessionPublishing } from "./machine-runtime.js"
 import type { ContinueState } from "@mako/protocol/continues"
@@ -493,7 +495,7 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
    * a Linux machine's own host, never a fixture desk's nor a cloud machine's, whose only way in is the gateway. A test
    * hands in its own Tailscale and interfaces.
    */
-  directRoutes?: Pick<DirectRoutesHostOptions, "tailscale" | "addresses" | "saidPort" | "fetch" | "off">
+  directRoutes?: Pick<DirectRoutesHostOptions, "peer" | "tailscale" | "addresses" | "saidPort" | "fetch" | "off">
   watchNetwork?: CloudAccountOptions["watchNetwork"]
   environment: Pick<HostEnvironment, "dataRoot" | "version" | "build">
   /** Device grants here (`DeviceTrustHost`): the account's word that its trust changed, a gap, or a new link. */
@@ -613,7 +615,7 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
       return origin ? new URL(origin) : undefined
     },
     ownToken: () => cloud.optionalConnectionToken(),
-    handle: (operation) => directOperations.run(operation, handleDirect),
+    handle: (operation, current) => directOperations.run(operation, handleDirect, current),
     sink: (sink) => sessions?.direct?.(sink),
     ...(screenViews && { media: screenViews.media }),
     ports: { shared, open: loopbackOpener(async (port) => (await shared()).has(port)) },
@@ -805,6 +807,10 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
   methods.handle("mako:account-usage-places", () => cloud.accountUsage())
   methods.handle("mako:cloud-account", () => cloud.ready())
   // Another device asks, through the gateway, how else this one is reached (`@mako/protocol/direct-routes`).
+  methods.handle("mako:direct-peer", (request: PeerOffer, reader: string, account: string, expiresAt: number) => {
+    if (hostClient() !== "gateway:runtime:gateway:peer") return null
+    return direct?.offer(reader, request, account, expiresAt) ?? null
+  })
   methods.handle("mako:direct-routes", () => direct?.routes() ?? { runtimeId: "", routes: [] })
   // A follower that left this device's direct route for the gateway asks what it missed there (`askDirectTail`); null
   // where nothing kept reaches back so far, and it reads the conversation again.

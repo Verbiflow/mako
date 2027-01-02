@@ -16,6 +16,8 @@ import {
   streamConversation,
 } from "./socket.js"
 
+export { PeerSocket, type OrderedChannel } from "./peer-socket.js"
+
 /**
  * Direct routes: a client on the same network as a device talks to the device's host straight, rather than through the
  * gateway, and goes back to the gateway the moment it can't.
@@ -30,9 +32,10 @@ import {
  *   on its local network (`lan`, its own self-signed certificate, which the asker trusts alone) and one on the person's
  *   tailnet (`tailnet`, a MagicDNS name with Tailscale's certificate). The answer came from the device over the account's
  *   own authenticated path, so nothing on the network can hand a client another route.
- * - **Credentials.** A direct connection offers the same connection token the gateway takes, as the same subprotocol,
+ * - **Credentials.** A direct WebSocket offers the same connection token the gateway takes, as the same subprotocol,
  *   and renews it in the socket the same way; the device checks it against the account's published keys. Nothing a
- *   direct listener answers is open without one.
+ *   WebSocket listener answers is open without one. A browser peer instead uses a short, scoped read grant
+ *   established through the authenticated gateway. The connection credential never crosses the peer channel.
  * - **Choosing.** At most two passive probes race. A live path keeps serving until a challenger wins twice by a
  *   margin. Followers reattach from their cursors. Calls already sent finish on the socket that took them.
  * - **Falling back.** A direct connection that closes or goes silent ends: its subscriptions end, and their followers
@@ -52,12 +55,13 @@ import {
  */
 
 /** How a device is reached directly: on its local network, or on the person's tailnet. */
-export const DIRECT_ROUTE_KINDS = ["lan", "tailnet"] as const
+const SOCKET_KINDS = ["lan", "tailnet"] as const
+export const DIRECT_ROUTE_KINDS = [...SOCKET_KINDS, "webrtc"] as const
 export const DirectRouteKindSchema = z.enum(DIRECT_ROUTE_KINDS)
 export type DirectRouteKind = z.infer<typeof DirectRouteKindSchema>
 
 export const DirectRouteSchema = z.lazy(() => z.object({
-  kind: DirectRouteKindSchema,
+  kind: z.enum(SOCKET_KINDS),
   /** A `wss:` origin. */
   url: z.string().max(300).regex(/^wss:\/\/[^/?#\s]+$/),
   /**
@@ -74,6 +78,7 @@ export type DirectRoute = z.infer<typeof DirectRouteSchema>
  */
 export const DirectRoutesSchema = z.lazy(() => z.object({
   runtimeId: z.string().min(1).max(200),
+  peer: z.literal(true).optional(),
   routes: z.array(z.unknown()).max(16).transform((routes) => routes.flatMap((route) => {
     const read = DirectRouteSchema.safeParse(route)
     return read.success ? [read.data] : []
@@ -144,14 +149,25 @@ export type DirectRouteState =
   | { via: "direct"; kind: DirectRouteKind; since: number }
   | { via: "gateway"; why: "asking" | "none" | "unreachable" | "preferred" | "removed"; retryAt?: number; failures: number }
 
+/** A peer carries only the reads its owner granted. It cannot open tunnels or send media. */
+export type PeerRoute = {
+  kind: "webrtc"
+  call(operation: Operation): boolean
+  watches(conversation: string): boolean
+  open(signal: AbortSignal): Promise<MessageSocket>
+}
+
+type Candidate = DirectRoute | PeerRoute
+
 export type DirectRoutingOptions = {
+  peer?(runtimeId: string): PeerRoute | undefined
   /**
    * Asks the device, through the gateway, how else it's reached: undefined when it says nothing of it (a build from
    * before direct routes), and a throw when it couldn't be asked (the gateway or the device didn't answer), which says
    * nothing of its routes.
    */
   learn(runtimeId: string): Promise<DirectRoutes | undefined>
-  /** Whether this client can use a route: a browser can't trust a device's own certificate, so it takes only `tailnet`. */
+  /** Which WebSocket routes a client accepts. A browser cannot pin a LAN certificate. */
   usable(route: DirectRoute): boolean
   /** Check the signal after shared credential or module loads, before constructing the socket. */
   open(route: DirectRoute, endpoint: ClientEndpoint, signal: AbortSignal): MessageSocket | Promise<MessageSocket>
@@ -174,6 +190,8 @@ export type DirectRoutedSession = ClientSessionOverSockets & {
    * port tunnel, `port-tunnel.ts`); undefined while it's reached through the gateway. Asking starts finding its routes.
    */
   directRoute(runtimeId: string): DirectRoute | undefined
+  /** A reading grant changed. Stop serving the previous scope before probing again. */
+  refresh(runtimeId: string): void
   /**
    * The device was removed from the account: its direct connection ends now, its live streams follow again through the
    * gateway, and it's never reached directly again, though its tokens may still be good for minutes.
@@ -187,12 +205,12 @@ type Routed = { stream: string; direct?: Direct; inner: Subscription; moved?: bo
 
 type Direct = ClientSessionOverSockets & {
   key: symbol
-  route: DirectRoute
+  route: Candidate
   users: number
   state: Extract<DirectRouteState, { via: "direct" }>
 }
 
-type Probe = { route: DirectRoute; socket?: MessageSocket; sampleAgain?: boolean }
+type Probe = { route: Candidate; socket?: MessageSocket; sampleAgain?: boolean }
 
 /** Ignore small changes on nearby links and proportional jitter on slower ones. */
 function faster(candidate: number, current: number): boolean {
@@ -207,6 +225,7 @@ type Device = {
   draining?: Direct
   /** One lookup and its probes per runtime, cancelled together on removal or close. */
   pending?: AbortController
+  peerOffered?: boolean
   timer: ReturnType<typeof setTimeout> | undefined
   /** Stops waiting to hear the gateway again: a lookup that couldn't be made, as the network was down, waits for it. */
   relink?: () => void
@@ -279,9 +298,16 @@ export function directRoutedSession(gateway: ClientSessionOverSockets, options: 
     return (conversation && devices.get(conversation.runtimeId)?.routed.get(stream)?.direct) ?? gateway
   }
 
+  const reader = (device: Device, stream: string) => {
+    const direct = device.session
+    if (direct?.route.kind !== "webrtc") return direct
+    const parsed = streamConversation(stream)
+    return parsed && direct.route.watches(parsed.conversation) ? direct : undefined
+  }
+
   const moveStreams = (device: Device) => {
     for (const routed of device.routed.values()) {
-      if (routed.direct === device.session) continue
+      if (routed.direct === reader(device, routed.stream)) continue
       routed.moved = true
       unsubscribe(device, routed)
     }
@@ -384,6 +410,7 @@ export function directRoutedSession(gateway: ClientSessionOverSockets, options: 
     const asked = await options.learn(device.runtimeId).then((said) => ({ said }), () => undefined)
     if (pending.signal.aborted) return
     const said = asked?.said
+    if (asked) device.peerOffered = said?.runtimeId === device.runtimeId && said.peer
     const gatewayMs = gateway.discoveryRtt?.(device.runtimeId)
     if (directMs !== undefined) {
       device.pending = undefined
@@ -396,11 +423,13 @@ export function directRoutedSession(gateway: ClientSessionOverSockets, options: 
     }
     const routes = (said?.runtimeId === device.runtimeId ? said.routes : []).filter((route) => eligible(route) && options.usable(route))
     // Try one of each kind before a second interface on the same network.
-    const preferred = DIRECT_ROUTE_KINDS.map((kind) => routes.find((route) => route.kind === kind))
+    const preferred = SOCKET_KINDS.map((kind) => routes.find((route) => route.kind === kind))
     const order: DirectRoute[] = []
     for (const route of [...preferred, ...routes]) {
       if (route && !order.some((other) => other.url === route.url)) order.push(route)
     }
+    const peer = device.runtimeId.startsWith("d-") && device.peerOffered && !device.media.asked && options.peer?.(device.runtimeId)
+    const candidates: Candidate[] = peer ? [peer, ...order] : order
     const active = new Set<Probe>()
     // Calls take a direct route only where it's faster; a device's own media has no other way.
     let incumbent = device.media.asked ? undefined : gatewayMs
@@ -408,18 +437,18 @@ export function directRoutedSession(gateway: ClientSessionOverSockets, options: 
     const next = () => {
       if (pending.signal.aborted) return
       clearTimeout(device.timer)
-      const route = order.shift()
+      const route = candidates.shift()
       if (!route) {
         if (active.size) return
         device.pending = undefined
         if (device.session) return
         if (answered) select(device)
-        else down(device, routes.length ? "unreachable" : "none")
+        else down(device, peer || routes.length ? "unreachable" : "none")
         return
       }
       const attempt: Probe = { route }
       active.add(attempt)
-      if (active.size < 2 && order.length) schedule(device, HEAD_START_MS, next)
+      if (active.size < 2 && candidates.length) schedule(device, HEAD_START_MS, next)
       void probe(attempt, device.runtimeId, options, pending.signal, () => incumbent, (socket, ping) => {
         active.delete(attempt)
         if (!socket) return next()
@@ -429,7 +458,7 @@ export function directRoutedSession(gateway: ClientSessionOverSockets, options: 
           return next()
         }
         clearTimeout(device.timer)
-        order.length = 0
+        candidates.length = 0
         const [other] = active
         if (route.kind === "tailnet" && faster(0, ping) && other?.route.kind === "lan" && other.socket) {
           // A ping outstanding through setup can include server startup. Keep the original deadline.
@@ -446,7 +475,7 @@ export function directRoutedSession(gateway: ClientSessionOverSockets, options: 
     next()
   }
 
-  const up = (device: Device, route: DirectRoute, first: MessageSocket, initialMs: number) => {
+  const up = (device: Device, route: Candidate, first: MessageSocket, initialMs: number) => {
     const since = now()
     let handed: MessageSocket | undefined = first
     const lost = () => {
@@ -471,6 +500,7 @@ export function directRoutedSession(gateway: ClientSessionOverSockets, options: 
       return first
     }, {
       ...options.session,
+      ...(route.kind === "webrtc" && { credential: undefined }),
       ...(options.carried && { carried: (_endpoint, frame) => options.carried?.(device.runtimeId, route.kind, frame) }),
       onDrop: lost,
       // A credential refusal must go back through the gateway even if an older route is still busy.
@@ -531,7 +561,7 @@ export function directRoutedSession(gateway: ClientSessionOverSockets, options: 
         direct = previous === device.draining?.key ? device.draining : undefined
       }
       // Choose before dispatch. A close after sending cannot tell us whether the operation ran.
-      if (direct && !fitsDirect(operation)) direct = undefined
+      if (direct && (!fitsDirect(operation) || (direct.route.kind === "webrtc" && !direct.route.call(operation)))) direct = undefined
       sticky.delete(operation.id)
       sticky.set(operation.id, direct?.key ?? "gateway")
       if (sticky.size > STICKY_MOST) sticky.delete(sticky.keys().next().value!)
@@ -547,7 +577,7 @@ export function directRoutedSession(gateway: ClientSessionOverSockets, options: 
       const conversation = streamConversation(request.stream)
       if (!conversation) return gateway.subscribe(request)
       const device = deviceOf(conversation.runtimeId)
-      const direct = device.session
+      const direct = reader(device, request.stream)
       // A stream asked for again replaces its last subscription, on whichever session that was.
       const previous = device.routed.get(request.stream)
       if (previous) unsubscribe(device, previous)
@@ -582,7 +612,7 @@ export function directRoutedSession(gateway: ClientSessionOverSockets, options: 
       // The gateway relays media only for a Thread's runtime, so a device's own stream needs its direct route. One the
       // gateway outran, or one not heard of when last asked, is looked for again now, to be taken whatever its speed; one
       // that didn't answer is tried on its schedule.
-      if (!direct?.watchRuntime) {
+      if (!direct?.watchRuntime || direct.route.kind === "webrtc") {
         if (device.state.via === "gateway" && (device.state.why === "preferred" || device.state.why === "none")) void reach(device)
         return endedWatch(problem("unavailable", "This device isn't reachable directly from here yet", crypto.randomUUID(), "not-applied", { status: 503 }))
       }
@@ -642,7 +672,18 @@ export function directRoutedSession(gateway: ClientSessionOverSockets, options: 
       return devices.get(runtimeId)?.state
     },
     directRoute(runtimeId) {
-      return closed ? undefined : deviceOf(runtimeId).session?.route
+      const route = closed ? undefined : deviceOf(runtimeId).session?.route
+      return route?.kind === "webrtc" ? undefined : route
+    },
+    refresh(runtimeId) {
+      const device = devices.get(runtimeId)
+      if (!device || device.closed || closed) return
+      if (device.session ? device.session.route.kind !== "webrtc" : !device.peerOffered) return
+      disconnect(device)
+      moveStreams(device)
+      if (!options.peer?.(runtimeId)) return retry(device, "none")
+      set(device, { via: "gateway", why: "asking", failures: 0 })
+      void reach(device)
     },
     removed(runtimeId) {
       // Held closed, so a later call or stream for it never asks it for routes again.
@@ -707,7 +748,9 @@ async function probe(
   timer.unref?.()
   signal.addEventListener("abort", fail, { once: true })
   try {
-    attempt.socket = await options.open(attempt.route, { kind: "runtime", runtimeId }, opening.signal)
+    attempt.socket = attempt.route.kind === "webrtc"
+      ? await attempt.route.open(opening.signal)
+      : await options.open(attempt.route, { kind: "runtime", runtimeId }, opening.signal)
   } catch {
     return fail()
   }

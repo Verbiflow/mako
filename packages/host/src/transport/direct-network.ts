@@ -7,7 +7,7 @@ import { networkInterfaces, type NetworkInterfaceInfo } from "node:os"
 import { join } from "node:path"
 import { z } from "zod"
 import { writeFileAtomically } from "@mako/lazy/atomic-file"
-import { PING, PONG, subprotocols, type LiveForm, type Operation, type Reply, type RuntimeMediaHandler } from "@mako/protocol"
+import { PING, PONG, subprotocols, type LiveForm, type RuntimeMediaHandler } from "@mako/protocol"
 import { CONNECTION_KEYS_PATH, CONNECTION_TOKEN_LONGEST_MS, ConnectionKeysSchema, ConnectionTokenError, connectionTokenClaims, verifyConnectionToken, type ConnectionKey, type ConnectionPrincipal } from "@mako/protocol/connection-token"
 import type { DirectRoute, DirectRoutes } from "@mako/protocol/direct-routes"
 import { errorMessage } from "../base/error-message.js"
@@ -205,13 +205,14 @@ export class ConnectionKeys {
 }
 
 export type DirectRoutesHostOptions = {
+  peer?: DirectServerOptions["peer"]
   dataRoot: string
   /** The cloud this device is signed in to, whose keys check every token. */
   cloud(): URL | undefined
   /** This device's own connection token: its issuer is the one every client's must name, and it reaches itself with it. */
   ownToken(): Promise<string | undefined>
   /** Runs one of this host's calls by operation, once per operation ID (`CarriedOperations`). */
-  handle(operation: Operation): Promise<Reply>
+  handle: DirectServerOptions["handle"]
   /** The host's Session publisher, told where direct watchers are. */
   sink?(sink: DirectSink | undefined): void
   /** The device's own live streams (its screen), which only a direct connection watches. */
@@ -279,11 +280,12 @@ export class DirectRoutesHost {
     const { WebSocketServer } = await this.#options.webSockets()
     const server = new DirectServer({
       WebSocketServer,
+      peer: this.#options.peer,
       runtimeId: identity.runtimeId,
       account: () => this.#identity?.account,
       verify: async (token) => this.#keys.verify(token, connectionTokenClaims((await this.#options.ownToken().catch(() => undefined)) ?? "")?.iss),
       removed: (deviceId) => (this.#removed.get(deviceId) ?? 0) > Date.now(),
-      handle: (operation) => this.#options.handle(operation),
+      handle: this.#options.handle,
       ...(this.#options.media && { media: this.#options.media }),
       ...(this.#options.ports && { ports: this.#options.ports }),
     })
@@ -363,6 +365,10 @@ export class DirectRoutesHost {
     return this.#removedWrite
   }
 
+  offer(device: string, request: Parameters<DirectServer["offer"]>[1], account: string, expiresAt: number) {
+    return this.#server?.offer(device, request, account, expiresAt) ?? null
+  }
+
   /** The routes this device says it's reached by, now. */
   routes(): DirectRoutes {
     const runtimeId = this.#identity?.runtimeId ?? ""
@@ -373,7 +379,7 @@ export class DirectRoutesHost {
       if (port && cert) routes.push({ kind: "lan", url: `wss://${address}:${this.#options.saidPort ?? port}`, cert })
     }
     if (this.#tailnet?.reached) routes.push({ kind: "tailnet", url: `wss://${this.#tailnet.name}:${DIRECT_TAILNET_PORT}` })
-    return { runtimeId, routes }
+    return { runtimeId, routes, ...(this.#options.peer && this.#server && { peer: true }) }
   }
 
   /** What a conversation's direct watchers were sent after `after`, for one that left for the gateway (`DirectWatchers.tail`). */

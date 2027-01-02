@@ -34,7 +34,9 @@ import {
   type RuntimeMediaHandler,
 } from "@mako/protocol"
 import { ConnectionTokenError, type ConnectionPrincipal } from "@mako/protocol/connection-token"
-import { DIRECT_FRAME_BYTES, DIRECT_SEQ_BASE } from "@mako/protocol/direct-routes"
+import { peerReads, type PeerOffer } from "../contracts/direct-peer.js"
+import { answerPeer, type PeerAuthority, type PeerGrant } from "./direct-peer.js"
+import { DIRECT_FRAME_BYTES, DIRECT_SEQ_BASE, PeerSocket } from "@mako/protocol/direct-routes"
 import { LINGER_MS, streamNoticeText } from "@mako/protocol/live-tail"
 import type { DirectTail } from "../contracts/direct-routes.js"
 import { operationFields, replyFields } from "../contracts/gateway-host-calls.js"
@@ -62,6 +64,7 @@ export { DIRECT_FRAME_BYTES }
 const BUFFERED_MOST = 8 * 1024 * 1024
 
 export type DirectServerOptions = {
+  peer?: PeerAuthority
   runtimeId: string
   /** The account this device is signed in to: a token for any other is refused. */
   account(): string | undefined
@@ -70,7 +73,7 @@ export type DirectServerOptions = {
   /** Whether a device was removed from the account: its tokens are refused, though they haven't run out (`revoke`). */
   removed(deviceId: string): boolean
   /** Runs one of this host's calls, by operation, as the gateway's link does, once per operation ID. */
-  handle(operation: Operation): Promise<Reply>
+  handle(operation: Operation, current?: () => boolean): Promise<Reply>
   /** The device's own live streams, such as its screen, which only a direct connection watches; none refuses a watch. */
   media?: RuntimeMediaHandler
   /**
@@ -84,8 +87,9 @@ export type DirectServerOptions = {
 }
 
 type Connection = {
-  socket: WebSocket
-  principal: ConnectionPrincipal
+  socket: WebSocket | PeerSocket
+  grant?: PeerGrant
+  principal: Pick<ConnectionPrincipal, "deviceId" | "userId" | "expiresAt">
   ephemeral: boolean
   /** The live form its URL says it reads: another host's says the rosters' one (`DIRECT_LIVE_FORM`). */
   form: LiveForm
@@ -124,6 +128,7 @@ export class DirectServer {
   readonly #log = new OperationLog("direct")
   readonly #options: DirectServerOptions
   readonly #wss: WebSocketServer
+  readonly #pending = new Map<PeerSocket, string>()
   readonly #connections = new Set<Connection>()
   readonly watchers: DirectWatchers<Connection>
   readonly #readings = { accepted: 0, refused: 0, calls: 0 }
@@ -156,6 +161,22 @@ export class DirectServer {
     return { connections: this.#connections.size, ...this.#readings, ...this.watchers.readings(), tunnels }
   }
 
+  /** A gateway-authenticated browser offers a fresh DTLS fingerprint for this one grant. */
+  offer(device: string, request: PeerOffer, account: string, expiresAt: number) {
+    const authority = this.#options.peer
+    if (!Number.isFinite(expiresAt) || expiresAt <= Date.now()) return null
+    const current = () => !this.#closed && this.#options.account() === account && !this.#options.removed(device)
+    if (!authority || !account || !current() || request.scope.runtimeId !== this.runtimeId ||
+        this.#pending.size >= 4 || this.#connections.size >= DIRECT_CONNECTIONS_MOST) return null
+    return answerPeer(authority, account, device, request, expiresAt, current, this.#pending, (socket, grant) => {
+      if (this.#connections.size >= DIRECT_CONNECTIONS_MOST) return false
+      this.#readings.accepted++
+      // Only the authenticated signaling call establishes identity. The peer never receives a bearer token.
+      this.#serve(socket, { userId: account, deviceId: device, expiresAt: grant.expiresAt / 1000 }, true, LIVE_FORM, true, grant)
+      return true
+    }).catch(() => null)
+  }
+
   /** An HTTP upgrade on any of the device's direct listeners: taken as the runtime's client connection, or turned away. */
   upgrade(request: IncomingMessage, socket: Duplex, head: Buffer): void {
     const refuse = (status: 401 | 403 | 404 | 503, why: string) => {
@@ -183,6 +204,7 @@ export class DirectServer {
    * own, rather than when its token runs out. `removed` refuses it from then on.
    */
   revoke(deviceId: string): number {
+    for (const [socket, device] of this.#pending) if (device === deviceId) socket.close()
     let ended = 0
     for (const connection of this.#connections) {
       if (connection.principal.deviceId !== deviceId) continue
@@ -196,16 +218,24 @@ export class DirectServer {
   /** Ends every connection, saying why first: their clients go on through the gateway. */
   close(): void {
     this.#closed = true
+    for (const socket of this.#pending.keys()) socket.close()
     clearInterval(this.#sharedCheck)
     for (const connection of this.#connections) this.#end(connection, 1001, "the device stopped its direct route")
     this.#wss.close()
   }
 
-  #serve(socket: WebSocket, principal: ConnectionPrincipal, ephemeral: boolean, form: LiveForm, numbered: boolean): void {
-    const connection: Connection = { socket, principal, ephemeral, form, numbered, expiry: undefined, conversations: new Set(), media: new Map(), opened: performance.now() }
+  #serve(socket: WebSocket | PeerSocket, principal: Connection["principal"], ephemeral: boolean, form: LiveForm, numbered: boolean, grant?: PeerGrant): void {
+    const connection: Connection = { socket, grant, principal, ephemeral, form, numbered, expiry: undefined, conversations: new Set(), media: new Map(), opened: performance.now() }
     this.#connections.add(connection)
     this.#expireAt(connection)
     this.#log.info("a device connected directly", { stage: "connect", route: "direct", outcome: "ok", connections: this.#connections.size })
+    if (socket instanceof PeerSocket) {
+      socket.addEventListener("message", ({ data }) => {
+        if (this.#valid(connection)) void this.#frame(connection, data)
+      })
+      socket.addEventListener("close", () => this.#forget(connection, { by: "client", code: 1000 }))
+      return
+    }
     socket.on("message", (data, binary) => {
       if (binary) return this.#end(connection, 1003, "frames are text")
       const text = String(data)
@@ -290,6 +320,11 @@ export class DirectServer {
       if (!(error instanceof WireError)) throw error
       return this.#send(connection, answerUnreadable(text, error.message))
     }
+    const grant = connection.grant
+    if (grant && !(frame.type === "ping" ||
+        (frame.type === "call" && peerReads(grant.scope, frame.operation)) ||
+        ((frame.type === "subscribe" || frame.type === "unsubscribe") && frame.stream === sessionStream(this.runtimeId, grant.scope.conversation))))
+      return this.#end(connection, 1008, "outside reading grant")
     switch (frame.type) {
       case "ping":
         return this.#sendText(connection, PONG)
@@ -343,7 +378,7 @@ export class DirectServer {
     media.watch(own, request, {
       send: (data) => {
         const socket = connection.socket
-        if (!current() || socket.readyState !== socket.OPEN) return false
+        if (socket instanceof PeerSocket || !current() || socket.readyState !== socket.OPEN) return false
         if (socket.bufferedAmount > BUFFERED_MOST) {
           this.#end(connection, 1013, "too slow")
           return false
@@ -377,8 +412,10 @@ export class DirectServer {
     // As the gateway holds it: a connection acts only as its own device, never as a runtime or the gateway itself.
     if (operation.actor.kind !== "client" || operation.actor.deviceId !== connection.principal.deviceId)
       return refuse(problem("forbidden", "A connection acts only for its own device", operation.correlationId, "not-applied", { status: 403 }))
+    if (operation.op === "host.direct-peer")
+      return refuse(problem("forbidden", "Only the gateway can signal a peer", operation.correlationId, "not-applied", { status: 403 }))
     this.#readings.calls += 1
-    const reply = await this.#options.handle(operation)
+    const reply = await this.#options.handle(operation, connection.grant?.current)
     this.#send(connection, { type: "reply", reply })
   }
 
@@ -414,9 +451,10 @@ export class DirectServer {
     // How much was waiting to go when this device ended it: a client too slow to follow ends with more than it can take.
     const buffered = connection.socket.bufferedAmount
     try {
-      connection.socket.close(code, reason)
+      if (connection.socket instanceof PeerSocket) connection.socket.close()
+      else connection.socket.close(code, reason)
     } catch {
-      connection.socket.terminate()
+      if (!(connection.socket instanceof PeerSocket)) connection.socket.terminate()
     }
     this.#forget(connection, { by: "device", code, reason }, buffered)
   }
@@ -444,9 +482,16 @@ export class DirectServer {
     this.#sendText(connection, encodeGatewayClientFrame(frame))
   }
 
+  #valid(connection: Connection): boolean {
+    if (!this.#connections.has(connection)) return false
+    if (!connection.grant || (connection.grant.current() && connection.principal.expiresAt * 1000 > (this.#options.now ?? Date.now)())) return true
+    this.#end(connection, 1008, "reading ended")
+    return false
+  }
+
   #sendText(connection: Connection, text: string): void {
     const socket = connection.socket
-    if (socket.readyState !== socket.OPEN) return
+    if (socket.readyState !== 1 || !this.#valid(connection)) return
     if (socket.bufferedAmount > BUFFERED_MOST) return this.#end(connection, 1013, "too slow")
     socket.send(text)
   }
