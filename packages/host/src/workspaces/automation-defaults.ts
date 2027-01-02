@@ -49,6 +49,9 @@ function shifted(hour: number, minute: number, offset: number): ClockTime {
   return { hour: Math.floor(total / 60), minute: total % 60 }
 }
 
+/** A built-in must fit the same record as a command gate or the agent sees only a key. */
+export const GATE_CONTEXT_LIMIT = 16_000
+
 const LOOSE_ENDS_GATE = "mako diagnostics loose-ends --json"
 const FRICTION_GATE = "mako diagnostics friction --since 7d --json"
 const MEMORY_TIDY_GATE = "mako diagnostics memories --json"

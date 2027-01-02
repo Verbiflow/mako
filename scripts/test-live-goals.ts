@@ -43,7 +43,7 @@ const settle = () => new Promise<void>((resolve) => setTimeout(resolve, 60))
  * leave the turn running for Stop. `spends`: the tokens each of the turn's
  * model calls reports, in order.
  */
-type Turn = { text?: string; goal?: GoalObservation | null; hold?: true; spends?: TokenCounts[] }
+type Turn = { plan?: "drafting" | "proposed"; text?: string; goal?: GoalObservation | null; hold?: true; spends?: TokenCounts[] }
 
 /** `note`: a line of Mako's note ahead of each prompt, as Local Control sends. */
 function goalHost(goals: GoalsCapability, turns: (text: string, index: number) => Turn, options: { delayMs?: number; order?: string[]; note?: string } = {}) {
@@ -80,6 +80,7 @@ function goalHost(goals: GoalsCapability, turns: (text: string, index: number) =
       const turn = turns(text, sent.length - 1)
       owner.observe({ type: "live-session", session: state("running") })
       if (turn.hold) running = state("running")
+      if (turn.plan) owner.observe({ type: "live-update", id, update: { kind: "proposed-plan", id: randomUUID(), text: "Read-only report", status: turn.plan } })
       if (turn.text) owner.observe({ type: "live-update", id, update: { kind: "text", text: turn.text } })
       if (turn.goal !== undefined) owner.observe({ type: "live-goal", id, goal: turn.goal })
       for (const spend of turn.spends ?? []) {
@@ -672,6 +673,22 @@ async function claudeTranscript() {
 contract()
 decoders()
 await claudeTranscript()
+// Read-only runs can end with a proposed plan as their entire response.
+for (const plan of ["drafting", "proposed"] as const) {
+  const host = goalHost(MAKO, () => ({ plan }))
+  try {
+    await host.start()
+    const request = randomUUID()
+    host.owner.submit(host.id, request, "Report what changed")
+    await waitFor(() => host.owner.turnReply(host.id, request)?.request?.status === "completed", "plan answer")
+    const answer = host.owner.turnReply(host.id, request)
+    assert.equal(answer?.text, "", "a plan cannot count as a goal completion claim")
+    assert.equal(answer?.proposedPlan, plan === "proposed" ? "Read-only report" : undefined)
+  } finally {
+    await host.cleanup()
+  }
+}
+
 await makosLoopRunsToCompletion()
 await makosLoopStopsWhenBlockedOrQuiet()
 await stopPausesMakosLoop()

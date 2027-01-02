@@ -279,6 +279,19 @@ function slimRun(run: AutomationRun, ofTheDay: boolean): AutomationRun {
   }
 }
 
+/** Skips must never evict work still in progress or reopen a daily budget. */
+function retainedRuns(runs: AutomationRun[]): AutomationRun[] {
+  if (runs.length <= AUTOMATION_RUNS_KEPT) return runs
+  const since = runs[0]!.at - DAY_MS
+  let counted = 0
+  return runs.filter((run, index) => {
+    const recent = run.at > since && COUNTED_STATUSES.has(run.status) && counted < AUTOMATION_RUNS_KEPT
+    if (recent) counted++
+    return index < AUTOMATION_RUNS_KEPT || recent || run.status === "fired" || run.status === "queued" ||
+      run.outputs?.some(output => output.state === "pending") || (run.external && run.external.request.reply.state !== "confirmed")
+  })
+}
+
 /**
  * An automation's run file read with the runs an older build wrote inline over it: each of those is newer, field by
  * field, so one it changed (a run it settled) or added is kept, and the rest of the file's history with them. Newest
@@ -289,7 +302,7 @@ export function mergeRuns(file: readonly AutomationRun[], inline: readonly Autom
   const read = new Set(inline.map((run) => run.occurrence))
   // The older build's order first, so runs of the same moment keep it; the sort is stable.
   const runs = [...inline.map((run) => ({ ...inFile.get(run.occurrence), ...run })), ...file.filter((run) => !read.has(run.occurrence))].sort((a, b) => b.at - a.at)
-  return runs.filter((run, index) => index < AUTOMATION_RUNS_KEPT || run.outputs?.some(output => output.state === "pending") || run.status === "fired" || run.status === "queued" || (run.external && run.external.request.reply.state !== "confirmed"))
+  return retainedRuns(runs)
 }
 
 /**
@@ -579,18 +592,23 @@ export class AutomationStore {
     // Held to its schema as it's written: a record the next start couldn't read is never kept.
     const run = AutomationRunSchema.parse(clampRun(given))
     const entry = this.#entry(run.project, run.automation)
-    const others = entry.runs.filter((each) => each.occurrence !== run.occurrence)
-    const was = entry.runs.find((each) => each.occurrence === run.occurrence)
-    // A burst of skips must not discard the Fin whose terminal receipt still needs to reach the account.
-    const dropped = !was ? entry.runs.slice(AUTOMATION_RUNS_KEPT - 1).filter(each => !each.outputs?.some(output => output.state === "pending") && (!each.external || each.external.request.reply.state === "confirmed")) : []
-    entry.runs = !was ? [run, ...others.filter(each => !dropped.includes(each))] : entry.runs.map((each) => (each.occurrence === run.occurrence ? run : each))
+    const before = entry.runs
+    const was = before.find(each => each.occurrence === run.occurrence)
+    const updated = was ? before.map(each => each === was ? run : each) : [run, ...before]
+    entry.runs = retainedRuns(updated)
     this.#runsChanged.add(runsKey(run.project, run.automation))
     if (!this.#byConversation) return
     if (was?.thread && this.#byConversation.get(was.thread.conversation) === was && was.thread.conversation !== run.thread?.conversation) {
       this.#byConversation = undefined
       return
     }
-    for (const gone of dropped) if (gone.thread && this.#byConversation.get(gone.thread.conversation) === gone) this.#byConversation.delete(gone.thread.conversation)
+    if (entry.runs.length !== updated.length) {
+      const retained = new Set(entry.runs)
+      for (const old of before) {
+        if (old.thread && !retained.has(old) && this.#byConversation.get(old.thread.conversation) === old) this.#byConversation.delete(old.thread.conversation)
+      }
+      if (!retained.has(run)) return
+    }
     if (run.thread && !carried(run)) this.#byConversation.set(run.thread.conversation, run)
   }
 

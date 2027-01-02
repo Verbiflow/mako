@@ -26,6 +26,7 @@ let calls = 0
 let launches = 0
 let change: "disable" | "toggle" | "sync" | "failure" | "local" | "none" = "none"
 let notices = 0
+let idle = false
 const now = () => clock
 const path = join(root, "threads.sqlite")
 let store = new ThreadStore(path, { now })
@@ -78,7 +79,7 @@ try {
   })
   const user = new UserAutomations(root, { timezone: () => "UTC", defaults: [TIDY_FINISHED_WORK] })
   const scheduler: Automations = new Automations({
-    user, store: automationStore, tidyFinishedWork: review, now,
+    user, store: automationStore, tidyIdle: () => idle, tidyFinishedWork: review, now,
     scheduler: { start: () => () => {} }, emit: () => {}, openProjects: () => [],
     startThread: async () => { launches++; return {} },
     threadOf: () => ({ state: "unknown" }), stopThread: async () => {},
@@ -100,6 +101,8 @@ try {
   }
   assert.equal(sources.live.coldSettled(id), false)
   assert.equal(await advance(6), undefined)
+  assert.equal(scheduler.runs(USER_AUTOMATIONS, automation).length, 0, "a busy tick leaves the slot open")
+  idle = true
   assert.equal(await advance(0), undefined)
   assert.equal(calls, 0)
   assert.equal(scheduler.runs(USER_AUTOMATIONS, automation).length, 1)

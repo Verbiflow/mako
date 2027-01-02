@@ -16,6 +16,7 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { AutomationDefinitionSchema, automationWeek, isApproved, runQuiet, USER_AUTOMATIONS, type AutomationDefinitionInput, type AutomationRun, type AutomationRunUsage } from "@mako/host/contracts/automations"
 import { AGENT_FRICTION, FIX_CHECKS, fixChecksMessage, installJitter, LOOSE_ENDS, MEMORY_TIDY, shippedWidens, type ShippedDefault } from "@mako/host/workspaces/automation-defaults"
+import { readMemoryTidy } from "@mako/host/workspaces/memory-tidy"
 import { memoryPath } from "@mako/host/workspaces/automation-memory"
 import { AutomationStore } from "@mako/host/workspaces/automation-store"
 import { planAutomationStart, type AutomationStartPorts } from "@mako/host/workspaces/automation-start"
@@ -557,6 +558,65 @@ await test("a fresh profile has Loose ends, Agent friction and Fix failing check
   assert.deepEqual(file.edits, {})
 })
 
+await test("Tidy memories reaches groups beyond six and compares the tail of a large group", async () => {
+  const folder = join(scratch, "lessons")
+  await mkdir(folder)
+  const memories = Array.from({ length: 7 }, (_, i) => Array.from({ length: i ? 2 : 5 }, (_, j) => ({
+    id: `m${i}-${j}`, scope: "folder", folder: `/work/app${i}`, topic: "Tests", lesson: "Run tests before committing.", savedAt: 1, confirmedAt: 1,
+  }))).flat()
+  await writeFile(join(folder, "rule-layers.json"), JSON.stringify({ version: 1, folders: {}, memories }))
+  const first = await readMemoryTidy(folder)
+  assert.equal(first.groups.length, 6)
+  assert.ok(first.key)
+  const covered = new Set([first.key])
+  const next = await readMemoryTidy(folder, covered)
+  assert.ok(next.key)
+  assert.deepEqual(next.groups.map(group => group.lessons.map(row => row.id)), [["m6-0", "m6-1"], ["m0-0", "m0-4"]])
+  assert.deepEqual((await readMemoryTidy(folder, covered.add(next.key))).groups, [])
+})
+
+await test("Loose ends settles a missed ending before two ticks admit the next slot after sleep", async () => {
+  const folder = join(scratch, "sleep")
+  const user = new UserAutomations(folder, { timezone: () => "America/Los_Angeles", defaults: [LOOSE_ENDS] })
+  const world = makeWorld(folder, [], { user })
+  const id = LOOSE_ENDS.id
+  const first = (await world.automations.reading(USER_AUTOMATIONS)).automations[0]!
+  world.clock.now = first.local.nextRunAt!
+  await world.automations.tick()
+  const launch = world.starts[0]!
+  await world.tool.act({ kind: "agent", session: launch.conversationId }, { action: "result", decision: "silent", outcome: "no-findings", title: "No loose ends today", summary: "Everything looks ready for the next run." })
+  assert.equal(world.automations.runs(USER_AUTOMATIONS, id)[0]?.report?.decision, "silent")
+  world.threads.set(launch.conversationId, { state: "ended", status: "failed", summary: "Interrupted after reporting." })
+  world.clock.now += 7 * DAY + 3 * MINUTE
+  await Promise.all([world.automations.tick(), world.automations.tick()])
+  const [latest, prior] = world.automations.runs(USER_AUTOMATIONS, id)
+  assert.equal(prior?.status, "failed")
+  assert.equal(prior?.report, undefined)
+  assert.equal(latest?.status, "fired")
+  assert.equal(world.starts.length, 2)
+  assert.equal(world.archived.length, 0)
+})
+
+await test("a burst of skips cannot evict an active run or release its daily budget across restart", async () => {
+  const folder = join(scratch, "budget")
+  const world = makeWorld(folder, [])
+  const id = "bounded"
+  const base = { project: folder, automation: id, at: world.clock.now, cause: { kind: "schedule" as const, at: world.clock.now } }
+  await world.automations.start()
+  for (const status of ["completed", "fired"] as const)
+    world.store.putRun({ ...base, status, clientKey: status, occurrence: status })
+  for (let i = 0; i < 110; i++)
+    world.store.putRun({ ...base, status: "skipped", clientKey: String(i), occurrence: String(i) })
+  await world.store.save(true)
+  world.automations.stop()
+  const after = makeWorld(folder, [])
+  await after.automations.start()
+  for (const store of [world.store, after.store]) {
+    assert.equal(store.active().length, 1)
+    assert.equal(store.run(folder, id, "completed")?.status, "completed")
+  }
+})
+
 await test("Tidy runs one local slot after days offline, even with a shared switch, and never launches a Thread", async () => {
   const folder = join(scratch, "tidy")
   const user = new UserAutomations(folder, { timezone: () => "UTC" })
@@ -847,6 +907,8 @@ await test("loose-ends reads this device's store read only: each kind, its Threa
   const again = await readLooseEnds({ userRoot, dataRoot, now })
   assert.equal(again.key, reading.key, "the same findings, the same key")
   const unsaved = reading.items.find((item) => item.kind === "unsaved-work")!
+  const covered = await readLooseEnds({ userRoot, dataRoot, now, covered: new Set([reading.key]) })
+  assert.equal(covered.items.length, 0, "a completed batch spends no second turn")
   const remembered = await readLooseEnds({ userRoot, dataRoot, now, memory: `Reported ${unsaved.key} on 2026-12-08.` })
   assert.equal(remembered.items.length, reading.items.length - 1, "what memory says was reported is left out")
   assert.equal(remembered.remembered, 1)
