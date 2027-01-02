@@ -387,6 +387,8 @@ async function checkWindow() {
   await until(`document.querySelector('[data-automation-key$="#flaky-tests"] [data-automation-last="completed"]') !== null`, "the run completes live")
   console.log("PASS: arrows, T and R on a row; the run moves live")
 
+  // The Run now toast occupies the top right, where the next page opens Run settings.
+  await clearToasts()
   // 4. One automation's page and its runs.
   await evaluate(`document.querySelector('${ROW("nightly-ci-triage")}').focus()`)
   await press("Enter")
@@ -398,7 +400,6 @@ async function checkWindow() {
   await openSettings()
   assert.equal(await evaluate(`document.querySelectorAll('[data-next-runs] span.tabular').length`), 3, "the next three runs")
   await closeSettings()
-  await clearToasts()
   await aligned("[data-automation-page] h1", "[data-automation-page] [aria-label=Notebook] h2", "[data-automation-page] [aria-label=Runs] h2")
   assert.ok(await evaluate(`document.querySelector('[data-automation-page] [aria-label=Runs]').offsetWidth > 900`), "runs use the wide desk")
   await capture("page-triage.png")
