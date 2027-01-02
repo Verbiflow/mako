@@ -35,11 +35,11 @@ This page holds tokens, chrome, motion and component rules (docs/design.md is th
   The right rail is on the shell like the left: `SideRail` draws one bar of
   tabs (`SideTab`: the surface's `icon` at 16px, and only the open tab its
   name after it, at any width, going first as the bar narrows; every tab's name
-  and key in a tooltip), a surface each in a fixed order, each with its
+  and key in a tooltip), Overview first for an Apex or Thread with Fins, each with its
   `reading` as a small count or dot after the icon (files changed, pull requests
   open, who needs the person in the attention hue, a live control), the open
   surface's `actions` at the bar's end, and `useOffered` keeps a tab
-  away while nothing stands behind it. Opening a tab takes the name with it and
+  away while nothing stands behind it. More panels keeps Setup and desktop Control reachable. Opening a tab takes the name with it and
   the tabs glide to their new places by `transform` (`useTabBarFit`), so a
   closed tab keeps its width and the bar never jumps. A touch sheet draws the same tabs as words. A reading
   selects its own fact, so a token repaints no row. Changes is a list and a

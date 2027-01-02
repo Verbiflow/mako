@@ -552,6 +552,23 @@ or its heading's whole name (`findSetting`). Landing scrolls it to the middle of
 the selection's tone, no border (`revealSetting`, `data-setting-reveal`), again each time it's asked for.
 `test-palette-rank.ts` and `test-settings-rows.ts` (every listed setting is drawn where its link lands) cover it.
 
+The desktop right panel starts on Changes and remembers the last pick. An Apex or a Thread
+with Fins puts Overview first and remembers a separate pick for that Thread. Background work
+without Fins offers Agents after Files. The number shortcuts follow registration order so a
+new Fin never reassigns a key. Overview puts each question before its source and answer controls.
+On desktop, Show more reveals the remaining questions. Edit Apex opens the name and description
+together. A different device shows read-only details. Plan, Rules and Apex messages share
+one row beneath the work. Stop all Fins sits separately and asks for confirmation.
+On a phone, opening the summary gives decisions the full conversation area.
+Scroll through every pending question and plan item without another tap. Back to
+conversation returns to the same Thread. In the project pull request list, the reason sits above the title even
+at minimum width. Click the title or press Enter on a selected row to open the diff.
+
+More panels offers Control on the desktop for a browser or app preview. Its tab appears
+when this conversation has a control source. More panels also offers Setup for a Thread's
+environment on desktop and laptop web. Pending requests bring its tab forward. Neither
+change takes over the current panel, and a chosen tab stays until another is selected.
+
 Setup is what each place a project's Threads run in has for the project:
 Settings › Projects › a project › Setup, a Setup tab in a Thread's side panel
 showing that Thread's own place, and the phone's Settings. A

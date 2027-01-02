@@ -296,16 +296,15 @@ async function checkWindows() {
     return end?.textContent.trim() === 'queue' && end.clientWidth >= end.scrollWidth
   })()`), true, "a long Thread title keeps its distinguishing last word")
   assert.equal(await evaluate(second, `(() => {
-    const counts = document.querySelector('[data-apex-counts] [role=group]')
-    const total = document.querySelector('.companion-panel [data-apex-fins]').dataset.finCounts
-    return counts.getAttribute('aria-label') === total && counts.innerText.includes('2 need you')
-      && [...counts.children].every(item => item.offsetLeft + item.offsetWidth <= counts.offsetLeft + counts.offsetWidth)
-  })()`), true, "Overview fits whole counts and keeps the complete accessible breakdown")
+    const overview = document.querySelector('.companion-panel [data-apex-fins]')
+    return overview.dataset.finCounts.includes('2 need you') && overview.getAttribute('aria-label').includes(overview.dataset.finCounts)
+      && !overview.querySelector('[data-apex-counts], [data-scope-toggle], [data-apex-purpose]')
+  })()`), true, "Overview keeps the breakdown accessible without a duplicate strip or inline scope")
   assert.equal(await evaluate(second, `document.activeElement.matches('${thread}') && document.activeElement.offsetHeight === ${height}`), true)
-  const description = "(document.querySelector('.companion-panel [data-apex-purpose]')?.offsetHeight ?? 0)"
-  assert.equal(await evaluate(second, description), 0)
-  await press(second.webContents, "[data-scope-toggle]")
-  await until(second, `${description} > 0`, "the whole scope opens for editing")
+  await press(second.webContents, "[data-edit-apex]")
+  await until(second, "document.activeElement.matches('[data-apex-name]') && !!document.querySelector('[role=dialog] [data-apex-purpose] textarea')", "Edit Apex opens on Name with Description in the same form")
+  await press(second.webContents, '[role=dialog] [aria-label="Close"]')
+  await until(second, "document.activeElement.matches('[data-edit-apex]')", "closing restores focus")
   await chatStyle("reader")
   await until(second, "!document.querySelector('[data-console-rails]')", "Reader on the desk")
   assert.equal(await font(thread), reader)

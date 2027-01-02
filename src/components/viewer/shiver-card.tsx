@@ -180,15 +180,16 @@ export const NeedsRow = memo(function NeedsRow({
       aria-busy={sent ? true : undefined}
       className="bg-[color-mix(in_oklab,var(--attention)_8%,var(--raised))] px-3 py-2.5 shadow-[inset_2px_0_0_var(--attention)]"
     >
+      {compact ? <p className="wrap-anywhere text-prose leading-normal font-medium whitespace-pre-wrap text-foreground">{askWords(open)}</p> : null}
       <div className="flex items-center gap-2">
-        <FinMark agent={agent} state={state} cut="var(--raised)" />
+        {compact ? null : <FinMark agent={agent} state={state} cut="var(--raised)" />}
         <button
           type="button"
           onClick={() => onOpen(agent)}
           data-openable={openable}
           aria-disabled={openable ? undefined : true}
           title={openable ? undefined : NOT_OPENABLE}
-          className={cn("pressable min-w-0 truncate text-ui font-medium text-foreground hover:underline", !openable && "cursor-default opacity-60 hover:no-underline")}
+          className={cn("pressable min-w-0 hover:underline", compact ? "wrap-anywhere text-left text-ui text-muted-foreground" : "truncate text-ui font-medium text-foreground", !openable && "cursor-default opacity-60 hover:no-underline")}
         >
           {agent.title}
         </button>
@@ -201,10 +202,10 @@ export const NeedsRow = memo(function NeedsRow({
           </span>
         ) : null}
         <span className="flex-1" />
-        <ShiverElapsed agent={agent} className="text-label text-faint" />
+        {compact ? null : <ShiverElapsed agent={agent} className="text-label text-faint" />}
       </div>
-      <p className="mt-1.5 pl-7 text-ui break-words text-foreground/90">{askWords(open)}</p>
-      {apex && ask ? <FinAnswerButtons agent={agent} ask={ask} apexTitle={apexTitle} sent={sent} send={send} hint={!compact} onReview={reviewProposal} className="mt-2 pl-7" /> : null}
+      {compact ? null : <p className="mt-1.5 pl-7 text-ui break-words text-foreground/90">{askWords(open)}</p>}
+      {apex && ask ? <FinAnswerButtons agent={agent} ask={ask} apexTitle={apexTitle} sent={sent} send={send} hint={!compact} onReview={reviewProposal} className={compact ? undefined : "mt-2 pl-7"} /> : null}
     </div>
   )
 })
@@ -461,28 +462,19 @@ function ShiverCardBody({
     if (conversation) stopFins(conversation)
   }, [conversation])
   if (!children.length) return <>{fallback}</>
-  return (
-    <section
-      ref={card}
-      data-shiver={counts.total}
-      data-compact={compact || undefined}
-      aria-label={`${apexTitle}'s ${FIN_WORD}s`}
-      className="mt-2 flex animate-in flex-col duration-200 ease-[var(--ease-out)] fade-in-0"
-    >
-      <header
-        className={cn(
-          "flex items-center gap-2.5",
-          compact ? "px-1.5 py-2" : "px-1.5 py-2"
+  const controls = (
+    <>
+      <header className={cn("flex items-center gap-2.5 px-1.5 py-2", compact && "justify-between")}>
+        {compact ? <span className="sr-only" data-fin-counts={rollupLabel(counts)}>{rollupLabel(counts)}</span> : (
+          <>
+            <LiveMark state="idle" className="live-mark-still" cut="var(--surface)" />
+            <span data-fin-counts={rollupLabel(counts)} className="shrink-0 text-ui font-medium whitespace-nowrap text-foreground">
+              {finsWord(counts.total)}
+            </span>
+            <span className="min-w-0 flex-1 truncate text-label text-muted-foreground">{rollupLine(counts)}</span>
+            <ShiverBar counts={counts} className="w-24" />
+          </>
         )}
-      >
-        <LiveMark state="idle" className="live-mark-still" cut="var(--surface)" />
-        <span data-fin-counts={rollupLabel(counts)} className="shrink-0 text-ui font-medium whitespace-nowrap text-foreground">
-          {finsWord(counts.total)}
-        </span>
-        <span className="min-w-0 flex-1 truncate text-label text-muted-foreground">
-          {rollupLine(counts)}
-        </span>
-        <ShiverBar counts={counts} className={compact ? "w-14" : "w-24"} />
         {thread && conversation ? <ConversationButton key={conversation} thread={thread} conversation={conversation} title={apexTitle} compact={compact} /> : null}
         {stoppable ? (
           <button
@@ -511,6 +503,17 @@ function ShiverCardBody({
           </button>
         </div>
       ) : null}
+    </>
+  )
+  return (
+    <section
+      ref={card}
+      data-shiver={counts.total}
+      data-compact={compact || undefined}
+      aria-label={`${apexTitle}'s ${FIN_WORD}s`}
+      className="mt-2 flex animate-in flex-col duration-200 ease-[var(--ease-out)] fade-in-0"
+    >
+      {compact ? null : controls}
       {notice && conversation ? <LimitNoticeRow key={notice.ask.id} apex={conversation} ask={notice} compact={compact} /> : null}
       <div
         ref={scroller}
@@ -538,7 +541,7 @@ function ShiverCardBody({
                 ) : row.kind === "heading" ? (
                   <h4
                     data-shiver-needs={row.group === "needs" || undefined}
-                    className="flex items-center gap-1.5 px-1.5 pb-1 text-label text-faint"
+                    className={cn("flex items-center gap-1.5 px-1.5 pb-1 text-label text-faint", compact && row.group === "needs" && "sr-only")}
                   >
                     <span
                       className={
@@ -577,6 +580,7 @@ function ShiverCardBody({
           })}
         </div>
       </div>
+      {compact ? controls : null}
     </section>
   )
 }

@@ -17,7 +17,7 @@ import { createHook, createStore } from "@/state/store"
  * holds the idle and the queued, which both wait for something before their next turn, and a finished one whose pull
  * request Mako is landing.
  */
-export const OVERVIEW_SECTIONS = ["needs", "working", "waiting", "failed", "done"] as const
+export const OVERVIEW_SECTIONS = ["needs", "failed", "working", "waiting", "done"] as const
 export type OverviewSection = (typeof OVERVIEW_SECTIONS)[number]
 
 export const OVERVIEW_HEADINGS = {

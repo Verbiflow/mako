@@ -2,10 +2,12 @@ import { FileDiffIcon, FolderTreeIcon } from "lucide-react"
 import { SideTab, SideTabs } from "@/components/stage/side-tab"
 import { ApexMark } from "@/components/ui/apex-mark"
 import { AgentsReading } from "@/components/stage/side-readings"
-import { useAgentsLabel, useAgentsOffered } from "@/state/agents-offered"
+import { AGENTS_LABEL, useAgentsLabel, useAgentsOffered } from "@/state/agents-offered"
 import { openAgents, useDeskFin } from "./agents-open"
 import { openFiles } from "./files-open"
 import { SetupRailRow } from "./setup-rail-row"
+import { PanelMenu } from "@/components/stage/panel-menu"
+import { openSetup } from "./setup-open"
 import { deskReviewCode, openReview, touchReviewCode } from "./review-open"
 
 /**
@@ -18,8 +20,13 @@ export function WebSideRail({ active, conversation, touch = false }: { active: "
   const apex = useDeskFin((state) => state.fin?.apex)
   const offered = useAgentsOffered(apex)
   const agentsLabel = useAgentsLabel(apex)
+  const overview = agentsLabel !== AGENTS_LABEL
+  const agents = !touch && (offered || active === "agents") ? (
+    <SideTab label={agentsLabel} icon={ApexMark} active={active === "agents"} data-surface-id="agents" reading={<AgentsReading conversation={apex} />} onClick={() => active !== "agents" && openAgents()} />
+  ) : null
   return (
-    <SideTabs label="Right rail" touch={touch}>
+    <SideTabs label="Right rail" touch={touch} actions={touch ? undefined : <PanelMenu setup={openSetup} />}>
+      {overview && agents}
       <SideTab
         label="Changes"
         icon={FileDiffIcon}
@@ -33,9 +40,7 @@ export function WebSideRail({ active, conversation, touch = false }: { active: "
         }}
       />
       <SideTab label="Files" icon={FolderTreeIcon} active={active === "files"} touch={touch} data-surface-id="files" onClick={() => active !== "files" && openFiles({ conversation })} />
-      {!touch && (offered || active === "agents") ? (
-        <SideTab label={agentsLabel} icon={ApexMark} active={active === "agents"} data-surface-id="agents" reading={<AgentsReading conversation={apex} />} onClick={() => active !== "agents" && openAgents()} />
-      ) : null}
+      {!overview && agents}
       {!touch ? <SetupRailRow open={active === "setup"} conversation={conversation} /> : null}
     </SideTabs>
   )

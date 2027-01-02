@@ -2,7 +2,7 @@
    measurements and the tab bar's fit independent of the rail rows. */
 [data-console-rails] {
   & [data-rail] :is([data-rail-top], [data-rail-section], [data-row-end], [data-rail-threads-heading]),
-  & .companion-panel :is([data-side-rail], [data-apex-counts], [data-child-group], [data-scope-toggle], [data-changes-header], [data-change-list], [data-turn-bar], [data-review-tools], [data-review-file]) {
+  & .companion-panel :is([data-side-rail], [data-child-group], [data-edit-apex], [data-changes-header], [data-change-list], [data-turn-bar], [data-review-tools], [data-review-file]) {
     font-family: var(--font-mono);
     font-variant-numeric: tabular-nums;
     font-variant-ligatures: none;
@@ -38,11 +38,6 @@
     & [data-row-end] {
       min-width: 0;
     }
-  }
-
-  & .companion-panel [data-apex-counts] {
-    height: auto;
-    min-height: 28px;
   }
 
   /* The mono face is wider. Keep the two-line rows and their status slots at their usual heights. */

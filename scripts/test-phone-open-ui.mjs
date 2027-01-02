@@ -473,10 +473,11 @@ async function checkOpen() {
           await until(`document.querySelector(${JSON.stringify(digest)})?.getAttribute('aria-expanded') === 'false'`, `${where}: its digest, folded`)
           assert.match(await evaluate(`document.querySelector(${JSON.stringify(digest)}).innerText`), /\d+ needs? you/, `${where}: its digest's line says what needs the person`)
           assert.doesNotMatch(await evaluate(`document.querySelector(${JSON.stringify(digest)}).innerText`), /in progress/, "the folded phone digest puts decisions first")
-          assert.ok(await evaluate("document.querySelector('[data-shiver] [data-fin-counts] + span').offsetWidth <= 1"), "no clipped duplicate count")
+          assert.ok(await evaluate("document.querySelector('[data-shiver] [data-fin-counts]').offsetWidth <= 1"), "no clipped duplicate count")
           assert.ok(await evaluate("document.querySelector('[data-shiver] [data-stop-all]').offsetHeight >= 44"), "Stop all has a full touch target")
           await tap(digest)
           await until(`document.querySelector(${JSON.stringify(digest)}).getAttribute('aria-expanded') === 'true' && document.querySelector('[data-phone-digest]').innerText.includes('Needs you')`, `${where}: its digest, opened`)
+          assert.equal(await evaluate("getComputedStyle(document.querySelector('[data-shiver]')).visibility"), "hidden", "the open overview has one set of answer controls")
           await capture(`apex-digest-open-${place}.png`)
           await tap(digest)
           await until(`document.querySelector(${JSON.stringify(digest)}).getAttribute('aria-expanded') === 'false'`, `${where}: its digest, folded again`)
@@ -486,6 +487,16 @@ async function checkOpen() {
       }
       console.log(`Opening ${where}: newest painted ${said.join(", ")}; no frame with an empty body`)
     }
+    // The roster cycles through seven states, including one question for the person.
+    await navigate(window, `${new URL("scripts/phone-apex.html", process.env.MAKO_OPEN_URL).href}?app=apex&open=${APEX_THREAD}&fincount=84`)
+    await until("document.querySelector('[data-phone-digest] > button')?.innerText.includes('12 need you')", "twelve pending questions")
+    await tap("[data-phone-digest] > button")
+    const questions = `document.querySelectorAll('[data-phone-digest-part="Needs you"] [data-phone-digest-item]')`
+    await until(`${questions}.length === 12`, "opening the digest reveals every question without another tap")
+    await evaluate(`${questions}[11].scrollIntoView({ block: "center" }), true`)
+    await until(`${questions}[11].getBoundingClientRect().bottom <= innerHeight && ${questions}[11].getBoundingClientRect().top > 44`, "the last question scrolls into view")
+    await capture("apex-digest-last-question.png")
+
     // An Apex opened while its Mac is off, the page holding nothing it read there: its digest is what the account lists
     // on its row, as its Mac last said it, with nothing in it to act on and nothing but the bar's moon and the composer
     // saying the Mac is off; the Mac back, its row's word replaces it in place and the moon goes.

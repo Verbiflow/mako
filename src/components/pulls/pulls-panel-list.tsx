@@ -67,7 +67,11 @@ export function PullsPanelList() {
         {board.loading ? (
           <BoardSkeleton />
         ) : rows.length === 0 && !board.repositories.some((repository) => repository.problem) ? (
-          <p data-board-empty className="px-2 py-10 text-center text-label text-faint">{view === "pulls" ? "No open pull requests" : "No open issues"}</p>
+          <p data-board-empty className="px-2 py-10 text-center text-ui text-muted-foreground">
+            {!folders.length ? "Open a project on a connected device to see its GitHub activity."
+              : !board.repositories.length ? "Open a project with a GitHub repository to see its activity."
+              : view === "pulls" ? "No open pull requests" : "No open issues"}
+          </p>
         ) : (
           <BoardList
             place="panel"

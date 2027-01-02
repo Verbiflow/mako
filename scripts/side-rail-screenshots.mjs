@@ -115,7 +115,10 @@ async function shoot() {
     await capture("issues", ".companion-panel")
     await tab("files")
     await capture("files", ".companion-panel")
-    await tab("control")
+    await evaluate(`document.querySelector('[aria-label="More panels"]').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0 })); true`)
+    await until(`[...document.querySelectorAll('[role=menuitem]')].some(row => row.textContent.startsWith('Control'))`, "Control in More panels")
+    await evaluate(`[...document.querySelectorAll('[role=menuitem]')].find(row => row.textContent.startsWith('Control')).click(); true`)
+    await until(`!!document.querySelector('[aria-label="Control preview"]')`, "the Control preview")
     await capture("control", ".companion-panel")
     if (await evaluate("Boolean(document.querySelector('[data-side-rail] [data-surface-id=setup]'))")) {
       await tab("setup")

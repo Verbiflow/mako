@@ -6,6 +6,7 @@ import { useThreadSetupAsks } from "./setup-thread"
 /** Setup's tab in the browser's right panel: its asks waiting on the person, in the attention hue, and a tap to open it. */
 export function SetupRailRow({ open, conversation }: { open: boolean; conversation: string }) {
   const waiting = useThreadSetupAsks(conversation)
+  if (!waiting && !open) return null
   return (
     <SideTab
       label="Setup"
