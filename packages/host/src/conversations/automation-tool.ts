@@ -129,7 +129,8 @@ export class AutomationTool {
     const { decision, outcome, title, summary, items } = parsed.data
     const kept = await automations.report(own, { decision, outcome, title, summary, items })
     if ("refused" in kept) return { refused: "no-thread", why: kept.refused }
-    return { outcome: "reported", decision: parsed.data.decision, next: parsed.data.decision === "silent" ? "Finish your turn without more words: the person hears nothing of this run, and its Thread is archived if it's its own." : "Finish your turn with your report as your last reply: the person reads it." }
+    const finish = decision === "silent" ? "Omit the report from your reply." : "Give your report in your final reply."
+    return { outcome: "reported", decision, next: `${finish} Include any required goal status. Finish in the current mode without asking to implement a plan.` }
   }
 
   async #memory(automations: AutomationToolApi, own: string, session: string, input: AutomationRunInput): Promise<AutomationActResult> {

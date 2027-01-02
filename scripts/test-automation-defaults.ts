@@ -19,7 +19,7 @@ import { AGENT_FRICTION, FIX_CHECKS, fixChecksMessage, installJitter, LOOSE_ENDS
 import { readMemoryTidy } from "@mako/host/workspaces/memory-tidy"
 import { memoryPath } from "@mako/host/workspaces/automation-memory"
 import { AutomationStore } from "@mako/host/workspaces/automation-store"
-import { planAutomationStart, type AutomationStartPorts } from "@mako/host/workspaces/automation-start"
+import { automationStopTarget, planAutomationStart, type AutomationStartPorts } from "@mako/host/workspaces/automation-start"
 import { Automations, automationUsageOf, gateGrants, type AutomationLaunch, type AutomationThreadReading, type GateOutcome } from "@mako/host/workspaces/automations"
 import { correctionsIn, FRICTION_CORRECTIONS, readFriction } from "@mako/host/workspaces/agent-friction"
 import { TOOL_REFUSALS_FILE } from "@mako/host/base/tool-refusals"
@@ -61,7 +61,7 @@ interface World {
   setGate(outcome: (project: string, command: string) => GateOutcome): void
 }
 
-function makeWorld(state: string, open: string[], options: { clock?: { now: number }; user?: UserAutomations; review?: () => Promise<{ proposals: number }> } = {}): World {
+function makeWorld(state: string, open: string[], options: { beforeRead?: () => void; stop?: (id: string, request: string) => Promise<boolean>; clock?: { now: number }; user?: UserAutomations; review?: () => Promise<{ proposals: number }> } = {}): World {
   const clock = options.clock ?? { now: Date.parse("2026-12-07T06:00:00Z") }
   const starts: AutomationLaunch[] = []
   const threads = new Map<string, AutomationThreadReading>()
@@ -96,8 +96,11 @@ function makeWorld(state: string, open: string[], options: { clock?: { now: numb
       if (!threads.has(launch.conversationId)) threads.set(launch.conversationId, { state: "working" })
       return {}
     },
-    threadOf: (conversation) => threads.get(conversation) ?? { state: "unknown" },
-    stopThread: async () => {},
+    threadOf: (conversation) => {
+      options.beforeRead?.()
+      return threads.get(conversation) ?? { state: "unknown" }
+    },
+    stopThread: options.stop ?? (async () => {}),
     runGate: async (project, command) => {
       gates.push(command)
       return gate(project, command)
@@ -156,6 +159,7 @@ await test("a run's agent ends it silent: recorded quiet, its own Thread archive
   assert.match(world.starts[0]!.text, /call automation_run\. result: decision silent if nothing needs the person/, "the run's message says how to end it")
   const answered = await world.tool.act({ kind: "agent", session: conversation }, { action: "result", decision: "silent", outcome: "no-findings", title: "Nothing left behind today", summary: "No loose ends; nothing to do until the next run." })
   assert.deepEqual("outcome" in answered && answered.outcome, "reported")
+  assert.match("next" in answered ? String(answered.next) : "", /required goal status/)
   const settled = await end(world, run, "")
   assert.equal(settled.status, "completed")
   assert.equal(settled.report?.decision, "silent")
@@ -166,6 +170,79 @@ await test("a run's agent ends it silent: recorded quiet, its own Thread archive
   assert.equal(view.local.failures, 0)
   assert.equal(view.week?.days.at(-1)?.quiet, 1, "the strip counts it quiet, not done")
   assert.equal(view.week?.days.at(-1)?.done, 0)
+})
+
+await test("a filed result cannot turn a blocked goal or an unanswered plan approval into a success", async () => {
+  const folder = await project([{ id: "report", name: "Report", prompt: brief, limits: { timeoutMin: 15 } }])
+  let stops = 0
+  const world = makeWorld(join(scratch, "blocked"), [folder], {
+    stop: async id => {
+      stops++
+      world.threads.set(id, { state: "ended", status: "failed", summary: "Interrupted." })
+      await world.automations.turnEnded(id)
+      return true
+    },
+  })
+  await turnOn(world, folder, "report")
+  for (const cause of ["goal", "approval"]) {
+    const run = await runOnce(world, folder, "report", cause)
+    const conversation = run.thread!.conversation
+    await world.automations.report(conversation, { decision: "silent", outcome: "no-findings", title: "No changes found today", summary: "The synthetic check found no new items." })
+    world.threads.set(conversation, cause === "goal"
+      ? { state: "ended", status: "blocked", summary: "The goal ran out of tokens." }
+      : { state: "working", awaiting: "plan approval" })
+    await world.automations.turnEnded(conversation)
+    if (cause === "approval") {
+      assert.equal(world.store.run(folder, "report", run.occurrence)?.status, "fired")
+      world.clock.now += 16 * MINUTE
+      await Promise.all([world.automations.tick(), world.automations.tick()])
+      assert.equal(stops, 1)
+    }
+    const result = world.store.run(folder, "report", run.occurrence)!
+    assert.equal(result.status, "failed")
+    assert.equal(result.result?.status, "blocked")
+    assert.match(result.why!, cause === "goal" ? /tokens/ : /waiting for plan approval/)
+    assert.equal(result.report, undefined)
+  }
+  assert.deepEqual(world.archived, [])
+})
+
+await test("a timeout follows the goal across turns but never stops a replacement after the scheduler yields", async () => {
+  const owner = { id: "run", status: "completed", goal: { step: "set" } } as const
+  const continuation = { id: "next", status: "dispatching", actor: { kind: "service", name: "goal" }, goal: { step: "continue" } } as const
+  assert.equal(automationStopTarget([owner], owner.id, true), null)
+  assert.equal(automationStopTarget([owner, continuation], owner.id, true), continuation.id)
+  assert.equal(automationStopTarget([owner, { ...continuation, joined: [{ id: "person", at: 1 }] }], owner.id, true), undefined)
+  for (const fresh of [false, true]) {
+    const folder = await project([{ id: "report", name: "Report", prompt: brief, thread: "standing", limits: { timeoutMin: 15 } }])
+    let replacement = false
+    let checks = 0
+    let stopRequest: string | undefined
+    let afterYield = false
+    const stopped: string[] = []
+    const world = makeWorld(join(scratch, "replacement-" + fresh), [folder], {
+      beforeRead: () => { queueMicrotask(() => { replacement = true }) },
+      stop: async (_, request) => {
+        checks++
+        stopRequest = request
+        afterYield = replacement
+        const next = fresh ? { ...owner, id: "new-run", status: "dispatching" as const } : { id: "person", status: "dispatching" as const }
+        const target = automationStopTarget([{ ...owner, id: request }, next], request, true)
+        if (target) stopped.push(target)
+        return target !== undefined
+      },
+    })
+    await turnOn(world, folder, "report")
+    const run = await runOnce(world, folder, "report", "first")
+    replacement = false
+    world.clock.now += 16 * MINUTE
+    await world.automations.tick()
+    assert.equal(checks, 1)
+    assert.equal(stopRequest, run.thread!.request)
+    assert.ok(afterYield)
+    assert.deepEqual(stopped, [])
+    assert.match(world.store.run(folder, "report", run.occurrence)!.why!, /stop is unconfirmed/)
+  }
 })
 
 await test("a run whose turn ends on its Fins goes on: not settled, archived or stopped until the turn they wake ends it", async () => {
@@ -778,6 +855,7 @@ await test("a run of the person's own automations is granted the Threads its gat
   const ports: AutomationStartPorts = { harnesses: () => ["claude"], modes: () => undefined, profile: async (id) => ({ id, label: id, available: true, transport: "sdk", models: [] }), reading: () => ({ chosen: {}, used: {}, policy: { rules: [] }, onRunOut: "continue" }), label: (id) => id }
   const input = { cwd: "/Users/someone/Chats", start: { access: "chat" as const }, title: "Loose ends", conversationId: "c-1", requestId: "r-1", text: "Do it.", grants: [ref(1)] }
   const goal = await planAutomationStart(ports, { ...input, tokenBudget: 150_000 })
+  assert.equal(goal.options.goalRequestId, input.requestId, "the request reserved for memory starts the goal")
   assert.deepEqual(goal.options.goalGrants, [ref(1)], "a budgeted run's goal message grants them")
   const plain = await planAutomationStart(ports, input)
   assert.deepEqual(plain.options.initialRequest?.grants, [ref(1)], "and a run's first message does")

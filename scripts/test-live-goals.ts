@@ -124,7 +124,7 @@ function goalHost(goals: GoalsCapability, turns: (text: string, index: number) =
       running = undefined
       owner.observe({ type: "live-session", session: state("ready") })
     },
-    start: (goal?: StartGoal, goalGrants?: string[]) => owner.start("test-provider", root, { conversationId: id, goal, ...(goalGrants && { goalGrants }) }),
+    start: (goal?: StartGoal, goalGrants?: string[], goalRequestId?: string) => owner.start("test-provider", root, { conversationId: id, goal, goalRequestId, ...(goalGrants && { goalGrants }) }),
     cleanup: async () => {
       await owner.stop()
       rmSync(root, { recursive: true, force: true })
@@ -281,16 +281,22 @@ async function aHarnessGoalByMessages() {
     return { text: "Working on the goal.", goal: { objective, status: "active", turns: 1, tokensUsed: 1200 } }
   }, { note: CONTROL_NOTE })
   try {
-    await host.start()
-    await host.owner.goal(host.id, { kind: "set", objective: OBJECTIVE })
+    const request = randomUUID()
+    await host.start({ objective: OBJECTIVE }, [], request)
     await waitFor(() => host.goal()?.pending === undefined, "the harness never confirmed its goal")
+    assert.equal(host.requests()[0]?.id, request)
     assert.deepEqual(host.sent, [`/goal ${OBJECTIVE}`])
     assert.equal(host.goal()?.by, "harness")
     assert.equal(host.goal()?.tokensUsed, 1200)
 
-    await host.owner.goal(host.id, { kind: "set", objective: "Ship the parser" })
+    const next = randomUUID()
+    await host.owner.goal(host.id, { kind: "set", objective: "Ship the parser" }, undefined, undefined, { requestId: next, grants: ["thread:test-provider:next"] })
     await waitFor(() => host.goal()?.objective === "Ship the parser" && !host.goal()?.pending, "the replacement goal never settled")
     assert.deepEqual(host.sent.slice(1), ["/goal clear", "/goal Ship the parser"], "Grok clears an unfinished goal before taking a new one")
+    assert.notEqual(host.requests()[1]?.id, next, "the preceding clear has its own identity")
+    assert.equal(host.requests()[1]?.grants, undefined)
+    assert.equal(host.requests()[2]?.id, next)
+    assert.deepEqual(host.requests()[2]?.grants, ["thread:test-provider:next"])
     assert.equal(host.goal()?.status, "active", "the clear before the new goal didn't drop it")
 
     await host.owner.goal(host.id, { kind: "pause" })
@@ -441,7 +447,9 @@ async function stopCannotFollowTheNextTurn(mode: "legacy" | "guarded" | "queued"
 async function aConversationStartsWithAGoal() {
   const host = goalHost(MAKO, () => ({ text: "Done.\nGoal: complete — the parser tests pass" }))
   try {
-    await host.start({ objective: OBJECTIVE, tokenBudget: 80_000 }, ["thread:test-provider:other-session"])
+    const request = randomUUID()
+    await host.start({ objective: OBJECTIVE, tokenBudget: 80_000 }, ["thread:test-provider:other-session"], request)
+    assert.equal(host.requests()[0]?.id, request, "the goal must use the request that owns automation memory")
     await waitFor(() => host.goal()?.status === "complete", "the goal a conversation started with never ran")
     assert.deepEqual(host.requests()[0]?.grants, ["thread:test-provider:other-session"], "what the start grants, its goal's message carries, as a first message would")
     assert.equal(host.goal()?.tokenBudget, 80_000, "a goal a conversation starts with keeps its budget")

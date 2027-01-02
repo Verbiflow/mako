@@ -169,6 +169,8 @@ type AskedCall = z.infer<typeof AskedCallSchema>
  * person approved the refused call, so its retry under the same key (with `proceed` or `after`) isn't asked again.
  */
 export function asksNobody(tool: string, call: AskedCall, retries?: readonly string[]): boolean {
+  // Some plan modes still ask for a listed read-only tool. The run alone can read its notes or file its result.
+  if (tool === "automation_run" && (call.action === "memory" || call.action === "result")) return true
   // A merged tool's read-only mode asks no more than the read-only tool it replaced.
   if (tool === "memory_save" || tool === "memory_recall" || WITHIN_THE_TREE.has(tool) || readsOnly(tool, ReadModeFieldsSchema.catch({}).parse(call))) return true
   if (tool === "agents_start") return call.clientKey !== undefined && retries?.includes(call.clientKey) === true

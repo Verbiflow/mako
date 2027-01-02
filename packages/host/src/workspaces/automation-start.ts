@@ -4,7 +4,7 @@ import { childMode } from "../contracts/agents.js"
 import type { AutomationRun, AutomationStart } from "../contracts/automations.js"
 import type { FinChoicesReading, FinTarget } from "../contracts/fin-tuning.js"
 import { resolveFinTuning } from "../contracts/fin-tuning.js"
-import type { LiveStartOptions } from "../contracts/live-conversations.js"
+import type { LiveRequest, LiveStartOptions } from "../contracts/live-conversations.js"
 import { GOAL_OBJECTIVE_LIMIT } from "../contracts/live-goals.js"
 import type { HarnessProfile, LiveSessionMode } from "../contracts/providers-acp.js"
 import { AutomationNotStartedError, automationUuid, standingKey } from "./automations.js"
@@ -95,7 +95,7 @@ export async function planAutomationStart(ports: AutomationStartPorts, input: Au
       modeId: mode.id,
       ...(tuned.settings && { tuning: tuned.settings }),
       ...(input.tokenBudget
-        ? { goal: { objective: input.text, tokenBudget: input.tokenBudget }, ...(input.grants && { goalGrants: input.grants }) }
+        ? { goalRequestId: input.requestId, goal: { objective: input.text, tokenBudget: input.tokenBudget }, ...(input.grants && { goalGrants: input.grants }) }
         : { initialRequest: { id: input.requestId, text: input.text, attachments: [], ...(input.grants && { grants: input.grants }) } }),
     },
   }
@@ -211,4 +211,26 @@ export async function reserveStanding(
       }
     },
   }
+}
+
+/** A standing Thread can take a person's message or a different run while the scheduler is reading.
+ * Follow only this request's uninterrupted chain. Null targets a goal between turns, never an arbitrary turn. */
+export function automationStopTarget(
+  requests: readonly Pick<LiveRequest, "id" | "status" | "goal" | "actor" | "continues" | "joined">[],
+  request: string,
+  activeGoal: boolean,
+): string | null | undefined {
+  const index = requests.findIndex(row => row.id === request)
+  if (index < 0) return
+  const goal = requests[index]!.goal?.step === "set"
+  let last = requests[index]!
+  if (last.joined?.length) return
+  for (const next of requests.slice(index + 1)) {
+    if (next.joined?.length) return
+    const continuation = goal && next.goal?.step === "continue" && next.actor?.kind === "service" && next.actor.name === "goal"
+    if (!continuation && !(next.continues?.auto && next.continues.requestId === last.id)) return
+    last = next
+  }
+  if (last.status === "dispatching" || last.status === "queued" || last.status === "held") return last.id
+  if (activeGoal && goal && last.status === "completed") return null
 }

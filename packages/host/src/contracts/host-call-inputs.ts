@@ -3943,6 +3943,7 @@ const inputs = {
           .object({ objective: z.string(), tokenBudget: z.number().optional() })
           .optional(),
         goalGrants: z.array(z.string()).optional(),
+        goalRequestId: z.string().optional(),
         review: z
           .union([
             z.object({ kind: z.literal("changes") }),

@@ -121,7 +121,7 @@ export interface AutomationLaunch {
 
 /** How a run's Thread stands, as the host holds it. */
 export type AutomationThreadReading =
-  | { state: "working" }
+  | { state: "working"; awaiting?: "plan approval" | "approval" | "an answer" }
   /**
    * Its turn ended on what wakes it again (`on`): its Fins at work, a wait it armed, their reports on the way. The run
    * goes on, and its timeout, a cap on a turn at work, doesn't stop a Thread that waits; the wait's own horizon ends it.
@@ -202,7 +202,7 @@ export interface AutomationsDeps {
   externalTurn?(owner: string, key: string): { conversation: string; request: string } | undefined
   activeRequest?(conversation: string, session: string): string | null
   threadOf(conversation: string, request: string, exact?: boolean): AutomationThreadReading
-  stopThread(conversation: string, request?: string): Promise<void>
+  stopThread(conversation: string, request: string, follow?: "continuations"): Promise<boolean | void>
   runGate(project: string, command: string, timeoutMs: number): Promise<GateOutcome>
   /** The project's HEAD, its branch and the commit's subject; undefined outside a repository. */
   head(project: string): Promise<{ head: string; branch?: string; subject?: string } | undefined>
@@ -359,6 +359,8 @@ export class Automations {
   readonly #files = new Map<string, Cached>()
   /** One change at a time per automation, so two triggers never both pass the overlap check. */
   readonly #turns = new Map<string, Promise<unknown>>()
+  /** Cancel can deliver the interrupted turn before it returns. Keep its reason and send only one stop. */
+  readonly #timingOut = new Set<string>()
   #stopScheduler: (() => void) | undefined
   #started: Promise<void> | undefined
   /** What this Mac kept is read and the schedule started: `start` waits on nothing more. */
@@ -1549,17 +1551,18 @@ export class Automations {
     return this.#deps.outputs.read(series, revision)
   }
 
-  async #settle(run: AutomationRun): Promise<void> {
-    const reading = this.#deps.threadOf(run.thread!.conversation, run.thread!.request, !!run.external)
+  async #settle(run: AutomationRun, timeout?: Extract<AutomationThreadReading, { state: "ended" }>): Promise<void> {
+    if (!timeout && this.#timingOut.has(run.thread!.request)) return
+    const reading = timeout ?? this.#deps.threadOf(run.thread!.conversation, run.thread!.request, !!run.external)
     if (reading.state !== "ended") return
     await this.#inTurn(run.project, run.automation, async () => {
       const now = this.#deps.store.run(run.project, run.automation, run.occurrence)
-      if (now?.status !== "fired") return
+      if (now?.status !== "fired" || now.thread?.request !== run.thread!.request || now.thread.conversation !== run.thread!.conversation) return
       if (now.external && reading.cancelled) {
         await this.#record({ ...now, status: "skipped", endedAt: this.#now(), why: "The Fin stopped." })
         return
       }
-      const failed = reading.status === "failed"
+      const failed = reading.status === "failed" || reading.status === "blocked"
       const thread = now.thread!
       const usage = this.#deps.usageOf?.(thread.conversation, thread.request)
       const quiet = !failed && now.report?.decision === "silent"
@@ -1846,17 +1849,34 @@ export class Automations {
         })
         continue
       }
-      const unconfirmed = reading.state === "unknown" && (run.to?.fin || this.#deps.store.standingRun(run.thread.conversation, run.thread.request))
-      if (!unconfirmed) await this.#deps.stopThread(run.thread.conversation).catch((error: Error) => hostWarn("automations", "a run past its time couldn't be stopped", { conversation: run.thread?.conversation, error: error.message }))
-      const why = !unconfirmed ? `Stopped after ${Math.round(timeoutMs / 60_000)} minutes, its limit.`
-        : run.to?.fin ? "The Fin's outcome is unknown. It may still run." : "The standing Thread never confirmed this run."
-      await this.#inTurn(run.project, run.automation, async () => {
-        const current = this.#deps.store.run(run.project, run.automation, run.occurrence)
-        if (current?.status !== "fired") return
-        await this.#record({ ...current, status: "failed", endedAt: now, why, result: { status: "failed", summary: why } })
-        await this.#failed(run.project, run.automation, why)
-      })
-      await this.#dequeue(run.project, run.automation)
+      const { conversation, request } = run.thread
+      const current = this.#deps.store.run(run.project, run.automation, run.occurrence)
+      if (this.#timingOut.has(request) || current?.status !== "fired" || current.thread?.request !== request || current.thread.conversation !== conversation) continue
+      // Looking up the definition yielded. A move, another turn or an ending can have changed the target.
+      const latest = this.#deps.threadOf(conversation, request)
+      if (latest.state === "waiting") continue
+      if (latest.state === "ended") {
+        await this.#settle(current)
+        continue
+      }
+      this.#timingOut.add(request)
+      try {
+        const stopped = latest.state === "working" && await this.#deps.stopThread(conversation, request, "continuations").catch((error: Error) => {
+          hostWarn("automations", "a run past its time couldn't be stopped", { conversation, error: error.message })
+          return false
+        })
+        const awaiting = latest.state === "working" && latest.awaiting
+        const minutes = Math.round(timeoutMs / 60_000)
+        const duration = minutes === 1 ? "1 minute" : `${minutes} minutes`
+        const why = latest.state === "unknown" && this.#deps.store.standingRun(conversation, request) ? "The standing Thread never confirmed this run."
+          : latest.state === "unknown" && run.to?.fin ? "The Fin's outcome is unknown. It may still run."
+          : !stopped ? "The run reached its time limit. Its stop is unconfirmed and it may still be running."
+          : awaiting ? `Timed out after ${duration} while waiting for ${awaiting}.`
+          : `Stopped after ${duration}, its limit.`
+        await this.#settle(current, { state: "ended", status: stopped && awaiting ? "blocked" : "failed", summary: why })
+      } finally {
+        this.#timingOut.delete(request)
+      }
     }
   }
 
