@@ -43,6 +43,8 @@ export interface PagedRows {
   read(table: PagedTable, row: number): string | undefined
   /** Request `id`'s row in `requests` as the request it holds now, as JSON; undefined when there is none. */
   readRequest(id: string): string | undefined
+  /** Ordered history rows for one synchronous comparison slice. */
+  baseRange?(ids: readonly number[]): Iterable<unknown>
   close?(): void
 }
 
@@ -70,6 +72,7 @@ interface TemporaryRows {
   read: StatementSync
 }
 
+const ComparisonRowSchema = z.lazy(() => z.object({ id: z.number().int().nonnegative(), value: z.string() }))
 const TemporaryRowSchema = z.lazy(() => z.object({ value: z.string() }))
 
 /** What every entry a pager pages holds while it is paged (`EntryPager.token`). */
@@ -140,17 +143,51 @@ export function pagedOf<Value extends Pageable>(value: Value): Value | undefined
   return paged && isPaged(paged) ? paged as Value : undefined
 }
 
-/**
- * Whether paged entry `paged` says what `entry` says, reading its row: the
- * row's text when `entry` serialises to it, as one read again by the same
- * decoder does, else field by field.
- */
-export function pagedEqual(paged: Entry, entry: Entry): boolean {
-  const source = sourceOf(paged)
-  if (!source) return isDeepStrictEqual(paged, entry)
-  const text = source.pager.text(source)
-  if (text === JSON.stringify(entry)) return true
-  return isDeepStrictEqual(paged, entry)
+/** Keep the common dense scan sequential. Skip gaps rather than reading unrequested, possibly huge rows. */
+export function comparisonRows(db: DatabaseSync, table: "entries" | "base_entries", ids: readonly number[]) {
+  const first = ids[0]
+  const last = ids[ids.length - 1]
+  if (last - first + 1 === ids.length)
+    return db.prepare(`SELECT id, value FROM ${table} WHERE id BETWEEN ? AND ? ORDER BY id`).iterate(first, last)
+  return db.prepare(`SELECT id, value FROM ${table} WHERE id IN (SELECT value FROM json_each(?)) ORDER BY id`).iterate(JSON.stringify(ids))
+}
+
+/** Compare consecutive saved rows under one SQLite read lock. Never hold the cursor across a yield. */
+export function comparePagedRun(previous: readonly Entry[], next: Entry[], start: number, until: number,
+  reuse: (index: number) => void): number {
+  const first = sourceOf(previous[start])
+  if (first?.table !== "base") return start
+  // Bound the list of keys. SQLite steps one row at a time, even for large tool outputs.
+  const end = Math.min(previous.length, next.length, start + 256)
+  const ids: number[] = []
+  for (let index = start; index < end; index++) {
+    if (previous[index] === next[index]) continue
+    const other = sourceOf(previous[index])
+    if (!other) continue
+    if (other.table !== "base" || other.pager !== first.pager || other.temporary !== first.temporary ||
+        other.row !== first.row + index - start) break
+    ids.push(other.row)
+  }
+  if (ids.length < 2) return start
+  const rows = first.pager.baseRange(first.temporary, ids)
+  if (!rows) return start
+  let index = start
+  let position = 0
+  // A missing or unexpected row leaves that index to the ordinary getters.
+  for (const stored of rows) {
+    const row = ComparisonRowSchema.safeParse(stored).data
+    if (!row || row.id !== ids[position++]) break
+    const at = start + row.id - first.row
+    while (index < at) {
+      if (previous[index] !== next[index] && isDeepStrictEqual(previous[index], next[index])) reuse(index)
+      index++
+      if (performance.now() >= until) return index
+    }
+    if (first.pager.equalFromRow(previous[index], next[index], row.value)) reuse(index)
+    index++
+    if (performance.now() >= until) break
+  }
+  return index
 }
 
 /** How long `readBack` reads before it lets other work run. */
@@ -198,6 +235,7 @@ export class EntryPager {
    * could never be collected, and the journal, its connection and this cache stayed for the host's life (`release`).
    */
   private readonly cache = new Map<Pageable, { value: RowEntry | RowRequest; chars: number }>()
+  private comparing?: { entry: Entry; text: string; parsed?: RowEntry | RowRequest }
   private cachedChars = 0
   private rowsSource: PagedRows
   /** Resolves `freed` once the journal closed and none of its paged entries is left. */
@@ -392,8 +430,25 @@ export class EntryPager {
     released()
   }
 
+  baseRange(temporary: TemporaryRows | undefined, ids: readonly number[]): Iterable<unknown> | undefined {
+    if (temporary && temporary === this.temporary) {
+      return comparisonRows(temporary.db, "entries", ids)
+    }
+    return this.rowsSource.baseRange?.(ids)
+  }
+
+  /** Use the entry's real fields, including local writes, with the cursor supplying any getter reads. */
+  equalFromRow(paged: Entry, entry: Entry, text: string): boolean {
+    this.comparing = { entry: paged, text }
+    try {
+      return isDeepStrictEqual(paged, entry)
+    } finally {
+      this.comparing = undefined
+    }
+  }
+
   /** The row `source` names, as JSON. */
-  text(source: Source): string {
+  private text(source: Source): string {
     const text = source.table === "requests"
       ? this.rowsSource.readRequest(source.row)
       : source.temporary && source.temporary === this.temporary
@@ -430,12 +485,19 @@ export class EntryPager {
       this.cache.set(paged, hit)
       return hit.value
     }
+    const comparing = this.comparing?.entry === paged ? this.comparing : undefined
+    if (comparing?.parsed) return comparing.parsed
     const source = sourceOf(paged)
     if (!source) throw new Error("This entry is not paged")
-    const text = this.text(source)
+    const text = comparing?.text ?? this.text(source)
     const json = JSON.parse(text)
     const parsed = source.table === "requests" ? sameRequest(paged, RowRequestSchema.parse(json)) : sameEntry(paged, RowEntrySchema.parse(json))
     if (!parsed) throw new Error(`Mako's journal row ${source.row} of ${source.table} holds another entry than the one paged from it`)
+    // A scan should neither fill the window cache nor evict a page it might still need.
+    if (comparing) {
+      comparing.parsed = parsed
+      return parsed
+    }
     // Closed: read straight from the rows, holding nothing that would keep the entry from being collected.
     if (this.released) return parsed
     this.cache.set(paged, { value: parsed, chars: text.length })

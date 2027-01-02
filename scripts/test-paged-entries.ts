@@ -12,7 +12,8 @@ import { LiveConversations } from "@mako/host/conversations/live-conversations"
 import { LiveHistoryReader } from "@mako/host/conversations/live-history-reader"
 import { LiveJournal } from "@mako/host/conversations/live-journal"
 import { WARM_CHARS } from "@mako/host/conversations/live-records"
-import { isPaged, pagedWeight, textStartsWith } from "@mako/host/conversations/paged-entries"
+import { sharedEntries } from "@mako/host/conversations/shared-entries"
+import { EntryPager, isPaged, pagedWeight, textStartsWith } from "@mako/host/conversations/paged-entries"
 import { ContentWeights } from "@mako/host/contracts/residency"
 import type { LiveRequest, LiveSnapshot } from "@mako/host/contracts/live-conversations"
 import type { LiveSessionState } from "@mako/host/contracts/providers-acp"
@@ -135,6 +136,43 @@ async function verifyPagedEntries(root: string) {
     reopened.close()
   }
 
+  // A refresh can skip short entries and unchanged references. An interrupted scan must resume at the missing
+  // row using ordinary getters, and never substitute the saved JSON for an entry that has since been edited.
+  {
+    const warm = Array.from({ length: 12 }, (_, i) => ({ type: "text" as const, id: String(i), text: i === 2 ? "short" : long(String(i)) }))
+    const rows = warm.map(entry => JSON.stringify(entry))
+    const reads: number[] = []
+    let scans = 0
+    let active = false
+    const pager = new EntryPager({
+      read: (_, row) => { reads.push(row); return rows[row] },
+      readRequest: () => undefined,
+      *baseRange(ids) {
+        scans++
+        active = true
+        try {
+          for (const id of ids) if (id !== 6) yield { id, value: rows[id] }
+        } finally {
+          active = false
+        }
+      },
+    })
+    const previous = warm.map((entry, i) => pager.page(entry, "base", i))
+    const next: Entry[] = structuredClone(warm)
+    next[1] = previous[1]!
+    next[3] = { ...warm[3]!, text: warm[3]!.text.slice(0, -1) + "!" }
+    next[4] = { text: warm[4]!.text, id: "4", type: "text" }
+    const overridden = previous[5]!
+    if (overridden.type === "text") overridden.text = "changed locally"
+    Object.defineProperty(next[8]!, "extra", { enumerable: true, value: undefined })
+    const result = await sharedEntries(previous, next)
+    assert.ok(scans >= 2 && !active)
+    assert.deepEqual(reads, [6])
+    for (const [i, entry] of result.entries()) assert.equal(entry, [3, 5, 8].includes(i) ? next[i] : previous[i])
+    pager.detachFrom("base", 0)
+    assert.deepEqual(result, next)
+  }
+
   // A history's entries are paged once their row holds them, and a closed journal's paged entries still read.
   {
     const id = randomUUID()
@@ -147,10 +185,12 @@ async function verifyPagedEntries(root: string) {
     }
     const snapshot = snapshotOf(id, [], page)
     journal.commit(snapshot)
+    const fresh = structuredClone(page.entries)
     const warm = JSON.stringify(page.entries)
     journal.pageBase(page.entries, 0, page.entries.length, Infinity)
     assert.ok(page.entries.every(isPaged), "every entry the rows hold is paged")
     journal.close()
+    assert.ok((await sharedEntries(page.entries, fresh)).every((entry, i) => entry === page.entries[i]))
     assert.equal(JSON.stringify(page.entries), warm, "a closed journal's paged entries read through a connection of their own")
   }
 
@@ -172,6 +212,7 @@ async function verifyPagedEntries(root: string) {
     journal.pageBase(base.entries, 0, base.entries.length, Infinity)
     assert.ok(base.entries.every(isPaged))
     const paged = [...base.entries]
+    assert.ok((await sharedEntries(paged, original)).every((entry, i) => entry === paged[i]))
     journal.pageBase(base.entries, 0, base.entries.length, Infinity)
     assert.ok(base.entries.every((entry, index) => entry === paged[index]), "a second sweep keeps the existing pages")
     if (next === "turn") {
@@ -191,6 +232,7 @@ async function verifyPagedEntries(root: string) {
       await check.close()
     }
     void journal.close()
+    assert.ok((await sharedEntries(paged, original)).every((entry, i) => entry === paged[i]))
     assert.deepEqual(base.entries, original, "including the old values of changed and removed rows")
   }
 
