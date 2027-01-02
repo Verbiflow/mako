@@ -2581,7 +2581,7 @@ export class ThreadWorktreeService {
     const approval = authorization && "heads" in authorization ? authorization : undefined
     const checkPolicy = authorization && "checkPolicy" in authorization ? authorization.checkPolicy : undefined
     const { attached, receipts, checkout, home, together } = await this.made(path)
-    // A repository whose state the account holds whole (a cold Thread's, `cold-worktrees.ts`) goes even with work in it.
+    // A repository whose state the account holds whole (a legacy checkpoint) goes even with work in it.
     if (checkpoints && (retirement !== "finished" || together.some((worktree) => !checkpoints.has(worktree.path))))
       throw new Error("Every repository of a checkout leaving with checkpoints needs its own; this checkout was kept.")
     if (await retirementPending(checkout) || this.sources.retiredAt(checkout))

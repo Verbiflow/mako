@@ -6,15 +6,12 @@ import { existsSync } from "node:fs"
 import { copyFile, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, stat, symlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { setImmediate as nextTurn } from "node:timers/promises"
 import { Git } from "@mako/git"
 import type { MoveCheckpoint } from "@mako/protocol/moves"
 import { ThreadIdSchema } from "@mako/host/contracts/thread-identity"
 import { PROJECT_CHECKOUT_FILE, projectCheckoutText, worktreeCheckout } from "@mako/host/contracts/thread-worktrees"
-import { WorktreeHold } from "@mako/host/workspaces/worktree-hold"
-import { ColdWorktrees, type ColdAccount } from "@mako/host/workspaces/cold-worktrees"
+import { retireFixture, ColdWorktrees, type ColdAccount } from "./lib/cold-worktrees.ts"
 import { verifyColdRepository } from "@mako/host/workspaces/cold-worktree-checkpoint"
-import { MoveCheckpointError } from "@mako/host/workspaces/move-checkpoint"
 import { ThreadWorktreeService } from "@mako/host/workspaces/thread-worktrees"
 import { AgentsWorld } from "./lib/agents-world.ts"
 
@@ -62,166 +59,6 @@ class FakeAccount implements ColdAccount {
   }
 }
 
-/** An automatic pass should leave time for live work even when no checkout goes. */
-async function backgroundPass() {
-  const project = join(root, "project")
-  const scratch = join(root, "bundles")
-  const worktrees = join(root, "many")
-  const now = Date.now()
-  const folders = Array.from({ length: 24 }, (_, index) => join(worktrees, String(index)))
-  const age = new Map<string, number>()
-  const rows = folders.flatMap((folder, index) => {
-    const thread = ThreadIdSchema.parse(randomUUID())
-    age.set(thread, now - 10 * DAY + index)
-    return ["front", "back"].map(slot => ({
-      thread, project, repoRoot: join(project, slot), path: join(folder, slot),
-      branch: "topic", base: "a".repeat(40), createdAt: now - 11 * DAY,
-    }))
-  }).reverse()
-  for (const row of rows) await mkdir(row.path, { recursive: true })
-  const account = new FakeAccount()
-  const unrelated = Array.from({ length: 1024 }, (_, i) => join(root, "other", String(i)))
-  let hot = true, quiet = 0, labels = 0, registries = 0, scans = 0
-  const probes: string[] = [], captures: string[] = []
-  const cold = new ColdWorktrees({
-    root: worktrees, scratch, account: () => account,
-    worktrees: () => { registries++; return rows },
-    settings: async () => ({ days: 7, kept: [], finishedFins: true }),
-    leadsOpenFins: () => false,
-    quietAt: thread => { quiet++; return hot ? now : age.get(thread) },
-    title: () => { labels++; return "Fixture" },
-    openFiles: async () => {
-      scans++
-      // The first checkout has an open descendant. Another opens between preview and capture.
-      return [...unrelated, join(folders[0]!, "front", "file"), ...(scans >= 3 ? [folders[16]!] : [])]
-    },
-    using: async path => { probes.push(path); return folders.indexOf(path) < 16 ? ["busy"] : [] },
-    capture: async row => { captures.push(row.path); throw new Error("Too large") },
-    retire: async () => assert.fail("no capture succeeded"),
-  })
-  const turn = nextTurn().then(() => quiet)
-  const pass = cold.run()
-  assert.equal(cold.run(), pass)
-  assert.equal(await pass, 0)
-  assert.ok(await turn < folders.length, "a live callback runs before the hot scan finishes")
-  assert.equal(quiet, folders.length, "one age lookup per checkout across both repositories")
-  assert.equal(scans, 0)
-  hot = false
-  assert.equal(await cold.run(), 0)
-  assert.equal(registries, 2, "one registry snapshot per preliminary pass")
-  assert.equal(scans, 1)
-  assert.deepEqual(probes, folders.slice(1, 16), "the open and busy oldest checkouts exhaust the probe budget")
-  assert.equal(await cold.run(), 0)
-  assert.equal(scans, 6, "a new preview and four independent checks before capture")
-  assert.deepEqual(captures, folders.slice(17, 20).map(folder => join(folder, "back")), "the next four get a turn and a newly open checkout stays")
-  assert.deepEqual(await readdir(scratch), [])
-  assert.equal(labels, 0)
-  const items = await cold.items()
-  assert.equal(items.length, folders.length, "explicit review still checks every checkout")
-  assert.equal(items.filter(item => item.class === "now").length, 7)
-}
-
-/** A dependency is cheap to detect and can change while another checkout is captured. */
-async function mixedPass() {
-  const area = join(root, "mixed")
-  const retries = join(root, "mixed-retries.json")
-  const paths = Array.from({ length: 24 }, (_, i) => join(area, String(i)))
-  const rows = paths.map(path => ({
-    path, thread: ThreadIdSchema.parse(randomUUID()), repoRoot: area, project: area,
-    base: "a".repeat(40), branch: "topic", createdAt: 1,
-  }))
-  for (const path of paths) await mkdir(path, { recursive: true })
-  const dependencies = new Set(paths.slice(0, 12))
-  const captured: string[] = [], retired: string[] = []
-  const commit = "a".repeat(40)
-  const checks: object[] = []
-  let probes = 0
-  const cold = new ColdWorktrees({
-    root: area, retries, scratch: join(root, "mixed-scratch"), now: () => 10 * DAY,
-    checked: result => checks.push(result),
-    worktrees: () => rows.filter(row => !retired.includes(row.path)), settings: async () => ({ days: 7, kept: [] }),
-    quietAt: () => 1, leadsOpenFins: () => false, title: () => undefined,
-    using: async () => [], openFiles: async () => { probes++; return [] },
-    account: () => ({ unavailable: async () => undefined, send: async () => {}, heldBytes: async () => 1 }),
-    checkDependency: path => {
-      if (dependencies.has(path)) throw new WorktreeHold("dependency")
-    },
-    capture: async ({ path }) => {
-      captured.push(path)
-      if (path === paths[16]) dependencies.add(path)
-      if (path === paths[17]) throw new WorktreeHold("ignored-entry")
-      return {
-        checkpoint: { version: 1, sha256: "a".repeat(64), bytes: 1, head: commit, index: commit, work: commit },
-        file: path, leftOut: { entries: [], count: 0 },
-        verify: async () => { if (path === paths[18]) throw new WorktreeHold("verification") },
-      }
-    },
-    retire: async path => {
-      if (path === paths[19]) throw new WorktreeHold("checkout-guard")
-      retired.push(path)
-    },
-  })
-  assert.equal(await cold.run(), 4, "twelve dependencies used to leave no capture slots for the four eligible checkouts")
-  assert.deepEqual(retired, paths.slice(12, 16))
-  assert.equal(probes, 9, "one preview plus two fresh checks per eligible checkout")
-  assert.equal(await cold.run(), 0)
-  assert.deepEqual(captured, paths.slice(12, 20))
-  assert.deepEqual(retired, paths.slice(12, 16), "a dependency added during capture still prevents retirement")
-  const saved = await readFile(retries, "utf8")
-  for (const reason of ["dependency", "ignored-entry", "verification", "checkout-guard"])
-    assert.ok(saved.includes(`"reason":"${reason}"`), reason)
-  assert.equal(await cold.run(), 4, "finish the round before trying the oldest again")
-  assert.deepEqual(retired, [...paths.slice(12, 16), ...paths.slice(20)])
-  dependencies.delete(paths[3]!)
-  assert.equal(await cold.run(), 1, "a released dependency gets a turn without waiting out a failed capture")
-  assert.deepEqual(retired, [...paths.slice(12, 16), ...paths.slice(20), paths[3]])
-  assert.deepEqual(captured, [...paths.slice(12), paths[3]])
-  assert.deepEqual(checks, [
-    { at: 10 * DAY, unconfirmed: 0, retired: 4, held: 12, deferred: 0 },
-    { at: 10 * DAY, unconfirmed: 0, retired: 0, held: 4, deferred: 0 },
-    { at: 10 * DAY, unconfirmed: 0, retired: 4, held: 0, deferred: 4 },
-    { at: 10 * DAY, unconfirmed: 0, retired: 1, held: 11, deferred: 4 },
-  ], "only completed removals count and no footprint estimate is reported as recovered space")
-}
-
-async function repeatedBlockers() {
-  const area = join(root, "retry")
-  const rows = Array.from({ length: 4 }, (_, index) => ({
-    path: join(area, String(index)), thread: ThreadIdSchema.parse(randomUUID()),
-    repoRoot: area, project: area, base: "a".repeat(40), branch: "topic", createdAt: 1,
-  }))
-  for (const row of rows) await mkdir(row.path, { recursive: true })
-  const account = new FakeAccount()
-  let now = DAY * 10, attempts = 0, scans = 0
-  const cold = new ColdWorktrees({
-    root: area, scratch: join(root, "retry-scratch"), now: () => now,
-    worktrees: () => rows, settings: async () => ({ days: 7, kept: [] }),
-    leadsOpenFins: () => false, quietAt: () => 1,
-    title: () => undefined, using: async () => [], account: () => account,
-    openFiles: async () => { scans++; return [] },
-    capture: async row => {
-      attempts++
-      throw new MoveCheckpointError(row.path === rows[0]?.path ? "too-large" : "conflicts", "private detail")
-    },
-    retire: async () => assert.fail("blocked capture cannot retire"),
-  })
-  for (let hour = 0; hour < 24; hour++) {
-    await cold.run()
-    now += DAY / 24
-  }
-  assert.equal(attempts, 20, "four blocked checkouts run only at hours 0, 1, 3, 7 and 15")
-  assert.equal(scans, 25, "deferred candidates need no open-file scan")
-  rows[0]!.thread = ThreadIdSchema.parse(randomUUID())
-  await cold.run()
-  assert.equal(attempts, 21, "a different owner gets an immediate check")
-  const items = await cold.items()
-  assert.equal(items.length, 4)
-  const reasons = await cold.reclaim(items)
-  assert.equal(attempts, 25, "manual checks bypass the delay")
-  assert.equal(account.sent, 0)
-  for (const reason of reasons.values()) assert.doesNotMatch(String(reason), /private detail/)
-}
-
 async function projectCheckout() {
   const project = join(root, "group"), checkouts = join(root, "group-worktrees"), checkout = join(checkouts, "topic")
   const marker = join(checkout, PROJECT_CHECKOUT_FILE)
@@ -267,11 +104,11 @@ async function projectCheckout() {
     })
 
     const [item] = await cold.items()
-    assert.equal(item?.class, "now")
+    assert.equal(item?.class, "approve")
     assert.ok(item)
     const kept = async () => {
       assert.equal((await cold.items())[0]?.class, "keep")
-      assert.equal(await cold.run(), 0)
+      assert.equal(await retireFixture(cold), 0)
       assert.notEqual((await cold.reclaim([item])).get(item.id), true, "manual reclamation rechecks a stale preview")
       assert.equal(captures, 0)
       assert.equal(account.sent, 0)
@@ -285,7 +122,7 @@ async function projectCheckout() {
     await kept()
     assert.match((await cold.items())[0]!.reason, /Another Thread needs/)
     world.store.forgetRetiredWorktree(child)
-    assert.equal((await cold.items())[0]?.class, "now")
+    assert.equal((await cold.items())[0]?.class, "approve")
     keep = true
     await kept()
     keep = false
@@ -355,13 +192,13 @@ async function projectCheckout() {
     assert.deepEqual(world.store.retiredWorktrees(), [])
 
     account.afterSend = async () => { keep = true }
-    assert.equal(await cold.run(), 0)
+    assert.equal(await retireFixture(cold), 0)
     assert.equal(account.sent, 2, "Keep all during the first upload prevents the second")
     keep = false
     const during = async (change: () => Promise<void>, upload = 2) => {
       const before = account.sent
       account.afterSend = async () => { if (account.sent === before + upload) await change() }
-      assert.equal(await cold.run(), 0)
+      assert.equal(await retireFixture(cold), 0)
       assert.equal(account.sent, before + 2)
       assert.equal(world.store.worktrees().length, 2)
       assert.deepEqual(world.store.retiredWorktrees(), [])
@@ -413,14 +250,14 @@ async function projectCheckout() {
     assert.deepEqual(world.store.retiredWorktrees(), [])
     await writeFile(marker, lead)
     keepAtDelete = true
-    assert.equal(await cold.run(), 0)
+    assert.equal(await retireFixture(cold), 0)
     assert.ok(keep, "the setting changed after Git moved the repositories aside")
     assert.equal(await readFile(tracked, "utf8"), "unstaged again")
     assert.equal(await git.output(app, ["show", ":readme.md"]), "new stage")
     assert.deepEqual(world.store.retiredWorktrees(), [])
     keepAtDelete = false
     keep = false
-    assert.equal(await cold.run(), 1, "Mako's marker goes with the checkout whichever checkout it names")
+    assert.equal(await retireFixture(cold), 1, "Mako's marker goes with the checkout whichever checkout it names")
     assert.equal(existsSync(checkout), false)
     assert.equal((await service.restoreRetired(checkout))?.kind, "restored")
     assert.equal(await git.output(app, ["show", ":readme.md"]), "new stage")
@@ -433,56 +270,7 @@ async function projectCheckout() {
   }
 }
 
-/** A checkout that fails every time waits like a blocked one, and the wait outlives the host. */
-async function waitsOutliveRestarts() {
-  const area = join(root, "restart")
-  const retries = join(root, "restart-retries.json")
-  const rows = Array.from({ length: 4 }, (_, index) => ({
-    path: join(area, String(index)), thread: ThreadIdSchema.parse(randomUUID()),
-    repoRoot: area, project: area, base: "a".repeat(40), branch: "topic", createdAt: 1,
-  }))
-  for (const row of rows) await mkdir(row.path, { recursive: true })
-  const account = new FakeAccount()
-  let now = DAY * 10, attempts = 0
-  let unconfirmed = 0
-  const host = () => new ColdWorktrees({
-    checked: result => { unconfirmed += result.unconfirmed },
-    root: area, scratch: join(root, "restart-scratch"), now: () => now, retries,
-    worktrees: () => rows, settings: async () => ({ days: 7, kept: [] }),
-    leadsOpenFins: () => false, quietAt: () => 1,
-    title: () => undefined, using: async () => [], account: () => account, openFiles: async () => [],
-    capture: async () => {
-      attempts++
-      throw new Error("private detail")
-    },
-    retire: async () => assert.fail("a failed capture cannot retire"),
-  })
-  let cold = host()
-  for (let hour = 0; hour < 8; hour++) {
-    await cold.run()
-    now += DAY / 24
-  }
-  assert.equal(unconfirmed, attempts, "unexpected failures cannot be counted as safe holds")
-  assert.equal(attempts, 16, "four failing checkouts run only at hours 0, 1, 3 and 7, not every hour")
-  assert.doesNotMatch(await readFile(retries, "utf8"), /private detail/, "only the reason's slug is kept")
-  // Each restart used to forget the waits, so the same oldest failing checkouts took every turn again.
-  cold = host()
-  await cold.run()
-  assert.equal(attempts, 16, "a host started again keeps the waits")
-  now += DAY / 3
-  await cold.run()
-  assert.equal(attempts, 20, "and tries again once the longest is over")
-  await writeFile(retries, "{")
-  cold = host()
-  await cold.run()
-  assert.equal(attempts, 24, "an unreadable file is no wait")
-}
-
 try {
-  await mixedPass()
-  await backgroundPass()
-  await repeatedBlockers()
-  await waitsOutliveRestarts()
   await projectCheckout()
   const project = join(root, "project"), remote = join(root, "remote.git"), worktree = join(root, "worktrees", "cold")
   await mkdir(project, { recursive: true })
@@ -547,12 +335,12 @@ try {
     open = []
     account.unavailableWhy = "Saved worktrees fill their space on this Mac."
     assert.equal(await item(), undefined, "with no room for checkpoints there's no cold tier to list")
-    const offPlan = { id: `cold:${worktree}`, store: "cold" as const, path: worktree, label: "Cold work", bytes: null, class: "now" as const, reason: "" }
+    const offPlan = { id: `cold:${worktree}`, store: "cold" as const, path: worktree, label: "Cold work", bytes: null, class: "approve" as const, reason: "" }
     assert.equal((await cold.reclaim([offPlan])).get(offPlan.id), account.unavailableWhy, "nor does anything go if asked")
     assert.equal(existsSync(join(worktree, "notes.md")), true)
     account.unavailableWhy = undefined
 
-    assert.equal(await cold.run(), 0, "an ignored install cannot be omitted from a retirement")
+    assert.equal(await retireFixture(cold), 0, "an ignored install cannot be omitted from a retirement")
     assert.match(String((await cold.reclaim([(await item())!])).get(offPlan.id)), /omit ignored files/)
     assert.equal(await readFile(join(worktree, "node_modules", "pkg", "index.js"), "utf8"), "module.exports = 1\n")
     await rm(join(worktree, "node_modules"), { recursive: true })
@@ -569,42 +357,16 @@ try {
     settings.finishedFins = true
     const sent = account.sent
     keepDuringCapture = true
-    assert.equal(await cold.run(), 0)
+    assert.equal(await retireFixture(cold), 0)
     assert.equal(account.sent, sent, "a keep during capture prevents upload")
     assert.equal(existsSync(worktree), true, "a keep during capture wins over its earlier preview")
     assert.equal((await item())?.class, "keep")
     keepDuringCapture = false
     settings.kept.length = 0
 
-    // The four oldest checkouts fail every capture. Later work must still get a turn.
-    const rows = Array.from({ length: 6 }, (_, index) => ({
-      ...world.store.worktrees()[0]!, path: join(root, "worktrees", String(index)),
-    }))
-    for (const row of rows) await mkdir(row.path)
-    const attempts: string[] = []
-    let looks = 0, clock = Date.now()
-    const rounds = new ColdWorktrees({
-      root: join(root, "worktrees"), now: () => clock, worktrees: () => rows, settings: async () => settings,
-      quietAt: () => quietAt, leadsOpenFins: () => false, title: () => undefined,
-      using: async () => [], openFiles: async () => { looks += 1; return [] }, account: () => account,
-      capture: async (row) => { attempts.push(row.path); throw new Error("Too large") },
-      retire: async () => assert.fail("cannot retire after a failed capture"),
-      scratch: join(root, "scratch"),
-    })
-    assert.equal(await rounds.run(), 0)
-    assert.equal(looks, 5, "one preview scan and a fresh scan before each capture")
-    assert.equal(attempts.length, 4)
-    assert.equal(await rounds.run(), 0)
-    assert.deepEqual(attempts, rows.map((row) => row.path))
-    await rounds.run()
-    assert.equal(attempts.length, 6, "a failed checkout waits an hour before its next try")
-    clock += 3_600_000
-    await rounds.run()
-    assert.deepEqual(attempts.slice(6), attempts.slice(0, 4), "failures are reconsidered next round")
-
     // It goes: captured, sent, confirmed, retired with its checkpoint on record.
-    assert.equal((await item())?.class, "now")
-    assert.equal(await cold.run(), 1)
+    assert.equal((await item())?.class, "approve")
+    assert.equal(await retireFixture(cold), 1)
     assert.equal(existsSync(worktree), false, "the checkout is gone")
     const [record] = world.store.retiredWorktrees()
     assert.ok(record?.checkpoint && account.kept.has(record.checkpoint.sha256), "kept on record with the checkpoint the account holds")

@@ -189,8 +189,10 @@ export function TidyStorageList({ report }: { report: TidyStorage }) {
     <section data-tidy-storage className="mb-4 min-w-0 text-label text-muted-foreground">
       {check ? (
         <div className="mb-3">
-          <p className="text-ui font-medium text-foreground">Automatic worktree check · {formatAgo(check.at)}</p>
-          <p>{check.retired} saved and removed · {check.held} kept · {check.deferred} deferred for retry{check.unconfirmed ? ` · ${check.unconfirmed} unconfirmed` : ""}</p>
+          <p className="text-ui font-medium text-foreground">Worktrees on this device · {formatAgo(report.at)}</p>
+          <p>Sampled {plural(check.sampled, "Thread")} · {check.quiet} quiet for at least 7 days · {check.recent} more recent · {check.unknown} unknown</p>
+          <p>{check.held} with known holds · {check.requested} with a Done request · {check.statusOnly} marked Done without a request</p>
+          <p>This review checks local activity only. It doesn’t remove files or verify cloud recovery.</p>
         </div>
       ) : null}
       {localScratchAvailable() ? <FinCheckouts key={report.at} report={report} /> : null}

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react"
 import type { SnapshotBudgetSettings } from "@mako/host/contracts/snapshot-budget"
 import type { StorageBudgetSettings } from "@mako/host/contracts/storage"
 import type { ThreadScratchSettings } from "@mako/host/contracts/thread-scratch"
-import type { SavedWorktree, WorktreeRetentionEdit, WorktreeRetentionReport, WorktreeRetentionSettings } from "@mako/host/contracts/thread-worktrees"
+import type { SavedWorktree, WorktreeRetentionEdit, WorktreeRetentionReport } from "@mako/host/contracts/thread-worktrees"
 import { Action, Field, ListCard, MendLine, Select, SettingRow, Toggle } from "@/components/ui/kit"
 import { mend, type Mend } from "@/lib/mend"
 import { formatBytes, formatRelative } from "@/lib/format"
@@ -23,7 +23,7 @@ export function LocalRetention({ days, onDays }: { days: number; onDays: (days: 
   return (
     <SettingRow
       title="Quiet period on this device"
-      description="After this many quiet days, Mako can save worktrees and remove Session records it can restore from your account. Active work and unsynced history stay here. Other devices keep their own settings."
+      description="After this many quiet days, you can review worktrees for removal. Mako can remove Session records it can restore from your account. Active work and unsynced history stay here. Other devices keep their own settings."
     >
       {custom ? (
         <form className="flex flex-wrap items-center gap-2" onSubmit={(event) => {
@@ -155,27 +155,10 @@ function scratchChoice(scratch: ThreadScratchSettings): (typeof SCRATCH_CHOICES)
   return (scratch.dataMode ?? "preview") === "remove" ? "remove" : "scratch"
 }
 
-/**
- * Every worktree that's done with, said as one choice: finished Fins' and archived Threads' are retired once clean,
- * pushed and quiet (on unless the person keeps them), and a finished Thread's checkout can go too.
- */
-const WORKTREE_CHOICES = [
-  { value: "keep", label: "Keep all", mode: "preview", finishedFins: false, description: "Nothing is removed by itself; What can go lists what could be." },
-  { value: "retire", label: "Retire Fins' and archived", mode: "preview", finishedFins: true, description: "After the quiet period above, Mako can remove clean, pushed worktrees of finished Fins and archived Threads. Installed packages and ignored files can keep a checkout here." },
-  { value: "checkout", label: "Also remove checkouts", mode: "checkout", finishedFins: true, description: "After the quiet period above, Mako can also remove clean, pushed checkouts of finished Threads. Their branches keep every commit." },
-] as const satisfies ReadonlyArray<{ value: string; label: string; mode: WorktreeRetentionSettings["mode"]; finishedFins: boolean; description: string }>
-
-function worktreeChoice(settings: WorktreeRetentionSettings): (typeof WORKTREE_CHOICES)[number]["value"] {
-  if (settings.mode === "checkout") return settings.mode
-  return settings.finishedFins === false ? "keep" : "retire"
-}
-
-/**
- * What Mako does with the worktrees of finished Threads, and with finished Fins' and archived Threads' (on unless the
- * person turns it off). While removal is on, each checkout it would take can be kept.
- */
+/** Only the owning host knows whether a preview setting was saved or defaulted. */
 function WorktreeRetention({ report, onSave, onBringBack }: { report: WorktreeRetentionReport; onSave: (edit: WorktreeRetentionEdit) => void; onBringBack: (path: string) => Promise<void> }) {
   const { settings } = report
+  const allowDone = report.doneAllowed ?? (settings.finishedFins !== false && settings.mode === "checkout")
   const [bringing, setBringing] = useState<string | null>(null)
   const bringBack = (path: string) => {
     setBringing(path)
@@ -184,19 +167,21 @@ function WorktreeRetention({ report, onSave, onBringBack }: { report: WorktreeRe
   const keeping = (path: string) => settings.kept.includes(path)
   return (
     <>
-      {/* The worktrees of finished Threads, and of finished Fins and archived Threads, were two rows: one choice. */}
-      <SettingRow title="Worktrees when work is done" anchor="worktrees-when-done" description={WORKTREE_CHOICES.find((choice) => choice.value === worktreeChoice(settings))?.description}>
-        <div className="flex items-center gap-2">
-          <Select aria-label="Worktrees when work is done" value={worktreeChoice(settings)} onChange={(event) => {
-            const choice = WORKTREE_CHOICES.find((each) => each.value === event.target.value)
-            if (choice) onSave({ kind: "mode", mode: choice.mode, finishedFins: choice.finishedFins })
-          }}>
-            {WORKTREE_CHOICES.map((choice) => <option key={choice.value} value={choice.value}>{choice.label}</option>)}
-          </Select>
-        </div>
+      <SettingRow
+        title="Worktrees when work is done"
+        anchor="worktrees-when-done"
+        description="When you choose Done or confirm a Tidy review, Mako checks for local files and ongoing work before removing a checkout. Quiet days and low disk space alone never remove it. You can also review a checkout here in Maintenance."
+      >
+        <Select aria-label="Worktrees when work is done" value={allowDone ? "checkout" : "keep"} onChange={event => {
+          const allow = event.target.value === "checkout"
+          onSave({ kind: "mode", mode: allow ? "checkout" : "preview", finishedFins: allow })
+        }}>
+          <option value="keep">Keep all on Done</option>
+          <option value="checkout">Check on Done</option>
+        </Select>
       </SettingRow>
       {settings.mode === "preview" ? null : report.checkouts.map((row) => (
-        <SettingRow key={row.path} title={`Keep ${row.branch}`} description={row.skip ?? row.checkoutSkip ?? row.packageSkip ?? "Goes at the next pass unless kept."}>
+        <SettingRow key={row.path} title={`Keep ${row.branch}`} description={row.skip ?? row.checkoutSkip ?? row.packageSkip ?? "Available for review."}>
           <Toggle label={`Keep ${row.branch}`} on={keeping(row.path)} onChange={() => onSave({ kind: "keep", path: row.path, keep: !keeping(row.path) })} />
         </SettingRow>
       ))}

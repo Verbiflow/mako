@@ -1,4 +1,4 @@
-/** The log and retry file need a stable reason without paths or Git output. */
+/** Use stable reasons without paths or Git output. */
 export const worktreeHolds = {
   dependency: "Another Thread needs this checkout as its project. Keep it until that Thread no longer depends on it.",
   "ignored-entry": "The checkpoint would omit ignored files. The checkout stays local.",

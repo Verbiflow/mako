@@ -54,8 +54,8 @@ const ROWS: Row[] = [
   ["app-data", "thread-data/folder-f6c41fc142b185e0/orchestration", "orchestration, in makomono", "makomono", 7.0, 300, "approve", "A folder's app data, shared by every Thread working there."],
   ["scratch", "thread-data/4675ffa3/scratch", "send-modes", "makomono", 5.3, 80, "now", "The Fin finished."],
   ["worktrees", "worktrees/flage-0562cfef/wed-28-oct-2026", "Wed 28 Oct", "flage", 4.8, 500, "approve", "Clean, pushed and quiet; its Thread isn't archived."],
-  ["worktrees", "worktrees/makomono-f6c41fc1/host-loop-holds", "loop-holds", "makomono", 4.5, 45, "now", "Clean, pushed and quiet; its Thread finished or is archived, and a message makes it again."],
-  ["worktrees", "worktrees/makomono-f6c41fc1/rail-fast-load", "rail-order-2", "makomono", 4.1, 60, "now", "Clean, pushed and quiet; its Thread finished or is archived, and a message makes it again."],
+  ["worktrees", "worktrees/makomono-f6c41fc1/host-loop-holds", "loop-holds", "makomono", 4.5, 45, "approve", "Clean, pushed and quiet; its Thread finished or is archived, and a message makes it again."],
+  ["worktrees", "worktrees/makomono-f6c41fc1/rail-fast-load", "rail-order-2", "makomono", 4.1, 60, "approve", "Clean, pushed and quiet; its Thread finished or is archived, and a message makes it again."],
   ["snapshots", "Library/workspace-snapshots", "Rewind checkpoints in mako-backend", "mako-backend", 6.2, 200, "now", "Settled turns past the rewind budget, oldest first."],
   ["snapshots", "Library/workspace-snapshots", "Rewind checkpoints in makomono", "makomono", 3.4, 30, "approve", "Settled turns; Rewind no longer reaches them once they go."],
   ["worktrees", "worktrees/makomono-f6c41fc1/mako-fin-move", "fin-move", "makomono", 3.0, 20, "keep", "Its current HEAD is not reachable from a fetched remote ref."],
@@ -92,13 +92,13 @@ export function mockStorage() {
   let rewind: SnapshotBudgetSettings = { mode: "evict", maxBytes: 8 * GB }
   const reclaims: ReclaimOutcome[] = low ? [] : [{
     at: new Date(Date.now() - 2 * HOUR).toISOString(), trigger: "low disk", consent: "now", measuredFreeSpace: true, freedBytes: 14.2 * GB,
-    removed: planItems().slice(3, 7), kept: [],
+    removed: planItems().filter(item => item.class === "now").slice(0, 3), kept: [],
   }]
   const showCheck = new URLSearchParams(globalThis.location?.search).get("tidy") === "held"
   const report = (): StorageReport => ({
     ...(showCheck && { tidy: {
       at: Date.now(), threads: [], caches: [], remaining: 0, pending: 0,
-      worktreeCheck: { at: Date.now() - HOUR, retired: 1, held: 3, deferred: 2, unconfirmed: 0 },
+      worktreeCheck: { sampled: 6, quiet: 3, recent: 2, unknown: 1, held: 3, requested: 1, statusOnly: 1 },
     } }),
     at: new Date(Date.now() - 2 * 60_000).toISOString(),
     disk: { freeBytes, totalBytes },
@@ -129,7 +129,7 @@ export function mockStorage() {
     planStorage: async () => report(),
     reclaimStorage: async (consent: "now" | "approve", ids: string[]) => {
       const wanted = new Set(ids)
-      const removed = items.filter((item) => wanted.has(item.id) && (item.class === "now" || consent === "approve"))
+      const removed = items.filter((item) => wanted.has(item.id) && (item.class === "now" || (item.class === "approve" && consent === "approve")))
       const freed = removed.reduce((sum, item) => sum + (item.bytes ?? 0), 0) * 0.6
       items = items.filter((item) => !removed.includes(item))
       freeBytes += freed
@@ -145,10 +145,10 @@ export function mockStorage() {
       scratch = next
       return { settings: scratch, at: Date.now(), everyMs: HOUR, entries: [] }
     },
-    worktreeRetention: async () => ({ settings: worktrees, everyMs: HOUR, minimumPassMs: 600_000, repositoryFetches: 0, at: Date.now(), checkouts: [], saved }),
+    worktreeRetention: async () => ({ settings: worktrees, doneAllowed: worktrees.finishedFins !== false, everyMs: 0, minimumPassMs: 0, repositoryFetches: 0, at: Date.now(), checkouts: [], saved }),
     setWorktreeRetention: async (edit: WorktreeRetentionEdit) => {
       worktrees = editWorktreeRetention(worktrees, edit)
-      return { settings: worktrees, everyMs: HOUR, minimumPassMs: 600_000, repositoryFetches: 0, at: Date.now(), checkouts: [], saved }
+      return { settings: worktrees, doneAllowed: worktrees.finishedFins !== false, everyMs: 0, minimumPassMs: 0, repositoryFetches: 0, at: Date.now(), checkouts: [], saved }
     },
     bringBackWorktree: async (path: string) => {
       const found = saved.find((each) => each.path === path)

@@ -120,7 +120,7 @@ export interface HarnessStorage {
 export interface StorageReclaimer {
   readonly store: ReclaimStore
   /**
-   * Whether an item of its store is this reclaimer's, where two share one (the cold tier's worktrees and its records):
+   * Whether an item of its store is this reclaimer's, where two share one:
    * an item goes to the first of its store that owns it, and one without `owns` takes any.
    */
   owns?(item: ReclaimItem): boolean
@@ -128,23 +128,10 @@ export interface StorageReclaimer {
   reclaim(items: readonly ReclaimItem[], consent: "now" | "approve"): Promise<Map<string, ReclaimResult>>
 }
 
-// A checkpoint probe cannot clear a Git, ignored-file or consent blocker.
-// Keep the ordinary action and count its bytes once. If inspection failed or
-// the registry changed between reads, never fall back to a cold removal.
+// Never accept a legacy checkpoint upload as a cleanup action. Only Session records use the cold store.
 function checkoutPlan(previews: ReclaimItem[]): ReclaimItem[] {
-  const checkouts = new Map(previews.filter(item => item.store === "worktrees").map(item => [item.path, item]))
-  return previews.filter(item => {
-    if (item.store !== "cold" || item.id !== `cold:${item.path}`) return true
-    const row = checkouts.get(item.path)
-    if (row && row.thread !== item.thread) {
-      row.class = "keep"
-      row.reason = "The checkout's ownership changed."
-    } else if (row?.class === "now" && item.class === "keep") {
-      row.class = "keep"
-      row.reason = item.reason
-    }
-    return false
-  })
+  return previews.filter(item => item.store !== "cold" || item.id.startsWith("cold-records:")).map(item =>
+    item.store === "worktrees" && item.class === "now" ? { ...item, class: "keep", reason: "Review this checkout again before removal." } : item)
 }
 
 interface Relationships {
@@ -312,7 +299,7 @@ export class MakoStorage {
         hostWarn("storage", "a store could not be previewed", { store: reclaimer.store, error: errorMessage({ error }) })
       }
     }
-    const items = reclaimers.some(store => store.store === "worktrees") ? checkoutPlan(previews) : previews
+    const items = checkoutPlan(previews)
     if (this.#deps.relationships) groupFamilies(items, this.#deps.relationships())
     for (const item of items) if (item.bytes === null) await this.#size(item)
     items.sort((a, b) => (b.bytes ?? 0) - (a.bytes ?? 0))
@@ -363,7 +350,9 @@ export class MakoStorage {
   async #reclaim(consent: "now" | "approve", ids: readonly string[], trigger: ReclaimOutcome["trigger"]): Promise<ReclaimOutcome> {
     const plan = this.#plan ?? await this.plan()
     const wanted = new Set(ids)
-    const chosen = plan.items.filter((item) => wanted.has(item.id) && (item.class === "now" || (item.class === "approve" && consent === "approve")))
+    const chosen = plan.items.filter((item) => wanted.has(item.id) &&
+      (item.store !== "worktrees" || (trigger === "person" && consent === "approve" && item.class === "approve")) &&
+      (item.class === "now" || (item.class === "approve" && consent === "approve")))
     const [root] = this.#deps.roots
     const before = root ? await this.#readDisk(root) : null
     const outcome: ReclaimOutcome = { at: new Date().toISOString(), trigger, consent, freedBytes: 0, removed: [], kept: [] }

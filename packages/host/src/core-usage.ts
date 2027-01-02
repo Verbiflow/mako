@@ -208,8 +208,7 @@ export function openUsage({ providerHost, finDefaults, environment, late, shell,
       hold: (path) => catalog.hold(path),
     },
     // Each store judges its own folders; the fixture desk's workspaces have none.
-    // Cold records go before the cold tier's worktrees, under one store: they own their items (`ColdRecords.owns`).
-    reclaimers: () => [workspaces.scratch, workspaces.threadData, workspaces.appData, workspaces.retention, late.conversations?.snapshotBudget, coldRecords, workspaces.cold]
+    reclaimers: () => [workspaces.scratch, workspaces.threadData, workspaces.appData, workspaces.retention, late.conversations?.snapshotBudget, coldRecords]
       .filter((reclaimer) => reclaimer !== null && reclaimer !== undefined),
     relationships: () => {
       const edges = store?.edges()

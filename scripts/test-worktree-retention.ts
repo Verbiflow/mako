@@ -9,7 +9,7 @@ import { ThreadStore } from "@mako/host/threads/store"
 import { ThreadIdSchema } from "@mako/host/contracts/thread-identity"
 import type { ThreadWorktree } from "@mako/host/contracts/thread-worktrees"
 import { ThreadWorktreeService } from "@mako/host/workspaces/thread-worktrees"
-import { WorktreeRetention, MIN_RETIREMENT_PASS_MS } from "@mako/host/workspaces/worktree-retention"
+import { WorktreeRetention } from "@mako/host/workspaces/worktree-retention"
 import { WorktreeThreadState } from "@mako/host/conversations/worktree-thread-state"
 import { LiveJournal } from "@mako/host/conversations/live-journal"
 import { auditSnapshot } from "./performance-audit-fixtures"
@@ -140,17 +140,18 @@ try {
   await writeFile(join(path, "node_modules", "example", "index.js"), "module.exports = 1")
   await writeFile(join(path, "source.ts"), "DIRTY_SOURCE_FIXTURE")
   let rows: ThreadWorktree[] = [{ thread, path, project: path, repoRoot: path, branch: "old-name", base, createdAt: Date.now() }]
-  let now = Date.now(), finished: number | undefined = now
+  const now = Date.now()
+  let finished: number | undefined = now
   let users: string[] = [], open: string[] = []
   let remoteProof = false, blocked: string | null = "dirty", ignored = [".env.local"]
   let head = "a", reads = 0, fetches = 0, failOpen = false
-  let archived = false, snapshots = 0
+  let archived = false
   let onUse: (() => Promise<void>) | undefined
   const removed: string[] = []
   const device = (name: string) => new WorktreeRetention({
     file: join(root, name, "settings.json"), root: join(root, "checkouts"), worktrees: () => rows,
     finished: () => finished, archived: () => archived, using: async () => { await onUse?.(); return users },
-    openFiles: async () => { snapshots++; if (failOpen) throw new Error("unknown files"); return open },
+    openFiles: async () => { if (failOpen) throw new Error("unknown files"); return open },
     repository: async (_row, refresh) => { reads++; await refresh("common"); return { head, blocked, remote: remoteProof, ignored } },
     fetch: async () => { fetches++ },
     remove: async p => { removed.push(p) },
@@ -177,7 +178,10 @@ try {
   await writeFile(join(root, "laptop", "settings.json"), "{")
   await assert.rejects(laptop.settings(), SyntaxError)
   const configure = (mode: "packages" | "checkout") => retention.configure({ kind: "mode", mode, finishedFins: true })
-  const run = () => { now += MIN_RETIREMENT_PASS_MS; return retention.run() }
+  const approve = async () => {
+    const [item] = await retention.items()
+    return (await retention.reclaim([item!], "approve")).get(item!.id)
+  }
   const plan = async () => (await retention.preview()).checkouts[0]!
   const dirty = await plan()
   assert.equal(dirty.skip, null)
@@ -185,16 +189,8 @@ try {
   assert.equal(dirty.packages.length, 1, "recent dirty/unpushed checkout still has a protected install")
   assert.match(dirty.checkoutSkip ?? "", /Thread finished within 7 days/)
   assert.equal(reads, 0, "a recent Thread needs no Git inspection in preview")
-  const before = reads
-  await run()
-  assert.equal(reads, before, "preview mode does no automatic scans/fetches")
   archived = true
-  const beforeHot = snapshots
-  const hot = (await run()).checkouts[0]!
-  assert.match(hot.skip ?? "", /Thread finished within 7 days/)
-  assert.deepEqual(hot.packages, [], "the default pass leaves a recent archive's installs alone")
-  assert.equal(snapshots, beforeHot, "an all-recent default pass needs no open-file snapshot")
-  assert.equal(reads, before)
+  assert.equal((await retention.items())[0]?.class, "keep")
   archived = false
   finished = undefined
   assert.match((await plan()).skip ?? "", /not finished|unknown/)
@@ -230,20 +226,16 @@ try {
   const patch = join(path, "node_modules", "example", "index.js")
   await writeFile(patch, "sole copy")
   const gitBeforePackages = reads, fetchBeforePackages = fetches
-  await Promise.all([run(), run()])
+  await Promise.all([retention.preview(), retention.preview()])
   assert.equal(await readFile(patch, "utf8"), "sole copy")
   assert.equal(reads, gitBeforePackages, "package-only passes never inspect Git")
   assert.equal(fetches, fetchBeforePackages, "package-only passes never fetch")
   assert.deepEqual(removed, [])
   assert.equal(await readFile(join(path, "source.ts"), "utf8"), "DIRTY_SOURCE_FIXTURE")
-  const beforeThrottle = reads
-  await retention.run()
-  assert.equal(reads, beforeThrottle)
-
   await mkdir(join(path, ".venv"))
   await writeFile(join(path, ".venv", "pyvenv.cfg"), "FIXTURE=1")
   assert.equal((await plan()).packages.length, 2)
-  await run()
+  await retention.preview()
   assert.equal(await readFile(patch, "utf8"), "sole copy")
   await rename(join(path, "node_modules"), join(root, "replaced-install"))
   await rm(join(path, ".venv"), { recursive: true })
@@ -261,44 +253,44 @@ try {
   await utimes(join(path, ".env.local"), old, old)
   assert.match((await plan()).checkoutSkip ?? "", /Ignored private/)
   await configure("checkout")
-  await run()
+  await retention.preview()
   assert.equal(await readFile(join(path, ".env.local"), "utf8"), "PRIVATE_FIXTURE=1")
   assert.deepEqual(removed, [])
   await rm(join(path, ".env.local")); ignored = []
   const beforeRecent = reads
   await utimes(join(path, "source.ts"), new Date(now), new Date(now))
   assert.match((await plan()).checkoutSkip ?? "", /within 7 days/)
-  assert.equal((await run()).repositoryFetches, 0)
+  assert.equal((await retention.preview()).repositoryFetches, 0)
   assert.equal(reads, beforeRecent, "a recent file keeps the checkout before Git or fetch")
   assert.deepEqual(removed, [])
   await utimes(join(path, "source.ts"), old, old)
   const eligible = await retention.preview()
   assert.equal(eligible.checkouts[0]!.checkoutSkip, null)
   assert.equal(eligible.repositoryFetches, 0, "Settings preview never fetches or prunes, even when it evaluates remote reachability")
-  const beforeAutomaticFetch = fetches
-  const beforeAutomaticReads = reads
-  await run()
+  const beforeManualFetch = fetches
+  const beforeManualReads = reads
+  assert.equal(await approve(), true)
   assert.deepEqual(removed, [path])
-  assert.equal(reads - beforeAutomaticReads, 4, "both Git proofs run in the plan and again before checkout removal")
-  assert.equal(fetches - beforeAutomaticFetch, 1, "the automatic checkout pass still refreshes each repository only once")
+  assert.equal(reads - beforeManualReads, 4, "both Git proofs run in the plan and again before checkout removal")
+  assert.equal(fetches - beforeManualFetch, 1, "explicit approval still refreshes each repository only once")
 
   // Ownership is rechecked before removing a checkout.
   let uses = 0
   onUse = async () => { if (++uses === 3) rows = rows.map(row => ({ ...row, thread: other })) }
-  const ownerChanged = await run()
-  assert.match(ownerChanged.checkouts[0]!.skip ?? "", /ownership changed|conditions changed/)
+  const ownerChanged = await approve()
+  assert.match(String(ownerChanged), /ownership changed|conditions changed/)
   onUse = undefined; rows = rows.map(row => ({ ...row, thread }))
   const count = removed.length
   uses = 0
   onUse = async () => {
     if (++uses === 3) await mkdir(join(path, "node_modules"))
   }
-  const replaced = await run()
-  assert.match(replaced.checkouts[0]!.skip ?? "", /local edits/)
+  const replaced = await approve()
+  assert.match(String(replaced), /local edits/)
   assert.equal(removed.length, count)
   onUse = undefined
   await mkdir(join(root, "settings.json.lock"))
-  assert.match((await run()).checkouts[0]!.skip ?? "", /Another retirement/)
+  assert.match(String(await approve()), /Another retirement/)
   await rmdir(join(root, "settings.json.lock"))
   await rm(join(path, "node_modules"), { recursive: true })
   // A directory junction exercises the shared-install guard on Windows without elevated link privileges.

@@ -8,7 +8,7 @@ import { Git } from "@mako/git"
 import { ThreadIdSchema } from "@mako/host/contracts/thread-identity"
 import { worktreeCheckout } from "@mako/host/contracts/thread-worktrees"
 import { ColdCheckpoints } from "@mako/host/workspaces/cold-checkpoint-store"
-import { ColdWorktrees } from "@mako/host/workspaces/cold-worktrees"
+import { retireFixture, ColdWorktrees } from "./lib/cold-worktrees.ts"
 import { ThreadWorktreeService } from "@mako/host/workspaces/thread-worktrees"
 import { RecipeSchema } from "@mako/host/workspaces/thread-recipe"
 import type { CheckoutSetup } from "@mako/host/workspaces/worktree-carry"
@@ -53,7 +53,7 @@ async function project(name: string): Promise<{ project: string; base: string }>
   return { project: at, base: await git.output(at, ["rev-parse", "HEAD"]) }
 }
 
-function coldFor(world: AgentsWorld, service: ThreadWorktreeService, store: ColdCheckpoints, worktrees: string, reanchor = true) {
+function coldFor(world: AgentsWorld, service: ThreadWorktreeService, store: ColdCheckpoints, worktrees: string) {
   return new ColdWorktrees({
     root: worktrees, scratch: join(root, "scratch"), account: () => store,
     worktrees: () => world.store.worktrees(), settings: async () => ({ days: 7, kept: [], finishedFins: true }),
@@ -64,7 +64,6 @@ function coldFor(world: AgentsWorld, service: ThreadWorktreeService, store: Cold
       const member = world.store.worktrees().find((row) => worktreeCheckout(row) === path)!
       await service.remove(member.path, "finished", checkpoints)
     },
-    ...(reanchor && { reanchor: () => service.reanchorStranded() }),
   })
 }
 
@@ -87,7 +86,7 @@ async function strandedSource() {
     const store = new ColdCheckpoints(join(root, "stranded-held"), () => undefined)
     service.followColdCheckpoints((sha256, file) => store.read(sha256, file))
 
-    const before = coldFor(world, service, store, worktrees, false)
+    const before = coldFor(world, service, store, worktrees)
     const [item] = await before.items()
     assert.equal((await before.reclaim([item!])).get(item!.id), "Restore the original project before retiring this checkout.", "the cause: its recorded source is gone")
     assert.equal(existsSync(child), true)
@@ -105,7 +104,7 @@ async function strandedSource() {
     assert.equal(row?.project, main)
     assert.equal(await service.reanchorStranded(), 0, "once is enough")
 
-    assert.equal(await coldFor(world, service, store, worktrees).run(), 1, "and retires like any other")
+    assert.equal(await retireFixture(coldFor(world, service, store, worktrees)), 1, "and retires like any other")
     assert.equal(existsSync(child), false)
     const back = await service.restoreRetired(child)
     assert.ok(back?.kind === "restored", JSON.stringify(back))
@@ -144,7 +143,7 @@ async function localRoundTrip() {
     service.followColdCheckpoints((sha256, file) => store.read(sha256, file))
 
     for (const name of ["node_modules", "dist"]) {
-      assert.equal(await coldFor(world, service, store, worktrees).run(), 0, name + " keeps the checkout")
+      assert.equal(await retireFixture(coldFor(world, service, store, worktrees)), 0, name + " keeps the checkout")
       assert.equal(world.store.retiredWorktrees().length, 0)
       const file = name === "dist" ? "app.js" : "pkg/index.js"
       assert.equal(await readFile(join(worktree, name, file), "utf8"), name === "dist" ? "built\n" : "module.exports = 1\n")
@@ -159,11 +158,11 @@ async function localRoundTrip() {
       }
     }
     const corrupting = new Torn(held, () => undefined)
-    assert.equal(await coldFor(world, service, corrupting, worktrees).run(), 0)
+    assert.equal(await retireFixture(coldFor(world, service, corrupting, worktrees)), 0)
     assert.equal(await readFile(join(worktree, "app.ts"), "utf8"), "export const app = 2\n", "the checkout stays as it was")
     assert.equal(world.store.retiredWorktrees().length, 0)
 
-    assert.equal(await coldFor(world, service, store, worktrees).run(), 1)
+    assert.equal(await retireFixture(coldFor(world, service, store, worktrees)), 1)
     assert.equal(existsSync(worktree), false, "the folder is gone")
     const [record] = world.store.retiredWorktrees()
     const sha256 = record?.checkpoint?.sha256

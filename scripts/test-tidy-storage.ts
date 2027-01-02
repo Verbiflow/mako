@@ -28,7 +28,7 @@ try {
   assert.equal(familyRoot("a", (key: string) => key === "a" ? "b" : "a"), "a")
   const footprints = ids.map((thread, i) => {
     const bytes = (i === 0 ? 10 : i < 4 ? 7 : 1) * 1024 ** 3
-    return { thread, bytes, parts: { scratch: bytes, data: 0, worktree: 0 }, measuredAt: Date.now(), largest: [], step: 0 }
+    return { thread, bytes, parts: { scratch: i < 4 ? bytes - 4096 : bytes, data: 0, worktree: i < 4 ? 4096 : 0 }, measuredAt: Date.now(), largest: [], step: 0 }
   })
   let walks = 0, probes = 0
   const users = new Set([ids[0]!, ids[1]!])
@@ -42,6 +42,13 @@ try {
     measure: async folder => { walks++; return footprintWalk({ data: folder }, 100_000, undefined, true) },
     closed: id => children.has(id), title: () => "Example", parent: id => children.has(id) ? parent : undefined,
     done: id => id === ids[0],
+    registrations: () => new Map(ids.slice(0, 4).map(id => [id, { project: "fixture", reserved: false }])),
+    checkoutState: id => {
+      if (id === ids[0]) return { quietAt: 1, done: "request", held: false }
+      if (id === ids[1]) return { quietAt: 2, done: "status", held: false }
+      if (id === ids[2]) return { quietAt: footprints[2]!.measuredAt, held: false }
+      return { held: true }
+    },
     hold: async row => { probes++; return row.thread === ids[1] ? "Protected by .keep." : undefined },
     consumers: () => new Map([["shared", users]]),
   })
@@ -49,10 +56,7 @@ try {
   assert.equal(walks, 1)
   assert.equal(probes, 12)
   const first = review.report!
-  assert.equal(first.worktreeCheck, undefined)
-  const resultOfCheck = { at: Date.now(), retired: 1, held: 3, deferred: 2, unconfirmed: 0 }
-  review.recordWorktreeCheck(resultOfCheck)
-  assert.deepEqual(first.worktreeCheck, resultOfCheck)
+  assert.deepEqual(first.worktreeCheck, { sampled: 4, unknown: 1, recent: 1, quiet: 2, held: 2, requested: 1, statusOnly: 1 })
   assert.equal(first.choice, undefined, "a maintenance report grants no permission")
   assert.equal(first.pending, 1)
   assert.equal(first.caches.length, 1)
@@ -65,7 +69,7 @@ try {
   assert.equal(first.remaining, 500)
   users.clear()
   await review.refresh()
-  assert.deepEqual(review.report?.worktreeCheck, resultOfCheck, "refresh preserves the latest local check")
+  assert.equal(review.report?.worktreeCheck, undefined, "a new sample never carries over old counts")
   assert.equal(review.report?.caches.length, 2)
   assert.ok(review.report?.caches.every(row => row.consumers === 0))
   await review.review(() => false, true)

@@ -175,8 +175,16 @@ export interface TidyCache {
 }
 
 export interface TidyStorage {
-  /** Last automatic worktree check on this host. It measures outcomes, never disk space. */
-  worktreeCheck?: { at: number; retired: number; held: number; deferred: number; unconfirmed: number }
+  /** This device's current sample of Threads with worktrees. Age and known holds never imply permission. */
+  worktreeCheck?: {
+    sampled: number
+    unknown: number
+    recent: number
+    quiet: number
+    held: number
+    requested: number
+    statusOnly: number
+  }
   /** Closed Fins with measured or partially retired checkouts, including those outside the detail page. Never a removal grant. */
   checkouts?: {
     thread: string

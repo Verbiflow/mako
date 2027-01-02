@@ -2,7 +2,6 @@ import type { ThreadId } from "./contracts/thread-identity.js"
 import { checkoutConversations, openWorkspaces, RecipeApprovals } from "./workspaces/index.js"
 import { PreferenceStore } from "./harnesses/index.js"
 import { hostPlatform, onMac } from "./base/platform.js"
-import { localWords } from "@mako/protocol/computer-words"
 import type { CoreShell } from "./core-parts.js"
 import type { KeptServers, LiveHistory, ProcessReader, ProjectVariables, RecipeAccounts, WatchedTrees } from "./workspaces/index.js"
 import type { Git } from "@mako/git"
@@ -79,20 +78,10 @@ export function openCoreWorkspaces({ keptServers, git, preferences, config, prob
       const quietAt = late.conversations?.scratchQuietSince(thread)
       return quietAt === undefined ? undefined : { quietAt, finishedAt: late.conversations?.finishedThreadAt(thread) }
     },
-    // The account as cold Threads' worktrees reach it: only on the cloud plan, signed in on this device.
+    // Restore legacy bundles. Cleanup has no account writer.
     coldAccount: () => {
-      const cloud = late.cloud
-      const { sendDeviceCheckpoint, deviceCheckpointBytes, readDeviceCheckpoint } = cloud ?? {}
-      if (!cloud || !sendDeviceCheckpoint || !deviceCheckpointBytes || !readDeviceCheckpoint) return undefined
-      return {
-        unavailable: async () => {
-          const blocked = await (cloud.cloudBlocked?.() ?? Promise.resolve("signed-out" as const)).catch(() => "signed-out" as const)
-          return blocked === "no-cloud" ? "Cold Threads go to your Mako cloud on the cloud plan." : blocked ? localWords("This Mac isn't signed in to the Mako cloud.") : undefined
-        },
-        send: async (checkpoint, file) => { await sendDeviceCheckpoint(checkpoint, file) },
-        heldBytes: (sha256) => deviceCheckpointBytes(sha256),
-        read: (sha256, file) => readDeviceCheckpoint(sha256, file),
-      }
+      const read = late.cloud?.readDeviceCheckpoint
+      return read ? { read: (sha256, file) => read(sha256, file) } : undefined
     },
     retirementUsers: async (path, thread) => (late.conversations?.live.listed() ?? [])
       .filter(({ session }) => (session.connection === "connected" || session.connection === "starting" || session.status === "running" || session.status === "starting") && (pathInside(path, session.cwd) || (thread !== undefined && store?.journalPlacement(session.id)?.thread === thread)))

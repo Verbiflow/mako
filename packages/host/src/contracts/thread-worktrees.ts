@@ -272,18 +272,14 @@ export interface WorktreeStartPoint {
   fetched: { at: number; failed: string | null } | null
 }
 
-/**
- * Preview is the default: the person must opt in before any automatic removal, but for one case. The checkout of a Fin
- * whose edge Mako closed as finished (`closedFinished`) is retired without their opting in, under every guard a
- * checkout's retirement has, unless they turn that off (`finishedFins`).
- */
+/** Legacy settings can restrict Done. No mode authorizes scheduled checkout removal. */
 export interface WorktreeRetentionSettings {
   mode: "preview" | "packages" | "checkout"
   /** Quiet days for checkout removal. Older settings can name packages, which now stay in place. */
   days: number
   /** Explicitly kept checkouts are never retired automatically. */
   kept: string[]
-  /** False keeps the worktrees of Fins closed as finished, as every other checkout is kept in preview. Absent: retired. */
+  /** False keeps all checkouts on Done, including when a save stopped before updating mode. */
   finishedFins?: boolean
 }
 
@@ -374,7 +370,7 @@ export interface WorktreeRetirement {
   checkoutSkip: string | null
   /** The registry ownership captured with this decision, rechecked before removal. */
   owners: Array<{ path: string; thread: ThreadId; createdAt: number }>
-  /** Its Thread is a Fin closed as finished, so its checkout is retired without the person choosing removal. */
+  /** Recheck the finished or archived state before committing an approved removal. */
   finished?: true
   /**
    * Some of its commits are on no remote: a ref of Mako's keeps them once it goes (`retiredRef`), so it goes only when
@@ -387,6 +383,8 @@ export interface WorktreeRetirement {
 
 export interface WorktreeRetentionReport {
   settings: WorktreeRetentionSettings
+  /** Whether the current settings allow an explicit Done request. */
+  doneAllowed?: boolean
   everyMs: number
   minimumPassMs: number
   repositoryFetches: number

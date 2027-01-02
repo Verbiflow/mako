@@ -29,7 +29,7 @@ choose **Look again** for a fresh preview. Mako never retries a confirmation aut
 The extra fields are optional local report metadata and leave the link, public API and daemon wires unchanged.
 
 **Quiet period on this device** uses seven elapsed days by default. Pick 3, 7, 14 or 30 days
-or enter a custom whole number from 0 to 3650. Zero allows immediate checkout eligibility
+or enter a custom whole number from 0 to 3650. Zero allows immediate checkout review
 and disables cold Session record removal. The setting lives in `<shared>/worktree-retention.json`
 on the host, shared by its profiles. Another device has its own file. A missing file uses the
 default. Unreadable settings stop Session and worktree cleanup. Before each Session eviction, even
@@ -41,7 +41,7 @@ The same check protects an ended agent just before its local store is retired. T
 largest measured folders alongside disk usage. Clones can share blocks, so folder sizes
 do not predict how much free space cleanup will return.
 
-The same quiet period governs scheduled worktree and Session retirement. It changes future checks.
+The same quiet period filters Maintenance checkout reviews and governs scheduled Session retirement. It changes future checks.
 Increasing it does not download older history. The seven-day account sync window stays fixed.
 Journals, scratch, packages, rewind snapshots and checkpoint disposal have separate rules below.
 
@@ -105,12 +105,12 @@ The viewer's saved display copy receives no original references or tool inputs.
 
 When the disk runs low, Mako runs its collectors and warns once if space is still low.
 With automatic cleanup on, it checks what can go immediately and again every hour while
-space stays low. That gives a busy checkout or a failed cloud verification another chance.
+space stays low. That gives a busy scratch folder or a failed cloud verification another chance.
 Each pass checks eligibility again and leaves anything needing approval alone.
 
 | Store | Goes by itself | What the host can consider with separate consent |
 | --- | --- | --- |
-| Worktrees | A finished Fin's or archived Thread's checkout. It must be clean, quiet for the worktree days, and pushed, landed by a squash merge, or holding no commit of its own. A checkout of several repositories goes whole. | A quiet checkout whose commits are only on this Mac. A ref of Mako's (`refs/mako/retired/<thread>`) keeps those commits from branch deletion and garbage collection. |
+| Worktrees | None. Closing a Fin, archiving a Thread, age and disk pressure give no permission. | Select a clean, quiet checkout in Maintenance. A project goes whole. Mako retains local commits on a ref. Done requests have separate checks below. |
 | Installed packages | No independent retirement, including older saved package settings. | Review local changes before removing any checkout explicitly. |
 | Build output | Done never removes files. | No bulk removal by status. |
 | Shared installs | An install in `installs/<key>` that no checkout's links reach and nothing used for three days, and what a stopped build left. Looked at every six hours (`SharedInstalls.prune`, `docs/git.md`). | |
@@ -136,7 +136,7 @@ on a second device stays there, even after a full refresh. A listing or a reply
 can arrive after Undo. Retiring those copies would require coordinating removal
 with the owner through the point where the operation becomes irreversible.
 
-A new request waives the scheduled quiet period for a checkout. A saved preview
+A new request waives the Maintenance quiet period for a checkout. A saved preview
 or packages-only setting, a keep, uncertain activity, open related work, live
 receipts or open files still protect it. The host compares each registered
 repository with the exact bytes of its commit, checks the source object store
@@ -248,19 +248,14 @@ An unverified link, a recovery folder or a `.keep` in the tree or at its parent 
 Mako checks the tree before recording intent and again after the move. Removal is not atomic.
 If a check fails after intent, the record stays for review and Mako never resumes that removal.
 
-**Keep all** stops automatic checkout removal for every Thread, including archived Threads,
-open and finished Fins and personal work. It also stops the hourly checkpoint job before
-capture and upload. Changing the quiet period alone leaves this choice alone. The separate
-keep flag wins even if a save stopped before it could update the mode. Both retirement
-paths check the current settings again with the checkout set aside. A change to Keep all
-at that check puts it back. Once deletion starts, the existing restore record applies.
-An earlier preview cannot approve a checkout under Keep all. A fresh manual review can
-still approve a clean checkout unless the person kept its path.
-
-Maintenance counts each checkout once, including under disk pressure. Its ordinary Git
-inspection determines the action. A checkpoint probe cannot override a blocker or turn
-a manual review into automatic removal. The hourly job can separately save a quiet
-checkout with uncommitted work when Keep all is off and the checkpoint verifies.
+**Keep all on Done** protects every checkout from Done requests. Existing saved preview and
+packages settings also block them. A missing file allows a fresh request. The keep flag wins
+even after an interrupted save. A fresh Maintenance selection can still approve a clean, quiet
+checkout unless its path is kept. The owner checks the settings again before removal.
+Maintenance rejects legacy automatic checkout verdicts and checkpoint upload actions.
+Selections bind the registered owners, finished state, Git heads, local-only status and
+retention settings. Reopening a finished Fin invalidates the earlier selection.
+The optional sample and Done setting in local reports change no public or daemon wire.
 
 The worktree plan checks the quiet days before asking Git. A recent Thread, checkout or file
 can already explain why a checkout stays. Installed packages keep a checkout.
@@ -390,40 +385,27 @@ above, and `npm run bench:rewind-eviction` times a pass.
 
 ## Cold
 
-Built so far: **worktrees** (`workspaces/cold-worktrees.ts`), on every plan, and **records** (`usage/cold-records.ts`,
-below), on the cloud plan.
-Journals are backed up to the account but stay on disk (`docs/cold-journal-safety.md`). Settings › Diagnostics › Sync
-says where each part stands (`docs/tracing.md`): `journal-backups` counts journals backed up, current, behind and
-failing; `session-uploads` counts the Sessions held back by why (`unowned`, `fin`); `cold-records` counts the quiet
-Sessions' last round by reason; `worktree-retirement` counts worktrees live, retired and blocked.
+Routine maintenance never captures, uploads or removes a checkout. No timer, change
+notification or low-disk pass retries old checkout decisions. The host still restores
+previously saved worktrees. Session records and journal backups have separate policies.
 
-Each hour Mako reads the worktree registry once to find quiet checkouts and yields
-between groups of age checks. It considers up to 16 candidates. A checkout that
-another live or retired Thread needs as its source counts toward those 16, but
-takes no process scan or capture slot. Mako checks for dependencies again before
-capture and removal. It stops at four attempts. The next pass continues
-with the remaining candidates. An explicit storage review still shows all checkouts.
+### Seven-day review
 
-The storage log counts holds by reason, including preliminary checks. An ignored
-entry that a checkpoint would omit keeps the checkout. The pass distinguishes
-that hold from a failed repository check, a dependency and a late activity or
-open-file check. The counts contain no filenames. Tidy shows the last automatic
-check on this host that inspected or deferred worktrees. Only completed
-retirements count as saved and removed. Unexpected failures stay unconfirmed.
-A checkout’s measured size can include
-shared blocks and says nothing about the increase in free space.
+Tidy samples Threads with measured worktrees in its rotating batch of up to 12 local
+Threads. It uses the latest settled Session activity and report time, never a folder
+timestamp. Seven days means 168 elapsed hours. Missing owner or activity evidence,
+earlier holds that skip activity checks, invalid times and future times count as unknown. Known holds include pending work,
+open Fins, interrupted cleanup and the existing family and file checks. Holds can overlap
+the age buckets and Done counts. A person’s request is separate from a status-only Done. Both counts require a known owner.
+This is a sample, not an account inventory or a list of safe removals. It makes no
+network requests for recovery evidence and conveys no approval.
 
-An oversized checkpoint, unresolved Git conflict, unavailable source or a failure
-nothing explains can keep failing without any new work. Automatic checks for that
-checkout back off from one hour to two, four, eight, sixteen and then at most 24
-hours. A new owner, changed registration or changed Thread activity clears the
-delay; a host restart doesn't, so the oldest failing checkouts don't take every
-pass's four turns again after each start. The next automatic pass still checks
-eligibility from scratch. An explicit cleanup attempt bypasses the delay and
-repeats every safety check immediately. The host keeps up to 256 delays, in
-`cold-worktree-retries.json`, and schedules no extra timers; an unreadable file
-is no delay. A reason Mako keeps a checkout for, such as the person's keep or
-work since, is read again on each pass rather than waited out.
+A broader one-time review would need a complete per-owner inventory, current evidence
+from each device, open pull requests, Fins and unresolved actions, explicit protections
+and verified recovery for every selected copy. Keep unavailable evidence separate from
+a known hold. Do not infer consent from age, upload unselected material or retry a
+previous request. Only removal receipts show completion. Allocated and estimated sizes
+can include shared blocks and do not measure reclaimed space.
 
 Records have a separate queue. On external power the host schedules a slice
 every two minutes while a round has work. A batch checks up to 24 Threads
@@ -450,37 +432,15 @@ after each failure, up to a day (`ColdRetries`), and the sweep tries the next ma
 account can't give back neither repeats its reads every ten minutes nor holds the others. Opening the session still
 tries at once; a daemon restart tries each mark once again.
 
-A worktree retires when its Thread is quiet past *N* days, nothing has it open, and it leads no open Fins. Each repository is captured as a moves checkpoint: unpushed commits, the index, untracked files, and all its ignored files. A repository's checkpoint holds at most 96 MB and 20,000 ignored files; a larger one keeps the checkout. A checkout with excluded files stays in place.
+### Previously saved worktrees
 
-Checkpoints are kept on this Mac (`workspaces/cold-checkpoint-store.ts`, `<shared>/cold-checkpoints/held/<sha256>.bundle`), written whole and renamed into place, and read back by hash before the checkout goes. On the cloud plan each is also sent to the account; a restore reads the local copy first and the account's when it's gone. When kept checkpoints pass 20 GiB, no more checkouts retire until some come back. One that no retired worktree names any more is deleted after seven days.
+A message or Bring back restores a saved checkout from its branch and any recorded
+checkpoint. The host checks the local bundle by hash before falling back to a previously
+uploaded copy. If neither can be verified the record remains. An hourly sweep still
+discards unreferenced bundles after seven days. The old capture and upload sequence is
+exercised with synthetic stores in recovery tests only.
 
-On Unix the preview shares one list of open files. Before capture and again after upload, each checkout gets a fresh check of
-open files and retention settings. Explicitly kept checkouts stay local, including when you choose to keep finished Fins.
-
-For a project folder, each checkpoint covers one repository. Mako checks the directories leading to those repositories
-before capture and after the uploads. A file beside them, a link in the way or an unreadable folder keeps the entire
-checkout local. Only Mako’s exact project marker is disposable, whichever checkout it names: a Fin's checkout made from
-another Thread's names that one. Loose files are never added to the upload.
-
-After upload Mako compares the original branch, commit, staging area and working files with the checkout again, including
-new files and private ignored files. It checks Git settings, repository identity and the registered members too. A change
-or incomplete comparison keeps the checkout. Verification uses temporary Git objects and the original capture’s in-memory
-proof. It doesn’t send a second bundle. A lost reply doesn’t count as confirmation.
-
-Each repository is verified twice, after upload and again once Git has moved it aside, and each look stages the whole
-checkout on a private copy of its index, which Git writes whole every time it changes it. The capture keeps its own
-staged index beside the bundle (`KeptIndex` in `workspaces/move-checkpoint.ts`), and a verification starts from it
-while the live index is byte for byte the one captured, every path staging added is still not ignored, and every
-tracked file it found deleted is still gone. Git's `add` then leaves an index it doesn't change alone, so a checkout
-that hasn't changed writes no index and its bytes name the captured trees without `write-tree`. Anything else, an
-index Git only refreshed included, is verified from the live index as before. `npm run bench:worktree-retire` counts
-what each of Git's processes writes; on an 8,000-file repository staging went from 15.7 times the index to 5.2 (to
-disk, 8.4 MB to 2.9 MB), and `--budget` fails past 6. Git's removal writes too: the file system's bookkeeping for
-each file it deletes, about 560 bytes a file on APFS, which no retirement can skip.
-
-On the cloud plan the checkpoint is also sent to `/v1/devices/<device>/originals/checkpoints/<sha256>`. The held size for that hash is read back, and only then is the checkout retired, kept on record with the checkpoint. The next message, or Bring back in Settings › Storage › Saved worktrees, makes the checkout again from its branch, lays the checkpoint back and links installs from the main checkout as a new worktree's are. If no copy can be read, nothing is made and the record waits.
-
-Restoring a fixture worktree with staged, unstaged, untracked and ignored work, and its `node_modules` linked again, took 0.5–1.2 s on this Mac (`scripts/test-worktree-retire-local.ts`, which fails past 5 s). `scripts/worktree-retire-dry-run.ts` shows what a pass would retire, keep and free, and which scratch and Thread data would go, without changing anything.
+Restoring a fixture worktree with staged, unstaged, untracked and ignored work, and its `node_modules` linked again, took 0.5–1.2 s on this Mac (`scripts/test-worktree-retire-local.ts`, which fails past 5 s). `scripts/worktree-retire-dry-run.ts` models the earlier retention policy, and which scratch and Thread data would go, without changing anything.
 
 Measured on staging (2026-12-01; a test account with the cloud, a device joined to it, real uploads and downloads):
 
@@ -658,8 +618,7 @@ taking the SQLite writer lock. If the store changed during the search, cleanup
 leaves the copy in place. Removing the newest capture can let SQLite reuse its
 number, so the uploader forgets the local receipt and checks where to resume.
 
-After the configured number of quiet days, records and worktrees qualify for
-separate checks. The records pass checks each Session independently. Its newest
+After the configured number of quiet days, Session records qualify for review. The records pass checks each Session independently. Its newest
 capture must have an upload receipt. Before removing the local copy Mako also
 asks the account to verify the units and chunks and checks the native files again.
 One Session can stay local while another in the same Thread goes cold. Conversation
