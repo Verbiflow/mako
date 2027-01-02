@@ -518,10 +518,12 @@ async function checkOpen() {
       const row = document.querySelector("[data-discussion]")
       return row && row.getBoundingClientRect().top - row.closest("[data-shiver-scroller]").getBoundingClientRect().top
     })()`
-    const from = await evaluate(discussionTop)
+    await evaluate(`document.querySelector("[data-discussion]").addEventListener("pointerdown", () => { window.__discussionTop = ${discussionTop} }, {once:true}), true`)
     await tap("[data-discussion]")
     await until("document.body.innerText.includes('Each link needs a destination')", "the original discussion opens")
 
+    const from = await evaluate("window.__discussionTop")
+    assert.ok(Number.isFinite(from), "pointer landed at a measured row offset")
     await tap("[data-back-to-apex]")
     await until(`${discussionTop} !== null && Math.abs(${discussionTop} - ${from}) < 2`, "Back restores the discussion among 380 Fins")
     assert.equal(await evaluate("document.activeElement.matches('input,textarea,[contenteditable=true]')"), false)

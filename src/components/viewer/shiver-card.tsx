@@ -464,7 +464,12 @@ function ShiverCardBody({
   const [settledOpen, setSettledOpen] = useState(false)
   const rows = useMemo(() => buildRows(children, settledOpen), [children, settledOpen])
   const counts = useRailAcp(state => threadRollup(state, thread))
+  const pane = use(TranscriptPaneContext)
+  const session = useAcp(state => scopedAcp(state, scope)?.key)
+  const parent = JSON.stringify([pane, thread, session])
+  const layout = useDiscussionReturn(parent, rows, scroller)
   const { virtualizer, items, totalSize, visible } = useVirtualRows({
+    ...layout,
     count: rows.length,
     // Leave the heading in view as the phone measures the newly mounted rows.
     scrollPaddingStart: compact ? 16 : 0,
@@ -489,22 +494,22 @@ function ShiverCardBody({
   const jump = workJump(openWork, visible)
   // A Fin opens in place on the desk; the web's Thread screen opens it by its own address.
   const routed = use(RoutedOpenContext)
-  const pane = use(TranscriptPaneContext)
-  const session = useAcp(state => scopedAcp(state, scope)?.key)
-  const parent = JSON.stringify([pane, thread, session])
-  useDiscussionReturn(parent, rows, virtualizer)
   const onOpen = useCallback(
     (agent: NativeAgent, source?: HTMLButtonElement, keyboard = false) => {
       const box = scroller.current
       const back = source && box && agent.child
-        ? discussionBack(parent, agent.child.thread, source.getBoundingClientRect().top - box.getBoundingClientRect().top, keyboard)
+        ? discussionBack(parent, agent.child.thread, source.getBoundingClientRect().top - box.getBoundingClientRect().top, keyboard, {
+            initialOffset: box.scrollTop,
+            initialRect: { width: box.clientWidth, height: box.clientHeight },
+            initialMeasurementsCache: virtualizer.takeSnapshot(),
+          })
         : undefined
       if (routed) {
         if (pane) back?.()
         routed(agent)
       } else if (thread) openFinInApex(thread, apexTitle, agent, back)
     },
-    [routed, thread, apexTitle, parent, pane]
+    [routed, thread, apexTitle, parent, pane, virtualizer]
   )
   const stoppable = conversation ? stopCounts(children).reached : 0
   // On the phone one tap stops every Fin; it asks first there, where a thumb brushes it easily.
