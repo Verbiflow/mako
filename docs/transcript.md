@@ -565,8 +565,12 @@ output first has its part drawn. Matches are lit with the CSS Custom Highlight A
 it scrolls, an answer streaming) search again and keep the current match. The bar is a labelled search region whose
 count ("3 of 120", "No matches") is a polite live region.
 
-Find reads what the transcript holds: turns the timeline has windowed out and closed folds aren't searched, as a
-browser's find wouldn't see them either. A screen reader reading a windowed output reads the drawn lines; the output's
+Find also checks the navigator labels of questions in the loaded window that have scrolled out or been released.
+Each matching label gives one stop until its turn mounts. The timeline jumps by turn ID and the normal viewport
+reader restores nearby turns. Find then checks the drawn words and counts their exact matches. It drops the pending
+reveal on a new query or close. No new index or history scan is needed. Labels cover up to 512 characters with
+whitespace collapsed. Offscreen answers, unopened pages and closed folds stay outside this search.
+A screen reader reading a windowed output reads the drawn lines; the output's
 box is focusable and labelled with its line count, scrolls with the keys, and draws as it moves.
 `scripts/test-transcript-find-ui.mjs` holds find, stepping, the count, copy and select-all in both looks.
 

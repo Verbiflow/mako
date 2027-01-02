@@ -266,6 +266,40 @@ async function checkFind() {
     await evaluate("document.getSelection().removeAllRanges(), true")
     assert.equal(loops.count, loopsBefore, `${look}: no ResizeObserver loop from the windowed output or the find bar`)
   }
+  // A matching label is in the window, but its body and its DOM row are both gone.
+  await navigate(window, `${process.env.MAKO_UI_TEST_URL}?mock&app=long-thread&questions=240`)
+  await until("Boolean(window.longScene)", "the mock long Thread")
+  await evaluate(`(async () => {
+    const { LONG_CONVERSATION: id } = await import('/src/dev/mock-long-thread.ts')
+    const { acpStore } = await import('/src/state/acp-state.ts')
+    const { acp } = await import('/src/state/acp.ts')
+    const { personNow } = await import('/src/state/screen-origin.ts')
+    window.coldFind = () => acpStore.get().conversations[id]
+    acp.open(personNow(), id)
+  })()`)
+  await until("window.coldFind()?.hydrated", "the newest page")
+  await evaluate(`import('/src/state/live-recovery.ts').then(({ loadLiveHistoryTo }) => loadLiveHistoryTo(window.coldFind().key, { blocks: 0, base: 0 }))`)
+  // The opening sweep can run before the rest of the window arrives. Give the complete window its own sweep.
+  await evaluate(`import('/src/state/live-residency.ts').then(({ watchLiveResidency }) => {
+    window.stopColdFind = watchLiveResidency(undefined, 64 * 1024)
+  })`)
+  const target = "acp-request-10a90000-0219-4000-8000-000000000000"
+  await until(`window.coldFind().releasedTurns?.some(turn => turn.id === "${target}")`, "question 220 released")
+  await evaluate("window.stopColdFind()")
+  assert.equal(await evaluate(`Boolean(document.querySelector('[data-exchange="${target}"]'))`), false)
+  await evaluate("document.querySelector('[data-transcript-viewport]').focus(), true")
+  findKey()
+  await until("document.activeElement?.getAttribute('aria-label') === 'Find in conversation'", "cold Find focused")
+  await page.insertText("(220)")
+  await until(`(() => {
+    const [hit] = CSS.highlights.get("mako-find-current") ?? []
+    if (hit?.toString() !== "(220)" || hit.startContainer.parentElement.closest("[data-exchange]")?.dataset.exchange !== "${target}") return false
+    const view = document.querySelector("[data-transcript-viewport]").getBoundingClientRect()
+    const at = hit.getBoundingClientRect()
+    return at.height > 0 && at.top >= view.top && at.bottom <= view.bottom
+  })()`, "the exact prompt lit in the viewport")
+  assert.ok(await evaluate("window.coldFind().releasedTurns.length > 200"), "Find leaves distant answers released")
+  console.log("PASS: Find reaches an evicted prompt without loading every cold turn")
   guard.done()
   app.exit(0)
 }
