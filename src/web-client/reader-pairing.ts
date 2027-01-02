@@ -1,5 +1,5 @@
 import type { JsonValue } from "@mako/host/contracts/json"
-import { newRunnerSigner, pairingNonce, type PairingAnswer } from "@mako/protocol/device-trust"
+import { newBrowserSigner, pairingNonce, type PairingAnswer } from "@mako/protocol/device-trust"
 import { pairingKey, pairingPart, readerCode } from "@mako/host/contracts/reader-pairing"
 import { ReaderPermissionSchema, sameReaderScope, type BrowserReader } from "@mako/host/contracts/reader-permission"
 import type { PeerScope } from "@mako/host/contracts/direct-peer"
@@ -8,7 +8,7 @@ import type { PeerScope } from "@mako/host/contracts/direct-peer"
 export async function beginReader(scope: PeerScope, identity: { account: string; reader: string; env: string }, revoked: AbortSignal) {
   revoked.throwIfAborted()
   // Older browsers without hybrid signatures stay on the gateway.
-  const browser = await newRunnerSigner().catch(() => undefined)
+  const browser = await newBrowserSigner().catch(() => undefined)
   if (!browser || revoked.aborted) return
   const { nonce, commit } = await pairingNonce()
   let answered = false

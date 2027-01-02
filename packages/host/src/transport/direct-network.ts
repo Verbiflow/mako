@@ -1,4 +1,5 @@
-import { desktopPeer, type DesktopReader } from "./direct-peer.js"
+import { ReaderApprovals, type ReaderPlacement } from "./reader-approvals.js"
+import type { DesktopReader, PeerAuthority } from "./direct-peer.js"
 import { randomInt } from "node:crypto"
 import { mkdir, readFile } from "node:fs/promises"
 import { createServer as createHttpServer, type Server as HttpServer } from "node:http"
@@ -206,7 +207,6 @@ export class ConnectionKeys {
 }
 
 export type DirectRoutesHostOptions = {
-  peer?: DesktopReader
   dataRoot: string
   /** The cloud this device is signed in to, whose keys check every token. */
   cloud(): URL | undefined
@@ -246,6 +246,8 @@ export class DirectRoutesHost {
   readonly #keys: ConnectionKeys
   #identity: { runtimeId: string; account: string } | undefined
   #server: DirectServer | undefined
+  #peer: PeerAuthority | undefined
+  readonly #bindings = new WeakSet<AbortSignal>()
   #cert: DirectCertificate | undefined
   #ports: Ports = {}
   readonly #lan = new Map<string, HttpsServer>()
@@ -281,7 +283,7 @@ export class DirectRoutesHost {
     const { WebSocketServer } = await this.#options.webSockets()
     const server = new DirectServer({
       WebSocketServer,
-      peer: this.#options.peer && desktopPeer(this.#options.peer, () => [...this.#lan.keys()]),
+      peer: () => this.#peer,
       runtimeId: identity.runtimeId,
       account: () => this.#identity?.account,
       verify: async (token) => this.#keys.verify(token, connectionTokenClaims((await this.#options.ownToken().catch(() => undefined)) ?? "")?.iss),
@@ -302,7 +304,7 @@ export class DirectRoutesHost {
   async stop(why: string): Promise<void> {
     if (!this.#identity) return
     this.#identity = undefined
-    this.#options.peer?.readers.invalidate()
+    this.withdrawReader()
     clearInterval(this.#timer)
     await this.#checking?.catch(() => undefined)
     this.#addresses = undefined
@@ -367,6 +369,37 @@ export class DirectRoutesHost {
     return this.#removedWrite
   }
 
+  /** One native binding owns one approval store. No provider is consulted again at offer time. */
+  bindReader(binding: DesktopReader, enrollment: string, placement: ReaderPlacement): ReaderApprovals | undefined {
+    const { address, lost, createBound } = binding
+    const identity = this.#identity
+    const env = this.#options.cloud()?.origin
+    const listener = this.#lan.get(address)
+    if (!identity || !identity.runtimeId.startsWith("d-") || !env || !enrollment || !listener?.listening ||
+        !this.#server || this.#peer || lost.aborted || this.#bindings.has(lost)) return
+    this.#bindings.add(lost)
+    const readers = new ReaderApprovals({ env, enrollment, account: identity.account, desktop: identity.runtimeId.slice(2) }, placement)
+    const peer: PeerAuthority = {
+      address, lost, createBound, readers,
+      listening: () => this.#peer === peer && !lost.aborted && listener.listening && this.#lan.get(address) === listener,
+    }
+    this.#peer = peer
+    lost.addEventListener("abort", this.withdrawReader, { once: true })
+    return readers
+  }
+
+  recheckReaders(): void {
+    this.#peer?.readers.recheck()
+  }
+
+  readonly withdrawReader = () => {
+    const peer = this.#peer
+    if (!peer) return
+    this.#peer = undefined
+    peer.lost.removeEventListener("abort", this.withdrawReader)
+    peer.readers.retire()
+  }
+
   offer(device: string, request: Parameters<DirectServer["offer"]>[1], account: string, expiresAt: number) {
     return this.#server?.offer(device, request, account, expiresAt) ?? null
   }
@@ -381,7 +414,7 @@ export class DirectRoutesHost {
       if (port && cert) routes.push({ kind: "lan", url: `wss://${address}:${this.#options.saidPort ?? port}`, cert })
     }
     if (this.#tailnet?.reached) routes.push({ kind: "tailnet", url: `wss://${this.#tailnet.name}:${DIRECT_TAILNET_PORT}` })
-    return { runtimeId, routes, ...(this.#options.peer && this.#server && this.#lan.size > 0 && { peer: true }) }
+    return { runtimeId, routes, ...(this.#peer?.listening() && { peer: true }) }
   }
 
   /** What a conversation's direct watchers were sent after `after`, for one that left for the gateway (`DirectWatchers.tail`). */
@@ -409,12 +442,14 @@ export class DirectRoutesHost {
     // A failed bind or a different port says nothing about the path to the gateway.
     const previous = this.#addresses
     this.#addresses = wanted
-    if (previous && (wanted.size !== previous.size || [...wanted].some((address) => !previous.has(address)))) this.#options.addressesChanged?.()
+    if (previous && (wanted.size !== previous.size || [...wanted].some((address) => !previous.has(address)))) {
+      this.withdrawReader()
+      this.#options.addressesChanged?.()
+    }
     for (const [address, listener] of this.#lan) {
       if (wanted.has(address)) continue
       listener.close()
       this.#lan.delete(address)
-      this.#options.peer?.readers.invalidate()
     }
     for (const address of wanted) {
       if (this.#lan.has(address)) continue

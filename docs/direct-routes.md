@@ -280,7 +280,14 @@ Both keys sign their own WebRTC descriptions, including the DTLS fingerprints.
 The answer also covers the exact offer. Signatures bind the environment,
 account, both peers, scope, one-use approval and deadline. Before passing a
 description to WebRTC each endpoint verifies the other key's signature. Only
-UDP host candidates from the desktop's active LAN listeners go back. No STUN
+UDP host candidates from one active LAN listener may go back. A provider
+must bind its transport to that interface before any gathering or traffic,
+then signal loss before the route changes even if the IP stays the same.
+Discovery, consent and serving share that one binding. Losing it cancels
+pending confirmations and invalidates every unused or active grant. A new
+binding requires fresh consent. An unexpected candidate rejects the full answer. Without a binding or a
+browser that generates both nonextractable signing keys in WebCrypto,
+the reader stays on the gateway. No STUN
 or TURN service is configured. The gateway still authenticates the connection
 and sees signaling. No browser bearer token crosses the data channel. This
 assumes both client builds and their local confirmation surfaces are trusted.

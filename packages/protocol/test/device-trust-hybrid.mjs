@@ -5,7 +5,7 @@ import {
   CarriedAuthSchema, DEVICE_TRUST_OBJECT_BYTES, HybridSigSchema, DeviceCallAuthSchema, DeviceTrustSchema, GrantSchema, KeyEntrySchema, ML_DSA_CONTEXT, MemoryNonceBook,
   PairingStartSchema, RUNNER_CERT_MOST_MS, RevokeSchema, RunnerCertAnswerSchema, RunnerCertSchema, THREAD_GRANT_MOST_MS,
   callDigest, carriedAuth, carry, grantSigned, hybridBytes, keyEntryHash, keyIdOf, mlDsaHalf, mlDsaSpkiOfRaw, newKeyPair, newMlDsaPkcs8, newNonce,
-  newRunnerSigner, pairingCode, possessionProof, possessionProven, readKeyList, revokeSigned, seal, sealed, signDeviceCall, signGrant, signKeyEntry,
+  newBrowserSigner, newRunnerSigner, pairingCode, possessionProof, possessionProven, readKeyList, revokeSigned, seal, sealed, signDeviceCall, signGrant, signKeyEntry,
   signRevoke, signRunnerCert, signedBytes, softwareSigner, toBase64Url, fromBase64Url, verifyDeviceCall, verifyMlDsa,
 } from "../dist/device-trust.js"
 import { APEX_FIN_CALL_BYTES } from "../dist/apex-cloud.js"
@@ -42,6 +42,20 @@ async function hybridWorld() {
 }
 
 describe("hybrid signatures", () => {
+  test("a browser's WebCrypto key pair signs for the native verifier without exporting a private key", async t => {
+    const exported = t.mock.method(crypto.subtle, "exportKey")
+    const generated = t.mock.method(crypto.subtle, "generateKey")
+    const browser = await newBrowserSigner()
+    assert.ok(browser.mldsa)
+    assert.equal(generated.mock.callCount(), 2)
+    for (const call of generated.mock.calls) assert.equal(call.arguments[1], false)
+    for (const call of exported.mock.calls) assert.equal(call.arguments[1].type, "public")
+    const value = { scope: "fixture" }
+    const sig = await seal(browser, "reader-offer", value)
+    assert.ok(await sealed(browser, sig, "reader-offer", value))
+    assert.equal(await sealed(browser, sig, "reader-answer", value), false)
+  })
+
   test("a hybrid key signs both halves of the same bytes, and verifies only with both", async () => {
     const key = await hybrid()
     assert.equal(key.id, await keyIdOf(key.spki, key.mldsa.spki))

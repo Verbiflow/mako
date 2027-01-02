@@ -1,7 +1,7 @@
 import type { webcrypto } from "node:crypto"
 import { z } from "zod"
 import { canonicalJson, type Canonical } from "./canonical-json.js"
-import { mlDsa65Key, mlDsa65SpkiOfRaw, mlDsa65Verify, newMlDsa65Pkcs8 } from "./ml-dsa.js"
+import { mlDsa65Key, mlDsa65SpkiOfRaw, mlDsa65Verify, newMlDsa65Pkcs8, newWebMlDsa65Key, type MlDsa65Key } from "./ml-dsa.js"
 
 export { ML_DSA_65_PUBLIC_BYTES, ML_DSA_65_SIGNATURE_BYTES, ML_DSA_65_SPKI_BYTES } from "./ml-dsa.js"
 
@@ -508,7 +508,10 @@ const SIGN = { name: "ECDSA", hash: "SHA-256" } as const
 
 /** A software ML-DSA-65 half from its PKCS #8, base64url: a device's software key's, a runner's, a platform key's. */
 export async function mlDsaHalf(pkcs8: string): Promise<MlDsaHalf> {
-  const key = await mlDsa65Key(fromBase64Url(pkcs8))
+  return signingHalf(await mlDsa65Key(fromBase64Url(pkcs8)))
+}
+
+function signingHalf(key: MlDsa65Key): MlDsaHalf {
   return { spki: toBase64Url(key.spki), sign: async (bytes, context) => toBase64Url(await key.sign(bytes, context)) }
 }
 
@@ -536,6 +539,11 @@ export async function softwareSigner(pair: CryptoKeyPair, mldsa?: MlDsaHalf): Pr
 /** A new P-256 key pair; `extractable` for a device's software key, which its store keeps. */
 export function newKeyPair(extractable = false): Promise<CryptoKeyPair> {
   return crypto.subtle.generateKey(ECDSA, extractable, ["sign", "verify"])
+}
+
+/** Both private keys stay nonextractable and in the browser. A missing algorithm rejects the whole request. */
+export async function newBrowserSigner(): Promise<TrustSigner> {
+  return softwareSigner(await newKeyPair(), signingHalf(await newWebMlDsa65Key()))
 }
 
 /** A new runner key in memory: hybrid unless asked for P-256 alone (a runner whose issuer is a P-256 key). */

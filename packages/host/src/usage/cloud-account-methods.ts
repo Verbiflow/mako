@@ -494,7 +494,7 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
    * a Linux machine's own host, never a fixture desk's nor a cloud machine's, whose only way in is the gateway. A test
    * hands in its own Tailscale and interfaces.
    */
-  directRoutes?: Pick<DirectRoutesHostOptions, "peer" | "tailscale" | "addresses" | "saidPort" | "fetch" | "off">
+  directRoutes?: Pick<DirectRoutesHostOptions, "tailscale" | "addresses" | "saidPort" | "fetch" | "off">
   watchNetwork?: CloudAccountOptions["watchNetwork"]
   environment: Pick<HostEnvironment, "dataRoot" | "version" | "build">
   /** Device grants here (`DeviceTrustHost`): the account's word that its trust changed, a gap, or a new link. */
@@ -604,7 +604,7 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
   const handleDirect = hostOperationHandler({ route: "direct", invoke: methods.invoke.bind(methods) })
   /** The ports this device's Threads share with the account's other devices: what a tunnel or a phone may open. */
   const shared = () => appPorts((channel, args, client, history) => methods.invoke(channel, args, client, history))
-  const direct = directRoutes && new DirectRoutesHost({
+  const direct: DirectRoutesHost | undefined = directRoutes && new DirectRoutesHost({
     ...directRoutes,
     addressesChanged: () => cloud.addressesChanged(),
     dataRoot,
@@ -615,7 +615,7 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
     },
     ownToken: () => cloud.optionalConnectionToken(),
     handle: (operation, current) => directOperations.run(operation, handleDirect, current),
-    sink: (sink) => sessions?.direct?.(sink, directRoutes.peer && (() => directRoutes.peer?.readers.recheck())),
+    sink: (sink) => sessions?.direct?.(sink, () => direct?.recheckReaders()),
     ...(screenViews && { media: screenViews.media }),
     ports: { shared, open: loopbackOpener(async (port) => (await shared()).has(port)) },
   })
@@ -623,7 +623,7 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
   const directFollows = (account: CloudAccountView) => {
     if (!direct) return
     const state = account.state
-    if (state.status !== "signed-in" || state.connection !== "connected" || state.runtime !== "connected") directRoutes?.peer?.readers.invalidate()
+    if (state.status !== "signed-in" || state.connection !== "connected" || state.runtime !== "connected") direct.withdrawReader()
     if (state.status === "signed-in" && state.runtime !== "off") void direct.start({ runtimeId: `d-${state.device.id}`, account: state.account.id }).catch((error: Error) => hostLog("direct", "the direct routes didn't start", { error: error.message }))
     else void direct.stop(state.status === "signed-in" ? "no runtime" : "signed out")
   }
@@ -679,7 +679,7 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
       // Another device removed or signed out: its direct connections to this one end now, not when its token runs out.
       if (event.type === "device-removed") {
         deviceRevision++
-        if (heard.mine) directRoutes?.peer?.readers.invalidate()
+        if (heard.mine) direct?.withdrawReader()
         else {
           direct?.revoke(event.deviceId)
           peerRemoved?.(event.deviceId)
@@ -687,7 +687,7 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
       }
       if (isAccountListEvent(event)) {
         for (const listener of threadListeners) listener({ seq: heard.seq, event })
-        directRoutes?.peer?.readers.recheck()
+        direct?.recheckReaders()
         return
       }
       if (event.type === "access-chosen") {
@@ -714,7 +714,7 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
       }
       // A grant revoked or given, a key added or a pairing's step: read again now, so a revocation is held at once.
       if (event.type === "device-trust-changed") {
-        directRoutes?.peer?.readers.invalidate()
+        direct?.withdrawReader()
         deviceRevision++
         deviceTrust?.()?.heard(event.revision)
         return
@@ -732,7 +732,7 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
     },
     // The stream skipped a number: what lists the account reads it whole again.
     onAccountGap: (gap) => {
-      directRoutes?.peer?.readers.invalidate()
+      direct?.withdrawReader()
       deviceRevision++
       hostLog("cloud", "the account's stream skipped; its list is read again", gap)
       for (const listener of threadListeners) listener({ gap })
@@ -745,7 +745,7 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
       followedUnsaid()
     },
     onAccountLinked: () => {
-      directRoutes?.peer?.readers.invalidate()
+      direct?.withdrawReader()
       deviceRevision++
       preferences?.linked()
       deviceTrust?.()?.heard()
