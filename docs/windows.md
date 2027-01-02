@@ -11,6 +11,17 @@ version tag's build), so Windows can show a SmartScreen warning. The
 [desktop signing checklist](desktop-signing.md) covers enrollment, the
 publisher name, required signing and how the installer is verified.
 
+## Reading processes and ports
+
+With the Windows job helper installed, the host asks its watcher child to
+start the fixed PowerShell queries for processes and listening ports. A
+slow process launch can then delay the watcher while the host keeps
+answering requests. The watcher accepts only those exact queries through
+the system executable, with its own environment and working directory.
+It starts the query in a job tied to its lifetime. If the watcher is lost
+the read fails without repeating the launch on the host. Without the
+helper or probe reader, the host still owns the command directly.
+
 ## Reopening a Session
 
 Before sending a follow-up, the host checks whether another process owns

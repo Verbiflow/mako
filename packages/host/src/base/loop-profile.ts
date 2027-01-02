@@ -198,7 +198,8 @@ export class HeldLoopProfiler {
       await new Promise<void>((resolve) => setTimeout(resolve, this.windowMs).unref())
       if (this.session !== session) return
       const { profile } = z.object({ profile: CpuProfileSchema }).parse(await session.post("Profiler.stop"))
-      this.report(loopSlices(profile, 100, 4), this.windowMs)
+      // Four frames can all belong to the shared command wrappers. Keep room for their caller.
+      this.report(loopSlices(profile, 100), this.windowMs)
     } finally {
       session.disconnect()
       if (this.session === session) this.session = undefined

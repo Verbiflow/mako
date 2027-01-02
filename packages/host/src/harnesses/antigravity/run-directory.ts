@@ -3,13 +3,12 @@ import { basename, dirname, join, resolve } from "node:path"
 import { z } from "zod"
 import { AGY_RUNS, isAgyRunOf } from "@mako/sessions"
 import { openReadOnly } from "@mako/sessions/read-only-sqlite"
-import { hostCommand, hostProbe } from "../../base/host-command.js"
+import { windowsTableProbe, hostProbe } from "../../base/host-command.js"
 import { hostLog, hostWarn } from "../../base/host-log.js"
 import { hostStopping } from "../../base/host-stopping.js"
 import { errorMessage } from "../../base/error-message.js"
 import { onWindows } from "../../base/platform.js"
-import { parseTable, parseWindowsTable, PS_ARGS, WINDOWS_TABLE_SCRIPT } from "../../base/process-table.js"
-import { windowsPowerShell } from "../../base/system-tools.js"
+import { parseTable, parseWindowsTable, PS_ARGS } from "../../base/process-table.js"
 import { publishFile } from "../../base/published-files.js"
 import { entryAt, linkDirectory, linkFile } from "../../base/links.js"
 import { accountRuns, versionOf, keepRefresh, preparing, privateDirectory, SIGN_IN_FILE } from "./links.js"
@@ -209,7 +208,7 @@ async function linkPosixFile(target: string, at: string): Promise<void> {
 async function runningAgyDirectories(): Promise<ReadonlySet<string> | undefined> {
   try {
     const rows = onWindows()
-      ? parseWindowsTable((await hostCommand(windowsPowerShell(), ["-NoProfile", "-NonInteractive", "-Command", WINDOWS_TABLE_SCRIPT], { maxBuffer: 32 * 1024 * 1024, timeout: 30_000, windowsHide: true })).stdout)
+      ? parseWindowsTable((await windowsTableProbe("processes", 32 * 1024 * 1024)).stdout)
       : parseTable((await hostProbe("ps", [...PS_ARGS], { env: { ...process.env, LC_ALL: "C" }, maxBuffer: 32 * 1024 * 1024, timeout: 5_000 })).stdout)
     const directories = new Set<string>()
     for (const { command } of rows) {

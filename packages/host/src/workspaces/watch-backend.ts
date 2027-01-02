@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url"
 import { SLOW_DELIVERY_MS, WatcherReplySchema, type DropReason, type PortAddress, type Served, type WatchEvent, type WatcherReply, type WatcherRequest, type NativeWatch } from "../contracts/watcher-child.js"
 import { headlessNodeExecutable } from "../base/headless-node.js"
 import { helperExecArgv } from "../base/helper-options.js"
-import { onLinux, onMac } from "../base/platform.js"
+import { onLinux, onMac, onWindows } from "../base/platform.js"
 import { WatchReadings, type ChildStart } from "./watch-readings.js"
 import type { Row, RunLeader } from "../base/process-table.js"
 import { sendToChild } from "@mako/sessions/child-input"
@@ -669,7 +669,8 @@ export function childProcessReader(script: string | SharedWatcherChild = default
     }, (error: Error) => {
       // The child couldn't take it (gone, stuck, refused): run it here, as it was before there was a child.
       if (options.signal?.aborted) throw options.signal.reason
-      if (error.message.startsWith("Not a probe")) throw error
+      // Retrying a lost Windows read here could hold the host in CreateProcess again.
+      if (onWindows() || error.message.startsWith("Not a probe")) throw error
       return hostCommand(file, args, options)
     })
     if (!options.signal) return result
