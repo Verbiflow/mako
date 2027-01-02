@@ -137,6 +137,18 @@ Nothing on the local network can hand a client another route, or another
 certificate to trust. A build from before direct routes refuses the call, and
 the client stays on the gateway. It asks again after `DIRECT_RELEARN_MS`.
 
+A sign-in shares one pending discovery per device. The interactive and upload
+sessions keep separate sockets and queues, so a slow upload cannot hold up
+a conversation. A port tunnel looks for a selected route before asking one
+session to discover it. Device removal retires the route for current and
+future sessions of this sign-in.
+
+A desktop project peer call can borrow an authenticated connection. Otherwise
+calls for the same device share setup and keep the connection for ten seconds
+after the last call. Each caller checks its permission again before sending.
+These calls require a direct route. Losing it never puts a project message on
+the gateway queue or retries a send whose outcome is unknown.
+
 ## Security
 
 A direct listener asks for the same things the gateway does, and nothing more

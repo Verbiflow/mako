@@ -167,6 +167,8 @@ export type DirectRoutingOptions = {
 }
 
 export type DirectRoutedSession = ClientSessionOverSockets & {
+  /** For a request that must never enter the gateway queue, even on loss after selection. */
+  callDirect: ClientSessionOverSockets["call"]
   /** How a device's runtime is reached now. */
   routeOf(runtimeId: string): DirectRouteState | undefined
   /**
@@ -179,6 +181,69 @@ export type DirectRoutedSession = ClientSessionOverSockets & {
    * gateway, and it's never reached directly again, though its tokens may still be good for minutes.
    */
   removed(runtimeId: string): void
+}
+
+/** One sign-in owns discovery and removal. Lanes still own their sockets, streams, queues and probe results. */
+export class DirectRouteGroup {
+  readonly #sessions = new Set<DirectRoutedSession>()
+  readonly #removed = new Set<string>()
+  readonly #asking = new Map<string, Promise<DirectRoutes | undefined>>()
+
+  connect(gateway: ClientSessionOverSockets, options: DirectRoutingOptions): DirectRoutedSession {
+    const session = directRoutedSession(gateway, {
+      ...options,
+      changed: (runtimeId, state) => {
+        // Initial tombstones precede the session being returned to its caller.
+        if (this.#sessions.has(session)) options.changed?.(runtimeId, state)
+      },
+      learn: (runtimeId) => {
+        const pending = this.#asking.get(runtimeId)
+        if (pending) return pending
+        const answer = options.learn(runtimeId).finally(() => {
+          if (this.#asking.get(runtimeId) === answer) this.#asking.delete(runtimeId)
+        })
+        this.#asking.set(runtimeId, answer)
+        return answer
+      },
+    })
+    for (const runtimeId of this.#removed) session.removed(runtimeId)
+    this.#sessions.add(session)
+    return {
+      ...session,
+      removed: runtimeId => this.removed(runtimeId),
+      close: () => {
+        this.#sessions.delete(session)
+        session.close()
+      },
+    }
+  }
+
+  /** Looking for a selected route must not start a race in every session. */
+  selected(runtimeId: string): DirectRoutedSession | undefined {
+    for (const session of this.#sessions) if (session.routeOf(runtimeId)?.via === "direct") return session
+  }
+
+  /** A tunnel may initiate one discovery if no lane has ever asked for this device. */
+  route(runtimeId: string): DirectRoute | undefined {
+    const selected = this.selected(runtimeId)
+    if (selected) return selected.directRoute(runtimeId)
+    let first: DirectRoutedSession | undefined
+    for (const session of this.#sessions) {
+      if (session.routeOf(runtimeId)) return
+      first ??= session
+    }
+    return first?.directRoute(runtimeId)
+  }
+
+  hasRemoved(runtimeId: string): boolean {
+    return this.#removed.has(runtimeId)
+  }
+
+  removed(runtimeId: string): void {
+    if (this.#removed.has(runtimeId)) return
+    this.#removed.add(runtimeId)
+    for (const session of this.#sessions) session.removed(runtimeId)
+  }
 }
 
 /** One subscription as the routed session handed it out, and which session carries it now. */
@@ -520,29 +585,37 @@ export function directRoutedSession(gateway: ClientSessionOverSockets, options: 
     return device
   }
 
+  const dispatch = async (operation: Operation, signal: AbortSignal | undefined, only: boolean): Promise<Reply> => {
+    if (operation.target.kind !== "runtime") {
+      if (only) throw new LinkClosedError()
+      return gateway.call(operation, signal)
+    }
+    const device = only ? devices.get(operation.target.runtimeId) : deviceOf(operation.target.runtimeId)
+    if (!device || (only && (closed || device.closed))) throw new LinkClosedError()
+    const previous = sticky.get(operation.id)
+    // Retain only a key per operation. A closed session and its sockets must be collectable.
+    let direct = device.session
+    if (previous !== undefined && previous !== direct?.key) {
+      direct = previous === device.draining?.key ? device.draining : undefined
+    }
+    // Choose before dispatch. A close after sending cannot tell us whether the operation ran.
+    if (direct && !fitsDirect(operation)) direct = undefined
+    if (only && !direct) throw new LinkClosedError()
+    sticky.delete(operation.id)
+    sticky.set(operation.id, direct?.key ?? "gateway")
+    if (sticky.size > STICKY_MOST) sticky.delete(sticky.keys().next().value!)
+    if (!direct) return gateway.call(operation, signal)
+    direct.users += 1
+    try {
+      return await direct.call(operation, signal)
+    } finally {
+      release(device, direct)
+    }
+  }
+
   return {
-    async call(operation: Operation, signal?: AbortSignal): Promise<Reply> {
-      if (operation.target.kind !== "runtime") return gateway.call(operation, signal)
-      const device = deviceOf(operation.target.runtimeId)
-      const previous = sticky.get(operation.id)
-      // Retain only a key per operation. A closed session and its sockets must be collectable.
-      let direct = device.session
-      if (previous !== undefined && previous !== direct?.key) {
-        direct = previous === device.draining?.key ? device.draining : undefined
-      }
-      // Choose before dispatch. A close after sending cannot tell us whether the operation ran.
-      if (direct && !fitsDirect(operation)) direct = undefined
-      sticky.delete(operation.id)
-      sticky.set(operation.id, direct?.key ?? "gateway")
-      if (sticky.size > STICKY_MOST) sticky.delete(sticky.keys().next().value!)
-      if (!direct) return gateway.call(operation, signal)
-      direct.users += 1
-      try {
-        return await direct.call(operation, signal)
-      } finally {
-        release(device, direct)
-      }
-    },
+    call: (operation, signal) => dispatch(operation, signal, false),
+    callDirect: (operation, signal) => dispatch(operation, signal, true),
     subscribe(request: Subscribe, places?: StreamPlaces): Subscription {
       const conversation = streamConversation(request.stream)
       if (!conversation) return gateway.subscribe(request)
