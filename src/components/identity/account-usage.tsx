@@ -1,4 +1,7 @@
 import { type ReactNode } from "react"
+import { verifiedLimit } from "@/lib/reported-limits"
+import { useAccountReports, useUsageReports } from "@/state/usage-reports"
+import { LimitReport } from "@/components/usage/limit-report"
 import { openAccountRow } from "@/state/account-row"
 import { useMinuteClock } from "@/lib/minute-clock"
 import { CheckIcon, ChevronDownIcon, RotateCcwIcon } from "lucide-react"
@@ -42,6 +45,19 @@ import { limitTime } from "@/lib/account-health"
 
 type Density = "menu" | "page"
 
+function needsReport(account: ProviderAccount, usage: AccountUsage | undefined) {
+  return account.portableIdentity && !account.missing && !account.removing && !account.signedOut &&
+    (usage?.status === "missing-credentials" || usage?.status === "error")
+}
+
+function OtherDevice({ account }: { account: ProviderAccount }) {
+  const { snapshot, access, now } = useUsageReports(state => state)
+  const ambiguous = useAccounts(state => state.accounts.some(other => other !== account &&
+    other.harness === account.harness && other.portableIdentity === account.portableIdentity))
+  const reading = ambiguous ? undefined : verifiedLimit(snapshot, access, account, now)
+  return reading ? <LimitReport reading={reading} source={reading.source} now={now} /> : null
+}
+
 export function AccountLimits({
   density,
   pool,
@@ -52,6 +68,9 @@ export function AccountLimits({
 }) {
   useUsageShown()
   const groups = useAccounts(accountGroups)
+  const needed = useAccounts(state => density === "menu" && state.accounts.some(account =>
+    needsReport(account, state.usage[usageKey(account.harness, account.name)])))
+  useAccountReports("menu", needed)
   const loaded = useAccounts((state) => state.loadedAt !== undefined)
   if (groups.length === 0)
     return loaded ? (
@@ -304,6 +323,7 @@ function PageAccount({
           <AccountFooter usage={usage} account={account} label={label} density="page" className={pooled ? "mt-1.5" : "mt-2.5"} />
         </div>
       )}
+      {meters && needsReport(account, usage) ? <OtherDevice account={account} /> : null}
     </div>
   )
 }
@@ -361,6 +381,7 @@ function MenuHarness({ group }: { group: AccountGroup }) {
       {sole ? (
         <div className="px-2">
           <UsageLines usage={soleUsage} label={provider.label} account={sole} density="menu" className="mt-1" />
+          {needsReport(sole, soleUsage) ? <OtherDevice account={sole} /> : null}
           <AccountFooter usage={soleUsage} account={sole} label={provider.label} density="menu" className="mt-1" />
         </div>
       ) : (
@@ -418,6 +439,7 @@ function MenuAccount({
         heading
       )}
       <UsageLines usage={usage} label={label} account={account} density="menu" className="mt-0.5" />
+      {needsReport(account, usage) ? <OtherDevice account={account} /> : null}
       <AccountFooter usage={usage} account={account} label={label} density="menu" className="mt-1" />
     </div>
   )
@@ -433,35 +455,38 @@ function MenuChoice({ account, label }: { account: ProviderAccount; label: strin
   const window = usage?.status === "ok" ? bindingWindow(windowsAt(usage.windows, now)) : undefined
   const age = usage?.status === "ok" ? readingAgeText(usage.readAt, now) : null
   return (
-    <div
-      className={cn(
-        "relative flex h-7 items-center gap-3 px-2 transition-colors duration-100 hover:bg-fill-hover has-[>button:active:not(:disabled)]:bg-fill-selected",
-        busy && busy !== key && "opacity-60"
-      )}
-    >
-      <SwitchButton account={account} label={label} disabled={Boolean(busy)} className="min-w-0 flex-1">
-        <span className="block truncate text-ui text-foreground/75">
-          {busy === key ? <Shimmer text={busyText ?? "Switching…"} /> : accountIdentity(account)}
-        </span>
-      </SwitchButton>
-      <span
-        className="shrink-0 text-label text-faint tabular"
-        title={!account.signedOut && usage && usage.status !== "ok" ? statusText(usage, label, Boolean(account.active)) : undefined}
+    <>
+      <div
+        className={cn(
+          "relative flex h-7 items-center gap-3 px-2 transition-colors duration-100 hover:bg-fill-hover has-[>button:active:not(:disabled)]:bg-fill-selected",
+          busy && busy !== key && "opacity-60"
+        )}
       >
-        {account.removing ? (
-          "Removing"
-        ) : account.signedOut ? (
-          "Signed out here"
-        ) : window ? (
-          <>
-            <MenuChoiceLeft window={window} now={now} />
-            {age ? ` · ${age}` : null}
-          </>
-        ) : usage ? (
-          shortStatus(usage)
-        ) : null}
-      </span>
-    </div>
+        <SwitchButton account={account} label={label} disabled={Boolean(busy)} className="min-w-0 flex-1">
+          <span className="block truncate text-ui text-foreground/75">
+            {busy === key ? <Shimmer text={busyText ?? "Switching…"} /> : accountIdentity(account)}
+          </span>
+        </SwitchButton>
+        <span
+          className="shrink-0 text-label text-faint tabular"
+          title={!account.signedOut && usage && usage.status !== "ok" ? statusText(usage, label, Boolean(account.active)) : undefined}
+        >
+          {account.removing ? (
+            "Removing"
+          ) : account.signedOut ? (
+            "Signed out here"
+          ) : window ? (
+            <>
+              <MenuChoiceLeft window={window} now={now} />
+              {age ? ` · ${age}` : null}
+            </>
+          ) : usage ? (
+            shortStatus(usage)
+          ) : null}
+        </span>
+      </div>
+      {needsReport(account, usage) ? <div className="px-2"><OtherDevice account={account} /></div> : null}
+    </>
   )
 }
 

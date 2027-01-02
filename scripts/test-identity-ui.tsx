@@ -4,6 +4,12 @@ import { renderToStaticMarkup } from "react-dom/server"
 import { GitSection } from "../src/components/settings/git-section"
 import { desktopGitHubDevices, desktopGitHubCloud } from "../src/state/github-cloud"
 import { IdentityRow } from "../src/components/identity/identity-row"
+import { AccountSpend } from "../src/components/settings/usage-account"
+import { accountsStore } from "../src/state/accounts"
+import { watchUsageReports } from "../src/state/usage-reports"
+import { refreshAccountUsage } from "../src/state/usage"
+import { ViewRefetch } from "../src/lib/view-refetch"
+import type { AccountUsageAnswer } from "@mako/protocol/account-usage"
 import { IdentityMenu } from "../src/components/identity/identity-menu"
 import { cloudAccountStore } from "../src/state/cloud-account"
 import { github, githubStore } from "../src/state/github"
@@ -173,6 +179,97 @@ const flush = () => new Promise<void>(resolve => setImmediate(resolve))
 const card = () => renderToStaticMarkup(<PullRequestCard />)
 mock.timers.enable({ apis: ["setTimeout", "Date"], now: 1_000_000 })
 try {
+  const original = accountsStore.get()
+  const portableIdentity = "a".repeat(64)
+  const usage = { "claude:default": { status: "missing-credentials" } } as const
+  accountsStore.set({
+    providers: [{ provider: "claude", label: "Claude Code", mode: "selectable", loginCommand: "claude /login", nativeLogin: true }],
+    accounts: [{ harness: "claude", name: "default", active: true, email: "ada@example.com", portableIdentity }],
+    usage,
+  })
+  const reads = new ViewRefetch()
+  const summary = () => renderToStaticMarkup(<AccountSpend />)
+  const at = Date.now()
+  const windows = [{ windowMinutes: 300, usedPercent: 27, resetsAt: null }]
+  const answer: AccountUsageAnswer = {
+    places: ["Studio", "Laptop"].map(name => ({
+      kind: "device", id: name, digest: { name, at, sources: ["Claude Code"], hours: [[0, 0, 500, 1, 0, 1]],
+        limits: [{ harness: "claude", account: "ada@example.com", windows, readAt: at - 120_000 }] },
+    })),
+    verifiedLimits: [{ harness: "claude", portableIdentity, source: "Office", readAt: at - 420_000, validUntil: at + 5_000, windows }],
+  }
+  const late = Promise.withResolvers<AccountUsageAnswer>()
+  let requests = 0
+  let times = 0
+  const bridge = {
+    onEvent: () => () => {},
+    accountUsagePlaces: async () => {
+      requests++
+      if (requests === 3) throw new Error("offline")
+      if (requests === 4) return late.promise
+      return answer
+    },
+    cloudMachineTime: async () => { times++; return null },
+  }
+  const closeMenu = watchUsageReports("menu", reads, bridge)
+  await flush()
+  assert.match(menu(), /Check your sign-in on this device[^]*Reported by Office[^]*7 minutes ago[^]*73% left/)
+  assert.equal(times, 0)
+  assert.equal(accountsStore.get().usage, usage)
+  const closePage = watchUsageReports("settings", reads, bridge)
+  mock.timers.tick(2_000)
+  await flush()
+  assert.equal(times, 1)
+  assert.match(summary(), /Reported by Studio[^]*2 minutes ago[^]*Reported by Laptop[^]*2 minutes ago/)
+  assert.doesNotMatch(summary(), /Office/)
+  accountsStore.set({ usage: { "claude:default": { status: "ok", windows } } })
+  assert.doesNotMatch(menu(), /Reported by/)
+  accountsStore.set({ usage: { "claude:default": { status: "error" } } })
+  assert.match(menu(), /Usage unavailable on this device[^]*Reported by Office/)
+  mock.timers.tick(3_000)
+  assert.doesNotMatch(menu(), /Reported by/, "the verified lease expired before the next refresh")
+  refreshAccountUsage(reads)
+  mock.timers.tick(2_000)
+  await flush()
+  assert.match(summary(), /Showing the last account reading[^]*Studio/)
+  assert.doesNotMatch(summary(), /Reported by/)
+  refreshAccountUsage(reads)
+  mock.timers.tick(2_000)
+  await flush()
+  assert.equal(requests, 4)
+  cloudAccountStore.set({ account: signedIn("offline") })
+  cloudAccountStore.set({ account: signedIn("connected") })
+  late.resolve(answer)
+  await flush()
+  assert.doesNotMatch(summary(), /Reported by/, "a reply from before disconnect cannot restore reports")
+  const login = accountsStore.get().accounts[0]!
+  accountsStore.set({ accounts: [login, { ...login, name: "duplicate", active: false }] })
+  answer.verifiedLimits![0]!.validUntil = Date.now() + 60_000
+  mock.timers.tick(2_000)
+  await flush()
+  assert.match(summary(), /Reported by Studio/)
+  assert.doesNotMatch(menu(), /Reported by/, "two local matches cannot identify a single login")
+  accountsStore.set({ accounts: [{ ...login, portableIdentity: "b".repeat(64) }] })
+  assert.doesNotMatch(summary(), /Reported by/, "a catalog change clears reports before the next read")
+  mock.timers.tick(2_000)
+  await flush()
+  assert.doesNotMatch(menu(), /Reported by/, "neither a matching label nor the former identity can fill the row")
+  cloudAccountStore.set({ account: undefined })
+  cloudAccountStore.set({ account: signedIn("connected") })
+  assert.doesNotMatch(summary(), /Studio/)
+  closePage()
+  mock.timers.tick(2_000)
+  await flush()
+  assert.match(summary(), /Reported by Studio/)
+  const menuReads = requests
+  mock.timers.tick(60_000)
+  await flush()
+  assert.equal(requests, menuReads, "the menu never adds a polling interval")
+  assert.doesNotMatch(summary(), /Reported by/, "the previous viewer lease has elapsed")
+  closeMenu()
+  accountsStore.set(original)
+  mock.timers.setTime(1_000_000)
+
   for (const failure of ["limited", "locked", "repoLookup"] as const) {
     const root = `/fixture/${failure}`
     const until = Date.now() + 1_000

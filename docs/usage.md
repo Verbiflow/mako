@@ -114,6 +114,13 @@ shows its age, including on another login's one-line row. Removing a login,
 signing out or changing the principal under a saved name drops its readings
 and pending requests before the new list appears. A matching display label
 in another device's digest cannot establish that it is the same login.
+
+When a local usage check lacks credentials or fails, the menu and Usage can
+show a separate report from another device. The host must verify the exact
+login and the desk must find a single match. The report names its source and
+age. It never changes the local sign-in message, account choice or pooled
+meters. The menu shares the Usage reader and starts no periodic reads of its own.
+The mock desk shows this case with `?mock&cloud=signed-in&usage-report`.
 While connected to Mako, “Usage across your account” opens the account
 section of Settings › Usage without changing the login in use.
 
@@ -275,7 +282,12 @@ opens, when it returns to view, on reconnect and each minute while visible.
 Read usage again refreshes local spend, account snapshots and machine time.
 It does not ask other devices to publish. The time beside a device is when
 it made its digest. The cloud row shows the latest report across machines.
-A failed read keeps the previous figures for that enrollment until a retry.
+Across your account keeps each place’s plan reports separate, even when
+the labels match. A failed read keeps spend for that enrollment and drops
+the reports. Disconnecting, hiding the window or changing the login list also
+drops them. Each report lasts at most a minute between account reads and
+expires sooner at its validity deadline or when the provider reading reaches
+30 minutes. A reset removes that window and ends a verified login report.
 Signing out or changing enrollments clears account figures and machine titles.
 The browser also refreshes while visible. The account has no individual call IDs, model
 breakdown, paths or file changes in these digests. Live context and the

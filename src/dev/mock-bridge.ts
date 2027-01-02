@@ -2940,7 +2940,7 @@ export function installMockBridge() {
       personalReset = true
       return "reset"
     },
-    accountUsagePlaces: async () => mockAccountUsage(Date.now()),
+    accountUsagePlaces: async () => mockAccountUsage(Date.now(), params.has("usage-report")),
     // A Mac in use whose banners show: asks stay here.
     noticeRoute: async () => ({ to: "mac" as const, why: "touched" as const, idleSeconds: 4, banners: { authorization: "authorized" as const, alert: "enabled" as const, alertStyle: "banner" as const, focus: "off" as const } }),
     ...mockCloudMachine(emit),
@@ -2953,6 +2953,7 @@ export function installMockBridge() {
       const hour = 3_600_000
       const day = 24 * hour
       const now = Date.now()
+      if (params.has("usage-report") && harness === "claude" && name === "account-team") return { status: "missing-credentials" }
       const devinReset = loadedAt + 25_000
       const fixtures = new Map(Object.entries({
         "claude:default": {
@@ -5364,9 +5365,14 @@ function mockGrep(query: string): FileGrepResults {
 }
 
 /** Every place of the account, as a fixture account keeps them: this Mac, a cloud machine a Fin ran on, and plans. */
-export function mockAccountUsage(now: number): AccountUsageAnswer {
+export function mockAccountUsage(now: number, verified = false): AccountUsageAnswer {
   const hour = Math.floor(now / 3_600_000)
   return {
+    ...(verified && { verifiedLimits: [{
+      harness: "claude", portableIdentity: "c".repeat(64), source: "Studio Mac",
+      readAt: now - 420_000, validUntil: now + 60_000,
+      windows: [{ usedPercent: 27, windowMinutes: 300, resetsAt: now + 3_600_000 }],
+    }] }),
     places: [
       { id: "device-mac", kind: "device", digest: { name: "Studio Mac", at: now - 120_000, sources: ["Claude Code", "Codex"], hours: [[hour - 30, 0, 4_200_000, 3.12, 0, 41], [hour - 2, 1, 1_900_000, 1.4, 1.4, 12]], limits: [{ harness: "claude", account: "you@example.com", plan: "max", readAt: now - 120_000, windows: [{ usedPercent: 38, windowMinutes: 300, resetsAt: now + 2 * 3_600_000 }, { usedPercent: 61, windowMinutes: 10_080, resetsAt: now + 3 * 86_400_000 }] }] } },
       { id: "machine:m-0123456789abcdef", kind: "machine", digest: { name: "Cloud machine", at: now - 600_000, sources: ["Claude Code"], hours: [[hour - 5, 0, 2_600_000, 2.05, 0, 23]], limits: [] } },

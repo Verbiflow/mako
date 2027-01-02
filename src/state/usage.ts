@@ -32,20 +32,23 @@ export function loadChangeUsage(): Promise<ChangeUsage | null> {
 /** Read both account views while Settings is visible. A slow machine-time read must not delay the spend rows. */
 export function watchAccountUsage(
   id: string,
-  spend: (answer: AccountUsageAnswer | null | undefined) => void,
+  spend: (answer: AccountUsageAnswer | null | undefined, access: symbol, started: number) => void,
   time: (answer: CloudMachineTimeView | null) => void,
   reads = pageRefetch(),
   bridge: Pick<MakoBridge, "accountUsagePlaces" | "cloudMachineTime"> = getMako(),
+  viewer = { access: Symbol(), enrollment: Symbol(), settings: true },
 ): () => void {
   const lease = reads.watch(id, {
-    scope: DESK_SCOPE, domain: "account", key: "usage", fields: ["all"], every: () => USAGE_SHOWN_MS,
+    scope: DESK_SCOPE, domain: "account", key: "usage", fields: ["all"], every: () => viewer.settings ? USAGE_SHOWN_MS : undefined,
     read: async (current) => {
+      const { access, enrollment } = viewer
+      const started = performance.now()
       await Promise.all([
         bridge.accountUsagePlaces().then(
-          (answer) => { if (current()) spend(answer) },
-          () => { if (current()) spend(undefined) }
+          (answer) => { if (current()) spend(answer, access, started) },
+          () => { if (current()) spend(undefined, access, started) }
         ),
-        bridge.cloudMachineTime().then((answer) => { if (current()) time(answer) }, () => undefined),
+        viewer.settings && bridge.cloudMachineTime().then((answer) => { if (current() && viewer.enrollment === enrollment) time(answer) }, () => undefined),
       ])
     },
   })
