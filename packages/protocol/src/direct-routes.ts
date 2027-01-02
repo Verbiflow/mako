@@ -2,7 +2,7 @@ import { z } from "zod"
 import { problem, type Operation, type Problem, type Reply } from "./envelope.js"
 import type { MediaWatch } from "./media.js"
 import type { EventFrame, Subscribe } from "./events.js"
-import { LinkClosedError, RouteMovedError, type Subscription } from "./gateway.js"
+import { LinkClosedError, RouteMovedError, type DiscoveryTiming, type Subscription } from "./gateway.js"
 import { PONG, sendPing } from "./heartbeat.js"
 import { ACTION_PATCH_LIVE_FORM, type LiveForm } from "./live-form.js"
 import { encodeClientFrame } from "./wire.js"
@@ -144,13 +144,18 @@ export type DirectRouteState =
   | { via: "direct"; kind: DirectRouteKind; since: number }
   | { via: "gateway"; why: "asking" | "none" | "unreachable" | "preferred" | "removed"; retryAt?: number; failures: number }
 
+/** Local evidence from this particular passive lookup, never part of the device advertisement. */
+export type RouteDiscovery = DirectRoutes & DiscoveryTiming
+
 export type DirectRoutingOptions = {
+  /** A project peer can measure discovery for other callers but cannot use the relay. */
+  directOnly?: boolean
   /**
    * Asks the device, through the gateway, how else it's reached: undefined when it says nothing of it (a build from
    * before direct routes), and a throw when it couldn't be asked (the gateway or the device didn't answer), which says
    * nothing of its routes.
    */
-  learn(runtimeId: string): Promise<DirectRoutes | undefined>
+  learn(runtimeId: string): Promise<RouteDiscovery | undefined>
   /** Whether this client can use a route: a browser can't trust a device's own certificate, so it takes only `tailnet`. */
   usable(route: DirectRoute): boolean
   /** Check the signal after shared credential or module loads, before constructing the socket. */
@@ -187,7 +192,7 @@ export type DirectRoutedSession = ClientSessionOverSockets & {
 export class DirectRouteGroup {
   readonly #sessions = new Set<DirectRoutedSession>()
   readonly #removed = new Set<string>()
-  readonly #asking = new Map<string, Promise<DirectRoutes | undefined>>()
+  readonly #asking = new Map<string, Promise<RouteDiscovery | undefined>>()
 
   connect(gateway: ClientSessionOverSockets, options: DirectRoutingOptions): DirectRoutedSession {
     const session = directRoutedSession(gateway, {
@@ -449,7 +454,7 @@ export function directRoutedSession(gateway: ClientSessionOverSockets, options: 
     const asked = await options.learn(device.runtimeId).then((said) => ({ said }), () => undefined)
     if (pending.signal.aborted) return
     const said = asked?.said
-    const gatewayMs = gateway.discoveryRtt?.(device.runtimeId)
+    const gatewayMs = options.directOnly ? undefined : said?.gatewayMs
     if (directMs !== undefined) {
       device.pending = undefined
       if (said?.runtimeId === device.runtimeId && gatewayMs !== undefined && faster(gatewayMs, directMs) && !device.media.asked) select(device)
@@ -614,7 +619,7 @@ export function directRoutedSession(gateway: ClientSessionOverSockets, options: 
   }
 
   return {
-    call: (operation, signal) => dispatch(operation, signal, false),
+    call: (operation, signal) => dispatch(operation, signal, options.directOnly === true),
     callDirect: (operation, signal) => dispatch(operation, signal, true),
     subscribe(request: Subscribe, places?: StreamPlaces): Subscription {
       const conversation = streamConversation(request.stream)

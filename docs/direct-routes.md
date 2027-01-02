@@ -314,6 +314,9 @@ session. The person never sees which way a call went.
    gateway to the device, from sending the request to receiving the reply.
    This includes serving the lookup but excludes sign-in and socket setup.
    A gateway ping alone would miss the trip from the gateway to the device.
+   Sessions sharing a lookup share only that reply’s timing. Each probes its
+   own socket. A direct-only caller measures the trip for other sessions
+   without considering the gateway for its own request.
 
    A direct socket must beat that trip by at least 8 ms and 20% on two
    consecutive pings. The absolute margin filters small jitter on nearby

@@ -1,6 +1,6 @@
 import { z } from "zod"
-import type { Actor, ClientSession, LiveForm } from "@mako/protocol"
-import { DirectRoutesSchema, type DirectRoutes } from "@mako/protocol/direct-routes"
+import type { Actor, ClientSession, DiscoveryTiming, LiveForm } from "@mako/protocol"
+import { DirectRoutesSchema, type RouteDiscovery } from "@mako/protocol/direct-routes"
 import { gatewayHostCalls } from "./gateway-host-calls.js"
 import { AdmissionRefusedError } from "./host-connection.js"
 import { decodeRuntimeValue } from "./runtime-value.js"
@@ -14,13 +14,15 @@ const DIRECT_ROUTES_CALL = "mako:direct-routes"
  * for anything else (the gateway or the device didn't answer, the device's runtime is off or its link stalled), which
  * says nothing of its routes.
  */
-export async function askDirectRoutes(gateway: ClientSession, runtimeId: string, actor: Actor): Promise<DirectRoutes | undefined> {
-  const value = await gatewayHostCalls(gateway, { runtimeId, actor, passive: true }).call(DIRECT_ROUTES_CALL, [])(1).catch((error: Error) => {
+export async function askDirectRoutes(gateway: ClientSession, runtimeId: string, actor: Actor): Promise<RouteDiscovery | undefined> {
+  const timing: DiscoveryTiming = {}
+  const value = await gatewayHostCalls(gateway, { runtimeId, actor, passive: true, timing }).call(DIRECT_ROUTES_CALL, [])(1).catch((error: Error) => {
     // A host refuses a method it doesn't have with a plain error, unapplied (`AdmissionRefusedError` on this side).
     if (error instanceof AdmissionRefusedError || error.constructor === Error) return undefined
     throw error
   })
-  return value === undefined ? undefined : DirectRoutesSchema.safeParse(decodeRuntimeValue(value)).data
+  const routes = value === undefined ? undefined : DirectRoutesSchema.safeParse(decodeRuntimeValue(value)).data
+  return routes && { ...routes, gatewayMs: timing.gatewayMs }
 }
 
 /** The host call a device answers with what a conversation's direct watchers were sent after a number (`DirectWatchers.tail`). */

@@ -45,6 +45,7 @@ import { DIRECT_KEPT, GATEWAY_KEPT, KeptUpdates } from "@mako/host/transport/kep
 import { directTailAnswer } from "@mako/host/usage/cloud-account-methods"
 import { DIRECT_TAILNET_PORT, DirectRoutesHost, REMOVED_HELD_MS, localNetworkAddresses, serveHolder, tailnetName, type TailscaleRun } from "@mako/host/transport/direct-network"
 import { gatewayHostCalls } from "@mako/host/transport/gateway-client"
+import { askDirectRoutes } from "@mako/host/contracts/direct-routes"
 import { OperationLog } from "@mako/host/transport/operation-log"
 import { followHostLog, type HostLogLine } from "@mako/host/base/host-log"
 import { CarriedOperations } from "@mako/host/transport/gateway"
@@ -1515,6 +1516,28 @@ test("a follower back on the direct route from the gateway resumes from its plac
   routed.close()
 })
 
+test("only the initiating lookup supplies timing, even when replies cross", async () => {
+  const { session } = standInGateway(() => ({ ...host.routes(), gatewayMs: 999 }))
+  const first = Promise.withResolvers<void>()
+  let requests = 0
+  const gateway = new OperationLog("gateway-client").gateway({
+    ...session,
+    async call(operation, signal, timing) {
+      const index = requests++
+      if (index === 0) await first.promise
+      assert.ok(timing)
+      if (index < 2) timing.gatewayMs = index === 0 ? 4 : 140
+      return session.call(operation, signal)
+    },
+  })
+  const ask = () => askDirectRoutes(gateway, runtimeId, { kind: "client", client: "desktop", deviceId: phone })
+  const slowReply = ask()
+  assert.equal((await ask())?.gatewayMs, 140)
+  first.resolve()
+  assert.equal((await slowReply)?.gatewayMs, 4)
+  assert.equal((await ask())?.gatewayMs, undefined, "neither the last measurement nor advertised timing is reused")
+})
+
 test("one sign-in shares pending discovery and removal, keeping bulk connections independent", bounded, async () => {
   const owner = new DirectRouteGroup()
   const learned = Promise.withResolvers<DirectRoutes>()
@@ -1918,8 +1941,8 @@ test("a device's own media asks for routes again rather than wait out a lookup t
 test("a device's own media takes its direct route even where the gateway answers sooner, which calls keep using", bounded, async () => {
   const gateway = standInGateway(() => host.routes())
   // The gateway answers in no time: a call has no reason to go directly.
-  const routed = directRoutedSession({ ...gateway.session, discoveryRtt: () => 0 }, {
-    learn: async () => host.routes(),
+  const routed = directRoutedSession(gateway.session, {
+    learn: async () => ({ ...host.routes(), gatewayMs: 0 }),
     usable: (route) => route.cert !== undefined,
     open: (route) => connect(route, clientsPath, token(phone)),
     session: { credential: { token: async () => token(phone), renewInMs: () => 60_000 } },

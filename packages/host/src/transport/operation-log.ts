@@ -21,9 +21,9 @@ export class OperationLog implements GatewayCallLog {
     const sent = this.#gateway ??= new WeakSet<Operation>()
     return {
       ...sockets,
-      call(operation, signal) {
+      call(operation, signal, timing) {
         sent.add(operation)
-        return sockets.call(operation, signal)
+        return sockets.call(operation, signal, timing)
       },
     }
   }

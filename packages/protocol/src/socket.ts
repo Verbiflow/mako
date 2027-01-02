@@ -263,7 +263,6 @@ type Connection = {
    * reconnect replaces.
    */
   written: Set<string>
-  discoveryRtt?: number
   stopping: boolean
   renewal: Renewal | undefined
 }
@@ -382,8 +381,6 @@ export type ClientSessionOverSockets = ClientSession & SshClient & {
    * when the gateway is heard again (`directRoutedSession`), not on a timer.
    */
   onHeard?(heard: () => void): () => void
-  /** The passive route lookup reaches the device itself. A gateway ping stops at the gateway. */
-  discoveryRtt?(runtimeId: string): number | undefined
   /**
    * Asks the connection that carries `stream` whether it's alive, as a follower does when a conversation at work goes
    * silent: a ping that isn't answered within `answerMs` (anything heard counts) ends the connection, so its
@@ -695,7 +692,7 @@ export function clientSessionOverSockets(
   }
 
   return {
-    async call(operation, signal) {
+    async call(operation, signal, timing) {
       signal?.throwIfAborted()
       const endpoint = endpointOfTarget(operation.target)
       const connection = connect(endpoint)
@@ -704,7 +701,7 @@ export function clientSessionOverSockets(
       return new Promise<Reply>((resolve, reject) => {
         let sent: number | undefined
         const answer = (value: Reply) => {
-          if (sent !== undefined && value.ok) connection.discoveryRtt = Date.now() - sent
+          if (timing && sent !== undefined && value.ok) timing.gatewayMs = performance.now() - sent
           signal?.removeEventListener("abort", abort)
           resolve(value)
         }
@@ -732,7 +729,7 @@ export function clientSessionOverSockets(
           const send = () => {
             if (signal?.aborted) return
             // Exclude opening and shared credential refresh even on the first lookup.
-            if (operation.passive && operation.op === "host.direct-routes") sent = Date.now()
+            if (timing && operation.passive && operation.op === "host.direct-routes") sent = performance.now()
             // Refused, the connection is ending (`write`): its end answers the call as never sent, unless a frame of it went.
             if (!write(connection, frame)) return
             connection.written.add(id)
@@ -829,9 +826,6 @@ export function clientSessionOverSockets(
     probe(stream, answerMs = 1_500) {
       const connection = connections.get(endpointKey(endpointOfStream(stream)))
       if (connection) checkConnection(connection, answerMs, shown)
-    },
-    discoveryRtt(runtimeId) {
-      return connections.get(endpointKey({ kind: "runtime", runtimeId }))?.discoveryRtt
     },
     heardOn(stream, heard) {
       const key = endpointKey(endpointOfStream(stream))

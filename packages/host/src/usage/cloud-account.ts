@@ -3112,8 +3112,8 @@ export class CloudAccounts {
     // Another device's runtime on this network or tailnet is reached directly, and through the gateway otherwise.
     // Discovery may use the gateway. A peer message must never enter its offline queue, even on a route drop.
     if (directOnly && this.#options.direct === false) throw new Error("Direct routes disabled")
-    const fallback = directOnly ? { ...gateway, discoveryRtt: undefined } : gateway
-    const routed = this.#options.direct === false ? undefined : this.#routes.connect(fallback, {
+    const routed = this.#options.direct === false ? undefined : this.#routes.connect(gateway, {
+      directOnly: Boolean(directOnly),
       learn: async (runtimeId) => {
         const deviceId = await this.deviceId()
         return deviceId ? askDirectRoutes(gateway, runtimeId, { kind: "client", client: "desktop", deviceId }) : undefined
@@ -3130,7 +3130,7 @@ export class CloudAccounts {
       ...(counts && { carried: counts.carried }),
     })
     if (directOnly) routed?.directRoute(directOnly)
-    const reached = directOnly && routed ? { ...routed, call: routed.callDirect } : routed ?? fallback
+    const reached = routed ?? gateway
     // Signing out closes this one, not what its caller holds, so what goes with it ends here.
     const session: ClientSessionOverSockets = {
       ...reached,
