@@ -1,13 +1,13 @@
 {
   "harness": "antigravity",
   "native": {
-    "version": "1.6.4"
+    "version": "1.6.7"
   },
   "about": "Say hello. The model fails with a server error, the harness retries once and the turn fails.",
   "stores": [
     {
       "reader": "antigravity",
-      "path": ".gemini/mako-antigravity-key/conversations/5dfc0c98-79e4-492b-9938-851f141f182c.db",
+      "path": ".gemini/mako-antigravity-key/conversations/2b62f111-0895-4cde-b9d3-49fffb9f3d49.db",
       "known": []
     }
   ]
