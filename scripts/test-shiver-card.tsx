@@ -9,9 +9,9 @@ import { NeedsRow, SettledLine, ShiverCard, ShiverLineRow } from "@/components/v
 import { wakeReader } from "@/components/transcript/use-wake-reports"
 import { FinReports } from "@/components/transcript/fin-report"
 import { TranscriptSourceContext } from "@/components/transcript/source-context"
-import { APEX_CONVERSATION, APEX_THREAD, APEX_TITLE, apexFin, apexFins, apexSnapshot, apexSummaries, benchApexes } from "@/dev/mock-apex-thread"
+import { APEX_CONVERSATION, APEX_THREAD, APEX_TITLE, apexFin, apexFins, apexSnapshot, apexSummaries, benchApexes, benchChild, CHURN } from "@/dev/mock-apex-thread"
 import { reconcileRoster } from "@/lib/native-roster"
-import { buildRows, shiverRowKey } from "@/lib/shiver-rows"
+import { buildRows, openWorkIndex, shiverRowKey, workJump } from "@/lib/shiver-rows"
 import { stopFins } from "@/state/live-stop"
 import { acpStore, threadChildren } from "@/state/acp-state"
 import { answerFin, personAsks } from "@/state/fin-asks"
@@ -22,9 +22,9 @@ import { applyLiveBatch, applyLiveSnapshot, listLive, markLiveOwnerDisconnected,
  * reads as (`FinReports`), drawn without a window from the mock desk's Apex scene: "Mobile polish" and its twelve
  * Fins in every state. The header counts every Fin, needs-you first, an idle Fin its own group; what needs the
  * person and what's live is listed, the done and idle folded into one line; every Fin is reachable, forty as twelve;
- * a needs-you row shows its question, its harness and model unless compact, its options with the recommended one
+ * a needs-you row shows its question, its options with the recommended one
  * first and labelled; a row's time is its turn's, never the Fin's age; a Fin asking the Thread that started it says
- * so in those words; a failure naming a PR draws the glyph, a success has no line to; a quiet Fin says how long and
+ * so in those words; only a structured pull draws the glyph; a quiet Fin says how long and
  * offers Message, Do this first and Stop without hover; an answer goes through the Apex's host as the person's own,
  * and moves the Fin from Needs you everywhere the one rollup is read. A wake's update keeps open only what needs
  * someone, says where it's answered, and folds the rest into one line. Was `test-shiver-card-ui.mjs` in a window.
@@ -55,7 +55,7 @@ listLive(apexSummaries())
 const children = roster(scene)
 assert.equal(children.length, 12, "the Apex's twelve Fins, read as the card reads them")
 
-// The header: every Fin counted, in the one rollup every surface reads, the bar split by every group that's here.
+// The header: every Fin counted, in the one rollup every surface reads, the detail left to screen readers.
 const counts = rollup(children)
 assert.equal(rollupLine(counts), "2 need you · 5 working · 2 queued · 1 idle · 2 done", "needs-you first, an idle Fin its own group")
 assert.equal(rollupLabel(counts), "12 Fins: 2 need you · 5 working · 2 queued · 1 idle · 2 done", "the rail's tip and the phone's row")
@@ -63,10 +63,24 @@ assert.equal(rollupChip(counts), "12 Fins · 2 need you · 5 working", "the comp
 const card = renderToStaticMarkup(<ShiverCard thread={APEX_THREAD} />)
 assert.match(card, /data-shiver="12"/, "the header counts every Fin, not the first few")
 assert.match(text(card), /^12 Fins 2 need you · 5 working · 2 queued · 1 idle · 2 done Discuss & review Stop all$/, `the header's words: ${text(card)}`)
-assert.deepEqual([...card.matchAll(/data-group="(\w+)"/g)].map((group) => group[1]), ["needs", "working", "queued", "idle", "done"], "the bar is split by every group that's here, in order")
 assert.doesNotMatch(card, /and \d+ more|Waiting on \d+ agents?/, "no cutoff and none of the old line's words")
 // Stop all asks about the Fins it reaches, never the Apex, which already settled.
 assert.match(card, /title="Stop 9 Fins under Mobile polish; Mobile polish keeps running"/)
+const phoneScene = Array.from({ length: 84 }, (_, index) => benchChild(index, CHURN[index % CHURN.length]!))
+const decisions = buildRows(phoneScene, false).filter(row => row.kind === "child" && row.group === "needs")
+assert.equal(decisions.length, 12)
+const lastDecision = decisions.at(-1)
+assert.ok(lastDecision?.kind === "child" && lastDecision.agent === phoneScene[81])
+roster(phoneScene.slice(0, 2))
+const compactCard = renderToStaticMarkup(<ShiverCard thread={APEX_THREAD} compact />)
+assert.match(compactCard, /data-shiver="2"/)
+roster(scene)
+for (const view of [card, compactCard]) {
+  assert.equal(view.match(/data-stop-all=/g)?.length, 1)
+  assert.equal(view.match(/aria-label="Shiver conversation and decisions"/g)?.length, 1)
+}
+assert.ok(compactCard.indexOf("data-shiver-scroller") < compactCard.indexOf("data-stop-all"))
+assert.ok(card.indexOf("data-stop-all") < card.indexOf("data-shiver-scroller"))
 
 // What needs the person and what's live is listed; the done and idle fold into one line, which opens onto them.
 const folded = buildRows(children, false)
@@ -74,7 +88,7 @@ const listed = folded.flatMap((row) => (row.kind === "child" ? [row] : []))
 assert.equal(listed.length, 9, "the needs-you, working and queued Fins are listed")
 assert.ok(listed.every((row) => row.group !== "done" && row.group !== "idle"), "no settled Fin among them")
 const settled = folded.find((row) => row.kind === "settled")!
-assert.equal(text(renderToStaticMarkup(<SettledLine row={settled} onToggle={() => undefined} />)), "2 done · 1 idle", "the settled ones are one line")
+assert.equal(text(renderToStaticMarkup(<SettledLine row={settled} onToggle={() => undefined} />)), "Finished 3", "the settled ones are one line")
 const opened = buildRows(children, true).flatMap((row) => (row.kind === "child" ? [row] : []))
 assert.equal(opened.length, 12, "opened, every Fin is reachable")
 const rank = (group: ChildGroup) => CHILD_GROUPS.indexOf(group)
@@ -89,12 +103,12 @@ assert.equal(opened.filter((row) => row.group === "idle").length, 1, "the idle F
   landing.child!.landing = { pull: "#371", phase: "queued" }
   const fins = [waiting, apexFin(2, { kind: "idle" }), landing, apexFin(3, { kind: "ended", outcome: "done" })]
   const expanded = buildRows(fins, true)
-  assert.deepEqual(expanded.flatMap(row => row.kind === "heading" ? [row.group] : []), ["idle", "done", "idle", "done"])
+  assert.deepEqual(expanded.flatMap(row => row.kind === "heading" ? [row.group] : []), ["idle"])
   const keys = expanded.map(shiverRowKey)
   assert.equal(new Set(keys).size, keys.length, "no heading shares a React key or measurement")
   const working = apexFin(4, { kind: "working" })
   assert.deepEqual(buildRows([working, ...fins], true).slice(2).map(shiverRowKey), keys)
-  assert.deepEqual(buildRows(fins, false).map(shiverRowKey), keys.slice(0, 5))
+  assert.deepEqual(buildRows(fins, false).map(shiverRowKey), keys.slice(0, 4))
 }
 
 // A finished Fin whose pull request Mako is landing stays listed, says so in place of its line, and offers Cancel without
@@ -133,11 +147,53 @@ for (const compact of [true, false]) {
 
 // Needs you: the question, the harness and model, the options with the recommended one first and labelled, its time in one unit.
 const wording = needs(byName(children, "push-wording"))
-// Without the host the harness reads by its id ("codex"), as it does before the host describes its harnesses.
-assert.match(text(wording), /Quiet-hours push wording codex · gpt-5\.6-sol \d+m Which tone for the quiet-hours notice\? Plain or friendly\? Plain Recommended Friendly/i, text(wording))
+assert.match(text(wording), /Quiet-hours push wording Which tone for the quiet-hours notice\? Plain or friendly\? Plain Recommended Friendly/i, text(wording))
 assert.doesNotMatch(text(wording), /\d+m \d+s/, "a minute is one unit: 14m, not 14m 01s")
-assert.doesNotMatch(text(needs(byName(children, "push-wording"), true)), /codex · gpt-5\.6-sol/i, "the compact card drops the harness and model line")
+const compactWording = text(needs(byName(children, "push-wording"), true))
+assert.match(compactWording, /^Which tone for the quiet-hours notice\? Plain or friendly\? Quiet-hours push wording Plain Recommended Friendly/i)
+assert.doesNotMatch(compactWording, /codex · gpt-5\.6-sol/i, "the compact card drops the harness and model line")
 assert.match(text(needs(byName(children, "sheet-motion"))), /Approve: npm ci Allow once Refuse/)
+
+// Runtime and delivery vary independently. The fold loses neither active work nor an unfinished handoff.
+{
+  const mixed = Array.from({ length: 380 }, (_, index) => {
+    const group = index % 5
+    const fin = apexFin(0, group === 0 ? { kind: "working" } : group === 1 ? { kind: "idle" } : { kind: "ended", outcome: group === 2 ? "stopped" : "done" })
+    fin.nativeId = `delivery-${index}`
+    if (group === 1) fin.child!.delivery = { actions: 1, pulls: [] }
+    if (group === 2) fin.child!.delivery = { actions: 0, pulls: [
+      { repository: "example/app", number: 371, stage: "queued", at: 1_700_000_000_000 }, { repository: "example/api", number: 371, stage: "draft" },
+    ] }
+    return fin
+  })
+  const rows = buildRows(mixed, false)
+  assert.equal(rows.filter(row => row.kind === "child").length, 228)
+  assert.equal(new Set(buildRows(mixed, true).map(shiverRowKey)).size, 383)
+  assert.match(text(line(mixed[1]!)), /Open handoff/)
+  for (const [handoff, words] of [["sending", "Delivery pending"], ["uncertain", "Verify delivery"], ["blocked", "Delivery blocked"], ["unresolved", "Delivery unresolved"]] as const) {
+    const fin = apexFin(1, { kind: "ended", outcome: "stopped" })
+    fin.child!.delivery = { handoff, actions: 1, pulls: [] }
+    assert.ok(text(line(fin)).includes(words))
+    assert.doesNotMatch(line(fin), /queued|data-land-cancel|Private diagnostic/)
+    assert.equal(buildRows([fin], false)[0]?.kind, "heading")
+    delete fin.child!.delivery
+    assert.equal(buildRows([fin], false)[0]?.kind, "settled")
+  }
+  const queued = line(mixed[2]!)
+  assert.match(queued, /href="https:\/\/github.com\/example\/app\/pull\/371"/)
+  assert.match(queued, /Queued · /)
+  assert.doesNotMatch(queued, /In merge queue/)
+  const long = buildRows([...Array.from({ length: 379 }, (_, index) => ({ ...mixed[0]!, nativeId: String(index) })), mixed[2]!], false)
+  const heading = openWorkIndex(long)
+  assert.equal(heading, 380)
+  assert.deepEqual(workJump(heading, { startIndex: 0, endIndex: 3 }), { index: heading, label: "Open work" })
+  assert.equal(workJump(heading, { startIndex: 378, endIndex: 381 })?.index, 0)
+  assert.equal(workJump(heading, { startIndex: 0, endIndex: 381 }), undefined)
+  assert.equal(workJump(-1, { startIndex: 0, endIndex: 3 }), undefined)
+  assert.match(queued, /aria-label="More pull requests"/)
+  assert.doesNotMatch(queued, /data-land-cancel/)
+  assert.equal(buildRows([apexFin(0, { kind: "ended", outcome: "failed", unfinished: true })], false)[0]?.kind, "heading")
+}
 
 // The other rows: a row's time is its turn's, never the Fin's age (each was spawned days ago); a time says what it means.
 for (const agent of children.filter((each) => childGroup(childStateOf(each)) !== "needs"))
@@ -163,7 +219,7 @@ for (const kind of ["starting", "working"] as const) {
 
 // `childState()` drops a successful Fin's reason, so a done row has no line for the PR glyph to read; a failure keeps it.
 for (const name of ["swipe", "pull-refresh"]) assert.doesNotMatch(line(byName(children, name)), /lucide-git-pull-request/, `${name}: no done Fin's line survives childState()`)
-assert.match(line(apexFin(9, { kind: "ended", outcome: "failed", reason: "Opened PR #42, then the check failed." })), /lucide-git-pull-request/, "a failure naming a PR draws the glyph")
+assert.doesNotMatch(line(apexFin(9, { kind: "ended", outcome: "failed", reason: "Opened PR #42, then the check failed." })), /lucide-git-pull-request/, "prose never draws a pull request")
 
 // A quiet Fin: still working, nothing from it for 18 minutes. Its row says so, is still, and offers what to do without hover.
 const quiet = line(apexFin(5, { kind: "working", step: "Shell npm run test:outbox", quiet: { since: Date.now() - 18.5 * 60_000, step: "Shell npm run test:outbox", running: true } }), APEX_CONVERSATION)

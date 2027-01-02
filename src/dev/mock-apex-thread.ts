@@ -258,6 +258,14 @@ export function apexFin(index: number, state: ChildState = CHILDREN[index]!.stat
       ask: { kind: "report", id: `report:swipe:${number}`, subject: `#${number}`, options: [{ label: "Include" }, { label: "Skip" }] },
     }))
   }
+  if (entry.child && new URLSearchParams(globalThis.location?.search).get("fins") === "delivery") {
+    if (fixture.name === "swipe") entry.child.delivery = { actions: 0, pulls: [
+      { repository: "example/app", number: 371, stage: "queued", at: Date.now() - 3_600_000 },
+      { repository: "example/kit", number: 102, stage: "review" },
+    ] }
+    if (fixture.name === "composer-chips") entry.child.delivery = { actions: 0, pulls: [{ repository: "example/app", number: 366, stage: "checks" }] }
+    if (fixture.name === "deep-links") entry.child.delivery = { actions: 1, pulls: [] }
+  }
   if (LANDINGS.has(fixture.name) && entry.child) entry.child.landing = LANDINGS.get(fixture.name)
   const limited = LIMIT_SCENE && entry.child ? LIMIT_FINS.get(fixture.name) : undefined
   // What it waits on comes from its report, which this fixture doesn't write: said on the entry as its host would say it.
@@ -302,6 +310,10 @@ export function apexThreadSpend(): ThreadSpend {
 }
 
 export function apexFins(): NativeAgent[] {
+  if (FIN_COUNT > 1 && new URLSearchParams(globalThis.location?.search).get("fins") === "delivery") {
+    const active = Array.from({ length: FIN_COUNT - 1 }, (_, index) => benchChild(index, { kind: "working" }))
+    return [...active, apexFin(CHILDREN.findIndex(child => child.name === "swipe"))]
+  }
   if (FIN_COUNT > 0) return Array.from({ length: FIN_COUNT }, (_, index) => benchChild(index, CHURN[index % CHURN.length]!))
   return CHILDREN.map((_, index) => apexFin(index))
 }

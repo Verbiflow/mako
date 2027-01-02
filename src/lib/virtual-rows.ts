@@ -26,6 +26,7 @@ interface VirtualRows<TScroll extends Element, TItem extends Element> {
   virtualizer: Virtualizer<TScroll, TItem>
   items: VirtualItem[]
   totalSize: number
+  visible: { startIndex: number; endIndex: number } | null
 }
 
 /**
@@ -61,5 +62,5 @@ export function useVirtualRows<TScroll extends Element, TItem extends Element>(
   virtualizer.setOptions(resolved)
   useLayoutEffect(() => virtualizer._didMount(), [virtualizer])
   useLayoutEffect(() => virtualizer._willUpdate())
-  return { virtualizer, items: virtualizer.getVirtualItems(), totalSize: virtualizer.getTotalSize() }
+  return { virtualizer, items: virtualizer.getVirtualItems(), totalSize: virtualizer.getTotalSize(), visible: virtualizer.range }
 }

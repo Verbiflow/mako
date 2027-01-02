@@ -81,6 +81,10 @@ assert.deepEqual(ROLE_HIDES["fin-lead"], [], "a Fin that is an Apex of its own r
 for (const role of AGENT_TOOL_ROLES) {
   const { tools } = await makoToolList(role)
   const listed = JSON.stringify(tools)
+  const description = (name: string) => tools.find(tool => tool.name === name)?.description ?? ""
+  assert.match(description("agents_settle"), /full access.*"land".*checks.*queue/)
+  assert.match(description("pull_request_merge"), /^Call only when the user asks/)
+  if (role === "fin" || role === "fin-lead") assert.match(description("agents_report"), /headCommit.*draft, ready or queued/)
   assert.doesNotMatch(listed, /"taskSupport":"forbidden"/, `${role}'s listing leaves out the default task support`)
   assert.doesNotMatch(listed, new RegExp(String(Number.MAX_SAFE_INTEGER)), `${role}'s listing leaves out safe-integer bounds`)
   assert.doesNotMatch(listed, /"format":"(uuid|date-time)","pattern"/, `${role}'s listing leaves out the patterns of uuid and date-time`)
@@ -194,6 +198,8 @@ for (const role of [...AGENT_TOOL_ROLES, undefined]) {
   assert.match(description("agents_start"), /workspace\.base.*workspace\.branch/)
   assert.match(description("agents_read"), /omit view.*actions.*exact Thread ID/)
   assert.match(description("wait"), /Fin not at work is left out.*finished Fin.*agents_read/)
+  assert.match(description("agents_settle"), /full access.*"land".*checks.*queue/, "the decision survives stripping field descriptions")
+  if (role !== undefined) assert.match(description("pull_request_merge"), /this Thread is on full access/)
   assert.match(description("pull_request_status"), /finished jobs.*pass repository/)
   assert.match(description("pull_request_merge"), /queued.*nothing was queued.*uncertain/)
   const lean = listedBytes(regular)

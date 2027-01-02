@@ -978,6 +978,10 @@ function agentTools({ git, workspaces, live, store, emit, person, pullRequestsAs
     ...(pullRequestCredit && { credit: pullRequestCredit }),
     ...(hidden && { hidden }),
     ...(pullOpened && { opened: pullOpened }),
+    observed: (id, url, head, stage, own, at) => {
+      const child = store?.journalPlacement(id)?.thread
+      if (child) workspaces.worktrees?.finPull?.(child, url, head, stage, own, at)
+    },
     threadOf: (id) => store?.journalPlacement(id)?.thread,
     turnOf: (id) => turnOf(live.snapshot(id)?.requests),
     title: (id) => {

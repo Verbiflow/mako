@@ -141,7 +141,7 @@ test("retained questions keep one Fin in Needs you through reorder, refresh and 
     assert.deepEqual(digest.needs.filter(item => item.fin?.thread === swipe.child!.thread).map(item => item.key), ids.map(id => `ask:${swipe.child!.thread}:${id}`))
     const rows = buildRows(children, true)
     assert.deepEqual(rows[0], { kind: "heading", section: "live", group: "needs", count })
-    assert.deepEqual(rows.flatMap(row => row.kind === "child" && row.agent === agent && row.question ? [row.question.ask?.id] : []), ids)
+    assert.deepEqual(rows.flatMap(row => row.kind === "child" && row.agent === agent ? row.questions?.map(question => question.ask?.id) ?? [] : []), ids)
     if (ids.length) assert.match(apexAskOf([agent])!.text, new RegExp(`^#${ids[0]}`))
   }
   check(["371", "372"])

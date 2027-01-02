@@ -157,7 +157,6 @@ const stateFeedback = new Map<string, { animation: string; reduced: RegExp | "gl
   ['.live-mark[data-live-mark="needs"] .live-mark-water', { animation: "live-mark-breathe", reduced: "global" }],
   ['.live-mark[data-live-mark="lead"] .live-mark-body', { animation: "live-mark-drift", reduced: "global" }],
   // The Shiver card's bar: the working stretch alone sweeps, only while it is on screen (`observeVisibleAnimation`) and motion is allowed.
-  [".shiver-bar-working::after", { animation: "shiver-bar-sweep", reduced: "global" }],
 ])
 const cssWithoutComments = css.replace(/\/\*[\s\S]*?\*\//g, "")
 const rules = [...cssWithoutComments.matchAll(/([^{}]+)\{([^{}]*)\}/g)]

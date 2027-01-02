@@ -9,6 +9,7 @@ import { childState, ReportSchema, waitingStateWords, type ChildState, type Repo
 import { childLine, childWord } from "@mako/host/contracts/children"
 import { ChildStateSchema } from "@mako/host/contracts/native-agents"
 import { NO_CHECKS_MS, pullOutcome, pullStandingOutcome, pullWakeNote, pullWakeWords, type PullOutcome, type PullReading } from "@mako/host/contracts/pull-waits"
+import type { ReportAction } from "@mako/host/contracts/report-actions"
 import { SessionIdSchema, ThreadIdSchema } from "@mako/host/contracts/thread-identity"
 import { FROM_AGENTS } from "@mako/host/conversations/agent-wakes"
 import { PullFacts, pullStanding } from "@mako/host/conversations/pull-facts"
@@ -46,6 +47,30 @@ const check = (name: string, state: PullReading["checks"][number]["state"], at?:
   assert.match(facts.lines(report)[0]!, /at 10:00:00 UTC/, "a reading that says nothing keeps the last, with its own time")
   assert.equal(pullStanding(reading({ head, checks: [check("lint", "failed"), check("e2e", "running")], required: ["unit"], reviews: [{ login: "ana", state: "changes", at: 1 }] })), `open, head ${head} · failed: lint · running: e2e · required and not run: unit · changes requested`)
   assert.equal(pullStanding(reading()), "open · no checks", "no checks is never called passed")
+  const action: ReportAction = { child: report.child, parent: report.child, owner: report.child, at: now, updatedAt: now, report: report.id, action: "Review", target: { ref: target.key, version: head }, version: 2, disposition: { kind: "pending" } }
+  const offer = () => facts.next(action, "docs", "full") ?? ""
+  assert.match(offer(), /"version":2.*"kind":"land"/)
+  assert.doesNotMatch(facts.next(action, "docs", "unsupported") ?? "", /agents_settle/)
+  assert.match(facts.next({ ...action, target: { ref: URL, version: "abc" } }, "docs", "full") ?? "", /new follow-up/)
+  assert.match(facts.next({ ...action, disposition: { kind: "defer", reason: "hold", resume: "after review" } }, "docs", "full") ?? "", /Resume: after review/)
+  for (const phase of ["waiting", "merging", "queued"] as const) {
+    const active = facts.next({ ...action, landing: { phase, at: now, since: now } }, "docs", "full")
+    assert.ok(active?.includes(phase) && !active.includes("agents_settle"))
+  }
+  for (const [patch, message] of [
+    [{ draft: true }, /"kind":"defer"/],
+    [{ head: "b".repeat(40) }, /new follow-up/],
+    [{ mergeQueue: { queued: true } }, /still pending/],
+    [{ checks: [check("lint", "failed")] }, /lint/],
+    [{ state: "merged" }, /"kind":"resolve"/],
+  ] satisfies [Partial<PullReading>, RegExp][]) {
+    next = reading({ head, ...patch })
+    await read(target)
+    assert.match(offer(), message)
+    assert.doesNotMatch(offer(), /"kind":"land"/)
+    assert.equal(facts.lines({ ...report, followUp: action.target }).length, 1, "the artifact and action name one PR")
+  }
+  assert.equal(pullStanding(reading({ draft: true, checks: [{ ...check("lint", "passed"), skipped: true }] })), "draft · 0 passed, 1 skipped")
   console.log("PASS: a wake's pull request line is the last reading, dated, with every failed, running and missing check")
 }
 
