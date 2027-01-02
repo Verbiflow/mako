@@ -62,7 +62,7 @@ export class WebClient {
     const endWriter = setVariablesWriter(webVariablesWriter(gateway, who.account.id, who.deviceId))
     this.#stops.push(endWriter, gateway.onSignedOut(endWriter))
     this.appViews = new RemoteAppViews(this)
-    this.list = new AccountList(gateway, who.account.id)
+    this.list = new AccountList(gateway, who.account.id, (device, sessions) => this.#loaded?.withdrawDevice(device, sessions))
     this.preferences = new WebPreferences(gateway, who.account.id)
     this.#stops.push(gateway.onSignedOut(() => {
       this.preferences.stop()

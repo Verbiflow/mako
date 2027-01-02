@@ -254,12 +254,10 @@ export class WebConversations {
    * its copy for `ASLEEP_MS`, then asked again.
    */
   async #answerFor(conversation: string, channel: string, args: unknown[]): Promise<Json | CopyAnswer | null | undefined> {
-    if (channel === "mako:live-read" || channel === "mako:live-snapshot") {
+    if (channel === "mako:live-read" || channel === "mako:live-snapshot" || channel === "mako:live-turn-media" || channel === "mako:live-state") {
       const row = this.#row(conversation)
       const answer = await this.#answerOf(conversation, channel, args)
-      const current = this.#row(conversation)
-      if (row && (!current || current.thread !== row.thread || current.session !== row.session || current.generation !== row.generation || listedOwner(current).stream !== listedOwner(row).stream))
-        throw new Error("This Thread changed. Open it from the current list and try again.")
+      if (row) this.#checkOwner(row)
       return answer
     }
     if (channel !== "mako:live-prompt") return this.#answerOf(conversation, channel, args)
@@ -277,6 +275,14 @@ export class WebConversations {
     }
   }
 
+  /** A delayed read cannot outlive its signed-in account or the placement that authorized it. */
+  #checkOwner(row: ListedSession): void {
+    const current = this.#row(row.conversation)
+    if (this.#stopped || accountListStore.get().accountId !== this.#account || !current || current.thread !== row.thread ||
+        current.session !== row.session || current.generation !== row.generation || !sameRunsOn(current.runsOn, row.runsOn))
+      throw new Error("This Thread changed. Open it from the current list and try again.")
+  }
+
   /** `how.copy`: the answer was its copy's, its Mac off. */
   async #answerOf(conversation: string, channel: string, args: unknown[], how = { copy: false }): Promise<Json | CopyAnswer | null | undefined> {
     const row = this.#row(conversation)
@@ -291,6 +297,7 @@ export class WebConversations {
       return await this.call(conversation, channel, args)
     } catch (error) {
       if (!(error instanceof OwnerUnavailableError) || error.unconfirmed || !row || !mac) throw error
+      this.#checkOwner(row)
       this.#asleep.set(mac, Date.now() + ASLEEP_MS)
       CONSOLE_LOG.info("a Mac is off; its conversation is read from its copy", { conversation, mac, channel })
       this.#watchForWaking(mac)
@@ -510,6 +517,7 @@ export class WebConversations {
         captured.catch(() => this.#captures.delete(conversation))
       }
       await captured
+      this.#checkOwner(row)
       verify()
     }
     const owner = listedOwner(row)
@@ -573,6 +581,30 @@ export class WebConversations {
     const owner = listedOwner(row).stream
     if (list.rows.some((other) => other.conversation === conversation && listedOwner(other).stream !== owner)) return
     return owner
+  }
+
+  /** Retire held pages and readers as soon as their owner leaves, before the Session withdrawal arrives. */
+  withdrawDevice(device: string, sessions: readonly ListedSession[]): void {
+    if (this.#stopped || accountListStore.get().accountId !== this.#account) return
+    const rows = [...sessions]
+    for (const { row } of this.#fins.values()) if (row.runsOn.kind === "device" && row.runsOn.deviceId === device) rows.push(row)
+    for (const row of rows) {
+      const id = row.conversation
+      const stream = listedOwner(row).stream
+      const follow = this.#follows.get(stream)
+      if (follow) {
+        follow.stopped = true
+        follow.subscription?.close()
+        this.#follows.delete(stream)
+      }
+      clearTimeout(this.#keeping.get(id))
+      this.#keeping.delete(id)
+      this.#captures.delete(id)
+      const held = acpStore.get().conversations[id]
+      if (held?.kind !== "live" || held.threadId !== row.thread || held.sessionId !== row.session) continue
+      this.#copies.released(id)
+      closeLiveConversation(id, () => forgetLive(id))
+    }
   }
 
   stopKeeping(): void {
@@ -712,18 +744,13 @@ export class WebConversations {
    */
   async #readable(row: ListedSession, value: Json | undefined): Promise<Json | undefined> {
     const owner = listedOwner(row)
-    const check = () => {
-      const current = this.#row(row.conversation)
-      if (accountListStore.get().accountId !== this.#account || !current || current.thread !== row.thread || current.session !== row.session || current.generation !== row.generation || !sameRunsOn(current.runsOn, row.runsOn))
-        throw new Error("This Thread changed. Open it from the current list and try again.")
-    }
-    check()
+    this.#checkOwner(row)
     const read = SignedFileSchema.safeParse(value)
     if (!read.success) return value
     const signed = [read.data.previewUrl, read.data.posterUrl, read.data.thumbnailUrl].some((url) => url?.startsWith(SIGNED_FILES))
     if (!signed) return value
     const origin = await this.#filesOrigin(owner)
-    check()
+    this.#checkOwner(row)
     const rewrite = (url: string | undefined) => (url?.startsWith(SIGNED_FILES) ? `${origin}file/asset/${url.slice(SIGNED_FILES.length)}` : url)
     // SAFETY: the same file the owner answered, its signed URLs only changed to where this browser reaches them.
     return { ...(value as Record<string, Json>), ...Object.fromEntries((["previewUrl", "posterUrl", "thumbnailUrl"] as const).flatMap((key) => (read.data[key] ? [[key, rewrite(read.data[key])!]] : []))) }
@@ -829,6 +856,7 @@ export class WebConversations {
               probedAt = Date.now()
               continue
             }
+            if (follow.stopped) return
             const verdict = cursor.heard({ seq: frame.seq, text: frame.event.text, ...frame.ephemeral && { ephemeral: true }, ...frame.n !== undefined && { n: frame.n } })
             if (verdict.kind === "notice" || verdict.kind === "reread") hearing ??= this.#gateway.session.heardOn?.(owner.stream, () => {
               failures = 0
