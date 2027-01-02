@@ -5,6 +5,8 @@ import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { z } from "zod"
 import { createHarnessHost, detachedHarnessContext } from "@mako/host/harnesses/harness-host"
+import { installedHarnesses } from "@mako/host/harnesses/host"
+import { pinnedArtifact } from "@mako/host/harnesses/pinned-builds"
 import { HarnessProfiles } from "@mako/host/harnesses/harness-profiles"
 import { ProviderProfileCache, UNCONFIRMED_DROPPED_MS } from "@mako/host/harnesses/provider-profile-cache"
 import { SIGNED_OUT_RECHECK_MS, SignInWatch } from "@mako/host/harnesses/sign-in-watch"
@@ -19,6 +21,52 @@ const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
 const quiet = async () => { for (let turn = 0; turn < 8; turn++) await settle() }
 
 try {
+  // Installation is checked afresh even when a personal copy is on PATH throughout.
+  {
+    const host = createHarnessHost(detachedHarnessContext(nativeStores, root))
+    const runner = host.nativeRunners.get("devin")!
+    const driver = host.liveDrivers.get("devin")!
+    const pin = pinnedArtifact("devin")!
+    const builds = join(root, "builds")
+    const version = join(builds, runner.provider, pin.version)
+    const binary = join(version, pin.artifact.executable)
+    const override = join(root, "personal", pin.artifact.executable)
+    await mkdir(dirname(override), { recursive: true })
+    await writeFile(override, "", { mode: 0o755 })
+    const env = process.env
+    const native = mock.method(host.nativeRunners, "list", () => [runner])
+    const live = mock.method(host.liveDrivers, "list", () => [driver])
+    const probe = mock.method(driver, "available")
+    try {
+      process.env = { HOME: root, USERPROFILE: root, PATH: dirname(override), MAKO_HARNESS_BUILDS: builds }
+      const installed = () => installedHarnesses(host, root).has(runner.provider)
+      assert.equal(installed(), false, "a personal install cannot stand in for a missing pinned build")
+      assert.equal(probe.mock.callCount(), 1, "the live driver still gets a chance")
+      await mkdir(dirname(binary), { recursive: true })
+      await writeFile(binary, "", { mode: 0o755 })
+      assert.equal(installed(), false, "an incomplete download is unavailable")
+      await writeFile(join(version, "build.json"), "{}")
+      assert.equal(installed(), true)
+      assert.equal(probe.mock.callCount(), 2, "the native runner already found the build")
+      await mkdir(join(builds, runner.provider, ".removed"))
+      assert.equal(installed(), false, "removal is visible on the next check")
+      assert.equal(probe.mock.callCount(), 3)
+      process.env.DEVIN_CLI_PATH = join(root, "missing")
+      assert.equal(installed(), false, "an invalid override cannot bypass removal")
+      process.env.DEVIN_CLI_PATH = override
+      assert.equal(installed(), true, "an explicit executable still takes precedence")
+      delete process.env.DEVIN_CLI_PATH
+      await rm(join(builds, runner.provider, ".removed"), { recursive: true })
+      assert.equal(installed(), true, "reinstall is visible without restarting")
+      native.mock.mockImplementation(() => [])
+      assert.equal(installed(), true, "a live driver alone is sufficient")
+    } finally {
+      process.env = env
+      probe.mock.restore()
+      live.mock.restore()
+      native.mock.restore()
+    }
+  }
   // ── Cache keys: the same account under another host's environment is the same key, for every harness.
   {
     const host = createHarnessHost(detachedHarnessContext(nativeStores))

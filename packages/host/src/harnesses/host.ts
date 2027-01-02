@@ -8,7 +8,7 @@ import type { ProviderAcpSource } from "./acp-source.js"
 import type { ProviderConnectionCapability } from "./connection-capability.js"
 import type { DecoderLoader } from "./decoder-source.js"
 import type { HarnessRecord } from "./harness-definition.js"
-import type { NativeRunner } from "./native-runner.js"
+import { nativeHarnesses, type NativeRunner } from "./native-runner.js"
 import type { OneShotCapability } from "./one-shot.js"
 import type { ProviderProcessProbe } from "../threads/index.js"
 import type { ProviderProfileLoader } from "./profile-loader.js"
@@ -65,6 +65,15 @@ export interface ProviderHost {
   launchReadings: LaunchReadings
   /** The gateways, local servers and endpoints the person connected, routed into each launch whose harness's adapter takes them. */
   modelConnections: ModelConnections
+}
+
+/** Each check sees new installs and removals. A working native runner already proves the harness is present. */
+export function installedHarnesses(host: ProviderHost, appRoot: string): Set<string> {
+  const installed = new Set(nativeHarnesses(host.nativeRunners))
+  for (const driver of host.liveDrivers.list()) {
+    if (!installed.has(driver.provider) && driver.available(appRoot)) installed.add(driver.provider)
+  }
+  return installed
 }
 
 /** What the host a harness serves gives it: where its files go, its secrets and the person's screen. */
