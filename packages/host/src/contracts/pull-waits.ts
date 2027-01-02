@@ -9,6 +9,8 @@ export type PullWaitUntil = "checks" | "review" | "merge"
 
 /** A pull request as the watch reads it: its state, its head's checks and its latest reviews, each with when it finished. */
 export interface PullReading {
+  /** When this read began, so a slow reply cannot replace a newer observation. */
+  observedAt?: number
   state: "open" | "merged" | "closed"
   url: string
   /** Head observed with this check rollup. A wake is a snapshot of it, never authorization to merge the later head. */

@@ -308,7 +308,10 @@ export class FinReports {
       // Custody handed to a Fin closed as finished is work it owns again: it's open while it holds any.
       const owner = disposition.kind === "dispatch" || disposition.kind === "handoff" ? store.edges().of(disposition.to) : undefined
       if (owner && closedFinished(owner)) this.deliveries.reopen(owner, "custody of an action")
-      if (disposition.kind !== "land") return resolved
+      if (disposition.kind !== "land") {
+        if (!resolved.deduped) this.rows.deliveryChanged(edge)
+        return resolved
+      }
       if (!resolved.deduped) this.landings.begun(resolved.action)
       return { ...resolved, landing: `Mako merges ${target.data.ref} at ${target.data.version} once its checks pass, then resolves this without waking you. It takes the base in first where that's needed, and its Fin settles a conflict. You hear at once if it can't: a failed or missing check, a requested change, any other new commit, or the merge queue taking it out. Go on with other work; don't wait on it.` }
     } catch (error) {
@@ -373,7 +376,8 @@ export class FinReports {
     if (heard === "passing") this.pulls.refresh()
     else if (heard || quietProgress(report)) store.markReportsDelivered([report.id], this.now())
     else this.noticeOf(edge, kept.report, undefined, "off-the-call")
-    this.rows.childMoved(edge, false)
+    if (report.followUp) this.rows.deliveryChanged(edge)
+    else this.rows.childMoved(edge, false)
     this.engine.wakeWaiters()
     this.finStarts.checkHolds(edge.child)
     if (report.status !== "progress") this.engine.finMet(edge.child, `${reportWord(report)}: ${firstLine(report.summary)}`)

@@ -43,6 +43,7 @@ export interface PullUpkeepGit {
 }
 
 interface PullUpkeepDeps {
+  observed?(child: string, reading: PullReading): void
   store(): Pick<ThreadStore, "finPulls" | "keepFinPull" | "forgetFinPull"> | undefined
   now(): number
   git?: PullUpkeepGit
@@ -122,10 +123,11 @@ export class PullUpkeep {
     const ref = pullRef(reading.url)
     if (!ref?.repository || !this.deps.git) return
     const key = pullKey(ref)
+    const row = this.all().get(key)
+    if (row) this.deps.observed?.(row.child, reading)
     if (reading.state === "merged" && reading.base) this.moved.add(`${ref.repository}@${reading.base}`)
     if (reading.state !== "open" || reading.cross) return this.forget(key)
     this.readings.set(key, { reading, at: this.deps.now() })
-    const row = this.all().get(key)
     if (!row) {
       const waiting = this.deps.waits().filter((wait) => wait.pullKey === key || wait.pullKey === `#${ref.number}`).map((wait) => wait.child)
       for (const child of new Set([...this.deps.namedBy(key), ...waiting])) if (await this.adopt(key, child, reading)) return

@@ -42,7 +42,7 @@ function routes(thread: PrimerThread): string {
   return [
     ROUTES_LEAD,
     "- Check worktree_status first. If editsIn says this Thread's worktree, continue there. Prefer worktree_move for a new branch. Only this Thread's edits follow. It reuses this Thread's worktree. Mako's Changes panel, pull request, app and checks follow only this Thread's checkouts, so git worktree add, a new branch in the main checkout and EnterWorktree are refused, and a copy of the checkout goes unseen.",
-    "- Prefer pull_request_open to push commits and open or update this branch's PR, pull_request_status for checks, reviews and failed logs, and pull_request_merge to merge.",
+    "- Prefer pull_request_open to push commits and open or update this branch's PR, pull_request_status for headCommit, checks and reviews, and pull_request_merge for this branch only.",
     thread.noRecipe ? APP_LINE.none : APP_LINE.recipe,
     "- Honor who the person asks first. Route changes to the Fin doing that work, even small ones. Keep your own reviews, questions and small unowned tasks. Explore freely. Prefer agents_start for substantial independent work still needed, one Fin per piece. Prefer it too when they ask for a separate agent (\"a cloud agent on Opus 5.5\"): one from the shell isn't a Fin, and nothing wakes you when it ends. agents_status says what they're doing, agents_stop stops one, agents_send tells one, or an Apex, something.",
     ...thread.computer ? [
@@ -62,7 +62,7 @@ export const POLICY = [
   `When instructions disagree, the earlier wins: the person's latest message; ${PERSON_ORDER.join("; ")}; these lines; your Apex's rules (rules:apex, rules:apex-fins).`,
   "Use the person's named tools (gh, Playwright, a script) within access and the routing rules below. In Mako use agents_start for delegation, agents_send for coordination and automation for recurring work. If a required tool is missing or refuses access, report the block. If the person insists on a native subagent, explain the limit and offer a Fin.",
   "Do this Thread's Git work yourself. Use plain Git for commit, push, diff and log. Use worktree_bring to bring or put back what a move left and worktree_update to update from main. Never ask the person to do in the app what a tool does. Ask only for their decisions, with your question tool or agents_report if you're a Fin.",
-  "Merge a pull request or a branch only when the person asks, or when this Thread is on full access and merging is the next step of its work.",
+  "Merge a pull request or a branch only when the person asks, or when this Thread is on full access and merging is the next step of its work. For a Fin's ready PR, review its exact head. On full access when merging is next, use agents_settle with {kind:\"land\"} on its local follow-up. Mako waits for checks and tracks the queue. Respect holds. Queued is still pending. Batch requests cover only eligible work in scope. Hold drafts. Never substitute a different delivery route or repeat an uncertain write.",
   "Mako credits itself on each commit and pull request made here: add no Co-authored-by trailer or \"Generated with\" line for yourself or your harness.",
   "Never put a token, key, password or other secret in your output, a commit, or a report.",
   // Mako's tools hold this too where they know who began the turn (`ProseGuard`); fetched pages they can't see.

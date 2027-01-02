@@ -1,3 +1,5 @@
+import { finDelivery } from "./fin-delivery.js"
+import type { FinDelivery } from "../contracts/fin-delivery.js"
 import { childEntry, sameChildEntry, childState, LEAD_ROLE, type ChildJournal, type ChildState, type ChildThread, type ThreadParent, closedFinished } from "../contracts/agents.js"
 import { childGroup, childStateOf, openAsk, type OpenAsk } from "../contracts/children.js"
 import type { NativeAgent } from "../contracts/native-agents.js"
@@ -64,6 +66,22 @@ export class FinRows {
   private readonly index: FinIndex
   private readonly states: FinStates
   private readonly engine: FinRowsEngine
+  private readonly deliveries = new Map<string, { parent: string; delivery?: FinDelivery }>()
+
+  deliveryChanged(edge: ThreadParent): void {
+    this.deliveries.delete(edge.child)
+    this.childMoved(edge, false)
+  }
+
+  private delivery(edge: ThreadParent) {
+    if (edge.remote || edge.placed) return
+    if (this.deliveries.get(edge.child)?.parent !== edge.parent) {
+      const facts = this.store()?.finDeliveryOf(edge.parent, edge.child).get(edge.child)
+      this.deliveries.set(edge.child, { parent: edge.parent, delivery: facts && finDelivery(facts.actions, facts.pulls) })
+    }
+    return this.deliveries.get(edge.child)?.delivery
+  }
+
   private readonly entries = new Map<string, NativeAgent>()
   /**
    * Each Fin's entry as its Apex's conversations last heard it (`childMoved`). Apart from `entries`, which whoever
@@ -110,6 +128,13 @@ export class FinRows {
     const children = store.edges().children(thread)
     const queued = this.engine.queuedOf(thread)
     if (!children.length && !queued.length) return NONE
+    if (children.filter(edge => this.deliveries.get(edge.child)?.parent !== edge.parent).length > 1) {
+      const deliveries = store.finDeliveryOf(thread)
+      for (const edge of children) {
+        const facts = deliveries.get(edge.child)
+        this.deliveries.set(edge.child, { parent: edge.parent, delivery: facts && finDelivery(facts.actions, facts.pulls) })
+      }
+    }
     const agents = [...children.map((edge) => this.entryOf(edge)), ...queued]
     this.rosters.set(thread, { agents, noticed: agents.filter((agent) => agent.child?.limitNotice) })
     return agents
@@ -142,8 +167,9 @@ export class FinRows {
     // Only the owning host can answer retained reports. A placed Fin is opened on its own device.
     const questions = edge.placed || closedFinished(edge) ? [] : this.engine.otherPersonQuestions(edge, openAsk(childStateOf(made)))
     const landing = this.landings.of(edge.child)
-    const entry = made.child && (notice || questions.length || landing)
-      ? { ...made, child: { ...made.child, ...(notice && { limitNotice: notice }), ...(questions.length && { questions }), ...(landing && { landing }) } }
+    const delivery = this.delivery(edge)
+    const entry = made.child && (notice || questions.length || landing || delivery)
+      ? { ...made, child: { ...made.child, ...(notice && { limitNotice: notice }), ...(questions.length && { questions }), ...(landing && { landing }), ...(delivery && { delivery }) } }
       : made
     this.entries.set(edge.child, entry)
     return entry
@@ -239,6 +265,7 @@ export class FinRows {
   /** What the store holds of these Fins moved: their entries are read again, and the rosters above them. */
   entriesMoved(edges: ReturnType<ThreadStore["edges"]>, changed: ReadonlySet<string>): void {
     for (const child of changed) {
+      this.deliveries.delete(child)
       this.entries.delete(child)
       for (let edge = edges.of(child), hops = 0; edge && hops < 64; edge = edges.of(edge.parent), hops += 1) {
         this.rosters.delete(edge.parent)

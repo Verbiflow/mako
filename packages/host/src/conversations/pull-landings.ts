@@ -54,10 +54,12 @@ export function landingStep(landing: Landing, head: string, reading: PullReading
   const asked = landing.phase === "merging" || landing.phase === "queued"
   // Once GitHub was asked, not being able to read it says nothing of what it did.
   if (!reading) return asked ? { do: "wait" } : { do: "return", why: "GitHub couldn't be read for 15 minutes" }
-  if (reading.state === "merged") return reading.head === undefined || reading.head === head ? { do: "landed" } : { do: "return", why: `it merged at another commit, ${reading.head}` }
+  if (reading.state === "merged" && !reading.head) return { do: "return", why: "GitHub did not confirm the merged head. Verify it before resolving" }
+  if (reading.state === "merged") return reading.head === head ? { do: "landed" } : { do: "return", why: `it merged at another commit, ${reading.head}` }
   if (reading.state === "closed") return { do: "return", why: "it was closed without merging" }
   if (reading.head !== head) return { do: "return", why: reading.head ? `it has a newer commit, ${reading.head}, which you haven't settled` : "GitHub doesn't say which commit it's at" }
   if (reading.mergeQueue?.queued) return landing.phase === "queued" ? { do: "wait" } : { do: "queued" }
+  if (reading.draft && (!asked || droppedFromQueue(reading))) return { do: "return", why: "it is a draft. Respect the hold and confirm readiness before landing" }
   if (asked) {
     const removed = droppedFromQueue(reading)
     if (removed?.reason === "merge_conflict" && removed.at >= landing.since - QUEUE_CLOCK_MS && now - removed.at < QUEUE_CONFLICT_MS) return { do: "base", dropped: `it ${outcomeWords({ kind: "dequeued", ...removed })}` }
@@ -198,6 +200,8 @@ export class PullLandings {
       if (action.landing.phase === "queued") {
         const left = await this.deps.lander?.unqueue(this.landed(action)) ?? "unknown"
         if (left === "merged") {
+          const reading = await this.deps.reading?.(this.target(action)).catch(() => null)
+          if (reading?.state !== "merged" || reading.head !== headOf(action)) return { late: "GitHub reported a merge. Mako is checking which revision landed." }
           this.finish(action)
           return { late: "It merged before it could be taken out of the queue." }
         }
@@ -245,7 +249,7 @@ export class PullLandings {
   /** A newer head that is what the lead named with nothing but clean merges of its base since is what it named: it lands at that. */
   private async proven(action: LandingAction, reading: PullReading | null): Promise<LandingAction> {
     const head = reading?.head
-    if (!head || !reading.base || head === headOf(action) || !(await this.deps.base?.onlyBaseSince(action.child, this.landed(action), headOf(action), head, reading))) return action
+    if (action.delivery || !head || !reading.base || head === headOf(action) || !(await this.deps.base?.onlyBaseSince(action.child, this.landed(action), headOf(action), head, reading))) return action
     // Asked for at another head, GitHub merges nothing: what's at this one is asked for once its own checks pass.
     const again = reading.state === "open" && !reading.mergeQueue?.queued
     const { landing } = action
@@ -253,6 +257,7 @@ export class PullLandings {
   }
 
   private async act(action: LandingAction, step: LandingStep, reading: PullReading | null): Promise<void> {
+    if (action.delivery && (step.do === "base" || step.do === "merge")) return void this.giveBack(action, "this route has no verified person decision for the exact revision. Verify the remote outcome without resending")
     if (step.do === "landed") return void this.finish(action)
     if (step.do === "return") return void this.giveBack(action, step.why)
     if (step.do === "queued") return void this.move(action, { ...action.landing, phase: "queued", at: this.deps.now() })
@@ -323,7 +328,7 @@ export class PullLandings {
     const now = landingStep(action.landing, headOf(action), reading ?? null, this.deps.now())
     if (now.do === "landed" || now.do === "queued") return this.act(action, now, reading ?? null)
     // Refused for what its base has to do with: nothing was merged, so it waits again with that base in.
-    if (refused !== undefined && this.deps.base && reading?.state === "open" && reading.head === headOf(action) && (lacksBase || reading.merge)) {
+    if (!action.delivery && refused !== undefined && this.deps.base && reading?.state === "open" && reading.head === headOf(action) && (lacksBase || reading.merge)) {
       const back = this.move(action, waiting.landing)
       return back && this.takeBase({ ...back, landing: waiting.landing }, reading)
     }
@@ -369,8 +374,8 @@ export class PullLandings {
     try {
       const sentence = (words: string) => words.replace(/[.\s]+$/, "")
       const why = sentence(action.landing.why ?? "it couldn't land")
-      const settle = settleCall({ to: this.deps.store()?.edges().of(action.child)?.name ?? action.child, report: action.report, version: action.version, target: action.target })
-      await this.deps.tell(action, `landing:${action.report}:${action.landing.since}`, `Mako: ${action.target.ref} didn't land: ${why}. Its action is pending with you again: ${sentence(action.action)}. Settle it with ${settle}.`)
+      const settle = settleCall({ to: this.deps.store()?.edges().of(action.child)?.name ?? action.child, report: action.report, version: action.version, target: action.target }, { kind: "defer", reason: "<blocker>", resume: "<when>" })
+      await this.deps.tell(action, `landing:${action.report}:${action.landing.since}`, `Mako: ${action.target.ref} didn't land: ${why}. Its action is pending with you again: ${sentence(action.action)}. Verify the head and queue before acting. For a hold use ${settle}.`)
       this.move(action, null)
     } catch (error) {
       hostLog("agents", "a landing's outcome hasn't reached its lead yet", { report: action.report, why: errorMessage({ error }) })

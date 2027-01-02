@@ -1,4 +1,6 @@
-import { pendingReportAction } from "../contracts/report-actions.js"
+import type { PullReading } from "../contracts/pull-waits.js"
+import { hostWarn } from "../base/host-log.js"
+import { pendingReportAction, type ReportAction } from "../contracts/report-actions.js"
 import type { ReminderCadence } from "./control-cadence.js"
 import type { AgentToolRole, AgentOperations, AgentsLinkInput, AgentsLinkResult, AgentsListInput, AgentsListResult, AgentsStatusInput, AgentsStatusResult, AgentsReadCall, AgentsReadInput, AgentsReadResult, AgentsReportInput, AgentsSettleInput, AgentsSettleResult, AgentsReportResult, AgentsAnswerInput, AgentsAnswerResult, AgentsMoveInput, AgentsMoveResult, AgentsSendInput, AgentsSendResult, AgentsSent, AgentsStartInput, AgentsStartResult, AgentsStopInput, AgentsStopResult, ThreadSpend } from "../contracts/agent-tools.js"
 import type { PriorityClass } from "../contracts/leases.js"
@@ -22,6 +24,8 @@ import { callThreadOf, type ConversationChildren } from "./live-runtime.js"
 import { FinMoves } from "./fin-moves.js"
 import { PullFacts } from "./pull-facts.js"
 import { finPulls, readingFor } from "./fin-pulls.js"
+import { observedPull } from "./fin-delivery.js"
+import type { DeliveryPull } from "../contracts/fin-delivery.js"
 import { PullLandings } from "./pull-landings.js"
 import type { PullUpkeep } from "./pull-upkeep.js"
 import { PULL_WATCH_EVERY_MS, PullWatch } from "./pull-watch.js"
@@ -188,6 +192,14 @@ export class Agents implements AgentOperations, ConversationChildren {
   private readonly door: FrontDoor
   private readonly views: FinViews
 
+  private pullNext(action: ReportAction, to: string): string | undefined {
+    const edge = this.store()?.edges().of(action.child)
+    const lead = this.index.leadConversation(action.child, action.parent)
+    if (!lead || edge?.placed || edge?.remote) return "Only the source Thread can settle a local follow-up on its owning host."
+    const access = !this.deps.readPull || !this.deps.landing ? "unsupported" : this.states.tierOfConversation(lead) === "full" ? "full" : "ask"
+    return this.pullFacts.next(action, to, access)
+  }
+
   constructor(deps: AgentsDeps) {
     this.deps = deps
     this.generation = Math.max(1, Math.floor(this.now()))
@@ -330,9 +342,12 @@ export class Agents implements AgentOperations, ConversationChildren {
         this.questions.decisionsCarried(reports)
       },
       counts: (conversation) => this.queue.counts(conversation),
-      facts: ({ report }) => {
+      facts: ({ report, fin }) => {
         const action = report.followUp && this.store()?.reportAction(report.id)
-        return { pulls: this.pullFacts.lines(report), ...(action && pendingReportAction(action) && { settles: { version: action.version, target: action.target } }) }
+        const pulls = this.pullFacts.lines(report)
+        if (!action || !pendingReportAction(action)) return { pulls }
+        const next = this.pullNext(action, fin.name)
+        return next ? { pulls, next } : { pulls, settles: { version: action.version, target: action.target } }
       },
       takeLines: (conversation) => this.news.takeMoved(conversation),
       giveLines: (conversation, lines) => this.news.giveMoved(conversation, lines),
@@ -383,7 +398,7 @@ export class Agents implements AgentOperations, ConversationChildren {
       collided: (a, b, files, first) => this.news.tellCollision(a, b, files, first),
       ...(deps.collideMs !== undefined && { burstMs: deps.collideMs }),
     })
-    const read = deps.readPull && readingFor(this.pullFacts.keeping(deps.readPull), () => this.upkeep)
+    const read = deps.readPull && readingFor(this.pullFacts.keeping(deps.readPull), () => this.upkeep, () => this.now())
     const pullsWaited = () => (read ? [...this.pullWaits.waits(), ...this.landings.waits()] : [])
     const watching = deps.jobs.demand("pull requests Fins wait on")
     this.pullWaits = new PullWaits({
@@ -404,7 +419,7 @@ export class Agents implements AgentOperations, ConversationChildren {
       turnWaits: () => this.turnWaits,
       refresh: () => this.pulls.refresh(),
     })
-    this.finPulls = finPulls({ deps, store: () => this.store(), now: () => this.now(), index: () => this.index, states: () => this.states, read, waits: pullsWaited, limitOf: (harness) => this.models.limitOf(harness), note: (conversation, request, text) => this.deliveries.noteFromMako(conversation, request, text) })
+    this.finPulls = finPulls({ deps, observed: (child, reading) => this.observedReading(child, reading), store: () => this.store(), now: () => this.now(), index: () => this.index, states: () => this.states, read, waits: pullsWaited, limitOf: (harness) => this.models.limitOf(harness), note: (conversation, request, text) => this.deliveries.noteFromMako(conversation, request, text) })
     this.landings = new PullLandings({
       ...(deps.pullBases && { base: this.upkeep }),
       store: () => this.store(),
@@ -430,13 +445,14 @@ export class Agents implements AgentOperations, ConversationChildren {
       },
       changed: (child) => {
         const edge = this.store()?.edges().of(child)
-        if (edge) this.rows.childMoved(edge, false)
+        if (edge) this.rows.deliveryChanged(edge)
         this.pulls.refresh()
       },
       read: (pull, when) => this.pulls.hasten(pull, when === "now"),
     })
     this.pulls = new PullWatch({
       waits: pullsWaited,
+      observed: (wait, reading) => this.observedReading(wait.child, reading),
       read: (target) => read!(target),
       fire: async (wait, outcome, note, head) => {
         const said = await this.upkeep.outcome(wait, outcome, note)
@@ -918,6 +934,7 @@ export class Agents implements AgentOperations, ConversationChildren {
       },
     })
     this.views = new FinViews({
+      pullNext: (action, to) => this.pullNext(action, to),
       ...shared,
       runs: this.runs,
       messages: this.messages,
@@ -1368,6 +1385,26 @@ export class Agents implements AgentOperations, ConversationChildren {
     const timer = setTimeout(run, ms)
     timer.unref()
     return () => clearTimeout(timer)
+  }
+
+  private observedReading(child: string, reading: PullReading): void {
+    const stage = reading.state !== "open" ? reading.state : reading.draft ? "draft" : reading.mergeQueue?.queued ? "queued"
+      : reading.mergeQueue?.removed ? "returned" : reading.checks.some(check => check.state === "failed" || check.state === "cancelled") ? "failed"
+      : reading.checks.some(check => check.state === "running") ? "checks" : "open"
+    this.observeDelivery(child, reading.url, reading.head, stage, false, reading.observedAt, Boolean(reading.mergeQueue))
+  }
+
+  observeDelivery(child: string, url: string, head: string | undefined, stage: DeliveryPull["stage"], own: boolean, at = this.now(), queueKnown = false): void {
+    try {
+      const store = this.store()
+      const edge = store?.edges().of(child)
+      if (this.stopped || !store || !edge || edge.remote || edge.placed) return
+      const pull = observedPull(url, head, stage, at, own, queueKnown)
+      if (pull && store.observeFinPull(edge.parent, child, pull)) this.rows.deliveryChanged(edge)
+    } catch {
+      // A successful GitHub write must never look like a failure the caller could repeat.
+      hostWarn("agents", "could not update a Fin's delivery stage")
+    }
   }
 
   private store(): ThreadStore | undefined {

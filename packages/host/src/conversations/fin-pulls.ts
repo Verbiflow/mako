@@ -18,6 +18,7 @@ const CANNOT_PUSH: ReadonlySet<AccessTier> = new Set(["plan", "chat", "deny"])
 
 /** What a host's Fins' pull requests are kept current with. */
 interface FinPullsParts {
+  observed(child: string, reading: PullReading): void
   deps: Pick<AgentsDeps, "live" | "archived" | "jobs" | "pullBases">
   store: () => ThreadStore | undefined
   now: () => number
@@ -38,7 +39,7 @@ interface FinPulls {
 }
 
 /** The pull requests of the Fins this host runs, kept current with their bases (`PullUpkeep`): which Fin, how it stands, and the job. */
-export function finPulls({ deps, store, now, index, states, read, waits, limitOf, note }: FinPullsParts): FinPulls {
+export function finPulls({ deps, observed, store, now, index, states, read, waits, limitOf, note }: FinPullsParts): FinPulls {
   const edgeOf = (child: string) => {
     const edge = store()?.edges().of(child)
     // One placed elsewhere has its checkout there, and that host keeps its pull requests.
@@ -61,6 +62,7 @@ export function finPulls({ deps, store, now, index, states, read, waits, limitOf
   }
   const any = deps.jobs.demand("Fins' open pull requests")
   const upkeep = new PullUpkeep({
+    observed,
     store,
     now,
     ...(deps.pullBases && read && { git: deps.pullBases, read }),
@@ -100,9 +102,11 @@ export function finPulls({ deps, store, now, index, states, read, waits, limitOf
 }
 
 /** The one read every watch and landing goes through, with what it says of a Fin's pull request kept. */
-export function readingFor(read: (target: PullTarget) => Promise<PullReading | null>, upkeep: () => PullUpkeep) {
+export function readingFor(read: (target: PullTarget) => Promise<PullReading | null>, upkeep: () => PullUpkeep, now: () => number) {
   return async (target: PullTarget): Promise<PullReading | null> => {
-    const reading = await read(target)
+    const observedAt = now()
+    const result = await read(target)
+    const reading = result && { ...result, observedAt: result.observedAt ?? observedAt }
     if (reading) await upkeep().saw(reading).catch((error: Error) => hostWarn("agents", "a reading couldn't be kept for a Fin's pull request", { error: errorMessage({ error }) }))
     return reading
   }

@@ -1,3 +1,4 @@
+import { FinDeliverySchema } from "./fin-delivery.js"
 import { z } from "zod"
 import { VariablesProvideSchema } from "./agent-asks.js"
 import { AskReviewSchema } from "./config-proposals.js"
@@ -210,6 +211,7 @@ export const NativeAgentObservationSchema = z.object({
       sharing: z.string().max(512).optional(),
       /** Its pull request, which Mako lands for its lead: its row says so, with Cancel. */
       landing: ChildLandingSchema.optional(),
+      delivery: FinDeliverySchema.optional(),
       /** Why its Apex started it though it overlapped another Fin's files (`ChildSpec.proceed`): its row's tip says it. */
       proceed: z.string().max(300).optional(),
       /** Where it runs when that isn't its Apex's device (`place: device:<name>`): its row says the device. */

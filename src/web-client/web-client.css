@@ -1019,13 +1019,6 @@
     flex: none;
     font-size: max(15px, var(--text-ui));
   }
-  .web-live [data-shiver]:not([data-compact]) [data-fin-counts] + span {
-    @apply sr-only;
-  }
-  .web-live [data-shiver] .shiver-bar {
-    flex: 1;
-    min-width: 0;
-  }
   .web-live [data-shiver] > header {
     gap: 6px;
     padding-block: 0;

@@ -1575,4 +1575,3 @@ export async function userAvatar(cwd: string, dir: string): Promise<string | und
 export async function rerunFailedJobs(cwd: string, id: number): Promise<void> {
   await gh(cwd, ["run", "rerun", String(id), "--failed"]).catch((cause) => { throw ghFailure(cause) })
 }
-

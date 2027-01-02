@@ -136,7 +136,7 @@ export function observeVisibleAnimation(element: Animated | null, phaseLocked = 
   if (element === null) return undefined
   // The Fin's label and the Shiver's counts still say what is running. Gate their decoration here so a mark
   // rejoining the shared clock can't restart itself on a scroll or status change in a blurred window.
-  const needsFocus = element.matches('.live-mark[data-kind="fin"] > :is(.live-mark-body, .live-mark-water), [data-shiver] :is(.shimmer-text, .shiver-bar-working)')
+  const needsFocus = element.matches('.live-mark[data-kind="fin"] > :is(.live-mark-body, .live-mark-water), [data-shiver] .shimmer-text')
   const entry: Observed = { element, intersecting: false, phaseLocked, needsFocus }
   apply(entry, false)
   if (observer === null) {

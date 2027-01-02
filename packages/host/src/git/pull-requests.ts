@@ -99,6 +99,7 @@ function personProblemOf(error: Error, acting: Acting, repository: string | unde
 }
 
 interface PullRequestOpened {
+  headRefOid?: string
   pull: PullRequest
   /** On a cloud machine, who it went as; undefined on a Mac. */
   author?: PullRequestAuthor
@@ -231,7 +232,8 @@ export async function openPullRequest(git: Git, cwd: string, draft: PullRequestD
       const done = pushed ? `Pushed ${plural(pushed, "commit")} to #${existing.number}` : `#${existing.number} had nothing new to push`
       throw new Error(`${done}, but GitHub didn't change its title or body: ${error.message}`, { cause: error })
     })
-    return { pull: (await pullForBranch(cwd)) ?? existing, opened: false, pushed, edited, uncommitted: left, ...author }
+    const snapshot = await pullSnapshot(cwd)
+    return { pull: snapshot?.pull ?? existing, headRefOid: snapshot?.headRefOid, opened: false, pushed, edited, uncommitted: left, ...author }
   }
   const title = draft.title?.trim()
   if (!title) throw new Error("A new pull request needs a title.")
@@ -241,9 +243,10 @@ export async function openPullRequest(git: Git, cwd: string, draft: PullRequestD
   const pushed = (await count(git, cwd, `${remote || `refs/remotes/origin/${base}`}..HEAD`)) ?? 0
   await push(git, cwd, branch, acting, status.repo)
   await writing(createPull(cwd, { title, body: (credit?.(draft.body ?? "") ?? draft.body ?? "").trim(), base, draft: draft.draft }, acting?.env))
-  const pull = await pullForBranch(cwd)
+  const snapshot = await pullSnapshot(cwd)
+  const pull = snapshot?.pull
   if (!pull) throw new Error("GitHub opened the pull request but didn't return it. pull_request_status reads it.")
-  return { pull, opened: true, pushed, edited: false, uncommitted: left, ...author }
+  return { pull, headRefOid: snapshot.headRefOid, opened: true, pushed, edited: false, uncommitted: left, ...author }
 }
 
 /**
@@ -262,7 +265,7 @@ export interface Landing {
  * With `landing`, it takes its turn at the base first, or joins the base's merge queue. Either way only the head whose
  * checks were read merges: a push while it waits its turn is refused.
  */
-export async function mergePullRequest(cwd: string, method?: MergeMethod, personOf?: PersonOf, asApp = false, landing?: Landing): Promise<{ pull: PullRequest; method: MergeMethod; author?: PullRequestAuthor; queued?: { position?: number } }> {
+export async function mergePullRequest(cwd: string, method?: MergeMethod, personOf?: PersonOf, asApp = false, landing?: Landing): Promise<{ pull: PullRequest; headRefOid?: string; method: MergeMethod; author?: PullRequestAuthor; queued?: { position?: number; headCommit?: string } }> {
   forgetGitHubReads()
   const status = await ready(cwd)
   const acting = await actingAs(personOf, asApp, status.repo)
@@ -270,7 +273,14 @@ export async function mergePullRequest(cwd: string, method?: MergeMethod, person
   if (snapshot?.pull.state !== "open") throw new Error("This branch has no open pull request. pull_request_open opens one.")
   const { method: chosen, queued } = await mergeRead(cwd, snapshot, status.repo, acting, method, landing)
   // A queue entry confirms this pull. Resolving the branch again could name a different pull or lose that confirmation.
-  return { pull: queued ? snapshot.pull : (await pullForBranch(cwd)) ?? snapshot.pull, method: chosen, ...acting && { author: acting.author }, ...queued && { queued } }
+  const after = queued ? snapshot : await pullSnapshot(cwd, snapshot.pull.number)
+  return {
+    // A later head cannot confirm the operation performed at the original revision.
+    pull: after && after.headRefOid === snapshot.headRefOid ? after.pull : snapshot.pull,
+    headRefOid: snapshot.headRefOid, method: chosen,
+    ...acting && { author: acting.author },
+    ...queued && { queued: { ...queued, headCommit: snapshot.headRefOid } },
+  }
 }
 
 /**
@@ -291,10 +301,14 @@ export async function landPullRequest(cwd: string, { number, head, method }: { n
   }
 }
 
+function mergeBlocker(pull: PullRequest): string | undefined {
+  return pull.draft ? "Draft. Keep any hold until released, then mark ready for review before merging" : pullMergeReason(pull)
+}
+
 /** Merges the pull request `read` says, at the head its checks were read on, or adds it to its base's merge queue. */
 async function mergeRead(cwd: string, read: NonNullable<Awaited<ReturnType<typeof pullSnapshot>>>, repository: string | undefined, acting: Awaited<ReturnType<typeof actingAs>>, method: MergeMethod | undefined, landing: Landing | undefined): Promise<{ method: MergeMethod; queued?: { position?: number } }> {
   const { pull, id, headRefOid } = read
-  const reason = pullMergeReason(pull)
+  const reason = mergeBlocker(pull)
   if (reason) throw new Error(`#${pull.number} can't merge yet. ${reason}.`)
   const allowed = (await mergeMethods(cwd)) ?? [...MERGE_METHODS]
   const chosen = method ?? allowed[0]
@@ -373,6 +387,7 @@ export interface PullRequestReport extends Partial<StatusIssue> {
     url: string
     state: "open" | "draft" | "merged" | "closed"
     base: string
+    headCommit?: string
     unpushedCommits?: number
     /** Totals and the checks that didn't pass (`compactChecks`); with `checks: "all"`, every check. */
     checks: CompactChecks | { name: string; state: string; url?: string }[] | "none reported"
@@ -435,18 +450,23 @@ function threadLines(threads: ReviewThread[]) {
   }))
 }
 
+type ObservedPull = (pull: PullRequest, head: string | undefined) => void
+
 /** The branch's pull request with its checks, reviews and unresolved comments; with none open, what opening one would carry. */
-export async function pullRequestReport(git: Git, cwd: string, options: { startedFrom?: string | null; logs?: boolean; checks?: "all" } = {}): Promise<PullRequestReport> {
+export async function pullRequestReport(git: Git, cwd: string, options: { startedFrom?: string | null; logs?: boolean; checks?: "all"; observed?: ObservedPull } = {}): Promise<PullRequestReport> {
   const [status, branch, left] = await Promise.all([githubStatus(cwd), branchOf(git, cwd), uncommitted(git, cwd)])
   const report: PullRequestReport = { branch: branch || null, uncommittedFiles: left }
   const issue = setupIssue(status)
   if (issue) return { ...report, ...issue }
   if (!branch) return report
-  const pull = (await pullSnapshot(cwd, undefined, { reportFailures: true }))?.pull
+  const snapshot = await pullSnapshot(cwd, undefined, { reportFailures: true })
+  const pull = snapshot?.pull
+  if (snapshot) options.observed?.(snapshot.pull, snapshot.headRefOid)
   if (pull?.state === "open") {
     const [remote, threads] = await Promise.all([pushedRef(git, cwd, branch), status.repo ? openReviewThreads(cwd, status.repo, pull.number) : null])
     const unpushed = remote ? await count(git, cwd, `${remote}..HEAD`) : null
     const view = pullView(pull, threads, options.checks)
+    if (snapshot?.headRefOid) view.headCommit = snapshot.headRefOid
     if (unpushed) view.unpushedCommits = unpushed
     if (options.logs) view.failedLogs = await failedLogs(cwd, branch, await pushedCommit(git, cwd, branch))
     return { ...report, pullRequest: view }
@@ -482,7 +502,7 @@ function pullView(pull: PullRequest, threads: ReviewThread[] | null, checks: "al
         : compactChecks(pull.checks),
     review: pull.reviewDecision,
     mergeable: pull.mergeable,
-    merge: pull.state === "open" ? pullMergeReason(pull) ?? "GitHub would merge it now. Merge only when the user asks." : `It is ${pull.state}.`,
+    merge: pull.state === "open" ? mergeBlocker(pull) ?? "No reported blocker. Merge only when asked or when merging is next on full access. Respect any hold." : `It is ${pull.state}.`,
   }
   if (pull.reviews.length) view.reviews = pull.reviews.map((review) => `${review.login}: ${review.state}`)
   if (threads?.length) view.reviewComments = threadLines(threads)
@@ -492,12 +512,12 @@ function pullView(pull: PullRequest, threads: ReviewThread[] | null, checks: "al
 type LogTarget = { job: number } | { run: number }
 
 interface NamedStatus extends Partial<StatusIssue> {
-  pullRequest?: PullView & { head: string; headCommit?: string }
+  pullRequest?: PullView & { head: string }
   log?: LogTarget & ({ log: string } | { state: "running"; next: string })
 }
 
 /** A number and a log can be requested together. Check the repository and login once for both. */
-export async function namedStatus(cwd: string, options: { number?: number; logs?: boolean; checks?: "all"; log?: LogTarget }): Promise<NamedStatus> {
+export async function namedStatus(cwd: string, options: { number?: number; logs?: boolean; checks?: "all"; log?: LogTarget; observed?: ObservedPull }): Promise<NamedStatus> {
   const status = await githubStatus(cwd)
   const issue = setupIssue(status)
   if (issue) return issue
@@ -507,6 +527,7 @@ export async function namedStatus(cwd: string, options: { number?: number; logs?
   if (log) report.log = await namedLog(cwd, log, snapshot?.pull)
   if (!snapshot) return report
   const { pull, headRefOid } = snapshot
+  options.observed?.(pull, headRefOid)
   const threads = pull.state === "open" && status.repo ? await openReviewThreads(cwd, status.repo, pull.number) : null
   const view: NonNullable<NamedStatus["pullRequest"]> = { ...pullView(pull, threads, options.checks), head: pull.head }
   if (headRefOid) view.headCommit = headRefOid
@@ -556,5 +577,5 @@ export function openedSentence({ pull, opened, pushed, edited, author }: PullReq
   const as = author ? ` ${authorWords(author)}` : ""
   if (opened) return `Opened #${pull.number}${pull.draft ? " as a draft" : ""} into ${pull.base}${as}: ${pull.url}`
   const parts = [pushed ? `pushed ${plural(pushed, "commit")}` : "nothing new to push", edited ? "updated its title and body" : null].filter(Boolean)
-  return `#${pull.number} was already open; ${parts.join(" and ")}${as}: ${pull.url}`
+  return `#${pull.number} was already open${pull.draft ? " as a draft" : ""}; ${parts.join(" and ")}${as}: ${pull.url}`
 }

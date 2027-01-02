@@ -16,7 +16,7 @@ export const HELD_BY_TABLE = new Map<string, "edges" | "threads" | "both" | "nei
   memberships: "both", threads: "both", sessions: "both",
   journals: "threads", journal_accounts: "neither", fin_launches: "neither", session_reservations: "neither", journal_natives: "neither", placed_admissions: "neither",
   agent_answer_ops: "neither", agent_answers: "neither", agent_asks_aside: "neither", agent_cancels: "neither", agent_notice_refusals: "neither", agent_placings: "neither", agent_pull_wakes: "neither", agent_report_action_ops: "neither",
-  agent_report_actions: "neither", agent_spawns: "neither", apex_mail_out: "neither", apex_messages: "neither", apexes: "neither", fin_messages: "neither", fin_pulls: "neither", app_environments: "neither", executions: "neither", fin_moves: "neither",
+  fin_delivery_pulls: "neither", agent_report_actions: "neither", agent_spawns: "neither", apex_mail_out: "neither", apex_messages: "neither", apexes: "neither", fin_messages: "neither", fin_pulls: "neither", app_environments: "neither", executions: "neither", fin_moves: "neither",
   limit_notices: "neither", locators: "neither", moves: "neither", operations: "neither", placement_changes: "neither", principals: "neither",
   retired_worktrees: "neither", store_meta: "neither", store_migrations: "neither", thread_environments: "neither", thread_places: "neither",
   thread_api_runs: "neither", thread_issues: "neither", thread_marks: "neither", thread_tidy: "neither", thread_purposes: "neither", thread_reports: "neither", thread_splits: "neither", thread_worktree_repositories: "neither",
@@ -359,6 +359,10 @@ CREATE INDEX IF NOT EXISTS thread_reports_waiting ON thread_reports(at) WHERE de
 CREATE TABLE IF NOT EXISTS agent_report_actions (
   report TEXT PRIMARY KEY REFERENCES thread_reports(id), parent_thread TEXT NOT NULL REFERENCES threads(id),
   child_thread TEXT NOT NULL REFERENCES threads(id), pending INTEGER NOT NULL, record TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS fin_delivery_pulls (
+  child TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE, parent TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
+  pull TEXT NOT NULL, record TEXT NOT NULL,
+  PRIMARY KEY(parent, child, pull));
 CREATE INDEX IF NOT EXISTS agent_report_actions_pending ON agent_report_actions(parent_thread, pending, child_thread);
 CREATE INDEX IF NOT EXISTS agent_report_actions_owner ON agent_report_actions(json_extract(record, '$.owner'), pending);
 CREATE TABLE IF NOT EXISTS agent_report_action_ops (

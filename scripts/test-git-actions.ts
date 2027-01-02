@@ -307,7 +307,12 @@ try {
       { isResolved: false, isOutdated: true, path: "c.txt", line: 1, comments: { nodes: [{ author: { login: "ann" }, body: "Old." }] } },
     ]
   })
-  const status = await pullRequestReport(gitRunner, project, { logs: true, checks: "all" })
+  const branchReads = github().calls.length
+  const branchHeads: (string | undefined)[] = []
+  const status = await pullRequestReport(gitRunner, project, { logs: true, checks: "all", observed: (_pull, head) => branchHeads.push(head) })
+  assert.deepEqual(branchHeads, [status.pullRequest?.headCommit])
+  assert.equal(github().calls.slice(branchReads).filter(call => call.startsWith("pr view ")).length, 1, "one branch read for both consumers")
+  assert.equal(status.pullRequest?.headCommit, github().pulls[0]!.headRefOid)
   assert.deepEqual(status.pullRequest?.checks, [{ name: "test", state: "failed", url: "https://ci/test" }, { name: "lint", state: "passed" }])
   assert.equal(status.pullRequest?.merge, "Fix failing checks first")
   assert.deepEqual(status.pullRequest?.reviews, ["ann: changes"])
@@ -351,6 +356,11 @@ try {
   // Merge: the shared guard, then a method the repository allows.
   await assert.rejects(mergePullRequest(project), /^Error: #100 can't merge yet\. Fix failing checks first\.$/)
   setGithub((db) => Object.assign(db.pulls[0]!, { reviewDecision: "APPROVED", statusCheckRollup: [{ name: "test", conclusion: "SUCCESS" }] }))
+  setGithub(db => Object.assign(db.pulls[0]!, { isDraft: true }))
+  assert.match((await pullRequestReport(gitRunner, project)).pullRequest?.merge ?? "", /Draft/)
+  await assert.rejects(mergePullRequest(project), /Draft/)
+  setGithub(db => Object.assign(db.pulls[0]!, { isDraft: false }))
+  assert.match((await pullRequestReport(gitRunner, project)).pullRequest?.merge ?? "", /when merging is next on full access/)
   setGithub((db) => { db.methods = { squashMergeAllowed: false, mergeCommitAllowed: true, rebaseMergeAllowed: false } })
   await assert.rejects(mergePullRequest(project, "squash"), /doesn't allow squash merges\. It allows: merge\./)
   // Run through the host's GraphQL projection. Another push and cache eviction while taking our turn
@@ -367,7 +377,8 @@ try {
       },
       async end(_pull, _repository, merged) { assert.equal(merged, false) },
     }))
-    assert.deepEqual(result.queued, { position: 2 })
+    assert.deepEqual(result.queued, { position: 2, headCommit: pushed }, "the receipt names the checked head even if the branch moved")
+    assert.equal(result.headRefOid, pushed)
     const writes = github().calls.filter(call => call.includes("id=PR_fixture"))
     assert.equal(writes.length, 1)
     assert.ok(writes[0]!.includes(`head=${pushed}`))
@@ -428,7 +439,8 @@ try {
   commit(project, "f.txt", "f", "Add f")
   let changed = 0
   const alone: ReachableRepository = { name: "project", root: project, startedFrom: "origin/release" }
-  const tools = pullRequestTools({ git: gitRunner, place: async () => ({ folder: project, repositories: [alone], here: alone }), changed: () => { changed += 1 } })
+  const statusHeads: (string | undefined)[] = []
+  const tools = pullRequestTools({ git: gitRunner, observed: (_conversation, _url, head) => statusHeads.push(head), place: async () => ({ folder: project, repositories: [alone], here: alone }), changed: () => { changed += 1 } })
   const onFullAccess = new Set(["full"])
   grants = await startConversationMcp({ authorizeAgent: () => {} }, async () => ({ content: [] }), [(server, id) => registerPullRequestTools(server, tools, id, (conversation) => onFullAccess.has(conversation))])
   const grant = grants.mint("binding", "c")
@@ -455,7 +467,9 @@ try {
   assert.equal(made, "Opened #101 as a draft into release: https://github.com/o/r/pull/101. 1 file with uncommitted changes stayed behind; commit what belongs in it and call again to push.")
   assert.equal(changed, 1, "windows read GitHub again after opening")
   rmSync(join(project, "draft.txt"))
-  assert.equal(text(await agent.callTool({ name: "pull_request_open", arguments: {} })), "#101 was already open; nothing new to push: https://github.com/o/r/pull/101.")
+  assert.equal(text(await agent.callTool({ name: "pull_request_open", arguments: {} })), "#101 was already open as a draft; nothing new to push: https://github.com/o/r/pull/101.")
+
+  setGithub(db => Object.assign(db.pulls.find(pull => pull.number === 101)!, { isDraft: false }))
 
   // Another pull request of the same repository by its number, and one job's or run's log by its id: what an Apex
   // reads of its Fins' pull requests, read only.
@@ -466,8 +480,11 @@ try {
       "77": { all: "lint\tRun\t2026-11-17T01:00:00.000Z 0 warnings\n" },
     }
   })
+  statusHeads.length = 0
   const writesBefore = github().calls.length
   const byNumber = parseYaml(text(await agent.callTool({ name: "pull_request_status", arguments: { number: 100, logs: true } })))
+  assert.deepEqual(statusHeads, [byNumber.pullRequest.headCommit])
+  assert.equal(github().calls.slice(writesBefore).filter(call => call.startsWith("pr view 100 ")).length, 1, "one numbered status read")
   assert.deepEqual([byNumber.pullRequest.number, byNumber.pullRequest.state, byNumber.pullRequest.head, byNumber.pullRequest.merge], [100, "merged", "mako/feature", "It is merged."], "another pull request reads by its number, whatever this branch is")
   assert.deepEqual(byNumber.pullRequest.failedLogs, [{ workflow: "Docs", url: "https://ci/10", log: "build\tBuild\tThe operation was canceled." }], "its failed logs are its own head's, not this branch's")
   assert.equal(byNumber.pullRequest.headCommit, pushed, "with its head commit, which an Apex checks before a merge")
@@ -584,7 +601,7 @@ try {
   }
   assert.match(describe("pull_request_merge").description!, /the one the others depend on first, and use method merge for a repository whose commits another one pins/)
   assert.match(describe("pull_request_merge").description!, /^Call only when the user asks to merge .*only full access lets a Thread merge on its own\./, "below full access, merging is the person's call")
-  assert.match(describe("pull_request_open").description!, /^Call when this branch's work is ready for review, when the user asks to open a pull request, .*do it yourself rather than asking the user to\./, "opening its own pull request is the Thread's own work at every access")
+  assert.match(describe("pull_request_open").description!, /^Call when ready for review, asked to open a PR or updating one.*Updates never change draft status/, "opening its own pull request is the Thread's own work at every access")
 
   // On full access the person's mode is the grant for merging too: the Thread merges as the next step of its work.
   const fullGrant = grants.mint("binding-full", "full")
@@ -616,7 +633,10 @@ try {
   const web = { ...members[1]!.repository, origin: members[1]!.origin }
   let here: ReachableRepository | undefined
   const place = async (): Promise<RepositoryPlace> => ({ folder: multi, repositories: members.map(({ repository }) => repository), here })
-  const project2 = pullRequestTools({ git: gitRunner, place, changed: () => {} })
+  const observed: { url: string; head?: string; stage: string; own: boolean }[] = []
+  const project2 = pullRequestTools({ git: gitRunner, place, changed: () => {},
+    observed: (_conversation, url, head, stage, own) => observed.push({ url, head, stage, own }),
+  })
   const pullOf = (name: string) => github().pulls.filter((pull) => pull.repo === name)
 
   commit(api.root, "api.txt", "api", "Add the endpoint")
@@ -666,7 +686,7 @@ try {
   commit(web.root, "web2.txt", "two", "Show errors")
   const apiPushed = git(api.origin, "rev-parse", "mako/multi")
   await assert.rejects(project2.open("c", {}), (error: Error) => {
-    assert.equal(error.message, "Several of this project's repositories have work to open, and each takes its own pull request. Nothing was pushed. Call pull_request_open once for each, passing repository and a title and body for that repository's own change:\n- api: #102 is open, 1 commit to push; GitHub would merge it now\n- web: #103 is open, 1 commit to push; GitHub would merge it now")
+    assert.equal(error.message, "Several of this project's repositories have work to open, and each takes its own pull request. Nothing was pushed. Call pull_request_open once for each, passing repository and a title and body for that repository's own change:\n- api: #102 is open, 1 commit to push; No reported blocker\n- web: #103 is open, 1 commit to push; No reported blocker")
     return true
   })
   assert.equal(git(api.origin, "rev-parse", "mako/multi"), apiPushed, "an ambiguous call pushes nothing")
@@ -705,9 +725,16 @@ try {
   here = undefined
 
   const mergedBefore = github().merged.length
+  observed.length = 0
   await assert.rejects(project2.merge("c"), /^Error: Several of this project's repositories have an open pull request; nothing was merged\. Pass repository to merge one at a time, the one the others depend on first:\n- api: #102 is open/)
   assert.equal(github().merged.length, mergedBefore, "nothing merged without a repository named")
+  assert.deepEqual(observed, [], "calling merge provides no evidence")
+  setGithub(db => { for (const pull of db.pulls) if (pull.number === 102) pull.headRefOid = "d".repeat(40) })
+  const mergeReads = github().calls.length
   assert.equal(await project2.merge("c", { repository: "api", method: "merge" }), "api: Merged #102 into main (merge). The branch is kept.")
+  assert.deepEqual(github().calls.slice(mergeReads).filter(call => call.startsWith("pr view ")).map(call => call.split(" ")[2]),
+    ["--json", "102"], "one read of the branch and one post-merge read by PR number")
+  assert.deepEqual(observed, [{ url: "https://github.com/o/r/pull/102", head: "d".repeat(40), stage: "merged", own: true }])
   assert.equal(await project2.merge("c"), "web: Merged #103 into main (merge). The branch is kept.", "with one left open, it's the one merged")
   await assert.rejects(project2.merge("c"), /^Error: None of this project's repositories has an open pull request:\n- api: .*\n- web: /)
 
