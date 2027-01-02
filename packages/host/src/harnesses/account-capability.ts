@@ -33,8 +33,9 @@ interface AccountCapabilityBase
   /**
    * `hold`: what an adapter may read its costly store through (a Keychain item a process reads), so the host can
    * keep that one read a few seconds (`CredentialRevisions`). Files are read as they are on every ask.
+   * For a shared reading, confirm the login from those same bytes. Missing evidence leaves the reading local.
    */
-  credentialRevision(name: string, env?: NodeJS.ProcessEnv, hold?: CredentialHold): Promise<string>
+  credentialRevision(name: string, env?: NodeJS.ProcessEnv, hold?: CredentialHold, confirm?: (proof?: string) => void): Promise<string>
   /** Reads the account's usage from its provider. Starting the harness to do it refreshes a sign-in that lapsed, as running it would. */
   accountUsage(name: string): Promise<AccountUsage>
   /** All native usage starts that could rotate a cloud-owned pair go through this gate. */

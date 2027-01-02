@@ -675,8 +675,10 @@ test("removing a device withdraws held pages and rejects late reads before Sessi
     assert.ok(acpStore.get().conversations[own.conversation])
     const late = web.bridge.readLiveFile(own.conversation, "view.jpg", "preview")
     await requested.promise
+    const usageEpoch = accountListStore.get().usageEpoch
     stream.resolve({ v: 1, stream: `account:${account}`, seq: 8, at: at(8), event: Payload.of({ type: "device-removed", deviceId: STUDIO, reason: "removed", by: uuid(7) }) })
     await withdrawn.promise
+    assert.notEqual(accountListStore.get().usageEpoch, usageEpoch, "device removal invalidates usage before a late reply can restore it")
     assert.equal(acpStore.get().conversations[own.conversation], undefined)
     assert.deepEqual(accountListStore.get().rows.map(row => row.session), [other.session])
     grant.resolve()

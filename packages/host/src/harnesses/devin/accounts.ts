@@ -13,6 +13,9 @@ import type {
 } from "../../contracts/accounts.js"
 import {
   credentialFileFingerprint,
+  credentialFingerprint,
+  KeyTokens,
+  readOptionalFile,
   jsonFields,
   loginPending,
   numberValue,
@@ -380,6 +383,7 @@ export const devinCloudSignIn: CloudSignInCapability = {
 
 /** Devin's accounts: its own login, and those Mako keeps in `root`. */
 export function createDevinAccountCapability(root: AccountRoot): SelectableAccountCapability {
+  const keyTokens = new KeyTokens()
   const readings: Readings = new Map()
   return {
     provider: "devin",
@@ -413,8 +417,12 @@ export function createDevinAccountCapability(root: AccountRoot): SelectableAccou
       return {}
     },
     selectedAccount: (selection) => ({ name: selection ?? "default" }),
-    credentialRevision: (name, env = process.env) =>
-      credentialFileFingerprint(name === "default" ? devinCredentialsPath(env) : accountCredentials(root, name)),
+    credentialRevision: async (name, env = process.env, _hold, confirm) => {
+      const raw = await readOptionalFile(name === "default" ? devinCredentialsPath(env) : accountCredentials(root, name))
+      const key = confirm && raw && devinCredential(raw, "windsurf_api_key")
+      if (key) confirm(keyTokens.of(key) ?? undefined)
+      return credentialFingerprint([raw])
+    },
     accountUsage: (name) => usageFor(readings, name === "default" ? devinCredentialsPath(process.env) : accountCredentials(root, name)),
     deviceAccounts: {
       opaque: "native",
@@ -430,7 +438,7 @@ export function createDevinAccountCapability(root: AccountRoot): SelectableAccou
         // Never install a peer-controlled endpoint for credentialed requests.
         const server = devinCredential(parsed.data.credentials, "api_server_url")
         if (server && server !== "https://server.codeium.com") return null
-        return { kind: "native", principal: key, payload: { credentials: "windsurf_api_key = " + JSON.stringify(key) }, expiresAt: null }
+        return { kind: "native", principal: key, proof: keyTokens.of(key) ?? undefined, payload: { credentials: "windsurf_api_key = " + JSON.stringify(key) }, expiresAt: null }
       },
       create: (name, signIn) => root.imported("devin", name, async dir => {
         if (!await devinCloudSignIn.adopt!(signIn.payload, { XDG_DATA_HOME: join(dir, "data") })) throw new Error("Devin's sign-in changed.")

@@ -182,7 +182,7 @@ assert.equal((menu.match(/data-pace-at/g) ?? []).length, 4, "every window with a
 assert.doesNotMatch(menu, /data-pace-words/, "a menu's row is too narrow for the words: its tip says them")
 assert.match(menu, /aria-label="Weekly Opus limit"[^>]*aria-valuetext="19% left, 57% of the window passed, ahead of pace, resets/)
 assert.match(menu, /Usage returns after this account’s next Claude Code run/)
-assert.match(menu, /Couldn&#x27;t read usage/)
+assert.match(menu, /Usage unavailable on this device[^]*>Usage unavailable</)
 assert.match(menu, /\$3,730 of \$5,000 promotional credit left/)
 assert.match(menu, /No usage limits reported for this plan/)
 assert.match(menu, />Max</)
@@ -341,19 +341,58 @@ assert.match(settingsMarkup, /Read 20m ago/, "and a kept reading's age")
 assert.equal((settingsMarkup.match(/data-usage-meter=/g) ?? []).length, 0, "no row repeats the windows the pool draws")
 
 
+// The desk reads this device only. Even the same label on another place cannot establish a shared login.
+accountsStore.set((state) => ({
+  usage: {
+    ...state.usage,
+    "claude:default": { status: "missing-credentials" },
+    "claude:work": { status: "ok", windows: [{ usedPercent: 2, windowMinutes: 300, resetsAt: pooledAt + hour }] },
+    "claude:second": { status: "error" },
+  },
+  accounts: [...state.accounts, { harness: "claude", name: "second", active: false, email: "personal@example.com" }],
+}))
+const local = renderToStaticMarkup(<AccountLimits density="menu" />)
+assert.match(local, /personal@example.com[^]*Check your sign-in on this device to see usage/)
+assert.match(local, /work@example.com[^]*Signed out here/)
+assert.doesNotMatch(local, /98% left/)
+assert.match(local, /88% left[^]*Read 20m ago/)
+assert.match(local, /Usage unavailable on this device[^]*>Usage unavailable</)
+
 // The phone's Settings › Usage, from the account's digests with every Mac asleep: the same pooled meters, every window,
 // pace and refill, then the span's spend as a figure, a chart and a row a place.
-const phone = renderToStaticMarkup(<UsageScreen read={{ kind: "read", answer: phoneUsageAnswer(pooledAt), at: pooledAt }} />)
-assert.match(phone, /data-usage-limit="claude"[^]*3 accounts/, "Claude's three accounts, read on two places")
-assert.match(phone, /data-pool-window="300:"[^>]*data-pool-left="49"[^>]*data-pooled="3"/, "the 5-hour pool: 58, 0 held by a spent weekly, 88")
-assert.match(phone, /data-pool-window="10080:"[^>]*data-pooled="3"/)
+const access = Symbol()
+const phoneRead = { kind: "read" as const, answer: phoneUsageAnswer(pooledAt), at: pooledAt, access }
+const phone = renderToStaticMarkup(<UsageScreen access={access} read={phoneRead} />)
+const lost = renderToStaticMarkup(<UsageScreen access={Symbol()} read={phoneRead} />)
+assert.doesNotMatch(lost, /data-usage-limit=/)
+// The same component serves phone and desktop browsers. No eligible import means spend alone.
+// Even a misplaced scoped payload cannot identify a login here.
+const spendOnly = phoneUsageAnswer(pooledAt, true)
+const spendView = () => renderToStaticMarkup(<UsageScreen access={access} read={{ ...phoneRead, answer: spendOnly }} />)
+const withoutReports = spendView()
+spendOnly.places[0]!.digest.scopedLimits = [{
+  binding: { owner: "device-studio", publication: crypto.randomUUID(), generation: crypto.randomUUID(), index: 0 },
+  harness: "example", plan: "Private plan", readAt: pooledAt - 120_000, validUntil: pooledAt + 30_000,
+  windows: [{ usedPercent: 22, windowMinutes: 300, resetsAt: null }],
+}]
+const spendText = (html: string) => html.split("data-phone-usage-spend=")[1]
+assert.ok(spendText(phone))
+for (const view of [lost, withoutReports, spendView(), renderToStaticMarkup(<UsageScreen access={access} read={{ ...phoneRead, access: undefined }} />)]) {
+  assert.match(view, /Plan limits unavailable here[^]*Settings › Usage/)
+  assert.doesNotMatch(view, /data-usage-limit=|Private plan|@example.com|signed out/i)
+  assert.equal(spendText(view), spendText(phone), "withdrawal, no recipient or a failed refresh leaves all spend intact")
+}
+assert.doesNotMatch(phone, /work@example.com/, "expired machine readings stay out of plan reports")
+assert.match(phone, /data-usage-limit="claude"[^]*2 reports/, "recent readings from one place")
+assert.match(phone, /data-pool-window="300:"[^>]*data-pool-left="73"[^>]*data-pooled="2"/, "the 5-hour pool: 58 and 88")
+assert.match(phone, /data-pool-window="10080:"[^>]*data-pooled="2"/)
 assert.match(phone, /data-pool-window="10080:Opus"/, "a model's own window too")
 assert.match(phone, /personal · ahead of pace/, "a window one account reads names it")
-assert.equal((phone.match(/<button[^>]*data-pool-segment=/g) ?? []).length, 2 * (3 + 3 + 2), "every pooled account a segment in the bar and a row under it, each opening its card")
+assert.equal((phone.match(/<button[^>]*data-pool-segment=/g) ?? []).length, 2 * (2 + 2), "every pooled account a segment in the bar and a row under it, each opening its card")
 assert.match(phone, /min-h-11/, "a row a finger's height")
 assert.match(phone, /data-pace-at=/, "the pace's gap")
 assert.match(phone, /data-meter-refill/, "what the next reset gives back")
-assert.match(phone, /team@example.com<[^]*Team · Read 1h ago/, "a reading's age once it matters")
+assert.match(phone, /team@example.com<[^]*Team · Read 12m ago/, "a reading's age once it matters")
 assert.doesNotMatch(phone, /% used/)
 assert.match(phone, /aria-pressed="true"[^>]*>30 days</, "the span: 30 days unless chosen")
 assert.match(phone, />24 hours<[^]*>7 days</)
@@ -369,7 +408,8 @@ assert.match(phone, /class="justify-self-end whitespace-nowrap tabular[^"]*" dat
 // Under a finger it's a screen of its own, titled Usage, Back to Settings.
 const screen = renderToStaticMarkup(<UsageFrame onBack={() => undefined}><UsageScreen read={{ kind: "read", answer: { places: [] }, at: pooledAt }} /></UsageFrame>)
 assert.match(screen, /aria-label="Back to Settings"[^]*<h1[^>]*>Usage<\/h1>/)
-assert.match(renderToStaticMarkup(<UsageScreen read={{ kind: "read", answer: { places: [] }, at: pooledAt }} />), /No plan limits read yet/)
+assert.match(screen, /No recent plan limits[^]*Settings › Usage/)
+assert.doesNotMatch(screen, /data-usage-limit=|data-usage-place=|signed out/i)
 assert.match(renderToStaticMarkup(<UsageScreen read={{ kind: "failed", why: "The account couldn't be reached." }} />), /Usage couldn(&#x27;|')t be read/)
 
 console.log("Account limits render grouped by harness as one meter: what's left, the pace's gap, resets, balances, and nothing beside the name")

@@ -1,3 +1,4 @@
+import type { AccountUsageAnswer, VerifiedUsageLimit } from "@mako/protocol/account-usage"
 import type { DeviceSignInsRead, DeviceSignInsWrite } from "@mako/protocol/device-sign-ins"
 import { declareDevicePermissions, type PermissionTrust } from "./device-permissions.js"
 import type { ThreadIndexQuery, ThreadIndexReceipt, ThreadIndexResults, ThreadIndexWrite } from "@mako/protocol/thread-index"
@@ -396,6 +397,7 @@ export interface CloudAccount {
 
 /** The account's store of shared sign-ins in Mako Cloud, through this Mac's device sign-in. */
 interface HarnessSignInStore {
+  usageOwner(): string | undefined
   deviceSignIns(known?: string): Promise<DeviceSignInsRead | undefined>
   publishDeviceSignIns(write: DeviceSignInsWrite): Promise<void>
   scope?(): string | undefined
@@ -418,6 +420,8 @@ interface HarnessSignInStore {
 
 /** Keeps the account's store holding this Mac's harness sign-ins, once the person has said to share them. */
 interface HarnessSignInSharing {
+  usageViewer?(): (answer: AccountUsageAnswer) => VerifiedUsageLimit[]
+  invalidateUsage?(): void
   setOfflineRenewal(approval: string, enabled: boolean): Promise<CloudSignInsState>
   start(): void
   stop(): void
@@ -550,6 +554,7 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
   let status: string | undefined
   /** What the sign-ins depend on in the account: who it is and whether it has the cloud. */
   let standing: string | undefined
+  let usageOwner: string | undefined
   // A peer lookup must discard an answer spanning a change, even a sign-out followed by the same sign-in.
   let deviceRevision = 0
   let described: Promise<{ name: string; platform: string; appVersion: string }> | undefined
@@ -563,6 +568,7 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
     dataRoot,
     store: {
       scope: () => standing,
+      usageOwner: () => usageOwner,
       enrollment: () => cloud.signInEnrollment(),
       blocked: () => cloud.signInsBlocked(),
       list: () => cloud.signIns(),
@@ -656,6 +662,10 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
       const next = account.state.status === "signed-in" ? `${account.state.account.id}:${account.state.device.id}:${account.state.account.entitlements.join(",")}` : account.state.status
       const changed = standing !== undefined && next !== standing
       standing = next
+      const owner = account.state.status === "signed-in" && account.state.connection === "connected" ? account.state.device.id : undefined
+      const lost = usageOwner && usageOwner !== owner
+      usageOwner = owner
+      if (changed || lost) sync?.invalidateUsage?.()
       if (changed) {
         deviceRevision++
         void sync?.check()
@@ -676,6 +686,7 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
       const { event } = heard
       // Another device removed or signed out: its direct connections to this one end now, not when its token runs out.
       if (event.type === "device-removed") {
+        sync?.invalidateUsage?.()
         deviceRevision++
         if (!heard.mine) {
           direct?.revoke(event.deviceId)
@@ -705,11 +716,13 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
         return
       }
       if (event.type === "sign-ins-changed") {
+        sync?.invalidateUsage?.()
         sync?.heard?.(event.revision)
         return
       }
       // A grant revoked or given, a key added or a pairing's step: read again now, so a revocation is held at once.
       if (event.type === "device-trust-changed") {
+        sync?.invalidateUsage?.()
         deviceRevision++
         deviceTrust?.()?.heard(event.revision)
         return
@@ -727,6 +740,7 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
     },
     // The stream skipped a number: what lists the account reads it whole again.
     onAccountGap: (gap) => {
+      sync?.invalidateUsage?.()
       deviceRevision++
       hostLog("cloud", "the account's stream skipped; its list is read again", gap)
       for (const listener of threadListeners) listener({ gap })
@@ -739,6 +753,7 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
       followedUnsaid()
     },
     onAccountLinked: () => {
+      sync?.invalidateUsage?.()
       deviceRevision++
       preferences?.linked()
       deviceTrust?.()?.heard()
@@ -802,7 +817,14 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
   // Where an ask that needs the person goes from this Mac now, and why, for Settings › Notifications to say. Null where
   // the host never says its person is at it (a screenless host, Linux, Windows): its asks go as the account decides.
   methods.handle("mako:notice-route", () => attention?.route() ?? null)
-  methods.handle("mako:account-usage-places", () => cloud.accountUsage())
+  methods.handle("mako:account-usage-places", async () => {
+    const verify = sync?.usageViewer?.()
+    const answer = await cloud.accountUsage()
+    if (!answer) return null
+    const verifiedLimits = verify?.(answer)
+    for (const { digest } of answer.places) delete digest.scopedLimits
+    return verifiedLimits?.length ? { ...answer, verifiedLimits } : answer
+  })
   methods.handle("mako:cloud-account", () => cloud.ready())
   // Another device asks, through the gateway, how else this one is reached (`@mako/protocol/direct-routes`).
   methods.handle("mako:direct-routes", () => direct?.routes() ?? { runtimeId: "", routes: [] })
@@ -1091,6 +1113,7 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
     reachAccount: () => cloud.reachAccount(),
     checkAccountWaiting: () => cloud.checkAccountWaiting(),
     wake: () => {
+      sync?.invalidateUsage?.()
       cloud.wake()
       sync?.wake()
       void attention?.look()
