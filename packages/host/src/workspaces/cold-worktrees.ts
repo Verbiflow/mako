@@ -10,7 +10,7 @@ import { writeFileAtomically } from "@mako/lazy/atomic-file"
 import type { MoveCheckpoint } from "@mako/protocol/moves"
 import { hostLog, hostWarn, traceOp } from "../base/host-log.js"
 import { syncArea } from "../base/sync-areas.js"
-import type { ReclaimItem } from "../contracts/storage.js"
+import type { ReclaimItem, TidyStorage } from "../contracts/storage.js"
 import type { ThreadId } from "../contracts/thread-identity.js"
 import { worktreeCheckout, type ThreadWorktree, type WorktreeRetentionSettings } from "../contracts/thread-worktrees.js"
 import { coveredCheckout, type ColdCapture } from "./cold-worktree-checkpoint.js"
@@ -60,8 +60,7 @@ interface Deps {
   reanchor?(): Promise<number>
   /** Retired worktrees on record, and how many of them have every checkpoint held. */
   retired?(): Promise<{ retired: number; restorable: number }>
-  /** A checkout's size before it goes, as `du` counts it (clones in full); null when unknown. */
-  size?(path: string): Promise<number | null>
+  checked?(result: NonNullable<TidyStorage["worktreeCheck"]>): void
   /** Where the passes' waits for checkouts that failed are kept, so a host restart doesn't try them all again at once. */
   retries?: string
   now?(): number
@@ -136,8 +135,6 @@ export class ColdWorktrees {
   // Scheduling hints only. Never cache evidence that a checkout may be removed.
   readonly #retries = new Map<string, Retry>()
   #retriesRead: Promise<void> | undefined
-  /** What this host's retirements freed, as `du` counts each checkout (clones in full). */
-  #reclaimed = 0
 
   constructor(deps: Deps) { this.#deps = deps }
 
@@ -304,10 +301,14 @@ export class ColdWorktrees {
     }
     await this.#saveRetries()
     const [reason] = [...blocked].sort((a, b) => b[1] - a[1])[0] ?? []
-    const blockedCount = [...blocked.values()].reduce((sum, count) => sum + count, 0) + deferred
+    // An unexpected failure can follow a move. Never claim the files are still in place.
+    const unconfirmed = blocked.get("unverified") ?? 0
+    const held = inspected - went - unconfirmed
+    const blockedCount = held + deferred + unconfirmed
+    if (inspected || deferred) this.#deps.checked?.({ at: this.#now(), retired: went, held, deferred, unconfirmed })
     status.stands({
       op: "retire quiet worktrees", outcome: blockedCount && !went ? "held" : "ok", ...(reason && { reason }), pending: candidates.length - went,
-      fields: { live: groups.size - went, ...await this.#deps.retired?.(), retiredNow: went, blocked: blockedCount, deferred, reclaimedBytes: this.#reclaimed },
+      fields: { live: groups.size - went, ...await this.#deps.retired?.(), retiredNow: went, blocked: blockedCount, deferred },
     })
     if (rows.length) hostLog("storage", "checked quiet worktrees", {
       holds: [...blocked].map(([slug, count]) => `${slug}=${count}`).join(","),
@@ -424,11 +425,9 @@ export class ColdWorktrees {
       for (const captured of captures.values()) await captured.verify()
       const again = await this.#verdict(path, members, await this.#deps.settings())
       if (again) throw new Kept(again === HOT ? "Its Thread was worked in since; it stays." : again, again === HOT ? "hot" : "kept")
-      const freed = await this.#deps.size?.(path).catch(() => null) ?? null
       await check()
       await this.#deps.retire(path, checkpoints, check)
-      this.#reclaimed += freed ?? 0
-      op.ok({ repositories: members.length, checkpointBytes: bytes, ...(freed !== null && { freedBytes: freed }), leftOut: [...captures.values()].reduce((sum, { leftOut }) => sum + leftOut.count, 0) })
+      op.ok({ repositories: members.length, checkpointBytes: bytes, leftOut: [...captures.values()].reduce((sum, { leftOut }) => sum + leftOut.count, 0) })
     } catch (error) {
       const why = stayed(error instanceof Error ? error : new Error(String(error)))
       if (why.slug === "unverified") op.failed({ error: new Error(why.why) }, { repositories: members.length })

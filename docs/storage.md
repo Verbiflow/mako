@@ -407,7 +407,11 @@ with the remaining candidates. An explicit storage review still shows all checko
 The storage log counts holds by reason, including preliminary checks. An ignored
 entry that a checkpoint would omit keeps the checkout. The pass distinguishes
 that hold from a failed repository check, a dependency and a late activity or
-open-file check. The counts contain no filenames.
+open-file check. The counts contain no filenames. Tidy shows the last automatic
+check on this host that inspected or deferred worktrees. Only completed
+retirements count as saved and removed. Unexpected failures stay unconfirmed.
+A checkout’s measured size can include
+shared blocks and says nothing about the increase in free space.
 
 An oversized checkpoint, unresolved Git conflict, unavailable source or a failure
 nothing explains can keep failing without any new work. Automatic checks for that

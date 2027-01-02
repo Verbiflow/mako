@@ -134,9 +134,11 @@ async function mixedPass() {
   const dependencies = new Set(paths.slice(0, 12))
   const captured: string[] = [], retired: string[] = []
   const commit = "a".repeat(40)
+  const checks: object[] = []
   let probes = 0
   const cold = new ColdWorktrees({
-    root: area, retries, scratch: join(root, "mixed-scratch"),
+    root: area, retries, scratch: join(root, "mixed-scratch"), now: () => 10 * DAY,
+    checked: result => checks.push(result),
     worktrees: () => rows.filter(row => !retired.includes(row.path)), settings: async () => ({ days: 7, kept: [] }),
     quietAt: () => 1, leadsOpenFins: () => false, title: () => undefined,
     using: async () => [], openFiles: async () => { probes++; return [] },
@@ -174,6 +176,12 @@ async function mixedPass() {
   assert.equal(await cold.run(), 1, "a released dependency gets a turn without waiting out a failed capture")
   assert.deepEqual(retired, [...paths.slice(12, 16), ...paths.slice(20), paths[3]])
   assert.deepEqual(captured, [...paths.slice(12), paths[3]])
+  assert.deepEqual(checks, [
+    { at: 10 * DAY, unconfirmed: 0, retired: 4, held: 12, deferred: 0 },
+    { at: 10 * DAY, unconfirmed: 0, retired: 0, held: 4, deferred: 0 },
+    { at: 10 * DAY, unconfirmed: 0, retired: 4, held: 0, deferred: 4 },
+    { at: 10 * DAY, unconfirmed: 0, retired: 1, held: 11, deferred: 4 },
+  ], "only completed removals count and no footprint estimate is reported as recovered space")
 }
 
 async function repeatedBlockers() {
@@ -436,7 +444,9 @@ async function waitsOutliveRestarts() {
   for (const row of rows) await mkdir(row.path, { recursive: true })
   const account = new FakeAccount()
   let now = DAY * 10, attempts = 0
+  let unconfirmed = 0
   const host = () => new ColdWorktrees({
+    checked: result => { unconfirmed += result.unconfirmed },
     root: area, scratch: join(root, "restart-scratch"), now: () => now, retries,
     worktrees: () => rows, settings: async () => ({ days: 7, kept: [] }),
     leadsOpenFins: () => false, quietAt: () => 1,
@@ -452,6 +462,7 @@ async function waitsOutliveRestarts() {
     await cold.run()
     now += DAY / 24
   }
+  assert.equal(unconfirmed, attempts, "unexpected failures cannot be counted as safe holds")
   assert.equal(attempts, 16, "four failing checkouts run only at hours 0, 1, 3 and 7, not every hour")
   assert.doesNotMatch(await readFile(retries, "utf8"), /private detail/, "only the reason's slug is kept")
   // Each restart used to forget the waits, so the same oldest failing checkouts took every turn again.

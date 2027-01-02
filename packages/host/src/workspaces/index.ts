@@ -74,7 +74,7 @@ export { sessionRetentionDays } from "./worktree-retention.js"
 import { commandEnvironment, environmentTools, registerEnvironmentTools, type EnvironmentTools } from "./environment-tools.js"
 import { registerVariableTools, type ProjectVariables, type VariableAsking } from "./project-variables.js"
 import { spareInstaller } from "./spare-install.js"
-import { isSpareCheckout, ownBytes } from "./worktree-carry.js"
+import { isSpareCheckout } from "./worktree-carry.js"
 import { CheckoutBorrowing } from "./checkout-borrowing.js"
 import { SharedInstalls } from "./shared-installs.js"
 import { AppKeySchema, type AppKey } from "../contracts/thread-environments.js"
@@ -654,11 +654,12 @@ export function openWorkspaces(deps: WorkspacesDeps): Workspaces {
     capture: (worktree, folder) => worktrees.coldCapture(worktree, folder),
     reanchor: () => worktrees.reanchorStranded(),
     retired: () => retiredCounts(store.retiredWorktrees(), checkpoints),
-    size: (path) => ownBytes(path),
+    checked: result => tidyStorage?.recordWorktreeCheck(result),
     retire: async (path, checkpoints, check) => {
       const member = store.worktrees().find((row) => worktreeCheckout(row) === path)
       if (!member) throw new Error("The checkout is no longer registered.")
       await worktrees.remove(member.path, "finished", checkpoints, checkoutGuard(path, member.thread, () => deps.scratchOwner?.(member.thread)?.quietAt), { checkPolicy: check })
+      changed(member.thread)
     },
     scratch: join(shared, "cold-checkpoints"),
     retries: join(shared, "cold-worktree-retries.json"),

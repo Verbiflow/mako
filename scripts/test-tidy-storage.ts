@@ -49,6 +49,11 @@ try {
   assert.equal(walks, 1)
   assert.equal(probes, 12)
   const first = review.report!
+  assert.equal(first.worktreeCheck, undefined)
+  const resultOfCheck = { at: Date.now(), retired: 1, held: 3, deferred: 2, unconfirmed: 0 }
+  review.recordWorktreeCheck(resultOfCheck)
+  assert.deepEqual(first.worktreeCheck, resultOfCheck)
+  assert.equal(first.choice, undefined, "a maintenance report grants no permission")
   assert.equal(first.pending, 1)
   assert.equal(first.caches.length, 1)
   assert.equal(first.caches[0]?.consumers, 2)
@@ -60,6 +65,7 @@ try {
   assert.equal(first.remaining, 500)
   users.clear()
   await review.refresh()
+  assert.deepEqual(review.report?.worktreeCheck, resultOfCheck, "refresh preserves the latest local check")
   assert.equal(review.report?.caches.length, 2)
   assert.ok(review.report?.caches.every(row => row.consumers === 0))
   await review.review(() => false, true)

@@ -94,7 +94,12 @@ export function mockStorage() {
     at: new Date(Date.now() - 2 * HOUR).toISOString(), trigger: "low disk", consent: "now", measuredFreeSpace: true, freedBytes: 14.2 * GB,
     removed: planItems().slice(3, 7), kept: [],
   }]
+  const showCheck = new URLSearchParams(globalThis.location?.search).get("tidy") === "held"
   const report = (): StorageReport => ({
+    ...(showCheck && { tidy: {
+      at: Date.now(), threads: [], caches: [], remaining: 0, pending: 0,
+      worktreeCheck: { at: Date.now() - HOUR, retired: 1, held: 3, deferred: 2, unconfirmed: 0 },
+    } }),
     at: new Date(Date.now() - 2 * 60_000).toISOString(),
     disk: { freeBytes, totalBytes },
     lowBytes: 30 * GB,

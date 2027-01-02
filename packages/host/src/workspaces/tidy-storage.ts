@@ -50,6 +50,12 @@ export class TidyStorageReview {
   readonly #caches = new Map<string, TidyCache>()
   #pending?: Promise<void>
   report?: TidyStorage
+  #worktreeCheck?: TidyStorage["worktreeCheck"]
+
+  recordWorktreeCheck(result: NonNullable<TidyStorage["worktreeCheck"]>) {
+    this.#worktreeCheck = result
+    if (this.report) this.report.worktreeCheck = result
+  }
   #cursor = 0
   #offset?: number
   #revision = 0
@@ -174,6 +180,6 @@ export class TidyStorageReview {
         project: info?.project, reserved: info?.reserved, bytes: row?.parts.worktree, partial: row?.partial,
       }
     })
-    this.report = { at, threads, checkouts, caches, attention, checked: this.#offset, total: ranked.length, remaining: rows.length - threads.length, pending: names.length - caches.length }
+    this.report = { at, worktreeCheck: this.#worktreeCheck, threads, checkouts, caches, attention, checked: this.#offset, total: ranked.length, remaining: rows.length - threads.length, pending: names.length - caches.length }
   }
 }
