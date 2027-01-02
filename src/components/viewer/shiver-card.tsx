@@ -216,7 +216,15 @@ function PullLink({ pull }: { pull: DeliveryPull }) {
   )
 }
 
+const HANDOFF = {
+  sending: "Delivery pending",
+  uncertain: "Verify delivery",
+  blocked: "Delivery blocked",
+  unresolved: "Delivery unresolved",
+} satisfies Record<NonNullable<FinDelivery["handoff"]>, string>
+
 function deliveryLine(delivery: FinDelivery) {
+  if (delivery.handoff) return HANDOFF[delivery.handoff]
   const first = delivery.pulls[0]
   return [first && stageLabel(first), delivery.actions ? delivery.actions === 1 ? "Open handoff" : `${delivery.actions} open handoffs` : ""].filter(Boolean).join(" · ")
 }

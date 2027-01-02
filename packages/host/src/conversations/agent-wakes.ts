@@ -43,6 +43,7 @@ interface OpenDigest {
 export interface ReportFacts {
   /** Each pull request it names, as last read. */
   pulls: readonly string[]
+  next?: string
   /** What `agents_settle` takes for its follow-up, while that's still pending. */
   settles?: Pick<ReportAction, "version" | "target">
 }
@@ -613,6 +614,7 @@ export function digest(notices: readonly Notice[], counts: string, facts?: (noti
     artifactLines(lines, report)
     for (const pull of known?.pulls ?? []) lines.push(`    ${pull}`)
     if (report.action && !report.question) lines.push(`    action: ${report.action}`)
+    if (known?.next) lines.push(`    ${known.next}`)
     if (known?.settles) {
       const settles = { to: notice.fin.name, report: report.id, ...known.settles }
       lines.push(`    once done, ${settleShown ? `agents_settle ${JSON.stringify(settles)}, disposition and clientKey as above` : settleCall(settles)}`)

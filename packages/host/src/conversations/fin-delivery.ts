@@ -9,26 +9,41 @@ export function finDelivery(actions: readonly ReportAction[], observed: readonly
   const pulls = new Map<string, DeliveryPull>()
   const seen = new Set<string>()
   let other = 0
+  let handoff: FinDelivery["handoff"]
   for (const action of actions) {
+    const pending = pendingReportAction(action)
+    const sent = pending && action.delivery && !action.landing && !action.returned ? action.delivery.state : undefined
+    const unsettled = sent === "ready" || sent === "delivered" ? "unresolved" : sent
+    if (unsettled && (!handoff || unsettled === "uncertain")) handoff = unsettled
     const target = landable(action.target)
     if ("why" in target || !valid(target.repository, action.target.ref)) {
-      if (pendingReportAction(action)) other++
+      if (pending) other++
       continue
     }
     const key = pullKey(target)
-    if (seen.has(key)) continue
+    if (seen.has(key)) {
+      if (unsettled) other++
+      continue
+    }
     seen.add(key)
     const reading = readings.get(key)
     const head = action.landing?.taken?.head ?? target.head
-    if (!pendingReportAction(action)) {
+    if (!pending) {
       if (reading?.head === head) readings.delete(key)
       continue
     }
     readings.delete(key)
-    if (reading?.head === head && (reading.stage === "merged" || reading.stage === "closed")) continue
+    if (reading?.head === head && (reading.stage === "merged" || reading.stage === "closed")) {
+      if (action.delivery) {
+        other++
+        handoff ??= "unresolved"
+      }
+      continue
+    }
     const landing = action.landing
     const newerQueue = reading?.queueKnown && landing && reading.at > landing.at
-    const stage = reading && reading.head !== head ? "changed"
+    const stage = unsettled ? "unknown"
+      : reading && reading.head !== head ? "changed"
       : action.returned || landing?.phase === "returned" ? "returned"
       : newerQueue ? reading.stage
       : landing?.phase === "queued" ? "queued"
@@ -43,7 +58,7 @@ export function finDelivery(actions: readonly ReportAction[], observed: readonly
     if (!pull.own || pull.stage === "merged" || pull.stage === "closed") continue
     pulls.set(key, { repository: pull.repository, number: pull.number, stage: pull.stage, at: pull.at })
   }
-  return pulls.size || other ? { pulls: [...pulls.values()], actions: other } : undefined
+  return pulls.size || other ? { pulls: [...pulls.values()], actions: other, ...(handoff && { handoff }) } : undefined
 }
 
 function valid(repository: string, ref: string) {

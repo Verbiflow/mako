@@ -153,6 +153,15 @@ assert.match(text(needs(byName(children, "sheet-motion"))), /Approve: npm ci All
   assert.equal(rows.filter(row => row.kind === "child").length, 228)
   assert.equal(new Set(buildRows(mixed, true).map(shiverRowKey)).size, 383)
   assert.match(text(line(mixed[1]!)), /Open handoff/)
+  for (const [handoff, words] of [["sending", "Delivery pending"], ["uncertain", "Verify delivery"], ["blocked", "Delivery blocked"], ["unresolved", "Delivery unresolved"]] as const) {
+    const fin = apexFin(1, { kind: "ended", outcome: "stopped" })
+    fin.child!.delivery = { handoff, actions: 1, pulls: [] }
+    assert.ok(text(line(fin)).includes(words))
+    assert.doesNotMatch(line(fin), /queued|data-land-cancel|Private diagnostic/)
+    assert.equal(buildRows([fin], false)[0]?.kind, "heading")
+    delete fin.child!.delivery
+    assert.equal(buildRows([fin], false)[0]?.kind, "settled")
+  }
   const queued = line(mixed[2]!)
   assert.match(queued, /href="https:\/\/github.com\/example\/app\/pull\/371"/)
   assert.match(queued, /Queued · /)

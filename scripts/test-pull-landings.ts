@@ -7,7 +7,8 @@ import type { AgentsSettleInput } from "@mako/host/contracts/agent-tools"
 import type { AgentRefused } from "@mako/host/contracts/agents"
 import type { MergeMethod } from "@mako/host/contracts/git-actions"
 import { NO_CHECKS_MS, type PullReading } from "@mako/host/contracts/pull-waits"
-import type { Landing } from "@mako/host/contracts/report-actions"
+import { finDelivery } from "@mako/host/conversations/fin-delivery"
+import { ReportActionSchema, ReportDispositionSchema, type Landing } from "@mako/host/contracts/report-actions"
 import { LANDING_UNSURE_MS, landable, landingStep } from "@mako/host/conversations/pull-landings"
 import { LandWaitError } from "@mako/host/git/index"
 import { AgentsWorld, STARTABLE } from "./lib/agents-world.ts"
@@ -41,6 +42,9 @@ function kept<T extends object>(value: T | AgentRefused): T {
     return said.do === "return" ? said.why : ""
   }
   assert.deepEqual(step({}), { do: "merge" }, "every check passed at the head that was read")
+  assert.match(why({ draft: true }), /draft/)
+  assert.match(why({ draft: true, merge: "conflicts" }), /draft/, "a draft takes no base update")
+  assert.deepEqual(step({ draft: true }, "merging"), { do: "wait" }, "a draft cannot settle an uncertain request")
   assert.deepEqual(step({ checks: [check("lint", "running"), check("unit", "passed")] }), { do: "wait" })
   assert.deepEqual(step({ checks: [] }), { do: "wait" }, "checks GitHub hasn't started yet")
   assert.deepEqual(step({ required: ["ci"] }), { do: "wait" }, "a required check that hasn't started")
@@ -62,6 +66,7 @@ function kept<T extends object>(value: T | AgentRefused): T {
   assert.deepEqual(step({ merge: "behind" }), { do: "base" })
   assert.deepEqual(step({ merge: "behind", checks: [check("lint", "running")] }), { do: "wait" })
   assert.match(why({ merge: "behind", checks: [check("lint", "failed")] }), /1 failed \(lint\)/)
+  assert.match(why({ state: "merged", head: undefined }), /confirm the merged head/)
   assert.match(why({ head: undefined }), /doesn't say which commit/, "an unknown head is never the right one")
   assert.match(why(null), /couldn't be read for 15 minutes/)
   for (const phase of ["merging", "queued"] as const) assert.deepEqual(step(null, phase), { do: "wait" }, "once asked, silence says nothing of what GitHub did")
@@ -158,6 +163,13 @@ try {
     const reported = kept(await world.agents.report(world.caller(fin.conversation!), { clientKey: key, status: "done", summary: "Ready.", action: `Merge #${number}.`, followUp: target }))
     await world.settle(100)
     const child = world.store.edges().all.find((edge) => edge.name === key)!.child
+    const selected = kept(await world.agents.read(apex.caller, { child: key, report: reported.id }))
+    const wake = world.prompts.filter(item => item.conversation === apex.conversation).map(item => item.text).join("\n")
+    for (const text of [selected.next, wake]) {
+      assert.match(text ?? "", access === "full" ? /agents_settle .*"kind":"land"/ : /ask the person whether to merge this head or hold/, harness)
+      assert.ok(text?.includes(HEAD))
+      if (access !== "full") assert.doesNotMatch(text ?? "", /"kind":"land"/)
+    }
     const entry = () => world.agents.roster(apex.conversation).find((each) => each.child?.name === key)
     return {
       conversation: apex.conversation, child, report: reported.id, number,
@@ -216,13 +228,44 @@ try {
 
   // Refused before anything is kept.
   {
-    github.put(210)
-    const asks = await lead(210, "codex", "ask")
-    const refused = await asks.settle()
-    assert.ok("refused" in refused)
-    assert.match(refused.why, /only full access lands without the person/)
-    assert.equal(action(asks).landing, undefined)
-    assert.equal(github.times(210), 0)
+    github.put(209, { draft: true })
+    const draft = await lead(209)
+    kept(await draft.settle())
+    await world.settle(100)
+    assert.equal(github.times(209), 0)
+    assert.match(draft.notes()[0] ?? "", /draft.*"kind":"defer"/)
+    for (const [index, harness] of STARTABLE.entries()) {
+      github.put(300 + index)
+      const asks = await lead(300 + index, harness, "ask")
+      const refused = await asks.settle()
+      assert.ok("refused" in refused)
+      assert.match(refused.why, /only full access lands without the person/)
+      assert.equal(action(asks).landing, undefined)
+      assert.equal(github.times(asks.number), 0)
+    }
+  }
+
+  // An agent's assertion cannot turn a report into a person-authorized write.
+  for (const route of ["ready-merge", "direct-main"]) {
+    assert.equal(ReportDispositionSchema.safeParse({ kind: "deliver", route, requestedByPerson: true }).success, false)
+    assert.equal(ReportDispositionSchema.safeParse({ kind: "land", route, requestedByPerson: true }).success, false)
+  }
+
+  // Old delivery records are evidence only. A route or a successful-looking state grants no authority.
+  {
+    const prior = action(await lead(312))
+    const receipt = { repository: "acme/app", number: 312, stage: "queued", head: HEAD, at: prior.at, own: true } as const
+    for (const route of ["direct-main", "ready-merge"]) {
+      const target = route === "direct-main" ? { ref: "acme/app:main", version: HEAD } : prior.target
+      for (const state of ["sending", "uncertain", "blocked", "ready", "delivered"]) {
+        const record = ReportActionSchema.parse({ ...prior, target, delivery: { route, state, detail: "Private diagnostic" } })
+        const evidence = route === "direct-main" ? [] : [receipt]
+        const open = finDelivery([record], evidence)
+        assert.equal(open?.handoff, state === "ready" || state === "delivered" ? "unresolved" : state)
+        assert.doesNotMatch(JSON.stringify(open), /Private diagnostic|queued|:main/)
+        assert.equal(finDelivery([{ ...record, disposition: { kind: "resolve", evidence: "Verified" } }], evidence), undefined)
+      }
+    }
   }
 
   // Handed back at once, once, with why and what settles it now; then it can be landed again or settled any other way.
@@ -232,7 +275,7 @@ try {
     kept(await led.settle())
     await world.settle(100)
     assert.equal(led.notes().length, 1)
-    assert.match(led.notes()[0]!, /^Mako: acme\/app#220 didn't land: .*lint.*\. Its action is pending with you again: Merge #220\. Settle it with agents_settle \{"to":"n\d+","report":".*","version":2,/s)
+    assert.match(led.notes()[0]!, /^Mako: acme\/app#220 didn't land: .*lint.*\. Its action is pending with you again: Merge #220\. Verify the head and queue before acting\. For a hold use agents_settle \{"to":"n\d+","report":".*","version":2,/s)
     assert.deepEqual([action(led).disposition.kind, action(led).landing, led.row(), github.times(220)], ["pending", undefined, undefined, 0])
     assert.equal(delivery(led)?.pulls[0]?.stage, "returned", "the handoff stays visible after its notice arrived")
     await tick()
@@ -344,6 +387,17 @@ try {
     github.pulls.get(263)!.leave = () => { github.set(263, { state: "merged" }); return "merged" }
     assert.deepEqual(await world.agents.cancelLanding(merged.conversation, merged.nativeId()), { late: "It merged before it could be taken out of the queue." })
     assert.equal(action(merged).disposition.kind, "resolve")
+
+    join(264)
+    const changed = await lead(264)
+    kept(await changed.settle())
+    await world.settle(100)
+    github.pulls.get(264)!.leave = () => { github.set(264, { state: "merged", head: NEWER }); return "merged" }
+    assert.deepEqual(await world.agents.cancelLanding(changed.conversation, changed.nativeId()), { late: "GitHub reported a merge. Mako is checking which revision landed." })
+    assert.equal(action(changed).disposition.kind, "pending")
+    await tick()
+    assert.equal(action(changed).disposition.kind, "pending")
+    assert.match(changed.notes()[0] ?? "", /merged at another commit/)
   }
 
   // Cancel while it waits; twice changes nothing more. Cancel while GitHub is asked is too late, and says so.

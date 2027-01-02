@@ -1,6 +1,6 @@
 import type { PullReading } from "../contracts/pull-waits.js"
 import { hostWarn } from "../base/host-log.js"
-import { pendingReportAction } from "../contracts/report-actions.js"
+import { pendingReportAction, type ReportAction } from "../contracts/report-actions.js"
 import type { ReminderCadence } from "./control-cadence.js"
 import type { AgentToolRole, AgentOperations, AgentsLinkInput, AgentsLinkResult, AgentsListInput, AgentsListResult, AgentsStatusInput, AgentsStatusResult, AgentsReadCall, AgentsReadInput, AgentsReadResult, AgentsReportInput, AgentsSettleInput, AgentsSettleResult, AgentsReportResult, AgentsAnswerInput, AgentsAnswerResult, AgentsMoveInput, AgentsMoveResult, AgentsSendInput, AgentsSendResult, AgentsSent, AgentsStartInput, AgentsStartResult, AgentsStopInput, AgentsStopResult, ThreadSpend } from "../contracts/agent-tools.js"
 import type { PriorityClass } from "../contracts/leases.js"
@@ -192,6 +192,14 @@ export class Agents implements AgentOperations, ConversationChildren {
   private readonly door: FrontDoor
   private readonly views: FinViews
 
+  private pullNext(action: ReportAction, to: string): string | undefined {
+    const edge = this.store()?.edges().of(action.child)
+    const lead = this.index.leadConversation(action.child, action.parent)
+    if (!lead || edge?.placed || edge?.remote) return "Only the source Thread can settle a local follow-up on its owning host."
+    const access = !this.deps.readPull || !this.deps.landing ? "unsupported" : this.states.tierOfConversation(lead) === "full" ? "full" : "ask"
+    return this.pullFacts.next(action, to, access)
+  }
+
   constructor(deps: AgentsDeps) {
     this.deps = deps
     this.generation = Math.max(1, Math.floor(this.now()))
@@ -334,9 +342,12 @@ export class Agents implements AgentOperations, ConversationChildren {
         this.questions.decisionsCarried(reports)
       },
       counts: (conversation) => this.queue.counts(conversation),
-      facts: ({ report }) => {
+      facts: ({ report, fin }) => {
         const action = report.followUp && this.store()?.reportAction(report.id)
-        return { pulls: this.pullFacts.lines(report), ...(action && pendingReportAction(action) && { settles: { version: action.version, target: action.target } }) }
+        const pulls = this.pullFacts.lines(report)
+        if (!action || !pendingReportAction(action)) return { pulls }
+        const next = this.pullNext(action, fin.name)
+        return next ? { pulls, next } : { pulls, settles: { version: action.version, target: action.target } }
       },
       takeLines: (conversation) => this.news.takeMoved(conversation),
       giveLines: (conversation, lines) => this.news.giveMoved(conversation, lines),
@@ -923,6 +934,7 @@ export class Agents implements AgentOperations, ConversationChildren {
       },
     })
     this.views = new FinViews({
+      pullNext: (action, to) => this.pullNext(action, to),
       ...shared,
       runs: this.runs,
       messages: this.messages,

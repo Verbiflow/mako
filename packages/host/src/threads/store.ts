@@ -2138,6 +2138,10 @@ export class ThreadStore {
       if (current.version !== input.version) throw mismatch(`${input.report} is at version ${current.version}, not ${input.version}. ${review()}`)
       if (current.target.ref !== target.ref || current.target.version !== target.version)
         throw mismatch(`${input.report}'s target is ref ${JSON.stringify(current.target.ref)} at version ${JSON.stringify(current.target.version)}. ${review()}`)
+      if (current.delivery && ["sending", "uncertain"].includes(current.delivery.state) && disposition.kind !== "resolve" && disposition.kind !== "dismiss")
+        throw mismatch("Delivery may have been sent. Verify the remote result and settle with evidence. Never repeat the write.")
+      if (disposition.kind === "land" && current.delivery) throw mismatch("This delivery requires verification. Do not substitute another route.")
+      if (disposition.kind === "land" && current.landing) throw mismatch("This action is already landing. Read its status instead of submitting again.")
       if (current.landing?.phase === "merging") throw mismatch(`Mako is merging ${current.target.ref} now: what comes of it settles this, or brings it back to you.`)
       if (disposition.kind === "supersede") {
         const next = this.reportAction(disposition.report)

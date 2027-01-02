@@ -1211,12 +1211,12 @@ export const AGENT_TOOLS: readonly AgentToolDefinition[] = [
     filled: [],
     mcp: {
       name: "agents_report",
-      description: `Report to the Thread that started you. Put the outcome first. Routine progress wakes nobody. For early review while checks run, use progress with handoff.to naming a sibling reviewer, or waitingOn for a pull request until review. Both notify your lead. For a command use wait and end your turn. For completed work needing review use done with an action. For a decision use done with a question, options and decides. Route ${APEX_WORD} messages through your lead. ${REPORT_FOLLOW_UP_INSTRUCTIONS}`,
+      description: `Outcome first. Routine progress wakes nobody. For early review use progress with handoff.to (sibling) or waitingOn (PR review). For commands use wait and end your turn. Route ${APEX_WORD} messages through your lead. ${REPORT_FOLLOW_UP_INSTRUCTIONS}`,
       fields: {
         status: "done, failed, blocked, needs-input or progress.",
         summary: "What happened, first sentence first; where to read more.",
         artifacts: "What it made, each by ref. On a file, sha256 is the exact lowercase digest of the delivered bytes.",
-        question: "blocked or needs-input: the decision you need. done: the decision your work leaves (a merge, a pick), with options.",
+        question: "blocked or needs-input: the decision you need. done: the decision your work leaves (ship or hold, a pick), with options.",
         decides: "With a done question: apex (default: your lead) or person, who decides it. Only for a choice that changes the outcome (design, scope, ship or not). Never to ask permission: your access mode already decides what you may do.",
         handoff: "{to}: another Fin of your lead you hand work to. Progress with it, or fin:<name> in the summary, wakes your lead to pass it on; a bare mention doesn't.",
         answers: "Request IDs (as a reminder names them) of your lead's messages this answers. Any result settles them; progress with this wakes your lead.",
@@ -1239,7 +1239,7 @@ export const AGENT_TOOLS: readonly AgentToolDefinition[] = [
     filled: [],
     mcp: {
       name: "agents_settle",
-      description: "Settle one exact follow-up from agents_read. For verified work use disposition {kind:\"resolve\",evidence}. Silent: no reply to the Fin, no wake. Nothing else settles it, not even a later report or success. You keep the final say even after a Fin you dispatched it to fails or stops. Questions and approvals use agents_answer.",
+      description: "Settle your local Fin's exact action from agents_read. On full access after review, if merging is next use {kind:\"land\"} for a ready PR. Mako tracks checks and queue. Defer holds with reason and resume. Resolve verified work with evidence. Silent. Only you settle it. Questions use agents_answer.",
       fields: { to: "Your Fin's name or Thread ID.", report: "Exact follow-up report ID from agents_read.", version: "The action's current version, not its target's; a stale one is refused.", target: "The exact {ref,version} returned for this action; it can't be retargeted.", disposition: "A kind and that kind's fields only. Done and verified: {kind:\"resolve\",evidence} (resolve, not done or completed). {kind:\"dismiss\",reason}. {kind:\"reclaim\",reason}: pending under you again. {kind:\"defer\",reason,resume}: still pending. {kind:\"supersede\",report,reason}: the exact newer report of the same Fin whose own follow-up is still pending; otherwise resolve or dismiss. {kind:\"dispatch\"|\"handoff\",to,request}: request is the ID agents_send returned for the work you sent that Fin; pending under it. {kind:\"land\",method?}: on full access, Mako merges this action's pull request at exactly its head once its checks pass, with its base merged in first where that's needed, then resolves it; otherwise it comes back to you with why. Dispatch and handoff grant no permission or merge.", clientKey: "Your key for this: an exact retry returns the first result; changed inputs are refused." },
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },
