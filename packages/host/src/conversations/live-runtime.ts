@@ -1,3 +1,4 @@
+import type { InstructionTiming } from "./send-timing.js"
 import type { DispatchHost } from "./dispatch-origin.js"
 import type { Git } from "@mako/git"
 import type { HeldRedaction } from "@mako/sessions/held-redaction"
@@ -473,7 +474,7 @@ export interface Dependencies {
    * and then as they change (`standingLines`), and notices, each said once.
    * The note wraps them with anything Mako has to tell about the conversation itself.
    */
-  controlInstructions?(bindingId: string, conversationId: string, thread: Pick<RoutedThread, "role">): ControlInstructions | Promise<ControlInstructions>
+  controlInstructions?(bindingId: string, conversationId: string, thread: Pick<RoutedThread, "role">, timing?: InstructionTiming): ControlInstructions | Promise<ControlInstructions>
   /** What this process put in a slot of its harness's own that a compaction leaves standing (`ToolDelivery.slot`), by fingerprint. */
   slotHeld?(bindingId: string): ReadonlyMap<string, string> | undefined
   revokeTools?(bindingId: string, conversationId: string): void | Promise<void>

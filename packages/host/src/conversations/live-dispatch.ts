@@ -707,7 +707,7 @@ export class LiveDispatch {
         const toldSince = told?.since
         const checkout = toldSince !== undefined ? checkoutAccount(await timing.wait("interruption", () => stagedWait(resident.snapshot.session.id, "interruption account", () => checkoutSince(cwd, toldSince))).catch(() => [])) : undefined
         const leads = !asWritten && (dependencies.agents?.()?.leadsFins(resident.snapshot.session.id) ?? false)
-        const instructions = asWritten || !dependencies.controlInstructions ? undefined : await timing.wait("instructions", () => dependencies.controlInstructions!(active, resident.snapshot.session.id, { role: leads ? "lead" : "thread" }))
+        const instructions = asWritten || !dependencies.controlInstructions ? undefined : await timing.wait("instructions", () => dependencies.controlInstructions!(active, resident.snapshot.session.id, { role: leads ? "lead" : "thread" }, timing.instructions))
         projectNotice = instructions?.projectNotice
         if (instructions?.turnInstructions) dispatch.turnInstructions = instructions.turnInstructions
         const rules = asWritten ? {} : (dependencies.agents?.()?.ruleLines(resident.snapshot.session.id) ?? {})
