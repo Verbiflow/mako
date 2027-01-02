@@ -97,9 +97,10 @@ export function hostExecFile(file: string, args: readonly string[], options: Com
 
 // SAFETY: the underlying runner preserves Node's stdio overloads; this wrapper only registers ownership.
 const hostSpawn = ((...args: Parameters<typeof spawn>) => {
-  hostStopping()?.signal.throwIfAborted()
+  const owner = hostStopping()
+  owner?.signal.throwIfAborted()
   const launch = onWindows() ? windowsSpawn(args) : args
-  const timing = startSpawnTiming()
+  const timing = startSpawnTiming(owner?.slowSpawnWarnings)
   let child: ChildProcess
   try {
     child = processRunner.spawn(...launch)

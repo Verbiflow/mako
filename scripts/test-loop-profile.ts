@@ -1,6 +1,8 @@
 import assert from "node:assert/strict"
 import { mock } from "node:test"
 import { processRunner } from "@mako/git/process-runner"
+import { HostStopping } from "@mako/host/base/host-stopping"
+import { WINDOWS_TABLE_SCRIPT } from "@mako/host/base/process-table"
 import { hostSpawn } from "@mako/host/base/host-command"
 import { withHostClient } from "@mako/host/base/host-client"
 import type { HostLogLine } from "@mako/host/base/host-log"
@@ -54,6 +56,7 @@ assert.equal(holds[0]!.ms, 300)
 assert.deepEqual(holds[0]!.frames.filter(({ frame }) => frame.startsWith("belowOf ")), [{ frame: "belowOf host/launch.js:10", ms: 300 }])
 
 // Intercept the runner itself. Even a slow throw keeps the original error and never prints the command.
+const owner = new HostStopping()
 const lines: HostLogLine[] = []
 const unsubscribe = topic<HostLogLine>("mako:host-log").subscribe(line => lines.push(line))
 let now = 0
@@ -72,16 +75,16 @@ const runner = mock.method(processRunner, "spawn", () => {
   throw failure
 })
 try {
-  const launch = (file: string, ...args: string[]) => withHostClient("test", () => {
+  const launch = (file: string, ...args: string[]) => owner.run(() => withHostClient("test", () => {
     assert.throws(() => hostSpawn("C:\\private\\" + file, [...args, "private argument"]), error => error === failure)
-  }, false, "12345678-1234-4234-8234-123456789abc")
+  }, false, "12345678-1234-4234-8234-123456789abc"))
   launch("git.exe", "ls-files")
   assert.equal(lines.length, 0)
   duration = 250
   launch("git.exe", "ls-files")
   launch("git.exe", "ls-files")
   launch("git.exe", "check-ignore")
-  launch("PowerShell.exe", "-NoProfile", "-NonInteractive", "-Command", "Get-CimInstance Win32_Process")
+  launch("PowerShell.exe", "-NoProfile", "-NonInteractive", "-Command", WINDOWS_TABLE_SCRIPT)
   launch("powershell.exe", "-NoProfile", "-NonInteractive", "-Command", "Get-NetTCPConnection -State Listen")
   assert.deepEqual(lines, [["git", "ls-files"], ["git", "check-ignore"], ["powershell", "processes"], ["powershell", "listeners"]]
     .map(([family, operation]) => ({ level: "warn", scope: "loop", message: "slow synchronous spawn", fields: { family, operation, elapsedMs: 250, threadCpuMs: 7 } })))
@@ -91,6 +94,9 @@ try {
   now += 10_000
   launch("git.exe", "ls-files")
   assert.equal(lines.length, 6)
+  const other = new HostStopping()
+  other.run(() => assert.throws(() => hostSpawn("C:\\private\\git.exe", ["ls-files"]), error => error === failure))
+  assert.equal(lines.length, 7, "the second host has its own warning budget")
 } finally {
   runner.mock.restore()
   thread.mock.restore()

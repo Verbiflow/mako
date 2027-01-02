@@ -63,6 +63,9 @@ export interface RunningCommand {
  * finish while their stores are open. Each host owns its own cancellation.
  */
 export class HostStopping {
+  /** Last slow launch warning by fixed command family and operation, local to this host. */
+  readonly slowSpawnWarnings = new Map<string, number>()
+
   private readonly controller = new AbortController()
   private readonly owners = new Map<() => void | Promise<void>, string>()
   /** Owners whose cancelling hasn't ended yet (`stillStopping`). */
