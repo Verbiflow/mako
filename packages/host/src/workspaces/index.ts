@@ -281,8 +281,8 @@ export async function readFriction(dataRoot: string, since: number, until: numbe
 }
 
 /** Tidy memories' gate (`memory-tidy.ts`): loaded at its first run, not as the host starts. */
-export async function readMemoryTidy(userRoot: string): Promise<MemoryTidyReading> {
-  return (await import("./memory-tidy.js")).readMemoryTidy(userRoot)
+export async function readMemoryTidy(userRoot: string, covered?: ReadonlySet<string>): Promise<MemoryTidyReading> {
+  return (await import("./memory-tidy.js")).readMemoryTidy(userRoot, covered)
 }
 
 export function openWorkspaces(deps: WorkspacesDeps): Workspaces {

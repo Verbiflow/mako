@@ -454,6 +454,8 @@ function isQueuedContinuation(request: LiveRequest): boolean {
 
 /** What the agent said at the end of the request's turn, and whether the turn did anything at all. */
 export interface TurnReply {
+  /** Some read-only harness modes deliver the final answer as a plan. It never proves goal completion. */
+  proposedPlan?: string
   text: string
   worked: boolean
   /**
@@ -471,7 +473,9 @@ export function turnReply(resident: Resident, requestId: string): TurnReply {
   const next = rest.findIndex((block) => isTurnStart(block))
   const turn = next < 0 ? rest : rest.slice(0, next)
   const lastTool = lastIndex(turn, (block) => block.type === "tool")
-  const text = turn.slice(lastTool + 1).flatMap((block) => (block.type === "text" ? [block.text] : [])).join("")
+  const final = turn.slice(lastTool + 1)
+  const text = final.flatMap((block) => (block.type === "text" ? [block.text] : [])).join("")
+  const plan = !text.trim() && final[lastIndex(final, block => block.type === "proposed-plan" && block.status === "proposed")]
   const limit = turn[lastIndex(turn, (block) => block.type === "event" && block.limit !== undefined)]
-  return { text, worked: lastTool >= 0 || text.trim().length > 0, ...(limit?.type === "event" && limit.limit && { limit: limit.limit }) }
+  return { text, ...(plan && plan.type === "proposed-plan" && { proposedPlan: plan.text }), worked: lastTool >= 0 || text.trim().length > 0, ...(limit?.type === "event" && limit.limit && { limit: limit.limit }) }
 }

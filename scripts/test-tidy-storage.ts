@@ -6,6 +6,7 @@ import { join } from "node:path"
 import { ThreadIdSchema } from "@mako/host/contracts/thread-identity"
 import { footprintWalk } from "@mako/host/workspaces/footprint-walk"
 import { familyRoot } from "@mako/host/workspaces/tidy-family"
+import { tidyReviewer } from "@mako/host/workspaces/tidy-finished-work"
 import { TidyStorageReview } from "@mako/host/workspaces/tidy-storage"
 
 const temp = await realpath(await mkdtemp(join(tmpdir(), "tidy-storage-")))
@@ -63,7 +64,17 @@ try {
   assert.ok(review.report?.caches.every(row => row.consumers === 0))
   await review.review(() => false, true)
   assert.equal(review.report?.choice, undefined)
-  await review.review(() => true, false)
+  const scheduled = tidyReviewer({
+    storage: review, file: join(temp, "history.json"), days: async () => 3, idle: () => true,
+    decisions: { candidates: () => [], suggest: () => assert.fail("storage cannot suggest Done") },
+    excluded: () => false, read: async () => undefined, reply: () => undefined,
+    model: async () => assert.fail("storage needs no model"),
+  })
+  const result = await scheduled(Date.now(), "silent", () => true)
+  assert.equal(result?.proposals, 0)
+  assert.ok(result && "storage" in result)
+  assert.match(result.storage, /under 1 MiB.*Maintenance.*Nothing was removed/)
+  assert.doesNotMatch(result.storage, /Example|shared/)
   assert.deepEqual(review.report?.choice, { thread: ids[0], allocatedBytes: 4096, inbox: false })
   review.invalidate()
   assert.equal(review.report?.choice, undefined)

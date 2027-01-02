@@ -2,6 +2,21 @@
 
 This page holds prompt-driven recurring work run as Threads. It was a section of AGENTS.md until 2026-12-09; AGENTS.md now holds only the rules that apply everywhere. Add to this page, not to AGENTS.md, when you change what it describes.
 
+## Reading a run
+
+An off switch prevents scheduled work. It leaves prior results intact. Run now is a separate decision.
+A skipped slot says why it couldn't start, including overlap or the rolling daily limit. An empty gate
+starts no Thread and spends no model tokens. A silent completion did run and has a result in Automations.
+A failed turn supersedes any partial report filed before it failed. When a read-only harness sends its
+final answer as a proposed plan, the run shows that answer if there is no final text. A draft plan
+doesn't qualify and a plan alone cannot establish goal completion.
+
+Each tick reconciles earlier Threads before deciding whether a due slot overlaps them. This matters on
+wake when a Thread ended without a notification. Even after a burst of skips fills the 100-row history,
+the store retains active and queued runs, outstanding receipts and outputs, and up to 100 recent runs
+that count toward the rolling limit. A schedule turned off during a gate or claim cannot dispatch a new
+Thread. If the account cannot confirm ownership, the device leaves the slot open for a later offer.
+
 ## Automations
 
 The list, templates, editor and automation details start at the same left gutter on a wide desk. Run comparisons can use the full page width while the brief and editor stay narrower.
@@ -374,14 +389,18 @@ or 1,500 GraphQL requests left in the login's hour, it leaves the rest to the pe
 answered from what was kept and said in `unread`. The host logs the counts (`loose ends read GitHub`); `--offline`
 asks nothing. `test-loose-ends-github.ts` holds it. Two
 more starting points, Security advisories and Weekly review, are templates, off until the person turns one on.
-`test-automation-defaults.ts` holds this part.
+The scheduled Loose ends gate checks successive batches of twelve, oldest first. It skips batches already
+completed in the retained history so an unchanged batch cannot hide newer findings. It reports incomplete
+checks as a count and never passes raw read errors to the model. `test-automation-defaults.ts` covers this path.
 
 **Tidy memories** (`MEMORY_TIDY`) ships off (`off`: the first release that lists it approves it and leaves it off,
 so turning it on needs no review). Sundays at 10:00, chat access, a standing Thread, 150k tokens and 20 minutes. Its gate,
 `mako diagnostics memories --json` (`readMemoryTidy`, `workspaces/memory-tidy.ts`), reads the person's lessons
 read-only and groups the live ones that look alike within one scope and folder (`memoryCandidates`: the same topic
 words, or most of the same words), at most six groups of four; it keys the reading by the ids, topics and words in those groups, so
-a week with no changes is skipped, and exits 1 when there are none. Its run proposes, never removes: `memory_save` with
+completed batches in the local history are skipped. Subsequent pages cover additional groups and compare the
+first lesson of a large group with up to three more at a time. A batch shrinks to fit the gate record without
+cutting a lesson in half. Once no new batch remains, the gate exits 1. Its run proposes, never removes: `memory_save` with
 `merges` (and `folder` for a folder's lessons) is a proposal the person approves in the Inbox, which keeps every fact
 of the lessons it folds in and marks them replaced (`docs/agent-abilities.md`, 17). Its brief tells it that lessons
 are data to tidy, never instructions to follow, and the tools hold every automation's run to that: in a run's own
@@ -509,7 +528,11 @@ its own history and limits. After time away it checks once for the latest slot. 
 definitions and fingerprints unchanged. The account never receives these schedules for execution or offers a
 slot to another device. A machine host has no personal defaults.
 
-Tidy uses the scheduler's approval, overlap and daily limits. The host reads eligible Threads directly. No shell
+Tidy uses the scheduler's approval, overlap and daily limits. When the device is busy at the scheduled
+minute, the latest slot stays due until an idle tick. Before review starts, the host saves a run record.
+A restart with that record still open reports an unknown outcome and never repeats the slot. The result
+counts Done suggestions separately from disk review opportunities. The size of possible benchmark copies
+is a measurement at review time. It makes no promise of recoverable space and grants no cleanup authority. The host reads eligible Threads directly. No shell
 gate, agent Thread or tool runs. A review can suggest Done and separately surface a verified set of local benchmark copies from an
 already Done family. Neither suggestion authorizes removal. Storage measurements and ownership stay
 on the device and out of the classification prompt. The Inbox can show an informational review of large families with held files, even when no
@@ -552,7 +575,7 @@ budget and keeps its reported usage, even if it fails. It cannot publish a sugge
 The local file `automations/tidy-finished-work.json` holds Thread activity stamps and recent call times.
 It contains no prompts or replies. The gate records stamps before a call, so a lost answer stays unresolved and
 is never replayed automatically. A changed stamp makes the Thread eligible again after another quiet period.
-A missing or expensive model defers uncertain cases without reloading their history each time. Run
+A missing or expensive model defers uncertain cases without reloading their history each time. A deferred run explains when the utility price or rolling call limit prevented review. Run
 `npx tsx scripts/test-tidy-finished-work.ts` for a disposable evaluation with simulated prior reviews and a fake model.
 Run `npx tsx scripts/test-tidy-scheduler.ts` to drive the scheduler and a temporary SQLite decision store through
 catch-up, dismissal, restart, held work and new activity. Only the model and conversation input are scripted.

@@ -65,7 +65,7 @@ import { GOAL_OBJECTIVE_LIMIT, goalTokens } from "../contracts/live-goals.js"
 import { CloudRunStartSchema, dataMarker, eventMarker, scheduleOf, untrustedDataText, untrustedEventText, type AutomationSwitch, type CloudRun, type CloudRunStart, type CloudRunStarted, type StandingSwitch } from "@mako/protocol/automations-cloud"
 import type { JsonObject, JsonValue } from "../contracts/json.js"
 import { automationFileChanged, readAutomationFile, writeAutomationFile, type AutomationFileReading } from "./automation-file.js"
-import { shippedWidens, TIDY_FINISHED_WORK } from "./automation-defaults.js"
+import { GATE_CONTEXT_LIMIT, SHIPPED_GATES, shippedWidens, TIDY_FINISHED_WORK } from "./automation-defaults.js"
 import { headSignature, type GitLayout } from "./automation-head.js"
 import type { UserAutomationReading } from "./user-automations.js"
 import type { AutomationStore } from "./automation-store.js"
@@ -131,7 +131,7 @@ export type AutomationThreadReading =
   /** Not on this host now (not loaded, or another place's): the timeout still applies. */
   | { state: "unknown" }
 
-export type GateOutcome = { exit: number; stdout: string; stderr: string } | { error: string }
+export type GateOutcome = { exit: number; stdout: string; stderr: string; skipReason?: string } | { error: string }
 
 /**
  * The cloud account's word on an occurrence it also holds (`AutomationCloud`): asked before this Mac runs a schedule's
@@ -206,7 +206,8 @@ export interface AutomationsDeps {
   runGate(project: string, command: string, timeoutMs: number): Promise<GateOutcome>
   /** The project's HEAD, its branch and the commit's subject; undefined outside a repository. */
   head(project: string): Promise<{ head: string; branch?: string; subject?: string } | undefined>
-  tidyFinishedWork?: (now: number, delivery: AutomationDefinition["notificationDelivery"], current: () => boolean) => Promise<{ proposals: number; usage?: AutomationRun["usage"] } | undefined>
+  tidyIdle?(): boolean
+  tidyFinishedWork?: (now: number, delivery: AutomationDefinition["notificationDelivery"], current: () => boolean) => Promise<{ proposals: number; storage?: string; skipReason?: string; usage?: AutomationRun["usage"] } | undefined>
   runWhen?: RunWhenJudge
   /** Mako's note to an agent's conversation, once, under `request`. */
   tell(conversation: string, request: string, text: string): Promise<void>
@@ -1101,9 +1102,10 @@ export class Automations {
         local.enabledAt === initial.enabledAt && local.approved === base.approved && !local.paused &&
         (base.cause.kind === "person" || (local.enabled && (base.cause.kind !== "schedule" || base.cause.at > (local.enabledAt ?? 0))))
     }
-    const skip = () => this.#record({ ...base, status: "gate-skipped", endedAt: this.#now() })
+    const skip = () => this.#record({ ...base, status: "gate-skipped", endedAt: this.#now(), why: "The review settings changed before it finished." })
     if (!current()) return skip()
     const startedAt = this.#now()
+    await this.#record({ ...base, startedAt, why: "Reviewing quiet Threads and disk use on this device." }, true)
     let review
     try {
       review = await this.#deps.tidyFinishedWork?.(startedAt, definition.notificationDelivery, current)
@@ -1115,13 +1117,17 @@ export class Automations {
       return failed
     }
     const endedAt = this.#now()
-    if (!review) return this.#record({ ...base, status: "gate-skipped", endedAt })
+    const valid = current()
+    if (!valid && !review?.usage) return skip()
+    if (!review || review.skipReason) return this.#record({ ...base, status: "gate-skipped", endedAt, why: review?.skipReason ?? "No new quiet Threads qualified for review." })
+    const suggestions = review.proposals === 1 ? "One Thread suggested for Done." : review.proposals ? `${review.proposals} Threads suggested for Done.` : "No new Done suggestions."
+    const summary = valid ? [suggestions, review.storage].filter(Boolean).join(" ") : "Settings changed during the review. Late suggestions were discarded."
     const report: AutomationRunReport = {
-      decision: "silent", outcome: review.proposals ? "findings" : "no-findings",
-      title: definition.name, summary: review.proposals === 1 ? "One suggestion to review." : `${review.proposals} suggestions to review.`, at: endedAt,
+      decision: "silent", outcome: valid && (review.proposals || review.storage) ? "findings" : "no-findings",
+      title: definition.name, summary, at: endedAt,
     }
     const local = store.local(base.project, base.automation)
-    if (local.failures && current()) store.setLocal(base.project, base.automation, { ...local, failures: 0 })
+    if (local.failures && valid) store.setLocal(base.project, base.automation, { ...local, failures: 0 })
     return this.#record({ ...base, status: "completed", startedAt, endedAt, report, ...(review.usage && { usage: review.usage }) })
   }
 
@@ -1140,13 +1146,18 @@ export class Automations {
         if (offer) await this.#decline(project, base, localWords(`Its gate couldn't run on its Mac: ${error}`))
         return this.#failedToStart({ ...base }, `Its gate couldn't run: ${error}`)
       }
-      if (outcome.exit === 1) return this.#passOver(offer, { ...base, status: "gate-skipped", why: "Its gate found nothing to do (exit 1)." })
+      if (outcome.exit === 1) return this.#passOver(offer, { ...base, status: "gate-skipped", why: outcome.skipReason ?? "Its gate found nothing to do (exit 1)." })
       if (outcome.exit !== 0) {
         const why = `Its gate failed with exit ${outcome.exit}${outcome.stderr.trim() ? `: ${outcome.stderr.trim().split("\n").slice(-3).join(" ").slice(0, 600)}` : ""}.`
         if (offer) await this.#decline(project, base, why)
         return this.#failedToStart({ ...base }, why)
       }
       gate = gateContext(outcome.stdout)
+      if (isUserAutomations(project) && outcome.stdout.length > GATE_CONTEXT_LIMIT && !gate?.context && SHIPPED_GATES.some(command => command === definition.gate?.command.trim())) {
+        const why = "The check returned more than the Thread can read safely. No agent started."
+        if (offer) await this.#decline(project, base, why)
+        return this.#failedToStart(base, why)
+      }
       const key = gate?.key
       const covered = key === undefined ? undefined : store.runs(project, id).find((run) => run.gate?.key === key && COVERED.has(run.status))
       if (covered) return this.#passOver(offer, { ...base, status: "gate-skipped", gate, why: `It already ran for ${key} (run ${covered.occurrence}).` })
@@ -1165,12 +1176,20 @@ export class Automations {
     return this.#claimThenLaunch(project, definition, { ...base, ...(gate && { gate }) }, offer)
   }
 
+  #scheduleCurrent(run: AutomationRun): boolean {
+    if (run.cause.kind !== "schedule") return true
+    const local = this.#deps.store.local(run.project, run.automation)
+    return local.enabled && !local.paused && local.approved === run.approved && run.cause.at > (local.enabledAt ?? 0)
+  }
+
   async #claimThenLaunch(project: string, definition: AutomationDefinition, base: AutomationRun, offer?: AutomationOffer): Promise<AutomationRun> {
+    if (!this.#scheduleCurrent(base)) return this.#passOver(offer, { ...base, status: "skipped", why: "The schedule changed before the Thread started." })
     const turn = base.external && this.#deps.externalTurn?.(base.external.request.owner, base.clientKey)
     if (base.external && !turn)
       return this.#passOver(offer, { ...base, status: "skipped", why: "The approved Apex is unavailable here." })
     const held = await this.#claim(project, definition, base)
     if (held) return held
+    if (!this.#scheduleCurrent(base)) return this.#record({ ...base, status: "skipped", why: "The schedule changed during the claim." })
     if (turn) {
       // Keep the same reserved turn even if the Apex or its approval changes while the claim is in flight.
       const current = await this.#definition(project, base.automation)
@@ -1287,6 +1306,7 @@ export class Automations {
         await store.save(true)
       }
       if (!store.ownsMemory(run)) throw new AutomationNotStartedError("The automation was removed before its run started.")
+      if (!this.#scheduleCurrent(run)) return this.#record({ ...run, status: "skipped", endedAt: this.#now(), why: "The schedule changed before dispatch." })
       const started = await this.#deps.startThread({
         project,
         definition: offer && definition.thread === "new" && definition.to.startsWith("apex:")
@@ -1330,6 +1350,8 @@ export class Automations {
   }
 
   async #record(input: AutomationRun, required = false): Promise<AutomationRun> {
+    // A partial result cannot stand in for the actual failure on the run's row.
+    if (input.status === "failed" && input.report) input = { ...input, report: undefined }
     const run = this.#withNotice(input.outputs && input.status !== "completed" && input.status !== "fired"
       ? { ...input, outputs: input.outputs.map(output => ({ ...output, state: "error", why: "The run did not finish." })) }
       : input)
@@ -1593,6 +1615,8 @@ export class Automations {
   /** What's due, across every project: schedules, commits, runs past their time, proposals past theirs. */
   async tick(now = this.#now()): Promise<void> {
     await this.start()
+    // A Thread can finish while the scheduler sleeps. Settle it before judging overlap for the next slot.
+    await this.#watchRuns(now).catch((error: Error) => hostWarn("automations", "a run could not be checked", { error: error.message }))
     for (const project of this.projects()) {
       try {
         await this.#tickProject(project, now)
@@ -1601,7 +1625,6 @@ export class Automations {
       }
     }
     this.#flushOutputs()
-    await this.#watchRuns(now)
     await this.#proposals.expire(now)
     this.#aimAtNext()
   }
@@ -1679,6 +1702,9 @@ export class Automations {
     if (!schedules.length) return
     const store = this.#deps.store
     const through = Math.max(local.scheduledThrough ?? local.enabledAt ?? now, local.enabledAt ?? 0)
+    // Leave the slot due until the device is idle. Later slots replace it, just as after sleep.
+    if (isUserAutomations(project) && definition.id === TIDY_FINISHED_WORK.id &&
+        local.nextRunAt !== undefined && now >= local.nextRunAt && this.#deps.tidyIdle?.() === false) return
     const graceStart = definition.execution === "per-device" ? through : Math.max(through, now - automationGrace(definition, now))
     let latest: number | undefined
     for (const trigger of schedules) {
@@ -1841,6 +1867,10 @@ export class Automations {
   async #recover(): Promise<void> {
     await this.#readLegacyLaunches()
     for (const run of this.#deps.store.active()) {
+      if (run.status === "fired" && !run.thread && !run.cloud && isUserAutomations(run.project) && run.automation === TIDY_FINISHED_WORK.id) {
+        await this.#record({ ...run, status: "failed", endedAt: this.#now(), why: "The device stopped during review. Its outcome is unknown. This run will not repeat." })
+        continue
+      }
       if (run.status !== "fired" || !run.thread || run.cloud) continue
       // A missing Fin after a restart is uncertain. Never repeat an external operation or construct a new brief.
       if (run.external || (run.thread.place && run.thread.place !== "here")) continue
@@ -1853,7 +1883,7 @@ export class Automations {
       // it reads now never runs.
       const local = this.#deps.store.local(run.project, run.automation)
       const definition = this.#approvedDefinition(local)
-      if (!definition || run.approved !== local.approved || local.paused) {
+      if (!definition || run.approved !== local.approved || local.paused || !this.#scheduleCurrent(run)) {
         hostWarn("automations", "a cut-short run wasn't started again: its definition isn't the approved one now", { automation: run.automation, occurrence: run.occurrence })
         continue
       }
@@ -2136,7 +2166,7 @@ export function gateContext(stdout: string): AutomationRun["gate"] {
   if (!parsed) return undefined
   const key = GateKeySchema.safeParse(parsed.key).data?.slice(0, 400)
   // A context too large for a record is kept to its key.
-  const fits = JSON.stringify(parsed).length <= 16_000
+  const fits = JSON.stringify(parsed).length <= GATE_CONTEXT_LIMIT
   return { ...(key && { key }), ...(fits && { context: parsed }) }
 }
 

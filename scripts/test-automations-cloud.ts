@@ -587,6 +587,24 @@ await test("the scheduler claims a registered schedule's slot first: claimed, it
   assert.equal(w.automations.runs(folder, "nightly")[0]!.status, "fired")
 })
 
+await test("a switch off while a claim is in flight stops dispatch even on duplicate ticks", async () => {
+  const folder = await project([nightly])
+  const w = makeWorld([folder])
+  await turnOn(w, folder, "nightly")
+  await w.cloud.sync()
+  const claim = w.account.api.claim
+  w.account.api.claim = async input => {
+    const result = await claim(input)
+    await w.automations.setEnabled(folder, "nightly", false)
+    return result
+  }
+  w.clock.now = SLOT + 1_000
+  await Promise.all([w.automations.tick(), w.automations.tick()])
+  assert.deepEqual(w.account.claims, [SLOT_NAME])
+  assert.equal(w.starts.length, 0)
+  assert.match(w.automations.runs(folder, "nightly")[0]?.why ?? "", /changed during the claim/)
+})
+
 await test("no double fire: the Mac's claim first makes the cloud's offer a repeat; the cloud first makes the Mac's tick a 409", async () => {
   const folder = await project([nightly])
   const w = makeWorld([folder])

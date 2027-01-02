@@ -1,5 +1,4 @@
 import assert from "node:assert/strict"
-import { readFileSync } from "node:fs"
 import { mkdir, mkdtemp, readFile, rm, utimes, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -23,7 +22,7 @@ import { projectKeyOf } from "@mako/host/contracts/project-identity"
  * says where it stands in Settings › Diagnostics.
  * Scratch folders, a stand-in for the account.
  */
-const OlderProfileSchema = z.lazy(() => z.looseObject({ version: z.literal(1), folders: z.record(z.string(), z.object({})), memories: z.array(MemorySchema) }))
+const OlderProfileSchema = z.lazy(() => z.looseObject({ version: z.literal(1), folders: z.record(z.string(), z.object({})), memories: z.array(MemorySchema).optional() }))
 const root = await mkdtemp(join(tmpdir(), "mako-rules-sync-"))
 const scope: RulesScope = { cloud: "https://example.com", account: "person", device: "one", createdAt: "1" }
 const apexes = (userRoot: string) => new Apexes({
@@ -89,21 +88,25 @@ try {
     assert.ok(original?.value)
     const index = join(accountRulesRoot(userRoot, scope), "rule-layers.json")
     const backup = await readFile(index)
-    const oldReader = (): PersonRules => {
-      return OlderProfileSchema.parse(JSON.parse(readFileSync(index, "utf8")))
-    }
-    const old = new RulesAccount({
-      scope: () => scope, store: remote.store, projectOf: async () => project,
-      rules: { read: oldReader, change: change => { assert.equal(change(oldReader()), false) }, folders: () => [folder] },
-      file: join(userRoot, "rules-account.json"),
-    })
-    assert.equal(oldReader().memories.length, 1)
-    await old.follow()
-    assert.deepEqual(remote.rules()[key], original)
-    const { memories: omitted, ...partial } = oldReader()
-    assert.equal(omitted.length, 1)
+    const converted = JSON.parse(backup.toString())
+    assert.equal(OlderProfileSchema.safeParse(converted).success, false)
+    assert.doesNotMatch(backup.toString(), /Run tests/)
+    const journal = join(accountRulesRoot(userRoot, scope), "rules-account.json")
+    assert.doesNotMatch(await readFile(journal, "utf8"), /Run tests/)
+    // Simulate a device upgrading after its last successful sync, with no edits to send.
+    await writeFile(journal, JSON.stringify({ version: 1, projects: { [folder]: project }, agreed: remote.rules() }))
+    await follower.upgradeJournals()
+    assert.doesNotMatch(await readFile(journal, "utf8"), /Run tests/)
+    await follower.follow()
+    assert.deepEqual(remote.rules()[key], original, "import does not publish a new operation")
+    const compact = await readFile(journal, "utf8")
+    assert.equal(JSON.parse(compact).version, 2)
+    assert.doesNotMatch(compact, /Run tests/)
+    await follower.follow()
+    assert.equal(await readFile(journal, "utf8"), compact)
+    const partial = { ...converted, memoryFiles: undefined }
     await writeFile(index, JSON.stringify(partial))
-    assert.equal(local.personRulesFile(), undefined, "an indexed profile with no projection must never erase Markdown")
+    assert.equal(local.personRulesFile(), undefined, "a profile with no document list must never erase Markdown")
     await follower.follow()
     assert.deepEqual(remote.rules()[key], original)
     assert.match(await readFile(saved.file, "utf8"), /Run tests/)
@@ -123,13 +126,16 @@ try {
     await writeFile(saved.file, "## Checks\n\nRun lint first.\n")
     await follower.follow()
     assert.match(JSON.stringify(remote.rules()[key]), /Run lint first/)
-    assert.match(JSON.stringify(oldReader().memories), /Run lint first/)
+    assert.doesNotMatch(await readFile(index, "utf8"), /Run lint first/)
     const revised = remote.rules()[key]
-    await old.follow()
-    assert.deepEqual(remote.rules()[key], revised, "a downgrade cannot push stale words")
-    const fromOlder = oldReader()
-    const prior = MemorySchema.parse(fromOlder.memories[0])
-    fromOlder.memories = [{ ...prior, lesson: "Keep both checks.", confirmedAt: prior.confirmedAt + 1 }]
+    await follower.follow()
+    assert.deepEqual(remote.rules()[key], revised)
+    const prior = MemorySchema.parse(local.personRulesFile()?.memories[0])
+    const fromOlder = {
+      version: 1, folders: {},
+      memoryFiles: [{ ...JSON.parse(await readFile(index, "utf8")).memoryFiles[0], entries: undefined }],
+      memories: [{ ...prior, lesson: "Keep both checks.", confirmedAt: prior.confirmedAt + 1 }],
+    }
     await writeFile(index, JSON.stringify(fromOlder))
     await writeFile(saved.file, "## Checks\n\nConflicting edit.\n")
     assert.equal(local.personRulesFile(), undefined, "conflicting edits keep both sources and pause sync")
@@ -173,6 +179,11 @@ try {
     await mkdir(scoped, { recursive: true })
     await writeFile(join(scoped, "rule-layers.json"), JSON.stringify({ version: 1, folders: {}, memories: [lesson("kept-in-both", "Run the checks before a pull request.")] }))
     const local = apexes(userRoot)
+    for (const owner of [userRoot, scoped]) {
+      const index = await readFile(join(owner, "rule-layers.json"), "utf8")
+      assert.equal(JSON.parse(index).version, 2, "opening the host migrates before any call")
+      assert.doesNotMatch(index, /before a pull request/)
+    }
     const recalled = (query: string) => {
       const answer = recallAnswer(local.personLayers(folder).memories, { query }, () => undefined)
       return "memories" in answer ? answer.memories.map((memory) => memory.lesson) : []

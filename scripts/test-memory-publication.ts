@@ -21,7 +21,7 @@ if (process.argv[2] === "--interrupt-link") {
   const index = join(root, "rule-layers.json")
   const before = read(index)
   const writer = new MemoryFiles(root, before)
-  writer.read(JSON.parse(before))
+  const imported = writer.read(JSON.parse(before))
   mock.method(fs, "renameSync", (source: string, destination: string) => {
     if (destination === index) throw new Error("Interrupt commit to force rollback")
     renameSync(source, destination)
@@ -31,8 +31,34 @@ if (process.argv[2] === "--interrupt-link") {
     if (source.endsWith(process.argv[4]!)) process.kill(process.pid, "SIGKILL")
   })
   syncBuiltinESMExports()
-  writer.write({ memories: [changed] })
+  writer.write({ memories: process.argv[5] === "import" ? imported : [changed] })
   assert.fail("Missed interrupt")
+}
+
+// Interrupt the first import at the link, then race two readers of that same v1 index.
+{
+  const root = fs.mkdtempSync(join(process.env.MAKO_THREAD_SCRATCH_DIR ?? tmpdir(), "memory-import-"))
+  try {
+    const index = join(root, "rule-layers.json")
+    const before = JSON.stringify({ version: 1, folders: {}, memories: [original] })
+    fs.writeFileSync(index, before)
+    const crash = spawnSync(process.execPath, [...process.execArgv, process.argv[1]!, "--interrupt-link", root, ".next", "import"])
+    if (crash.error) throw crash.error
+    const target = memoryPath(root, home)
+    assert.equal(fs.statSync(target).nlink, 2)
+    recoverMemoryWrite(root)
+    assert.equal(read(index), before)
+    assert.equal(fs.existsSync(target), false)
+    const stale = new MemoryFiles(root, before)
+    const fresh = new MemoryFiles(root, before)
+    stale.read(JSON.parse(before))
+    fresh.write({ memories: fresh.read(JSON.parse(before)) })
+    assert.throws(() => stale.write({ memories: [changed] }), /Saved rules changed/)
+    assert.equal(JSON.parse(read(index)).version, 2)
+    assert.equal(read(target), "## Reports\n\nBefore\n")
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true })
+  }
 }
 
 for (const suffix of [".next", ".restore"]) {

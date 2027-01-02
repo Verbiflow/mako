@@ -9,7 +9,7 @@ import { hostLog } from "../base/host-log.js"
 import { ApiRunBoundSchema, type ApiRunBound } from "@mako/protocol/device-runs"
 import { boundTreeOf } from "./api-runs.js"
 import { publishFileSync, publisherFile } from "../base/published-files.js"
-import { MemoryFiles, memoryProjection, MemoryFilesSchema, memoryIndexPath, memoryPath, recoverMemoryWrite } from "../base/memory-files.js"
+import { MemoryFiles, readMemoryIndex, memoryFields, memoryIndexPath, memoryPath, recoverMemoryWrite } from "../base/memory-files.js"
 import { realPath, sameFolder } from "../base/real-folders.js"
 import { sessionAccessTier, type AccessTier } from "../contracts/access.js"
 import { ACCESS_LADDER, APEX_WORD, FIN_WORD, parentChange, type AgentCaller, type ThreadParent } from "../contracts/agents.js"
@@ -219,8 +219,7 @@ interface ConversationReading {
 
 /** `rule-layers.json`: the person's own layers, by folder, and the lessons agents saved. Unknown fields stay. */
 const RuleLayersFileSchema = z.lazy(() => z.looseObject({
-  version: z.literal(1),
-  memoryFiles: MemoryFilesSchema.optional(),
+  ...memoryFields,
   writers: WritersSchema.optional(),
   removedMemories: z.array(z.string()).optional(),
   you: z.string().max(RULE_LAYER_CHARS).optional(),
@@ -231,11 +230,10 @@ const RuleLayersFileSchema = z.lazy(() => z.looseObject({
     shared: z.string().max(RULE_LAYER_CHARS).optional(),
     youAt: z.number().optional().catch(undefined),
     sharedAt: z.number().optional().catch(undefined),
-  })).catch({}),
-  memories: z.array(z.unknown()).optional(),
+  })).default({}),
   detached: z.array(z.object({ folder: z.string(), project: z.string().nullable(), layers: z.unknown().optional(), memories: z.array(z.unknown()) })).optional(),
   trusted: z.array(z.string()).optional(),
-}).transform((file, context) => memoryProjection(file, context)))
+}).transform(readMemoryIndex))
 type RuleLayersFile = z.infer<typeof RuleLayersFileSchema>
 /** `rule-layers.json` as the account follow reads and changes it (`tools/rules-account.ts`). */
 export type PersonRulesFile = RuleLayersFile
@@ -271,6 +269,9 @@ export class Apexes {
 
   constructor(deps: ApexesDeps) {
     this.deps = deps
+    // Upgrade even on an offline device that never edits a lesson. Each owner stays in its own root.
+    const active = deps.rulesRoot?.() ?? deps.userRoot
+    for (const root of new Set([deps.userRoot, active])) this.layers(false, root)
   }
 
   /** The account's other devices as last read, asking again in the background once that's a few minutes old. */
@@ -1276,27 +1277,22 @@ export class Apexes {
    * The file as it stands; none yet is empty. One that can't be read (a newer build's, or broken) reads as empty and
    * is never written over (`unreadable`), so nothing the person wrote is lost to this build.
    */
-  private layers(includeMemories = true): RuleLayersFile & { unreadable?: true } {
-    const root = this.deps.rulesRoot?.() ?? this.deps.userRoot
+  private layers(includeMemories = true, root = this.deps.rulesRoot?.() ?? this.deps.userRoot): RuleLayersFile & { unreadable?: true } {
     try {
-      if (includeMemories) recoverMemoryWrite(root)
+      recoverMemoryWrite(root)
       const path = memoryIndexPath(root)
       const raw = path ? readFileSync(path, "utf8") : undefined
-      const file: RuleLayersFile = raw === undefined ? { version: 1, folders: {}, memories: [] } : RuleLayersFileSchema.parse(JSON.parse(raw))
-      if (includeMemories) {
+      const file: RuleLayersFile = raw === undefined ? { version: 2, folders: {}, memories: [] } : RuleLayersFileSchema.parse(JSON.parse(raw))
+      if (includeMemories || file.version === 1) {
         const documents = new MemoryFiles(root, raw)
         const current = documents.read(file)
-        // Only a section removed from an indexed document proves a Markdown deletion.
-        // An older build may already have evicted a lesson from the index itself.
-        if (documents.needsProjection) {
-          const present = new Set(current.map((item) => item.id))
-          for (const raw of file.memories) {
-            const { id } = MemorySchema.parse(raw)
-            if (!present.has(id)) (file.removedMemories ??= []).push(id)
-          }
-        }
+        for (const id of documents.removed) (file.removedMemories ??= []).push(id)
         file.memories = current
         this.memoryFiles.set(file, documents)
+        if (file.version === 1) {
+          this.saveLayers(file, false)
+          return this.layers(includeMemories, root)
+        }
       }
       return file
     } catch {
@@ -1743,7 +1739,7 @@ export class Apexes {
   personRulesFile(): PersonRulesFile | undefined {
     const file = this.layers()
     if (file.unreadable) return undefined
-    if (this.memoryFiles.get(file)?.needsProjection) this.saveLayers(file, false)
+    if (this.memoryFiles.get(file)?.needsIndex) this.saveLayers(file, false)
     return file
   }
 
@@ -1751,7 +1747,7 @@ export class Apexes {
   changePersonRules(change: (file: PersonRulesFile) => boolean): void {
     const file = this.layers()
     if (file.unreadable) return
-    if (!change(file) && !this.memoryFiles.get(file)?.needsProjection) return
+    if (!change(file) && !this.memoryFiles.get(file)?.needsIndex) return
     this.saveLayers(file, false)
     this.deps.emit({ type: "apex-rules" })
   }
@@ -2031,7 +2027,7 @@ export class Apexes {
     const docs = (file.memoryFiles ?? []).filter(doc =>
       (!scope || doc.scope === scope) && (doc.scope === "you" || sameFolder(doc.folder, folder)))
     try {
-      file.memories = new MemoryFiles(root, undefined).read({ memories: file.memories, memoryFiles: docs })
+      file.memories = new MemoryFiles(root, undefined).read({ memoryFiles: docs, undo: file.undo })
     } catch {
       return { refused: "failed" as const, why: "Check that each MEMORY.md exists and each ## topic has a lesson." }
     }
