@@ -14,7 +14,7 @@ import { RecordCapture } from "../dist/record-capture.js"
 import { readStreamOriginal } from "../dist/record-original.js"
 import { RecordStore } from "../dist/record-store.js"
 import { pruneStreams } from "../dist/record-stream-prune.js"
-import { claimStreamWriter, STREAMS_ROOT, streamPath, streamsRoot, streamWriterGone } from "../dist/record-streams.js"
+import { claimStreamWriter, STREAMS_ROOT, streamPath, streamsRoot, streamWriterGone, streamWriterOf } from "../dist/record-streams.js"
 
 /**
  * The backfill takes every session in the rail into the record store, newest
@@ -84,6 +84,15 @@ try {
   const ours = claimStreamWriter(streams)
   assert.ok(ours, "this process claims itself as a writer")
   assert.equal(streamWriterGone(streams, ours), false, "a writer whose process runs isn't gone")
+  // The writer can sit past the short first read. Only a complete first line within the limit counts.
+  const probe = join(home, "header.jsonl")
+  const line = JSON.stringify({ capture: 1, writer: ours })
+  for (const size of [4096, 4097, 256 * 1024, 256 * 1024 + 1]) {
+    await writeFile(probe, line.padStart(size - 1) + "\n" + frame("turn/started"))
+    assert.deepEqual(await streamWriterOf(probe), size <= 256 * 1024 ? ours : null)
+  }
+  await writeFile(probe, line)
+  assert.equal(await streamWriterOf(probe), null)
   const running = streamPath(streams, "codex", "2026-10-14T03-10-00-000Z-c.jsonl", newest.id)
   await writeFile(running, header(ours) + frame("turn/started"))
   const legacy = streamPath(streams, "codex", "2026-10-14T02-50-00-000Z-c.jsonl", newest.id)
