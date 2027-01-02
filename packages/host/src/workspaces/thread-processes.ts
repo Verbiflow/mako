@@ -1,6 +1,6 @@
 import { shellCommand } from "../base/shell-command.js"
 import type { WatchBackend, WatchListener } from "./watch-backend.js"
-import { hostCommand, hostSpawn, hostProbe } from "../base/host-command.js"
+import { windowsTableProbe, hostSpawn, hostProbe } from "../base/host-command.js"
 import { scrubRun } from "../base/diagnostic-output.js"
 import { hostStopping } from "../base/host-stopping.js"
 import { writeFileAtomically } from "@mako/lazy/atomic-file"
@@ -15,13 +15,12 @@ import { inside, windowsListening, workingDirectories } from "./app-probe.js"
 import { STEPS_FOLDER_VARIABLE, stepsOf, type StepRecord } from "./check-steps.js"
 import { belowAgents, belowMako } from "../base/background-priority.js"
 import { signalProcessTree } from "../base/process-tree.js"
-import { windowsPowerShell } from "../base/system-tools.js"
 import { FIT_RUNS } from "../contracts/thread-app.js"
 import { AppKeySchema, type AppKey } from "../contracts/thread-environments.js"
 import { ContainerEngine, containersBy, type Container, type ContainerLook } from "./container-runtime.js"
 import { onLinux, onWindows } from "../base/platform.js"
 import { childInput } from "@mako/sessions/child-input"
-import { parseTable, parseWindowsTable, PS_ARGS, TableIndex, WINDOWS_TABLE_SCRIPT, type Row, type RunLeader } from "../base/process-table.js"
+import { parseTable, parseWindowsTable, PS_ARGS, TableIndex, type Row, type RunLeader } from "../base/process-table.js"
 import { physicalFootprints } from "../base/process-footprint.js"
 import { preferKilledForMemory } from "../base/memory-kills.js"
 import { freeMemory } from "../base/machine-load.js"
@@ -1560,7 +1559,7 @@ async function windowsProcessTable(fresh: boolean): Promise<Row[]> {
   const scope = hostStopping() ?? NO_HOST
   const kept = windowsTables.get(scope)
   if (!fresh && kept && performance.now() - kept.at < WINDOWS_TABLE_MS) return kept.rows
-  const rows = hostCommand(windowsPowerShell(), ["-NoProfile", "-NonInteractive", "-Command", WINDOWS_TABLE_SCRIPT], { maxBuffer: PROCESS_TABLE_BYTES, timeout: 30_000, windowsHide: true })
+  const rows = windowsTableProbe("processes", PROCESS_TABLE_BYTES)
     .then(({ stdout }) => parseWindowsTable(stdout))
   const entry = { at: performance.now(), rows }
   windowsTables.set(scope, entry)

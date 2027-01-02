@@ -9,7 +9,8 @@ import { fileEventsHelper, MacFileEvents, quietOf, type FolderListener } from ".
 import { WriterPortServer } from "./writer-port-server.js"
 import { onLinux, onWindows } from "../base/platform.js"
 import { membersOnly, parseTable, PS_ARGS, type RunLeader } from "../base/process-table.js"
-import { isProbe } from "../base/probe-programs.js"
+import { windowsHelper } from "../base/windows-helper.js"
+import { isProbe, isWindowsTableProbe } from "../base/probe-programs.js"
 import { CanaryTestSchema, WatcherRequestSchema, type CanaryTest, type DropReason, type WatcherReply, type WatcherRequest } from "../contracts/watcher-child.js"
 
 /*
@@ -425,13 +426,15 @@ const probes = new Map<number, ChildProcess>()
 /** A probe, answered whatever becomes of it: its output, its exit, and why it failed when it did. */
 function runProbe(asked: Extract<WatcherRequest, { t: "run" }>): void {
   const { id, file, args } = asked
-  // None of these is a Windows program, and a bare name there is looked for in the working folder first. The host asks
-  // only for what `isProbe` names, the same list read here.
-  if (onWindows() || !isProbe(file, args)) {
+  // Only fixed system queries with the child's own environment. Killing the helper ends the job,
+  // including when the watcher itself is lost during a launch.
+  const helper = onWindows() ? windowsHelper() : undefined
+  if (onWindows() ? !helper || asked.env || asked.cwd !== undefined || !isWindowsTableProbe(file, args) : !isProbe(file, args)) {
     reply({ t: "failed", id, message: `Not a probe: ${file}` })
     return
   }
-  const child = execFile(file, args, { env: asked.env ?? process.env, cwd: asked.cwd, timeout: asked.timeout ?? 0, maxBuffer: asked.maxBuffer ?? 1024 * 1024, encoding: "utf8" }, (error, stdout, stderr) => {
+  const words = helper ? ["run-in-job", String(process.pid), file, ...args] : args
+  const child = execFile(helper ?? file, words, { windowsHide: true, env: asked.env ?? process.env, cwd: asked.cwd, timeout: asked.timeout ?? 0, maxBuffer: asked.maxBuffer ?? 1024 * 1024, encoding: "utf8" }, (error, stdout, stderr) => {
     probes.delete(id)
     // An exit code is a number; a string code (ENOENT, the output past its limit) is a failure to run.
     const exited = z.number().int().safeParse(error?.code)

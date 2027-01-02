@@ -20,7 +20,11 @@ import { conptyCommand } from "@mako/host/base/conpty-command"
 import { commandNames, environmentVariable, resolveExecutable } from "@mako/host/base/executable"
 import { branchSince } from "@mako/host/base/checkout-since"
 import { largeResumeBranch, resumeAfterAccountRemoval } from "./lib/large-resume-branch.ts"
-import { hostCommand, hostSpawn, hostSpawnTree, ranInJob } from "@mako/host/base/host-command"
+import { HostStopping } from "@mako/host/base/host-stopping"
+import { isWindowsTableProbe, windowsTableArgs } from "@mako/host/base/probe-programs"
+import { windowsPowerShell } from "@mako/host/base/system-tools"
+import { windowsListening } from "@mako/host/workspaces/app-probe"
+import { hostCommand, hostSpawn, hostSpawnTree, ranInJob, windowsTableProbe } from "@mako/host/base/host-command"
 import { isLaunchedProgram } from "@mako/host/base/process-liveness"
 import { processTreeAlive, signalProcessTree } from "@mako/host/base/process-tree"
 import { windowsHelper } from "@mako/host/base/windows-helper"
@@ -39,7 +43,47 @@ const alive = (pid: number) => {
   }
 }
 
+// The watcher accepts only the two fixed reads, never an arbitrary command or an extra argument.
+for (const table of ["processes", "listeners"] as const) {
+  const args = windowsTableArgs(table)
+  assert.ok(isWindowsTableProbe(windowsPowerShell(), args))
+  assert.ok(!isWindowsTableProbe("powershell.exe", args))
+  assert.ok(!isWindowsTableProbe(windowsPowerShell(), [...args, "extra"]))
+  assert.ok(!isWindowsTableProbe(windowsPowerShell(), [...args.slice(0, -1), "other"]))
+}
+
 try {
+  // A temporary install marker makes the host take the job path. The reader never runs a program.
+  const installed = process.env.MAKO_HOST_EXECUTABLE
+  const owner = new HostStopping()
+  const reads: string[] = []
+  owner.probes = {
+    startedAt: async () => { throw new Error("Unexpected start time read") },
+    async run(file, args, options) {
+      assert.ok(isWindowsTableProbe(file, args))
+      assert.equal(options.signal, owner.signal)
+      assert.equal(options.timeout, 30_000)
+      reads.push(args.at(-1)!)
+      if (reads.length === 1) return { stdout: "1234|42\r\n1234|42\r\n", stderr: "" }
+      throw new Error("Lost the reader")
+    },
+  }
+  try {
+    await writeFile(join(scratch, "mako-windows.exe"), "")
+    process.env.MAKO_HOST_EXECUTABLE = join(scratch, "host.exe")
+    await owner.run(async () => {
+      assert.deepEqual(await windowsListening(), [{ port: 1234, pid: 42 }])
+      await assert.rejects(windowsTableProbe("processes", 1024), /Lost the reader/)
+      await owner.stop()
+      await assert.rejects(async () => windowsTableProbe("listeners", 1024), owner.signal.reason)
+      assert.deepEqual(reads, [windowsTableArgs("listeners")[3], windowsTableArgs("processes")[3]])
+    })
+  } finally {
+    if (installed === undefined) delete process.env.MAKO_HOST_EXECUTABLE
+    else process.env.MAKO_HOST_EXECUTABLE = installed
+    await rm(join(scratch, "mako-windows.exe"), { force: true })
+  }
+
   // The same executable, checkout and environment work when the paths travel over stdin.
   const repo = join(scratch, "resume branch")
   const paths = largeResumeBranch(repo, 420)

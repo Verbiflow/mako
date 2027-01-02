@@ -8,7 +8,8 @@ import { isBatchFile, windowsLaunch } from "./windows-launch.js"
 import { windowsHelper } from "./windows-helper.js"
 import { makoLocalFolder } from "./kept-pipe.js"
 import { preferKilledForMemory } from "./memory-kills.js"
-import { isProbe } from "./probe-programs.js"
+import { windowsPowerShell } from "./system-tools.js"
+import { isProbe, windowsTableArgs } from "./probe-programs.js"
 import type { AwakeClockOptions } from "./awake-clock.js"
 
 type CommandResult = { stdout: string; stderr: string }
@@ -44,6 +45,17 @@ export function hostProbe(file: string, args: readonly string[], options: ProbeO
   // Windows has none of these programs: the launcher there answers a missing one, by whole path, without a search.
   if (probes && !onWindows() && isProbe(file, args)) return probes.run(file, args, options)
   return hostCommand(file, args, options)
+}
+
+/** Only these two fixed PowerShell reads run in the watcher. Without a job helper the host owns them directly. */
+export function windowsTableProbe(table: "processes" | "listeners", maxBuffer: number): Promise<CommandResult> {
+  const owner = hostStopping()
+  owner?.signal.throwIfAborted()
+  const file = windowsPowerShell()
+  const args = windowsTableArgs(table)
+  const options = { maxBuffer, timeout: 30_000 }
+  if (owner?.probes && windowsHelper()) return owner.probes.run(file, args, { ...options, signal: owner.signal })
+  return hostCommand(file, args, { ...options, windowsHide: true })
 }
 
 /** A buffered command, with its child handle, whose whole process group belongs to the host. */

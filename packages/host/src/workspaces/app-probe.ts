@@ -1,4 +1,4 @@
-import { hostCommand, hostProbe } from "../base/host-command.js"
+import { hostCommand, windowsTableProbe, hostProbe } from "../base/host-command.js"
 import { writeFileAtomically } from "@mako/lazy/atomic-file"
 import { readdir, readFile, realpath, stat } from "node:fs/promises"
 import { homedir } from "node:os"
@@ -8,7 +8,6 @@ import type { AppProbeView, Capped } from "../contracts/thread-app.js"
 import type { Container } from "./container-runtime.js"
 import { listed, toolText, when } from "../base/tool-text.js"
 import { onMac, onWindows } from "../base/platform.js"
-import { windowsPowerShell } from "../base/system-tools.js"
 import { localWords } from "@mako/protocol/computer-words"
 
 const run = hostCommand
@@ -118,8 +117,7 @@ function privateLinked(path: string): string {
  * working folder and its connections aren't read on Windows: they stay unknown, never guessed.
  */
 export async function windowsListening(): Promise<{ port: number; pid: number }[]> {
-  const script = "Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue | ForEach-Object { [Console]::Out.WriteLine(('{0}|{1}' -f $_.LocalPort, $_.OwningProcess)) }"
-  const { stdout } = await hostCommand(windowsPowerShell(), ["-NoProfile", "-NonInteractive", "-Command", script], { maxBuffer: LSOF_BYTES, timeout: 30_000, windowsHide: true })
+  const { stdout } = await windowsTableProbe("listeners", LSOF_BYTES)
   const seen = new Set<string>()
   const listening: { port: number; pid: number }[] = []
   for (const line of stdout.split(/\r?\n/)) {

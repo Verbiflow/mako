@@ -15,23 +15,7 @@ export interface Row {
   command: string
 }
 
-/**
- * Windows' table, which has no `ps`: one CIM query of `Win32_Process` through Windows PowerShell, a line a process as
- * `pid|parent|working set KB|started ms|command line`. Windows has no process groups, so each process is its own
- * (`pgid` is its pid) and a run's members are its leader and its descendants by parent; a parent that ended stays its
- * children's parent there, so none is lost to a reparenting.
- */
-export const WINDOWS_TABLE_SCRIPT = [
-  "[Console]::OutputEncoding = [Text.Encoding]::UTF8",
-  "Get-CimInstance Win32_Process -Property ProcessId,ParentProcessId,WorkingSetSize,CreationDate,CommandLine,Name | ForEach-Object {",
-  "  if ($_.CreationDate) {",
-  "    $line = if ($_.CommandLine) { $_.CommandLine } else { $_.Name }",
-  "    [Console]::Out.WriteLine(('{0}|{1}|{2}|{3}|{4}' -f $_.ProcessId, $_.ParentProcessId, [int64]($_.WorkingSetSize / 1024), ([DateTimeOffset]$_.CreationDate).ToUnixTimeMilliseconds(), ($line -replace '[\\r\\n]', ' ')))",
-  "  }",
-  "}",
-].join("\n")
-
-/** `WINDOWS_TABLE_SCRIPT`'s output, as rows. */
+/** The Windows process query's output, as rows. */
 export function parseWindowsTable(stdout: string): Row[] {
   const rows: Row[] = []
   for (const line of stdout.split(/\r?\n/)) {
