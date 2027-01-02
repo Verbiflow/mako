@@ -807,6 +807,21 @@ Each send writes one host log line as it ends, `a message's send ended`
 logs `a turn's checkpoint was saved` with its `boundary`, `heldMs` and
 `savedMs`.
 
+Within `instructionsMs`, `noticeGroupMs` covers the wait for `noticesMs` and
+`projectMailMs` together. Once receipts are settled or the wait ends,
+`instructionSourcesMs` covers `projectFilesMs` and `skillsMs` together when
+requested. The two waits in each group overlap. Use the group duration
+instead of adding the two. These are elapsed milliseconds on a monotonic
+clock, rounded and capped at 2,147,483,647. They include time the loop could
+not run. They do not measure CPU. Preparing the rest of the note also counts
+toward `instructionsMs`.
+
+A wait that fails ends in `FailedMs` in place of `Ms`. A pending notice or
+mail wait at the two-second deadline ends in `TimeoutMs` when the timer
+fires. A sibling still pending when a failure ends the group gets
+`StoppedMs`, the time spent waiting before the group returned. The work
+itself can finish later. The line omits file and skill waits it never began.
+
 ### Actions on a running turn
 
 A steer adds a receipt and then changes its outcome. Sending the full list

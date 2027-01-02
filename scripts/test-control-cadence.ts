@@ -4,6 +4,10 @@
 // same native session; whole again after a compaction or a rewind, in a new
 // native session, another binding or folder; notices once each.
 import assert from "node:assert/strict"
+import { mock } from "node:test"
+import { setImmediate as turn } from "node:timers/promises"
+import { followHostLog, type HostLogLine } from "@mako/host/base/host-log"
+import { InstructionTiming } from "@mako/host/conversations/send-timing"
 import { randomUUID } from "node:crypto"
 import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
@@ -112,7 +116,7 @@ function cadenceHost(options: { idleMs?: number; slot?(): ReadonlyMap<string, st
     driver: () => driver,
     history: async () => null,
     emit: () => {},
-    controlInstructions: async () => ({ ...await note("fixture-binding", id, { role: "thread" }), standing: { ...standing } }),
+    controlInstructions: async (_binding, _conversation, thread, timing) => ({ ...await note("fixture-binding", id, thread, timing), standing: { ...standing } }),
     slotHeld: () => options.slot?.(),
     ...options.idleMs !== undefined && {
       providerIdleMs: options.idleMs,
@@ -347,6 +351,10 @@ async function withASlotThatStays() {
 async function awaitedNotice() {
   const entered = Promise.withResolvers<void>(), release = Promise.withResolvers<void>()
   const host = cadenceHost({ beforeInstructions: () => { entered.resolve(); return release.promise } })
+  const sends: HostLogLine[] = []
+  const stop = followHostLog(line => {
+    if (line.scope === "live" && line.message === "a message's send ended" && line.fields?.conversation === host.id) sends.push(line)
+  })
   try {
     await host.start()
     host.notices.push("Returned with a conflict.")
@@ -356,7 +364,13 @@ async function awaitedNotice() {
     release.resolve()
     assert.equal(await sent, noted([MEDIA, CONTROL, ENVIRONMENT, "Returned with a conflict."], "After return"))
     assert.equal(await host.send("Next"), "Next", "the acknowledged notice goes once")
-  } finally { release.resolve(); await host.cleanup() }
+    assert.equal(sends.length, 2)
+    for (const { fields } of sends) {
+      for (const key of ["instructionsMs", "noticesMs", "noticeGroupMs"]) assert.ok(Number.isSafeInteger(fields?.[key]))
+      assert.equal(fields?.projectFilesMs, undefined)
+      assert.equal(fields?.skillsMs, undefined)
+    }
+  } finally { stop(); release.resolve(); await host.cleanup() }
 
   let fail = true
   const failing = cadenceHost({ beforeInstructions: async () => { if (fail) throw false } })
@@ -370,6 +384,89 @@ async function awaitedNotice() {
   } finally { await failing.cleanup() }
 }
 
+async function instructionWaits() {
+  const source = { cloudMachine: false, launchedWith: () => undefined, controlLine: () => undefined, ownSlot: () => false }
+  const thread = { role: "thread" } as const
+  mock.timers.enable({ apis: ["Date", "setTimeout"], now: Date.now() })
+  const clock = mock.method(performance, "now", () => Date.now())
+  try {
+    const receipt = Promise.withResolvers<string[]>()
+    const mail = Promise.withResolvers<undefined>()
+    const files = Promise.withResolvers<undefined>()
+    const skills = Promise.withResolvers<undefined>()
+    const timing = new InstructionTiming()
+    const note = makoNote({
+      ...source, notices: () => receipt.promise, projectNotice: () => mail.promise,
+      projectFiles: () => files.promise, skills: () => skills.promise,
+    })("binding", "thread", thread, timing)
+    mock.timers.tick(5)
+    receipt.resolve(["heard"])
+    await turn()
+    mock.timers.tick(7)
+    mail.resolve(undefined)
+    await turn()
+    mock.timers.tick(3)
+    skills.resolve(undefined)
+    await turn()
+    mock.timers.tick(8)
+    files.resolve(undefined)
+    assert.deepEqual((await note).notices, ["heard"])
+    assert.deepEqual(timing.fields, { noticesMs: 5, projectMailMs: 12, noticeGroupMs: 12, skillsMs: 3, projectFilesMs: 11, instructionSourcesMs: 11 })
+
+    const timeout = new InstructionTiming()
+    const late = Promise.withResolvers<undefined>()
+    const partial = makoNote({ ...source, notices: () => ["kept"], projectNotice: () => late.promise })("b", "c", thread, timeout)
+    await turn()
+    mock.timers.tick(2_000)
+    assert.deepEqual((await partial).notices, ["kept"])
+    late.resolve(undefined)
+    await turn()
+    assert.deepEqual(timeout.fields, { noticesMs: 0, projectMailTimeoutMs: 2_000, noticeGroupMs: 2_000 })
+
+    const aborted = new InstructionTiming()
+    const waiting = Promise.withResolvers<string[]>()
+    let cancelled = false
+    const lateNotice = makoNote({
+      ...source,
+      notices: (_id, signal) => {
+        signal.addEventListener("abort", () => { cancelled = true })
+        return waiting.promise
+      },
+    })("b", "c", thread, aborted)
+    await turn()
+    mock.timers.tick(2_000)
+    assert.deepEqual((await lateNotice).notices, [])
+    assert.equal(cancelled, true)
+    waiting.resolve(["late"])
+    await turn()
+    assert.deepEqual(aborted.fields, { noticesTimeoutMs: 2_000, projectMailMs: 0, noticeGroupMs: 2_000 })
+
+    const failure = new InstructionTiming()
+    const pending = Promise.withResolvers<undefined>()
+    const failed = makoNote({
+      ...source, notices: () => [], projectNotice: async () => { throw new Error("mail") },
+      skills: () => pending.promise, projectFiles: async () => { throw new Error("files") },
+    })("b", "c", thread, failure)
+    await assert.rejects(failed, /files/)
+    pending.resolve(undefined)
+    await turn()
+    assert.deepEqual(failure.fields, { noticesMs: 0, projectMailFailedMs: 0, noticeGroupMs: 0, skillsStoppedMs: 0, projectFilesFailedMs: 0, instructionSourcesMs: 0 })
+    const synchronous = new InstructionTiming()
+    let asked = false
+    await assert.rejects(makoNote({
+      ...source, notices: () => [], projectFiles: () => { throw new Error("synchronous") },
+      skills: async () => { asked = true; return undefined },
+    })("b", "c", thread, synchronous), /synchronous/)
+    assert.equal(asked, false)
+    assert.equal(synchronous.fields.projectFilesFailedMs, 0)
+    assert.equal(synchronous.fields.skillsMs, undefined)
+  } finally {
+    clock.mock.restore()
+    mock.timers.reset()
+  }
+}
+
+await instructionWaits()
 theRule()
 await throughTheConversation()
 await afterARelaunch()
