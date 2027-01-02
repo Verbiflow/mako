@@ -99,3 +99,4 @@ export {
   type RecordingReceipt,
 } from "./recording.js"
 export { ScratchCopy, ScratchEstimate, ScratchItem, ScratchList, ScratchPage, ScratchSelection } from "./scratch.js"
+export { withApplicationGuidance, type ApplicationGuidanceOptions } from "./guidance.js"

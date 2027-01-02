@@ -10,7 +10,7 @@ import type { PullWait } from "./pull-watch.js"
 export const GateSchema = z.lazy(() => z.object({ child: z.string(), token: z.string(), need: FinRequirementSchema }))
 export type Gate = z.infer<typeof GateSchema>
 type Check = { waiting: string } | { refused: string } | undefined
-type Source = Pick<ThreadStore, "reportsOf" | "answerOf" | "asideOf" | "questionSuperseded">
+type Source = Pick<ThreadStore, "hasReport" | "reportsOf" | "answerOf" | "asideOf" | "questionSuperseded">
 
 export function sameRequirements(first?: FinRequirement[], next?: FinRequirement[]): boolean {
   if (!first || !next) return first === next
@@ -37,7 +37,7 @@ export function bindGates(needs: FinRequirement[], resolve: (fin: string) => Thr
         return conflict("Use the exact retained report ID and an unambiguous option label from agents_read on that Fin.")
       if (report.decides === "person" && need.by !== "person") return conflict("Only the person can answer that question.")
     }
-    const subject = need.kind === "decision" ? need.report : need.kind === "file" ? need.ref : need.kind === "merge" ? need.url : need.revision
+    const subject = need.kind === "test-run" ? need.clientKey : need.kind === "decision" ? need.report : need.kind === "file" ? need.ref : need.kind === "merge" ? need.url : need.revision
     const key = JSON.stringify([edge.child, need.kind, subject])
     const identity = JSON.stringify({ ...need, fin: edge.child })
     if (seen.has(key)) {
@@ -50,9 +50,30 @@ export function bindGates(needs: FinRequirement[], resolve: (fin: string) => Thr
   return bound
 }
 
+/** Only the declared artifact goes with the next brief. A sibling's other work and messages stay out. */
+export function testRun(gate: Gate, store: Source) {
+  const { child, need } = gate
+  if (need.kind !== "test-run") return
+  const id = `report:${child}:${need.clientKey}`
+  // Waiting rows refresh often. Check the indexed ID before loading a producer's history.
+  if (!store.hasReport(id)) return
+  const report = store.reportsOf(child).find(item => item.id === id)
+  if (!report) return null
+  const item = !report.implicit && (report.status === "progress" || report.status === "done")
+    ? report.artifacts?.find(item => item.kind === "test-run" && item.ref === need.ref) : undefined
+  return item ? { fin: need.fin, kind: item.kind, ref: item.ref, label: item.label } : null
+}
+
 /** A choice is a durable receipt of an actual selection. Free text and undelivered claims cannot satisfy it. */
 export function evidence(gate: Gate, store: Source, latest: Report | undefined, done: boolean, merges: MergeChecks): Check {
   const { child, need } = gate
+  if (need.kind === "test-run") {
+    // A later progress update must not erase the release, even after a restart.
+    const item = testRun(gate, store)
+    if (item === undefined) return done ? { refused: "Finished without the named test run." } : { waiting: `Waiting for test run ${need.ref}` }
+    if (!item) return { refused: "The named report did not supply the requested test run. Check the result." }
+    return
+  }
   if (need.kind === "decision") {
     if (store.questionSuperseded(child, need.report)) return { refused: "The question was superseded. Use the replacement report." }
     if (store.asideOf(need.report)) return { refused: "The decision was set aside. Use the current question." }

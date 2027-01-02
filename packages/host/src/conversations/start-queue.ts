@@ -160,7 +160,7 @@ export class StartQueue {
     if (!needs) return [...found.values()]
     const gates = bindGates(needs, name => this.callers.resolve(apex, name, false), this.store()!, Boolean(this.deps.readPull))
     if ("refused" in gates) return gates
-    for (const ref of gates) found.delete(ref.gate.child)
+    for (const ref of gates) if (ref.gate.need.kind !== "test-run") found.delete(ref.gate.child)
     return [...gates, ...found.values()]
   }
 
@@ -194,6 +194,7 @@ export class StartQueue {
         if (ref.gate.need.kind === "merge" && !this.deps.readPull) return { pending, refused: "The pull request reader is unavailable. Restore access first." }
         const check = evidence(ref.gate, store, this.states.latestOf(edge.child), state.kind === "ended" && state.outcome === "done", this.merges)
         if (check && "refused" in check) return { pending, refused: `${edge.name} · ${check.refused}` }
+        if (!check && ref.gate.need.kind === "test-run" && state.kind !== "ended") continue
         if (check) {
           if (!pending.includes(edge.name)) pending.push(edge.name)
           missing.push(`${edge.name} · ${check.waiting}`)
