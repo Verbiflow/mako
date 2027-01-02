@@ -11,6 +11,7 @@ import { z } from "zod"
 import type { ProviderHost } from "@mako/host/harnesses/host"
 import type { ProviderUpdateSource } from "@mako/host/harnesses/update-source"
 import { installClaude } from "@mako/host/harnesses/claude/index"
+import { AccountRoot } from "@mako/host/harnesses/accounts-common"
 import {
   bundledClaudeExecutable,
   claudeRuntime,
@@ -68,7 +69,7 @@ try {
 
   assert.deepEqual(claudeRuntime(env), { kind: "bundled", executable: bundled })
   assert.equal(
-    terminalClaudeExecutable(env),
+    await terminalClaudeExecutable(env),
     terminal,
     "a newer terminal CLI is listed separately and never replaces the session runtime"
   )
@@ -77,7 +78,7 @@ try {
     { kind: "configured", executable: linked }
   )
   assert.equal(
-    terminalClaudeExecutable({ ...env, CLAUDE_CODE_EXECUTABLE: linked }),
+    await terminalClaudeExecutable({ ...env, CLAUDE_CODE_EXECUTABLE: linked }),
     null,
     "a configured executable is not listed twice"
   )
@@ -109,10 +110,12 @@ try {
   assert.equal(bundledClaudeExecutable(from), null, "a folder with no build and no rename of it has none")
 
   const sources: ProviderUpdateSource[] = []
+  const accounts = new AccountRoot(root)
   const collect = new Proxy(
     {},
     {
       get: (_, key) => ({
+        root: accounts,
         register: (value: ProviderUpdateSource) => {
           if (key === "updateSources") sources.push(value)
         },
@@ -120,7 +123,7 @@ try {
       }),
     }
   )
-  // SAFETY: installClaude only calls `register` on host registries and `readsModelAt` on its accounts, which this proxy
+  // SAFETY: installClaude uses `register` on registries and `root` and `readsModelAt` on accounts, which this proxy
   // answers for every key.
   installClaude(collect as ProviderHost, detachedHarnessContext(nativeStores))
   const [source] = sources

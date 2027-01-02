@@ -76,7 +76,7 @@ const receipt = {
 // login under the default account's environment. Status only; public booleans.
 const contexts = []
 const ordinary = await claude.accountEnv(null, childProcessEnv(process.env))
-const terminal = terminalClaudeExecutable(ordinary)
+const terminal = await terminalClaudeExecutable(ordinary)
 for (const candidate of [
   { label: "sdk", executable: runtime.executable },
   ...(terminal ? [{ label: "terminal", executable: terminal }] : []),

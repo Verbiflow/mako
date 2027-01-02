@@ -208,13 +208,15 @@ export class Executables {
 }
 
 /** `resolveExecutable`, awaited: the same folders in the same order, asked of the disk off the thread. */
-export async function findExecutable(command: string, env: NodeJS.ProcessEnv = process.env, home = homedir()): Promise<string | null> {
+export async function findExecutable(command: string, env: NodeJS.ProcessEnv = process.env, home = homedir(), signal?: AbortSignal): Promise<string | null> {
   const nvmRoot = join(home, ".nvm", "versions", "node")
-  const candidates = isAbsolute(command)
-    ? commandNames(command, env)
-    : candidatesIn(command, env, home, await readdir(nvmRoot, { withFileTypes: true }).then((entries) => nvmBinsOf(nvmRoot, entries), () => []))
+  const nvm = onWindows() || isAbsolute(command) ? []
+    : await readdir(nvmRoot, { withFileTypes: true }).then((entries) => nvmBinsOf(nvmRoot, entries), () => [])
+  const candidates = candidatesIn(command, env, home, nvm)
   for (const [at, candidate] of candidates.entries()) {
+    signal?.throwIfAborted()
     if (!(await runs(candidate))) continue
+    signal?.throwIfAborted()
     if (!isAbsolute(command) && isLaunchGuardShim(candidate) && !(await Promise.all(candidates.slice(at + 1).map(async (later) => !isLaunchGuardShim(later) && await runs(later)))).some(Boolean)) continue
     const real = isAbsolute(command) ? candidate : await trustedProgramAsync(candidate, env, home)
     if (real) return real
