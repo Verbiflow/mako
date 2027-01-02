@@ -127,3 +127,28 @@ getMako().onEvent(() => {})()
 assert.equal(encoded.size, 0)
 
 console.log("bridge events: one subscription for the page, every listener in order")
+
+const failure = { interruption: "held", unconfirmed: true }
+const files = [{ path: "café/🧵", changed: true }]
+let attempts = 0
+const listing = Object.freeze({
+  ...desktop,
+  boot: async () => ({ live: [] }),
+  encodedReads: {
+    boot: async () => {
+      if (++attempts === 1) throw failure
+      return JSON.stringify({ live: [{ title: "新" }] })
+    },
+    gitStatus: async () => JSON.stringify(status.git),
+    listFiles: async () => JSON.stringify(files),
+  },
+})
+Object.assign(globalThis, { window: { mako: listing } })
+await assert.rejects(getMako().boot(), (error) => error === failure)
+assert.equal(attempts, 1, "a rejection never repeats the host call")
+assert.deepEqual(await getMako().boot(), { live: [{ title: "新" }] })
+assert.deepEqual(await getMako().listFiles(), files)
+assert.deepEqual(await getMako().gitStatus(), status.git)
+assert.deepEqual(await listing.boot(), { live: [] }, "direct callers keep their existing method")
+Object.assign(globalThis, { window: { mako: Object.freeze({ ...desktop, boot: listing.boot }) } })
+assert.deepEqual(await getMako().boot(), { live: [] }, "older preloads still answer")

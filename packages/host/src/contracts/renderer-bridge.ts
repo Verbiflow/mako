@@ -186,6 +186,17 @@ export interface BridgeTransport {
 const HOST_INVOKE_PREFIX =
   /^Error invoking remote method '[^']*':\s*(?:Error:\s*)?/
 
+/** Keep the same refusal and message for both decoded and text replies. */
+export async function withHostErrors<T>(ask: () => Promise<T>): Promise<T> {
+  try {
+    return await ask()
+  } catch (error) {
+    if (error instanceof Error && HOST_INVOKE_PREFIX.test(error.message))
+      error.message = error.message.replace(HOST_INVOKE_PREFIX, "")
+    throw error
+  }
+}
+
 /**
  * A host's refusal of a call for having more arguments than it takes, as its argument schema words it (a tuple that
  * is "too big"). Nothing else a call can be refused for reads this way: not a call the gateway keeps to this Mac's own
@@ -210,18 +221,8 @@ export function createMakoBridge(transport: BridgeTransport) {
    * transport decide what to do by `instanceof`, so only the message is
    * rewritten, and only when the prefix is actually there.
    */
-  const invokeTrustedHost = async <Result>(
-    channel: string,
-    ...args: unknown[]
-  ): Promise<Result> => {
-    try {
-      return await transport.invoke<Result>(channel, ...args)
-    } catch (error) {
-      if (error instanceof Error && HOST_INVOKE_PREFIX.test(error.message))
-        error.message = error.message.replace(HOST_INVOKE_PREFIX, "")
-      throw error
-    }
-  }
+  const invokeTrustedHost = <Result>(channel: string, ...args: unknown[]): Promise<Result> =>
+    withHostErrors(() => transport.invoke<Result>(channel, ...args))
 
   // An older desk has no scope. Keep its argument list intact instead of sending a null slot.
   const scopeArgument = (scope?: string) => scope === undefined ? [] : [scope]
