@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import { AccountUsageAnswerSchema, placeTotals, type UsageLimitReading } from "@mako/protocol/account-usage"
 import { portableIdentity } from "@mako/host/harnesses/accounts-common"
 import { finLogin, finLoginName } from "@mako/host/contracts/fin-tuning"
-import { reportedLimits } from "../src/lib/reported-limits"
+import { reportedLimits, verifiedLimit } from "../src/lib/reported-limits"
 
 const now = Date.UTC(2026, 11, 14, 12)
 const minute = 60_000
@@ -80,3 +80,24 @@ for (const at of [now - 1, now, now + 1]) {
 assert.equal(cases, 180)
 assert.equal(accepted, 10, "a current viewer sees all ten valid timestamp combinations")
 console.log("Usage reports preserve origin and age, expire on reset or access loss and never identify a login")
+
+// A legacy reply or an untrusted answer can never synthesize the receiving host's verification.
+const binding = { owner: "one", publication: crypto.randomUUID(), index: 0, generation: crypto.randomUUID() }
+const scoped = { harness: reading.harness, readAt: reading.readAt, windows: reading.windows, binding }
+const verified = { ...scoped, portableIdentity: a.portableIdentity, source: "First", validUntil: now + minute }
+const wire = AccountUsageAnswerSchema.parse({
+  places: [{ ...answer.places[0], digest: { ...answer.places[0]!.digest, scopedLimits: [scoped] } }],
+  verifiedLimits: [verified],
+})
+const selected = { harness: reading.harness, ...a }
+assert.equal(verifiedLimit(snapshot, access, selected, now), undefined)
+assert.equal(verifiedLimit({ access, answer: wire }, access, selected, now), undefined)
+const received = { access, answer: { ...wire, verifiedLimits: [verified] } }
+assert.equal(verifiedLimit(received, access, selected, now)?.source, "First")
+assert.equal(verifiedLimit(received, access, { ...selected, ...b }, now), undefined)
+assert.equal(verifiedLimit(received, access, { ...selected, signedOut: true }, now), undefined)
+assert.equal(verifiedLimit(received, Symbol(), selected, now), undefined)
+assert.equal(verifiedLimit(received, access, selected, now + minute), undefined)
+assert.equal(verifiedLimit({ access, answer: { ...wire, verifiedLimits: [verified, verified] } }, access, selected, now), undefined)
+assert.equal(verifiedLimit({ access, answer: { ...wire, verifiedLimits: [{ ...verified, windows: [{ ...window, resetsAt: now }] }] } }, access, selected, now), undefined)
+assert.equal(placeTotals(wire, now - minute, now + 1)[0]?.tokens, 100)

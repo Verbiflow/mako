@@ -1,13 +1,14 @@
-import type { AccountUsageAnswer, UsageLimitReading, UsagePlace } from "@mako/protocol/account-usage"
+import type { AccountUsageAnswer, UsageLimitReading, UsagePlace, VerifiedUsageLimit } from "@mako/protocol/account-usage"
 
 // Match the host's ceiling for keeping the last successful reading after a failed refresh.
 const MAX_AGE_MS = 30 * 60_000
 
 /** A report from one place. The display label can't identify a login or establish current access to it. */
-interface ReportedLimit {
+export interface ReportedLimit {
   place: Pick<UsagePlace, "id" | "kind"> & { name: string }
   harness: string
   label: string
+  plan?: string
   readAt: number
   windows: UsageLimitReading["windows"]
 }
@@ -26,12 +27,32 @@ export function reportedLimits(
   const reports: ReportedLimit[] = []
   for (const { id, kind, digest } of snapshot.answer.places) {
     if (digest.at > now) continue
-    for (const { harness, account, readAt, windows } of digest.limits) {
+    for (const { harness, account, plan, readAt, windows } of digest.limits) {
       if (readAt > digest.at || now - readAt >= MAX_AGE_MS) continue
       const live = windows.filter(window => window.resetsAt === null || window.resetsAt > now)
       if (!live.length) continue
-      reports.push({ place: { id, kind, name: digest.name }, harness, label: account, readAt, windows: live })
+      reports.push({ place: { id, kind, name: digest.name }, harness, label: account, ...plan && { plan }, readAt, windows: live })
     }
   }
   return reports
+}
+
+/** Only a host-confirmed import can identify the local login. A second source is ambiguous. */
+export function verifiedLimit(
+  snapshot: { answer: AccountUsageAnswer; access: symbol } | undefined,
+  current: symbol | undefined,
+  account: { harness: string; portableIdentity?: string; signedOut?: boolean; missing?: boolean; removing?: boolean },
+  now: number,
+): VerifiedUsageLimit | undefined {
+  if (!current || snapshot?.access !== current || !Number.isFinite(now) ||
+      account.signedOut || account.missing || account.removing ||
+      !account.portableIdentity || !/^[a-f0-9]{64}$/.test(account.portableIdentity)) return
+  let match: VerifiedUsageLimit | undefined
+  for (const row of snapshot.answer.verifiedLimits ?? []) {
+    if (row.harness !== account.harness || row.portableIdentity !== account.portableIdentity) continue
+    if (match || !row.source || !(row.readAt <= now && now - row.readAt < MAX_AGE_MS && now < row.validUntil) ||
+        !row.windows.length || row.windows.some(window => window.resetsAt !== null && window.resetsAt <= now)) return
+    match = row
+  }
+  return match
 }
