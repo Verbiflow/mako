@@ -304,9 +304,9 @@ try {
   const ledger = new UsageLedger(join(scratch, "usage.sqlite"))
   try {
     const first = await spendOf({ GROK_HOME: grokHome }, ledger)
-    assert.deepEqual(first.incomplete, ["Grok"], "a turn Grok marks incomplete makes the summary say Grok's totals may be low")
+    assert.deepEqual(first.incomplete, ["Grok Build"], "a turn Grok marks incomplete makes the summary say Grok's totals may be low")
     const again = await spendOf({ GROK_HOME: grokHome }, ledger)
-    assert.deepEqual(again.incomplete, ["Grok"], "the ledger keeps the mark when the file is not read again")
+    assert.deepEqual(again.incomplete, ["Grok Build"], "the ledger keeps the mark when the file is not read again")
     assert.equal(again.total.input, first.total.input)
   } finally {
     ledger.close()

@@ -245,7 +245,7 @@ try {
   await putJsonl(join(hashed, "grok-2", "updates.jsonl"), [turn("p3", 1_787_000_200, { "grok-build": { inputTokens: 10, outputTokens: 0 } })])
   await writeFile(join(hashed, ".cwd"), "/a/very/long/workspace\n")
   const grokSummary = await usageSummary(usageHarnesses(providerHost), join(root, "no-mako-user"), grokHome, undefined, { now: AUGUST_25 })
-  const grok = month(grokSummary).sources.find((source) => source.source === "Grok")
+  const grok = month(grokSummary).sources.find((source) => source.source === "Grok Build")
   assert.equal(grok?.messages, 3, "one event per model per turn; a repeated turn, other files and subagents add nothing")
   assert.equal(grok?.input, 150, "cached input is counted apart from fresh input")
   assert.equal(grok?.cacheRead, 800)

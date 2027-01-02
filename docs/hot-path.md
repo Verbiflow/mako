@@ -188,6 +188,13 @@ its view never held reads a current view before its original bytes are read
 renderer side components subscribe through selectors, so a token wakes the one
 turn rendering it — not the rail, the stage strip, or the titlebar's readings.
 
+When a reader returns to a released turn, a local window asks whether the host still holds
+the same view at the same revision. If confirmed, it reads only that turn’s range. Other
+released turns stay cold. A changed revision, a missing view or a batch merged since the
+capture requires a new snapshot because a retract can shift entry positions. Remote
+windows keep the snapshot read to avoid another round trip for a small window
+(`scripts/test-transcript-residency.ts`).
+
 A history reply can carry thousands of requests and earlier request IDs.
 When a list exceeds the budget for encoding a value whole, the host groups
 adjacent entries under that same budget and streams any oversized entry
@@ -806,6 +813,21 @@ Each send writes one host log line as it ends, `a message's send ended`
 `acceptedMs` when the harness said it took it, with `outcome`. Each checkpoint
 logs `a turn's checkpoint was saved` with its `boundary`, `heldMs` and
 `savedMs`.
+
+Within `instructionsMs`, `noticeGroupMs` covers the wait for `noticesMs` and
+`projectMailMs` together. Once receipts are settled or the wait ends,
+`instructionSourcesMs` covers `projectFilesMs` and `skillsMs` together when
+requested. The two waits in each group overlap. Use the group duration
+instead of adding the two. These are elapsed milliseconds on a monotonic
+clock, rounded and capped at 2,147,483,647. They include time the loop could
+not run. They do not measure CPU. Preparing the rest of the note also counts
+toward `instructionsMs`.
+
+A wait that fails ends in `FailedMs` in place of `Ms`. A pending notice or
+mail wait at the two-second deadline ends in `TimeoutMs` when the timer
+fires. A sibling still pending when a failure ends the group gets
+`StoppedMs`, the time spent waiting before the group returned. The work
+itself can finish later. The line omits file and skill waits it never began.
 
 ### Actions on a running turn
 

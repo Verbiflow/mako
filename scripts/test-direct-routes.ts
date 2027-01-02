@@ -37,7 +37,7 @@ import {
   type Subscription,
 } from "@mako/protocol"
 import { ConnectionKeysSchema, ConnectionTokenError, verifyConnectionToken } from "@mako/protocol/connection-token"
-import { DIRECT_LIVE_FORM, DIRECT_SEQ_BASE, directRoutedSession, resumeOn, type DirectRoute, type DirectRoutes } from "@mako/protocol/direct-routes"
+import { DIRECT_LIVE_FORM, DIRECT_SEQ_BASE, directRoutedSession, DirectRouteGroup, resumeOn, type DirectRoute, type DirectRoutes } from "@mako/protocol/direct-routes"
 import { LINGER_MS, StreamCursor, readStreamNotice, streamNoticeText } from "@mako/protocol/live-tail"
 import { certificateFingerprint } from "@mako/host/transport/direct-cert"
 import { DIRECT_TAIL_BYTES, DirectWatchers, type DirectReader } from "@mako/host/transport/direct-server"
@@ -1513,6 +1513,75 @@ test("a follower back on the direct route from the gateway resumes from its plac
   assert.deepEqual(await heard(subscription), { verdict: "apply", text: "{\"revision\":3}" })
   subscription.close()
   routed.close()
+})
+
+test("one sign-in shares pending discovery and removal, keeping bulk connections independent", bounded, async () => {
+  const owner = new DirectRouteGroup()
+  const learned = Promise.withResolvers<DirectRoutes>()
+  const requests: string[] = []
+  const opened: WebSocket[] = []
+  const fallback: string[] = []
+  const connectLane = (routes = owner) => {
+    const { session } = standInGateway(() => host.routes())
+    return routes.connect({
+      ...session,
+      call: async operation => {
+        fallback.push(operation.id)
+        return session.call(operation)
+      },
+    }, {
+      learn: async asked => { requests.push(asked); return learned.promise },
+      usable: route => route.cert !== undefined,
+      open: route => {
+        const socket = connect(route, clientsPath, token(phone))
+        opened.push(socket)
+        return socket
+      },
+    })
+  }
+  const call = (): Operation => ({
+    v: PROTOCOL_VERSION, id: randomUUID(), correlationId: randomUUID(), attempt: 1,
+    op: "host.boot", target: { kind: "runtime", runtimeId },
+    actor: { kind: "client", client: "desktop", deviceId: phone }, input: Payload.of({ args: [] }),
+  })
+  const primary = connectLane(), bulk = connectLane(), idle = connectLane()
+  try {
+    const first = call(), upload = call()
+    assert.ok((await primary.call(first)).ok)
+    assert.ok((await bulk.call(upload)).ok)
+    assert.deepEqual(fallback, [first.id, upload.id], "usable data never waits for discovery")
+    assert.deepEqual(requests, [runtimeId])
+    assert.equal(owner.route(runtimeId), undefined)
+    assert.equal(idle.routeOf(runtimeId), undefined, "a port lookup did not wake an idle lane")
+    learned.resolve(host.routes())
+    await until(() => opened.length === 2 && [primary, bulk].every(lane => lane.routeOf(runtimeId)?.via === "direct"), "two independent sockets")
+    const warm = owner.selected(runtimeId)!
+    const direct = call()
+    assert.ok((await warm.callDirect(direct)).ok)
+    assert.equal(ran.filter(id => id === direct.id).length, 1)
+    assert.equal(opened.length, 2)
+    await assert.rejects(warm.callDirect({ ...first, attempt: 2 }), "a gateway repeat cannot move direct")
+    assert.ok((await primary.call({ ...first, attempt: 2 })).ok)
+    bulk.close()
+    assert.ok(owner.route(runtimeId))
+    assert.equal(idle.routeOf(runtimeId), undefined)
+    primary.removed(runtimeId)
+    assert.equal(owner.selected(runtimeId), undefined)
+    await assert.rejects(warm.callDirect(call()), "a direct-only request cannot fall back")
+    const later = connectLane()
+    const retired = later.routeOf(runtimeId)
+    assert.ok(retired?.via === "gateway" && retired.why === "removed")
+    later.close()
+    const other = connectLane(new DirectRouteGroup())
+    assert.equal(other.routeOf(runtimeId), undefined)
+    other.close()
+    assert.deepEqual(fallback, [first.id, upload.id, first.id])
+    assert.deepEqual(requests, [runtimeId])
+  } finally {
+    primary.close()
+    bulk.close()
+    idle.close()
+  }
 })
 
 test("a client reaches the device directly, falls back to the gateway when it stops, and comes back when it starts", bounded, async () => {

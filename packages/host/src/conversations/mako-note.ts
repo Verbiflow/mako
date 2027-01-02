@@ -1,3 +1,4 @@
+import { InstructionTiming } from "./send-timing.js"
 import { ToolDelivery } from "../harnesses/index.js"
 import { hostWarn } from "../base/host-log.js"
 import type { RoutedThread } from "../contracts/native-routing.js"
@@ -28,26 +29,28 @@ interface MakoNoteSources {
 }
 
 /** Notice bookkeeping must not fail a prompt or hold it on stalled storage. */
-async function promptNotices(sources: MakoNoteSources, conversationId: string): Promise<Pick<ControlInstructions, "notices" | "projectNotice">> {
+async function promptNotices(sources: MakoNoteSources, conversationId: string, timing: InstructionTiming): Promise<Pick<ControlInstructions, "notices" | "projectNotice">> {
   const controller = new AbortController()
   let timer: ReturnType<typeof setTimeout> | undefined
   try {
     const timeout = new Promise<never>((_resolve, reject) => {
       timer = setTimeout(() => {
+        timing.timeout()
         controller.abort()
         reject(new Error("Notice preparation timed out"))
       }, 2_000)
     })
     // An offline peer must not discard unrelated notices whose receipts already advanced.
     const [notices, projectNotice] = await Promise.all([
-      Promise.race([sources.notices(conversationId, controller.signal), timeout]),
-      Promise.race([sources.projectNotice?.(conversationId), timeout]).catch(() => undefined),
+      timing.watch("notices", () => Promise.race([sources.notices(conversationId, controller.signal), timeout])),
+      timing.watch("projectMail", () => Promise.race([sources.projectNotice?.(conversationId), timeout])).catch(() => undefined),
     ])
     return { notices, ...projectNotice && { projectNotice } }
   } catch {
     hostWarn("mako-note", "couldn't prepare notices in time; sending the prompt without them", { conversation: conversationId })
     return { notices: [] }
   } finally {
+    timing.finish("noticeGroup")
     clearTimeout(timer)
     controller.abort()
   }
@@ -65,8 +68,8 @@ async function promptNotices(sources: MakoNoteSources, conversationId: string): 
  * same cadence, so a skill made mid-session is said at the next message.
  */
 export function makoNote(sources: MakoNoteSources) {
-  return async (bindingId: string, conversationId: string, thread: Pick<RoutedThread, "role">): Promise<ControlInstructions> => {
-    const notices = await promptNotices(sources, conversationId)
+  return async (bindingId: string, conversationId: string, thread: Pick<RoutedThread, "role">, timing = new InstructionTiming()): Promise<ControlInstructions> => {
+    const notices = await promptNotices(sources, conversationId, timing)
     const launched = sources.launchedWith(conversationId)
     const delivery = sources.delivery && (sources.delivery(bindingId) ?? new ToolDelivery(undefined))
     const carried = delivery?.reach ?? sources.layer?.(conversationId)
@@ -76,7 +79,16 @@ export function makoNote(sources: MakoNoteSources) {
     const slot = ownSlot && carried?.instructions.kind === "native" ? carried.instructions : undefined
     const perTurn = slot?.via === "developer-context"
     const include = slot !== undefined || ownSlot === false
-    const [projectFiles, skills] = await Promise.all([include ? sources.projectFiles?.(conversationId, bindingId) : undefined, sources.skills?.(conversationId)])
+    let projectFiles: InstructionBlock | undefined
+    let skills: InstructionBlock | undefined
+    try {
+      [projectFiles, skills] = await Promise.all([
+        include && sources.projectFiles ? timing.watch("projectFiles", () => sources.projectFiles!(conversationId, bindingId)) : undefined,
+        sources.skills ? timing.watch("skills", () => sources.skills!(conversationId)) : undefined,
+      ])
+    } finally {
+      timing.finish("instructionSources")
+    }
     const mako = !delivery || delivery.thread === "offered"
     const computer = !delivery || delivery.computer === "offered"
     const control = computer ? sources.controlLine(bindingId) : undefined

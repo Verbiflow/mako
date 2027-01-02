@@ -277,10 +277,8 @@ export function loadReleasedLiveTurn(id: string, turnId: string): Promise<void> 
     }
     try {
       const { recaptureLive, withLiveView } = await import("@/state/live-recovery")
-      // Streaming can complete a turn after the held view was captured. A conditional refresh keeps that old view;
-      // recapture it over the loaded window before reading coordinates the old view may never have held.
       if (!isCurrent()) return
-      await recaptureLive(id, isCurrent)
+      await recaptureLive(id, { isCurrent })
       await withLiveView(id, async () => {
         if (!isCurrent()) return
         await restoreReleasedTurn(id, turnId)
@@ -292,13 +290,8 @@ export function loadReleasedLiveTurn(id: string, turnId: string): Promise<void> 
   return work
 }
 
-/**
- * A released turn read back from the view, by its range in the window's own places (`historyTurns`). Those are the
- * view's places only once the view is recaptured from what the window holds, which `loadReleasedLiveTurn` does first,
- * and that recapture is load-bearing: under a view read before a retract, the range is shifted by the blocks withdrawn, so
- * a turn holding a retract would come back with the withdrawn text and without its last block, and still pass the length
- * check below.
- */
+/** A retract shifts coordinates even when a range still has the expected length. Only read after the host
+ * confirmed or refreshed the view. A fresh snapshot may already have supplied this turn. */
 async function restoreReleasedTurn(id: string, turnId: string): Promise<void> {
   const held = acpStore.get().conversations[id]
   const turn = held?.releasedTurns?.find(item => item.id === turnId)
