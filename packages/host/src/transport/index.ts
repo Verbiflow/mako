@@ -1,3 +1,4 @@
+export { ReaderApprovals } from "./reader-approvals.js"
 /**
  * How a host is reached: the socket it serves and the method table every
  * domain declares on, and the other end of the same wire, which a host uses

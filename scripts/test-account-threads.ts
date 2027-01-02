@@ -505,6 +505,44 @@ test("a link hears everything owned first, then only what changed and what went;
   assert.equal(fresh[0]?.owned?.length, 249, "a new link: everything again")
 })
 
+test("reader enrollment requires one current journal and its matching published desktop row", async () => {
+  const item = row(1)
+  const scope = { ...item, runtimeId: `d-${uuid(900)}` }
+  let held = [listed(1)]
+  let enrollment = "first"
+  const publication = {
+    review: false, conversations: new Set([item.conversation]), threads: new Set([item.thread]),
+    sessions: new Set([item.session]), natives: new Map<string, string>(),
+  }
+  const publisher = new SessionPublisher({
+    rows: () => [item], held: () => held, enrollment: () => enrollment, publication: () => publication,
+    now: () => NOW, schedule: () => {},
+  })
+  const current = () => publisher.readerPublished(scope, "first")
+  assert.equal(current(), false)
+  publisher.report({ link: await newLink(), served: { version: 6, sessions: () => true, ephemeral: () => false, live: () => true } })
+  assert.equal(current(), true)
+  for (const change of [{ generation: item.generation + 1 }, { runtimeId: `d-${uuid(901)}` }, { thread: uuid(15) }])
+    assert.equal(publisher.readerPublished({ ...scope, ...change }, "first"), false)
+  held = [{ ...listed(1), generation: item.generation + 1 }]
+  assert.equal(current(), false)
+  held = [listed(1), { ...listed(2), conversation: item.conversation }]
+  assert.equal(current(), false)
+  held = [listed(1)]
+  publication.review = true
+  assert.equal(current(), false)
+  publication.review = false
+  publication.conversations.clear()
+  assert.equal(current(), false)
+  publication.conversations.add(item.conversation)
+  assert.equal(current(), true)
+  enrollment = "next"
+  assert.equal(current(), false)
+  publisher.report(undefined)
+  assert.equal(publisher.readerPublished(scope, enrollment), false)
+  publisher.close()
+})
+
 test("the owner limit can split a Thread without losing its overflow from history", async () => {
   let now = NOW
   const last = LISTED_PER_OWNER + 1

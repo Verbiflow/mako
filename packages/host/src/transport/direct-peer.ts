@@ -1,3 +1,4 @@
+import type { ReaderApprovals } from "./reader-approvals.js"
 import { DIRECT_FRAME_BYTES, PeerSocket, type OrderedChannel } from "@mako/protocol/direct-routes"
 import { candidateAddress, dataDescription, PeerOfferSchema, type PeerOffer, type PeerScope } from "../contracts/direct-peer.js"
 
@@ -14,19 +15,22 @@ export interface DevicePeer {
   close(): void
 }
 
+/** Provided by a desktop build with a native data channel implementation. No renderer bridge or media APIs. */
+export interface DesktopReader {
+  readers: ReaderApprovals
+  RTCPeerConnection: new (options: { iceServers: never[]; iceCandidatePoolSize: 0 }) => DevicePeer
+}
+
+export function desktopPeer({ readers, RTCPeerConnection }: DesktopReader, addresses: () => string[]): PeerAuthority {
+  return { readers, addresses, create: () => new RTCPeerConnection({ iceServers: [], iceCandidatePoolSize: 0 }) }
+}
+
 export interface PeerAuthority {
   /** Only an explicitly paired reader with a current grant for this exact placement may signal. */
-  grant(account: string, device: string, scope: PeerScope): PeerPermission | undefined
+  readers: ReaderApprovals
   create(): DevicePeer
   /** A device discloses only the addresses on which it already offers direct routes. */
   addresses(): string[]
-}
-
-export interface PeerPermission {
-  /** Bounded by the authorization of this browser session. A renewal requires fresh signaling. */
-  expiresAt: number
-  revoked: AbortSignal
-  current(): boolean
 }
 
 export type PeerGrant = { scope: PeerScope; expiresAt: number; current(): boolean }
@@ -38,11 +42,12 @@ export async function answerPeer(authority: PeerAuthority, account: string, devi
   if (!received.success) return null
   const { scope, offer } = received.data
   if (/^a=candidate:/im.test(offer) || !dataDescription(offer)) return null
-  const allowed = authority.grant(account, device, scope)
+  const allowed = await authority.readers.take(account, device, received.data)
   if (!allowed || !Number.isFinite(allowed.expiresAt)) return null
   const expiresAt = Math.min(Date.now() + 60_000, sessionExpiry, allowed.expiresAt)
   const grant = { scope, expiresAt, current: () => !allowed.revoked.aborted && Date.now() < expiresAt && current() && allowed.current() }
-  if (!grant.current()) return null
+  if (!grant.current() || pending.size >= 4) return null
+  if (!authority.addresses().length) return null
   const peer = authority.create()
   let channel: OrderedChannel
   try {
@@ -66,12 +71,17 @@ export async function answerPeer(authority: PeerAuthority, account: string, devi
   peer.addEventListener("connectionstatechange", () => {
     if (["closed", "failed", "disconnected"].includes(peer.connectionState)) socket.close()
   })
+  let authenticated = false
   socket.addEventListener("open", () => {
-    if (!pending.has(socket) || !grant.current() || !accept(socket, grant)) return socket.close()
+    if (!authenticated || !pending.has(socket) || !grant.current() || !accept(socket, grant)) return socket.close()
     finished()
   })
   try {
     await peer.setRemoteDescription({ type: "offer", sdp: offer })
+    if (!grant.current() || !pending.has(socket)) {
+      socket.close()
+      return null
+    }
     await peer.setLocalDescription(await peer.createAnswer())
     if (peer.iceGatheringState !== "complete") await new Promise<void>((resolve) => {
       const check = () => {
@@ -87,7 +97,13 @@ export async function answerPeer(authority: PeerAuthority, account: string, devi
       const address = candidateAddress(line)
       return address !== undefined && addresses.has(address)
     }).map(line => line.startsWith("c=") ? "c=IN IP4 0.0.0.0" : line).join("\r\n")
-    if (answer && /^a=candidate:/m.test(answer) && grant.current() && pending.has(socket)) return { answer }
+    if (answer && dataDescription(answer) && /^a=candidate:/m.test(answer) && grant.current() && pending.has(socket)) {
+      const response = await allowed.answer(answer)
+      if (grant.current() && pending.has(socket)) {
+        authenticated = true
+        return response
+      }
+    }
   } catch {
     // Session descriptions include ephemeral credentials. Never log a parser exception.
   }

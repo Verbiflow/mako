@@ -204,6 +204,7 @@ export class DirectServer {
    * own, rather than when its token runs out. `removed` refuses it from then on.
    */
   revoke(deviceId: string): number {
+    this.#options.peer?.readers.invalidate(deviceId)
     for (const [socket, device] of this.#pending) if (device === deviceId) socket.close()
     let ended = 0
     for (const connection of this.#connections) {
@@ -218,6 +219,7 @@ export class DirectServer {
   /** Ends every connection, saying why first: their clients go on through the gateway. */
   close(): void {
     this.#closed = true
+    this.#options.peer?.readers.invalidate()
     for (const socket of this.#pending.keys()) socket.close()
     clearInterval(this.#sharedCheck)
     for (const connection of this.#connections) this.#end(connection, 1001, "the device stopped its direct route")

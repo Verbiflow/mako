@@ -3051,6 +3051,11 @@ const inputs = {
   "mako:direct-peer": () =>
     z.tuple([
       z.object({
+        id: z.string(),
+        signature: z.union([
+          z.string(),
+          z.object({ p256: z.string(), mldsa: z.string() }),
+        ]),
         scope: z.object({
           runtimeId: z.string(),
           thread: z.string(),

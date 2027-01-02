@@ -268,12 +268,22 @@ The browser sends a candidate-free offer in an authenticated POST to
 `/v1/runtimes/:runtimeId/direct-peer`. Only the gateway calls
 `mako:direct-peer` on that account's connected runtime. Signaling stays
 in memory, outside the durable operation queue and reply cache. An existing direct connection cannot signal a peer.
-The host checks the caller and an explicit grant before opening ICE. Only
-UDP host candidates on allowed interfaces go back. No STUN or TURN service
-is configured. WebRTC authenticates the DTLS fingerprints exchanged over
-the trusted gateway. No browser bearer token crosses the channel. This
-still trusts the signaling service, so it supplies no independent proof
-against a compromised gateway.
+The tab makes an ephemeral key. The desktop uses its current verified device
+key. A reader compares the same short code as device pairing. The owner must
+enter that code on the desktop for this specific read and confirm the match
+in the tab. Neither key comes from the session description. The desktop
+never adds the browser to the device list or signs a device grant. These
+approval callbacks are exercised only in isolation. No installed UI supplies
+them.
+
+Both keys sign their own WebRTC descriptions, including the DTLS fingerprints.
+The answer also covers the exact offer. Signatures bind the environment,
+account, both peers, scope, one-use approval and deadline. Before passing a
+description to WebRTC each endpoint verifies the other key's signature. Only
+UDP host candidates from the desktop's active LAN listeners go back. No STUN
+or TURN service is configured. The gateway still authenticates the connection
+and sees signaling. No browser bearer token crosses the data channel. This
+assumes both client builds and their local confirmation surfaces are trusted.
 
 The grant covers one stream and its live state, snapshot and earlier page
 reads. An operation has to match on both sides. A write, file, video,
