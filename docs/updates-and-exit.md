@@ -197,6 +197,20 @@ steering and device follow whenever the app is closed):
   desktop running. If the connection breaks and the lifecycle read fails, the menu bar can bring back the
   default host. A pending quit, restart or install takes precedence. A system quit (logging out) quits without asking.
 
+### Reconnecting to a running host
+
+After `npm run build:electron`, run `npx tsx --tsconfig tsconfig.scripts.json scripts/test-client-reattach.mjs`
+with Claude Code installed. It uses a sealed throwaway host, a local scripted model and window-role socket clients.
+It disables continuation after restart, discards the send and approval response bodies, and checks the snapshots
+against the original delivery attempt, pending approval and single file append. It checks the same host instance
+and provider PID across reconnects. An explicit stop of a second turn must stay interrupted. A missing window
+acknowledgement must block close. Two Node processes use the desktop draft writer and reader with file-backed test
+storage. This exercises the shutdown gate and draft state without launching Electron.
+
+The replacement client reads a snapshot. A separate observer checks every live revision and feeds the batches to
+the public run-event projection, checking the suffix after each cursor. This covers local projection only. It does
+not test a deployed event service, a change of builds, or recovery of interrupted turns.
+
 `scripts/prove-menu-bar.ts` runs it on a packaged scratch app: two turns at work, Quit to the menu bar, Quit Mako
 Completely, and the next start continuing both. `MAKO_MENU_BAR_PROOF` names a file whose `open` or `open-alt` opens
 the menu as a click would, closing itself after a few seconds, so the proof photographs the real menu without taking
