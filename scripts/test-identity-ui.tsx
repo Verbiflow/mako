@@ -61,6 +61,7 @@ cloudAccountStore.set({ account: signedIn("connected", makoPicture) })
 assert.match(footer(), new RegExp(`src="${makoPicture}"`), "the account's own picture comes first")
 assert.match(menu(), /ada@example\.com/)
 assert.doesNotMatch(menu(), />Sign in</)
+assert.match(menu(), /Usage across your account/)
 
 // Under the account, what it has. Signed in with GitHub as gh's own user: one line says both.
 const text = () => menu().replace(/<[^>]+>/g, "")
@@ -123,10 +124,12 @@ cloudAccountStore.set({ account: signedIn("connected", makoPicture) })
 // Offline: said in the menu beside the name, never as a mark on the footer's picture.
 cloudAccountStore.set({ account: signedIn("offline") })
 assert.doesNotMatch(footer(), /offline|bg-caution/i)
+assert.doesNotMatch(menu(), /Usage across your account/)
 assert.match(menu(), />Offline</)
 
 // GitHub only: its login is the face, and the account is one sign-in away.
 cloudAccountStore.set({ account: { cloud: "cloud.example.com", state: { status: "signed-out" } } })
+assert.doesNotMatch(menu(), /Usage across your account/)
 assert.match(footer(), /ada-gh/)
 assert.match(footer(), new RegExp(`src="${githubPicture}"`))
 assert.match(menu(), /Mako account/)

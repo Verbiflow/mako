@@ -114,6 +114,8 @@ shows its age, including on another login's one-line row. Removing a login,
 signing out or changing the principal under a saved name drops its readings
 and pending requests before the new list appears. A matching display label
 in another device's digest cannot establish that it is the same login.
+While connected to Mako, “Usage across your account” opens the account
+section of Settings › Usage without changing the login in use.
 
 Settings › Usage reads each window on its own (`PoolMeter`,
 `components/usage/pool-meter.tsx`, from `lib/usage-pool.ts`): what's left as a

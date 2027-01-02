@@ -3,7 +3,7 @@ import { ListChecksIcon } from "lucide-react"
 import { showSetupChecklist, useSetupLeft } from "@/state/setup-checklist"
 import { FaGithub } from "react-icons/fa"
 import { FcGoogle } from "react-icons/fc"
-import { ChevronRightIcon, CopyIcon, KeyRoundIcon, PauseIcon, PlayIcon, SettingsIcon } from "lucide-react"
+import { ChevronRightIcon, CopyIcon, GaugeIcon, KeyRoundIcon, PauseIcon, PlayIcon, SettingsIcon } from "lucide-react"
 import { pauseAll, resumeAll, usePauseAll } from "@/state/pause-all"
 import { formatRelative } from "@/lib/format"
 import { Spinner } from "@/components/ui/spinner"
@@ -61,6 +61,16 @@ export function IdentityMenu() {
       <div className="pt-1.5">
         <PauseAllRow />
         <FinishSetup />
+        {cloud?.status === "signed-in" && cloud.connection === "connected" ? (
+          <button
+            type="button"
+            onClick={() => openSettings("usage#usage-account")}
+            className="pressable flex w-full items-center gap-2 px-2 py-1.5 text-left text-ui text-muted-foreground transition-colors duration-100 hover:bg-fill-hover hover:text-foreground"
+          >
+            <GaugeIcon className="size-3.5" />
+            Usage across your account
+          </button>
+        ) : null}
         <button
           type="button"
           onClick={() => openSettings("agents")}
