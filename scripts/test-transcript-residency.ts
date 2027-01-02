@@ -92,7 +92,8 @@ try {
     assert.ok(!current.projection!.exchanges.find(exchange => exchange.id === turn(index))?.unloaded)
   }
   assert.equal(current.projection!.exchanges.length, initial.projection!.exchanges.length, "Navigator identities survive eviction")
-  const cold = current.releasedTurns![0]!
+  const released = current.releasedTurns!
+  const cold = released[0]!
   const promise = loadReleasedLiveTurn(source.session.id, cold.id)
   assert.equal(loadReleasedLiveTurn(source.session.id, cold.id), promise, "Concurrent reloads share one read")
   await promise
@@ -102,12 +103,22 @@ try {
   assert.equal(reopened.response.at(-1)!.blocks.at(-1)!.type, "text")
   assert.deepEqual(current.blocks.slice(cold.blocks.start, cold.blocks.end), initial.blocks.slice(cold.blocks.start, cold.blocks.end))
   assert.equal(current.revision, initial.revision, "Reload never rewinds controls")
-  // A reload reads the window again before the turn (`loadReleasedLiveTurn`), which brings every released turn back
-  // with it: the cold ones go again on the watcher's next sweep, and only then is there one to rewrite.
+  assert.deepEqual(read.mock.calls.map(call => call.arguments[1].kind), ["snapshot", "range"])
+  assert.equal(current.history?.token, initial.history?.token, "The owner confirmed the same capture")
+  assert.equal(current.releasedTurns?.length, released.length - 1,
+    "Other cold turns stay released")
   await idle()
   current = acpStore.get().conversations[source.session.id]!
-  assert.ok(current.releasedTurns?.length, "The next sweep releases the cold turns again")
+  assert.ok(current.releasedTurns?.length, "Cold turns remain released after the next sweep")
   assert.ok(weights.of(current) < weights.of(initial) / 5, "The window is back within its budget after a reload")
+  const expired = current.releasedTurns![0]!
+  host.released(source.session.id)
+  await loadReleasedLiveTurn(source.session.id, expired.id)
+  const renewed = acpStore.get().conversations[source.session.id]!
+  assert.notEqual(renewed.history?.token, initial.history?.token, "A lost view reacquires the window")
+  assert.deepEqual(renewed.blocks.slice(expired.blocks.start, expired.blocks.end), initial.blocks.slice(expired.blocks.start, expired.blocks.end))
+  await idle()
+  current = acpStore.get().conversations[source.session.id]!
   const older = current.releasedTurns!.find(item => item.blocks.end < source.blocks.length - 3)!
   const protectChanged = transcriptReaders.protect(live, older.id)
   source.revision++
