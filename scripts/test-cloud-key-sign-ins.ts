@@ -98,7 +98,9 @@ async function deviceOnlyKey() {
   await source.accounts.addApiKey("antigravity", AGY_KEY)
   const local = deviceAccounts(source.accounts, source.registry, "source", () => true)
   const peers = (await local.list()).map(({ account, kind, id, signIn }) => ({ account, kind, id, signIn }))
-  const name = peers.find(entry => entry.signIn.harness === "antigravity")?.account
+  assert.ok(peers.some(entry => entry.signIn.harness === "antigravity" && entry.kind === "key"))
+  // The empty recipient keeps the original slot. The publication name is only for transport.
+  const name = await source.accounts.root.readSelection("antigravity")
   assert.ok(name)
   const remote = cloud()
   const pin = { harness: "antigravity", account: name }

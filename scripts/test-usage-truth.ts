@@ -300,9 +300,9 @@ try {
     await writeFile(join(workspace, "5e5510a0-0000-4000-8000-000000000004", "summary.json"), JSON.stringify({ session_kind: "interactive" }))
     await put(join(workspace, "subagent", "updates.jsonl"), updates.map((line) => line.replace("5e5510a0-0000-4000-8000-000000000004", "subagent")))
     await writeFile(join(workspace, "subagent", "summary.json"), JSON.stringify({ session_kind: "subagent" }))
-    const grok = await source(home, "Grok", "2026-09-22T06:22:54.000Z")
+    const grok = await source(home, "Grok Build", "2026-09-22T06:22:54.000Z")
     // Fresh input 243,976 − 130,560 and 342,166 − 214,528.
-    tokens(grok, { calls: 2, input: 241_054, output: 16_557, cacheRead: 345_088, cacheWrite: 0 }, "Grok")
+    tokens(grok, { calls: 2, input: 241_054, output: 16_557, cacheRead: 345_088, cacheWrite: 0 }, "Grok Build")
     near(grok.reportedCost, (1_196_874_800 + 1_366_704_800) / 1e10, "Grok's own price")
     assert.equal(grok.estimatedCost, 0, "Mako estimates nothing Grok priced")
   }
