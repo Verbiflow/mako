@@ -19,7 +19,10 @@ const thread = ThreadIdSchema.parse("11111111-1111-4111-8111-111111111111")
 const other = ThreadIdSchema.parse("22222222-2222-4222-8222-222222222222")
 try {
   // Real Git transport: an unmerged/squashed branch, switched registry branch and detached HEAD.
-  const git = new Git()
+  const proofBytes: number[] = []
+  const git = new Git({ trace: run => {
+    if (run.command === "for-each-ref" && run.args.includes("--contains")) proofBytes.push(run.bytes)
+  } })
   const project = join(root, "project"), remote = join(root, "remote.git"), checkout = join(root, "git-checkout")
   await mkdir(project)
   await git.output(project, ["init", "-q", "-b", "main"])
@@ -48,6 +51,10 @@ try {
     await git.output(project, ["commit", "-qm", "squashed"])
     assert.equal(await git.succeeds(project, ["merge-base", "--is-ancestor", tip, "main"]), false)
     assert.equal((await service.retirementRepository(record, refresh)).remote, true, "remote PR branch retains exact HEAD despite squash and stale registry name")
+    await git.output(project, ["update-ref", "refs/remotes/origin/another", tip])
+    assert.equal((await service.retirementRepository(record, async () => {})).kept, "remote")
+    assert.equal(proofBytes.at(-1), Buffer.byteLength("refs/remotes/origin/another\n"), "one matching ref suffices even when several retain HEAD")
+    await git.output(project, ["update-ref", "-d", "refs/remotes/origin/another"])
     await git.output(checkout, ["checkout", "--detach"])
     assert.equal((await service.retirementRepository(record, refresh)).remote, true, "detached HEAD uses the same remote proof")
     await writeFile(join(checkout, ".env.local"), "FIXTURE_ONLY=1")

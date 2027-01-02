@@ -2482,11 +2482,17 @@ export class ThreadWorktreeService {
     const common = await this.git.readOutput(worktree.path, ["rev-parse", "--path-format=absolute", "--git-common-dir"])
     await refresh(common)
     const remotes = (await this.git.readOutput(worktree.path, ["remote"])).split("\n").filter(Boolean)
-    const refs = remotes.length ? await this.git.readOutput(worktree.path, ["for-each-ref", "--contains", head, "--format=%(refname)", ...remotes.map(remote => `refs/remotes/${remote}/`)]) : ""
+    const remote = await this.onRemote(worktree.path, remotes, head)
     const entries = await ignoredEntries(this.git, worktree.path)
     if (entries.length) await verifySource(this.git, worktree)
-    const kept: RetiredWork = refs ? "remote" : head === worktree.base ? "empty" : await this.landedOnRemote(worktree.path, remotes, head) ? "landed" : "local"
+    const kept: RetiredWork = remote ? "remote" : head === worktree.base ? "empty" : await this.landedOnRemote(worktree.path, remotes, head) ? "landed" : "local"
     return { head, blocked: null, remote: kept !== "local", kept, ignored: entries }
+  }
+
+  /** One fetched ref proves reachability. Git can stop walking other branches as soon as it finds one. */
+  private async onRemote(path: string, remotes: readonly string[], head: string): Promise<boolean> {
+    if (!remotes.length) return false
+    return Boolean(await this.git.readOutput(path, ["for-each-ref", "--count=1", "--contains", head, "--format=%(refname)", ...remotes.map(remote => `refs/remotes/${remote}/`)]))
   }
 
   /** Whether merging `head` into a remote's default branch, as fetched, would leave that branch's tree as it is. */
@@ -2984,7 +2990,7 @@ export class ThreadWorktreeService {
     if (checkpoint && (checkpoint.head !== head || (checkpoint.branch ?? "") !== branch))
       throw new Error("The branch changed while its work was being saved.")
     const remotes = checkpoint ? [] : (await this.git.readOutput(worktree.path, ["remote"])).split("\n").filter(Boolean)
-    const onRemote = remotes.length > 0 && Boolean(await this.git.readOutput(worktree.path, ["for-each-ref", "--contains", head, "--format=%(refname)", ...remotes.map((remote) => `refs/remotes/${remote}/`)]).catch(() => ""))
+    const onRemote = await this.onRemote(worktree.path, remotes, head).catch(() => false)
     let pinned: string | undefined
     // A checkpoint also needs its original object store. A clone at the same
     // path can have the same commit and branch without this local reference.
