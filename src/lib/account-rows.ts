@@ -184,7 +184,6 @@ export function checkedModelsWords(models: readonly { id: string; name?: string 
 }
 
 /** Browser actions use only the selected device's catalog. A usage report never authorizes switching. */
-export function webRowEnd(account: PlaceHarness["accounts"][number], several: boolean): { kind: "signed-out" | "use" | "quiet" } {
-  if (account.signedOut) return { kind: "signed-out" }
-  return { kind: !account.active && several ? "use" : "quiet" }
+export function webRowEnd(account: PlaceHarness["accounts"][number], several: boolean) {
+  return { kind: account.signedOut ? "signed-out" : !account.active && several ? "use" : "quiet" } as const
 }
