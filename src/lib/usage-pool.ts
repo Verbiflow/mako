@@ -7,8 +7,8 @@ import { paceOf, type UsagePace } from "@/lib/usage-pace"
 /*
  * A harness's accounts read together, one window at a time: how much of the harness's room is left across every account
  * it can run on, what the next reset gives back and when. Settings › Usage and the phone draw it (`PoolMeter`) from
- * what they already hold: the desk from its accounts' readings, the phone from each account's latest digest
- * (`latestLimits`). It reads; it never picks an account. The one switch is the person's ("Continue on …").
+ * what they already hold. The phone keeps reports from different places separate since labels can collide.
+ * A pool never picks an account. The one switch is the person's ("Continue on …").
  */
 
 /** One account as the pool reads it. */

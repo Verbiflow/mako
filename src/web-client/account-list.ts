@@ -68,6 +68,8 @@ interface ListFailure {
  */
 export interface AccountListState {
   accountId?: string
+  /** In-memory only. A reply requested before a change cannot describe current usage access. */
+  usageEpoch?: symbol
   phase: "starting" | "cached" | "live" | "reconnecting" | "signed-out"
   rows: readonly ListedSession[]
   waiting: ReadonlyMap<string, readonly WaitingMessage[]>
@@ -181,6 +183,7 @@ export class AccountList {
   park(): void {
     if (this.#parked || this.#stopped) return
     this.#parked = true
+    accountListStore.set({ usageEpoch: Symbol() })
     this.#letGo = this.#subscription
     this.#subscription?.close()
   }
@@ -303,8 +306,14 @@ export class AccountList {
           if (skipped || lost) webSync.listGap({ after: last, seq: frame.seq, why: skipped ? "skipped" : "lost" })
           last = frame.seq
           webSync.listHeard(frame.seq)
-          if (skipped || lost) break
+          if (skipped || lost) {
+            accountListStore.set({ usageEpoch: Symbol() })
+            break
+          }
           const parsed = AccountEventSchema.safeParse(decoded)
+          if (parsed.success && (parsed.data.type === "sign-ins-changed" || parsed.data.type === "device-trust-changed" || parsed.data.type === "device-removed")) {
+            accountListStore.set({ usageEpoch: Symbol() })
+          }
           // A device joining or leaving the account: its name, and whether it's a Mac, are read again at once, so a Mac
           // signing in for the first time shows up as it does.
           if (parsed.success && (parsed.data.type === "device-joined" || parsed.data.type === "device-removed")) {
@@ -347,7 +356,7 @@ export class AccountList {
           return
         }
         this.#failed({ error })
-        if (accountListStore.get().phase === "live") accountListStore.set({ phase: "reconnecting" })
+        if (accountListStore.get().phase === "live") accountListStore.set({ phase: "reconnecting", usageEpoch: Symbol() })
       }
       await this.#pause(followAgainInMs(failures++))
     }

@@ -23,13 +23,13 @@ import { PoolMeter } from "@/components/usage/pool-meter"
 import { UsageChart } from "@/components/settings/usage-chart"
 import type { UsageSeries } from "@/components/settings/usage-figures"
 import { useWebClient } from "./client"
-import { useAccountList } from "./account-list"
+import { accountListStore, useAccountList } from "./account-list"
 import { macCall } from "./start"
 import { WebHarnessIcon } from "./harness-icon"
 import { webHarnessLabel } from "./labels"
 import { Group, Row } from "./settings-rows"
 
-export type UsageRead = { kind: "asking" } | { kind: "read"; answer: AccountUsageAnswer; at: number; access?: symbol } | { kind: "failed"; why: string }
+export type UsageRead = { kind: "asking" } | { kind: "read"; answer: AccountUsageAnswer; at: number; access?: symbol; epoch?: symbol } | { kind: "failed"; why: string }
 
 /** How long after telling the account's hosts it looks the screen reads the account again: their round and upload. */
 const LOOKED_READ_MS = 6_000
@@ -53,6 +53,7 @@ export function UsageSettings() {
 function UsageForClient({ live }: { live: boolean }) {
   const client = useWebClient()
   const [read, setRead] = useState<UsageRead>({ kind: "asking" })
+  const epoch = useAccountList(state => state.usageEpoch)
   const devices = useAccountList((state) => state.devices)
   const hosts = useMemo(() => [...devices.values()].filter((device) => device.id !== client.deviceId && device.link?.up === true && !device.link.quiet).map((device) => device.id).sort().join(" "), [devices, client.deviceId])
   const { access, macs } = useMemo(() => ({ access: live ? Symbol() : undefined, macs: hosts ? hosts.split(" ") : [] }), [live, hosts])
@@ -61,9 +62,10 @@ function UsageForClient({ live }: { live: boolean }) {
     let generation = 0
     const load = async () => {
       const request = ++generation
+      const epoch = accountListStore.get().usageEpoch
       try {
         const body = await client.gateway.rest("GET", ACCOUNT_USAGE_PATH + "?limits=2")
-        if (request === generation) setRead({ kind: "read", answer: AccountUsageAnswerSchema.parse(body), at: Date.now(), access })
+        if (request === generation) setRead({ kind: "read", answer: AccountUsageAnswerSchema.parse(body), at: Date.now(), access, epoch })
       } catch (error) {
         if (request === generation) setRead(shown => shown.kind === "read"
           ? { ...shown, access: undefined }
@@ -100,7 +102,7 @@ function UsageForClient({ live }: { live: boolean }) {
       tell(false)
     }
   }, [client, macs, access])
-  return <UsageScreen read={read} access={access} />
+  return <UsageScreen read={read} access={read.kind === "read" && read.epoch === epoch ? access : undefined} />
 }
 
 /**
