@@ -3087,7 +3087,7 @@ export class ThreadWorktreeService {
     return moved
   }
 
-  checkDependency(checkout: string, members: readonly ThreadWorktree[]): void {
+  checkDependency(checkout: string, members: readonly { path: string }[]): void {
     if (this.sources.dependency(checkout, members)) throw new WorktreeHold("dependency")
   }
 
