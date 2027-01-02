@@ -1097,16 +1097,18 @@ second-level heading in the body with `\## `. Use `memory_save` to create the fi
 A missing, linked or malformed file blocks memory writes. A save based on a stale read fails
 so the caller can reread the file and apply the edit again.
 
-Old profiles keep their lessons in `rule-layers.json` until a memory changes. The host writes
-scoped Markdown and keeps a version 1 copy for older builds alongside identity, provenance,
-undo history and detached project data. A private digest per scope identifies changes to the
-generated copy. An edit made in an older build updates the document on the next reconciliation.
-If both versions changed differently, reconciliation stops and leaves both intact.
-Back up and restore the folder and index together.
+The host upgrades local and active account profiles when it opens them, even offline.
+Version 2 of `rule-layers.json` keeps rules, topic IDs, fingerprints, provenance, undo
+history and detached projects. Only Markdown holds active lessons. The importer compares
+both sides of a mixed version 1 profile against its last published digest. If they changed
+differently, it keeps both intact and pauses sync. Publication uses the same lock and
+recovery journal as a save. Back up and restore the folder and index together.
 
 Account sync continues to exchange individual lessons through the existing rules service.
-Manual edits are visible on the next read. A host refreshes the compatibility copy before
-advancing its sync agreement, even if no incoming changes apply.
+The local version 2 agreement in `rules-account.json` uses separate fingerprints for the
+words and the full revision. This distinguishes a confirmation from a change and preserves
+the previous project binding. Older builds reject both new file versions. Update a device
+before reopening an upgraded profile there. Manual edits are visible on the next read.
 
 A signed-in host keeps private fingerprints for the original device and latest editor.
 The account identifies the desktop from its connection when an observed save wins sync.
