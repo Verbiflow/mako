@@ -1,13 +1,13 @@
 {
   "harness": "opencode",
   "native": {
-    "version": "2.6.7"
+    "version": "2.7.0"
   },
   "about": "Read notes.md and tell me the release day. Don't run commands. / /compact / Without reading anything, which day did notes.md name? A turn, a manual compaction, then a turn that leans on the summary.",
   "stores": [
     {
       "reader": "opencode",
-      "path": ".local/share/opencode/opencode.db#v2:ses_d54981ba3ffezIXlZiKTkTtuPl",
+      "path": ".local/share/opencode/opencode.db#v2:ses_d29589e49ffehEN1fSdhbo2Y53",
       "known": []
     }
   ]

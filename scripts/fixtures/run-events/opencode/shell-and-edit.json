@@ -46,7 +46,7 @@
    "run": "thread-run",
    "turn": "request-1",
    "type": "ask.opened",
-   "ask": "approval-ses_d549856bfffeYkGPzkMXHijOQi:call_1",
+   "ask": "approval-ses_d2958e4cdffeO9163LADEaEixo:call_1",
    "kind": "approval",
    "title": "shell",
    "options": [
@@ -74,7 +74,7 @@
    "waiting": {
     "on": "answer",
     "detail": "shell",
-    "ask": "approval-ses_d549856bfffeYkGPzkMXHijOQi:call_1"
+    "ask": "approval-ses_d2958e4cdffeO9163LADEaEixo:call_1"
    }
   },
   {
@@ -94,7 +94,7 @@
    "run": "thread-run",
    "turn": "request-1",
    "type": "tool.started",
-   "tool": "ses_d549856bfffeYkGPzkMXHijOQi:call_1",
+   "tool": "ses_d2958e4cdffeO9163LADEaEixo:call_1",
    "name": "shell",
    "kind": "shell",
    "title": "shell",
@@ -107,7 +107,7 @@
    "run": "thread-run",
    "turn": "request-1",
    "type": "ask.closed",
-   "ask": "approval-ses_d549856bfffeYkGPzkMXHijOQi:call_1",
+   "ask": "approval-ses_d2958e4cdffeO9163LADEaEixo:call_1",
    "outcome": "answered"
   },
   {
@@ -126,7 +126,7 @@
    "run": "thread-run",
    "turn": "request-1",
    "type": "tool.completed",
-   "tool": "ses_d549856bfffeYkGPzkMXHijOQi:call_1",
+   "tool": "ses_d2958e4cdffeO9163LADEaEixo:call_1",
    "name": "shell",
    "kind": "shell",
    "title": "wc -l notes.md",
@@ -140,7 +140,7 @@
    "run": "thread-run",
    "turn": "request-1",
    "type": "tool.started",
-   "tool": "ses_d549856bfffeYkGPzkMXHijOQi:call_2",
+   "tool": "ses_d2958e4cdffeO9163LADEaEixo:call_2",
    "name": "read",
    "kind": "read",
    "title": "read",
@@ -153,7 +153,7 @@
    "run": "thread-run",
    "turn": "request-1",
    "type": "tool.completed",
-   "tool": "ses_d549856bfffeYkGPzkMXHijOQi:call_2",
+   "tool": "ses_d2958e4cdffeO9163LADEaEixo:call_2",
    "name": "read",
    "kind": "read",
    "title": "/tmp/mako-pair/project/notes.md",
@@ -167,7 +167,7 @@
    "run": "thread-run",
    "turn": "request-1",
    "type": "ask.opened",
-   "ask": "approval-ses_d549856bfffeYkGPzkMXHijOQi:call_3",
+   "ask": "approval-ses_d2958e4cdffeO9163LADEaEixo:call_3",
    "kind": "approval",
    "title": "edit",
    "options": [
@@ -195,7 +195,7 @@
    "waiting": {
     "on": "answer",
     "detail": "edit",
-    "ask": "approval-ses_d549856bfffeYkGPzkMXHijOQi:call_3"
+    "ask": "approval-ses_d2958e4cdffeO9163LADEaEixo:call_3"
    }
   },
   {
@@ -205,7 +205,7 @@
    "run": "thread-run",
    "turn": "request-1",
    "type": "tool.started",
-   "tool": "ses_d549856bfffeYkGPzkMXHijOQi:call_3",
+   "tool": "ses_d2958e4cdffeO9163LADEaEixo:call_3",
    "name": "edit",
    "kind": "edit",
    "title": "edit",
@@ -218,7 +218,7 @@
    "run": "thread-run",
    "turn": "request-1",
    "type": "ask.closed",
-   "ask": "approval-ses_d549856bfffeYkGPzkMXHijOQi:call_3",
+   "ask": "approval-ses_d2958e4cdffeO9163LADEaEixo:call_3",
    "outcome": "answered"
   },
   {
@@ -237,7 +237,7 @@
    "run": "thread-run",
    "turn": "request-1",
    "type": "tool.completed",
-   "tool": "ses_d549856bfffeYkGPzkMXHijOQi:call_3",
+   "tool": "ses_d2958e4cdffeO9163LADEaEixo:call_3",
    "name": "edit",
    "kind": "edit",
    "title": "/tmp/mako-pair/project/notes.md",
@@ -283,7 +283,7 @@
    "type": "turn.completed",
    "outcome": "completed",
    "spend": {
-    "usd": 0.0112,
+    "usd": 0.0224,
     "estimated": false,
     "harness": "opencode",
     "tokens": {
@@ -304,7 +304,7 @@
    "outcome": "completed",
    "reply": "notes.md has two lines, and the release now ships on Monday.",
    "spend": {
-    "usd": 0.0112,
+    "usd": 0.0224,
     "estimated": false
    }
   },

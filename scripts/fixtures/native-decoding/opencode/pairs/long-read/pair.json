@@ -1,13 +1,13 @@
 {
   "harness": "opencode",
   "native": {
-    "version": "2.6.7"
+    "version": "2.7.0"
   },
   "about": "Read log.md with your file read tool, once and without an offset or limit, then tell me the last line you were shown. Don't run commands. One read of a file longer than a harness shows at once, then the answer.",
   "stores": [
     {
       "reader": "opencode",
-      "path": ".local/share/opencode/opencode.db#v2:ses_d54983831ffeDa3EQ1nwMrk9c0",
+      "path": ".local/share/opencode/opencode.db#v2:ses_d2958bf51ffelVoK3TLWndVPzq",
       "known": []
     }
   ]
