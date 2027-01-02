@@ -398,6 +398,11 @@ reach their Apex and the person once.
 17. **Memory provenance and recall.** Standing instructions contain the person's rules. Saved lessons are
     read on demand through `memory_recall`. Every harness gets the same reminder to check for a saved
     preference before asking again. An exact topic, including a short or non-Latin name, takes priority.
+    A full HTTP(S) URL finds lessons that contain that exact link, including the path, query and fragment.
+    Enclose URLs in angle brackets or use Markdown links to preserve trailing punctuation. For bare
+    URLs, recall treats trailing sentence punctuation and unmatched closing brackets as surrounding prose.
+    Save a requested source or a reference that explains a decision in the lesson itself with the reason.
+    Omit incidental links, temporary addresses and secrets. Quotes alone do not become sources.
     Without a query the tool returns recent saves. A query without a match returns no lessons.
     It also lists the local `MEMORY.md` paths for the requested scopes in this Thread.
     `memory_save` adds a topic or edits it in place by name. Its receipt identifies the file and scope.

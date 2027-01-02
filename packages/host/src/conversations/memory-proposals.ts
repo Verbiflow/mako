@@ -7,7 +7,9 @@ import type { ApexRefused, MemorySaveInput, MemorySaveResult } from "../contract
 import { MemoryProposalSchema, type MemoryProposal } from "../contracts/memory-proposal.js"
 import { ProposalFile } from "../base/proposal-file.js"
 import type { ConfigProposalView } from "../contracts/config-proposals.js"
-import { MERGES_MAX, liveMemory, type Memory, type MemoryKind, type MemoryScope } from "../contracts/memory.js"
+import { sameFolder } from "../base/real-folders.js"
+import { lessonSources, withLessonSources } from "../contracts/memory-sources.js"
+import { MEMORY_LESSON_CHARS, MERGES_MAX, liveMemory, type Memory, type MemoryKind, type MemoryScope } from "../contracts/memory.js"
 
 /**
  * An agent's merge of the person's lessons (`memory_save` with `merges`): one lesson that dedupes, merges or replaces
@@ -17,7 +19,7 @@ import { MERGES_MAX, liveMemory, type Memory, type MemoryKind, type MemoryScope 
  * brings it back. Nothing is removed, so a merge that dropped a fact can be undone from Settings › Rules & skills.
  */
 export interface MemoryProposalsDeps {
-  /** Every lesson kept on this device (`rule-layers.json`), replaced ones too. */
+  /** Every lesson kept on this device, replaced ones too. */
   kept(): Memory[]
   /** Saves a lesson as `memory_save` does (`Apexes.saveMemory`), marking each of `merges` replaced by it. */
   save(input: { scope: MemoryScope; topic: string; lesson: string; folder?: string; by?: string; kind?: MemoryKind; quote?: string; merges: readonly string[] }): { id: string } | ApexRefused
@@ -34,12 +36,20 @@ function fingerprint(lessons: readonly (Pick<Memory, "id" | "topic" | "lesson"> 
   return createHash("sha256").update(JSON.stringify(lessons.map((each) => [each.id, each.topic, each.lesson, each.supersededBy ?? ""]).sort())).digest("hex")
 }
 
+/** Never carry a stored link into another audience, including on a card from an older host. */
+function canKeepSources(memory: Memory, scope: MemoryScope, folder: string | undefined): boolean {
+  return (memory.scope === scope && (scope === "you" || sameFolder(memory.folder, folder))) || !lessonSources(memory.lesson).size
+}
+
 function currentBase(kept: Memory[], proposal: MemoryProposal): string | undefined {
   const target = currentLesson(kept, { scope: proposal.memoryScope, folder: proposal.folder, topic: proposal.topic })
   if (target && !proposal.merges.some((each) => each.id === target.id)) return undefined
   const byId = new Map(kept.map((memory) => [memory.id, memory]))
   const now = proposal.merges.map((each) => byId.get(each.id))
-  return now.every((memory) => memory !== undefined) ? fingerprint(now) : undefined
+  if (!now.every((memory) => memory !== undefined)) return undefined
+  if (!now.every((memory) => canKeepSources(memory, proposal.memoryScope, proposal.folder))) return undefined
+  if (withLessonSources(proposal.lesson, now) !== proposal.lesson) return undefined
+  return fingerprint(now)
 }
 
 /** A lesson as its card's line reads it. */
@@ -115,8 +125,8 @@ export class MemoryProposals {
     if (input.rule || input.replaces) return { refused: "invalid", why: "merges goes alone: not with rule or replaces." }
     if (input.scope !== "you" && !at.folder) return { refused: "invalid", why: "This Thread has no folder to keep it in: save it to scope you." }
     const topic = input.topic.trim()
-    const lesson = input.lesson.trim()
-    if (!topic || topic.length > 80 || !lesson || lesson.length > 600) return { refused: "invalid", why: "A lesson needs a topic of at most 80 characters and a lesson of at most 600." }
+    const draft = input.lesson.trim()
+    if (!topic || topic.length > 80 || !draft || draft.length > MEMORY_LESSON_CHARS) return { refused: "invalid", why: "A lesson needs a topic of at most 80 characters and a lesson of at most 600." }
     const folder = input.scope === "you" ? undefined : at.folder
     const lessons = this.#deps.kept()
     const target = currentLesson(lessons, { scope: input.scope, folder, topic })
@@ -128,8 +138,12 @@ export class MemoryProposals {
       const memory = kept.get(id)
       if (!memory || !read.has(id)) return { refused: "invalid", why: `No lesson this Thread reads has the id ${id}${id.startsWith("account-") ? ": one from the person's account is merged on the device that keeps it" : ""}. memory_recall gives each one's id.` }
       if (!liveMemory(memory)) return { refused: "invalid", why: `The lesson on "${memory.topic}" was replaced already.` }
+      if (!canKeepSources(memory, input.scope, folder)) return { refused: "invalid", why: "Merge lessons within one scope and folder so their sources stay there." }
       merges.push(memory)
     }
+    const lesson = withLessonSources(draft, merges)
+    if (lesson.length > MEMORY_LESSON_CHARS) return { refused: "invalid", why: "The lesson with its sources exceeds 600 characters. Shorten it or leave the lessons separate." }
+    const kind = input.kind ?? (merges.some((memory) => memory.kind === "decision") ? "decision" : undefined)
     const title = this.#deps.titleOf?.(conversation)
     const harness = this.#deps.harnessOf?.(conversation)
     const quote = input.quote?.trim()
@@ -137,7 +151,7 @@ export class MemoryProposals {
       () => ({
         change: "update" as const, scope: input.scope === "folder" ? "project" as const : "you" as const, memoryScope: input.scope,
         ...(folder && { folder }), ...(at.thread && { thread: at.thread }), topic, lesson,
-        ...(input.kind && { kind: input.kind }), ...(quote && { quote }),
+        ...(kind && { kind }), ...(quote && { quote }),
         merges: merges.map((memory) => ({ id: memory.id, topic: memory.topic, lesson: memory.lesson })), base: fingerprint(merges),
       }),
       (id) => ({ kind: "proposal", proposal: id, of: "memory", change: "update", target: topic, ...(folder && { cwd: folder }) }))
