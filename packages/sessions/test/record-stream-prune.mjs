@@ -1,9 +1,10 @@
 import assert from "node:assert/strict"
-import { appendFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
+import { appendFile, mkdir, mkdtemp, readFile, rm, utimes, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { NativeStores } from "../dist/read-only-sqlite.js"
-import { streamsStamp } from "../dist/record-capture.js"
+import { RecordBackfill, backfillProgress } from "../dist/record-backfill.js"
+import { RecordCapture, streamsStamp } from "../dist/record-capture.js"
 import { readStreamOriginal } from "../dist/record-original.js"
 import { RecordStore } from "../dist/record-store.js"
 import { pruneStreams } from "../dist/record-stream-prune.js"
@@ -76,5 +77,89 @@ try {
   assert.equal(original.text, header + ended)
 } finally {
   await rm(home, { recursive: true, force: true })
+}
+
+// A fresh backfill process must get past a mismatch and a stream larger than its allowance.
+const backlog = await mkdtemp(join(tmpdir(), "stream-backlog-"))
+try {
+  const folder = join(backlog, "records")
+  const root = streamsRoot(folder)
+  const harness = "codex"
+  const open = () => new RecordStore(folder, new NativeStores(false))
+  const file = name => streamPath(root, harness, name + ".jsonl", "session")
+  const files = ["a", "b", "c", "d"].map(file)
+  const line = '{"ended":true}\n'
+  await mkdir(join(root, harness), { recursive: true })
+  const seed = open()
+  try {
+    await writeFile(file("a"), line.replace("true", "null"))
+    await utimes(file("a"), 1000, 1000)
+    await writeFile(file("b"), line.repeat(3))
+    await writeFile(file("c"), line)
+    await writeFile(file("d"), line)
+    await seed.capture({
+      harness, nativeId: "session", home: backlog, stamp: "native" + await streamsStamp(files),
+      records: { roots: [{ name: STREAMS_ROOT, path: root }], files, databases: [] },
+    })
+    await writeFile(file("a"), line)
+    await utimes(file("a"), 1000, 1000)
+  } finally {
+    await seed.close()
+  }
+  const pass = async () => {
+    const store = open()
+    const capture = new RecordCapture(store, () => null, { home: backlog, streams: root })
+    const backfill = new RecordBackfill(capture, store, {
+      sessions: () => [], listed: () => false, streams: root, pruneBudget: line.length * 2, log: () => {},
+    })
+    try {
+      await backfill.wake("pass")
+      return await backfillProgress(folder)
+    } finally {
+      await backfill.stop()
+      await capture.stop()
+    }
+  }
+  const paused = open()
+  try {
+    let stopped = false
+    const interrupted = await pruneStreams(paused, root, undefined, {
+      budget: line.length, stopped: () => stopped, yieldToPerson: async () => { stopped = true },
+    })
+    assert.ok(interrupted.next)
+    assert.equal(interrupted.comparedBytes, 0)
+    assert.equal(interrupted.pruned, 0)
+  } finally {
+    await paused.close()
+  }
+  const first = await pass()
+  assert.equal(first.prune.differs, 1)
+  assert.equal(first.prune.comparedBytes, line.length)
+  assert.ok(first.pruneNext)
+  const second = await pass()
+  assert.equal(second.prune.pruned, 1)
+  assert.equal(second.prune.comparedBytes, 3 * line.length)
+  assert.equal(second.prune.restamped, 1)
+  assert.ok(second.pruneNext)
+  const third = await pass()
+  assert.equal(third.prune.pruned, 2)
+  assert.equal(third.prune.comparedBytes, 2 * line.length)
+  assert.equal(third.prune.restamped, 1)
+  assert.equal(third.pruneNext, undefined)
+  assert.equal((await pass()).prune.differs, 1)
+
+  // The cursor names a place to look. A file changed while deferred must pass all checks again.
+  await writeFile(file("b"), line.repeat(3))
+  await writeFile(file("c"), line)
+  assert.ok((await pass()).pruneNext)
+  await appendFile(file("b"), line)
+  const resumed = await pass()
+  assert.equal(resumed.prune.notHeld, 1)
+  assert.equal(resumed.prune.pruned, 1)
+  assert.equal(resumed.prune.restamped, 0)
+  assert.equal(await readFile(file("b"), "utf8"), line.repeat(4))
+  assert.equal(await readFile(file("a"), "utf8"), line)
+} finally {
+  await rm(backlog, { recursive: true, force: true })
 }
 console.log("record-stream-prune: ok")
