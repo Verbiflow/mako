@@ -56,3 +56,23 @@ export function verifiedLimit(
   }
   return match
 }
+
+/** Check the same deadlines as the display selectors, without scheduling any network work. */
+export function nextUsageExpiry(answer: AccountUsageAnswer, now: number, lease: number) {
+  let delay = lease
+  function before(end: number | null) {
+    if (end !== null && end > now) delay = Math.min(delay, end - now)
+  }
+  function windows(limit: Pick<UsageLimitReading, "readAt" | "windows">) {
+    before(limit.readAt + MAX_AGE_MS)
+    for (const window of limit.windows) before(window.resetsAt)
+  }
+  for (const { digest } of answer.places) {
+    for (const limit of digest.limits) windows(limit)
+  }
+  for (const limit of answer.verifiedLimits ?? []) {
+    before(limit.validUntil)
+    windows(limit)
+  }
+  return delay
+}

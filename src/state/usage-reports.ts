@@ -1,8 +1,9 @@
 import { useEffect } from "react"
 import { USAGE_SHOWN_MS } from "@mako/host/contracts/account-usage"
 import type { CloudMachineTimeView } from "@mako/host/contracts/cloud-machines"
-import type { AccountUsageAnswer, UsageLimitReading } from "@mako/protocol/account-usage"
+import type { AccountUsageAnswer } from "@mako/protocol/account-usage"
 import type { MakoBridge } from "@mako/host/contracts/renderer-bridge"
+import { nextUsageExpiry } from "@/lib/reported-limits"
 import { getMako, hasBridge } from "@/lib/bridge"
 import { createHook, createStore } from "@/state/store"
 import { cloudAccountStore, useCloudAccount } from "@/state/cloud-account"
@@ -125,7 +126,7 @@ function listen(scope: string, reads: ReturnType<typeof pageRefetch>, bridge: Us
       const elapsed = performance.now()
       const now = Math.max(Date.now(), at + Math.floor(elapsed - received), reports.get().now)
       const lease = USAGE_SHOWN_MS - (received - started) - (now - at)
-      const delay = nextExpiry(snapshot.answer, now, lease)
+      const delay = nextUsageExpiry(snapshot.answer, now, lease)
       if (delay <= 0) {
         reports.set({ read, snapshot: undefined, access: undefined })
         return
@@ -146,24 +147,4 @@ function listen(scope: string, reads: ReturnType<typeof pageRefetch>, bridge: Us
     globalThis.window?.removeEventListener("focus", changed)
     leave()
   }
-}
-
-/** Check the same deadlines as the display selectors, without scheduling any network work. */
-function nextExpiry(answer: AccountUsageAnswer, now: number, lease: number) {
-  let delay = lease
-  function before(end: number | null) {
-    if (end !== null && end > now) delay = Math.min(delay, end - now)
-  }
-  function windows(limit: Pick<UsageLimitReading, "readAt" | "windows">) {
-    before(limit.readAt + 30 * 60_000)
-    for (const window of limit.windows) before(window.resetsAt)
-  }
-  for (const { digest } of answer.places) {
-    for (const limit of digest.limits) windows(limit)
-  }
-  for (const limit of answer.verifiedLimits ?? []) {
-    before(limit.validUntil)
-    windows(limit)
-  }
-  return delay
 }

@@ -16,7 +16,7 @@ import { formatTokens, formatUsd } from "@/lib/format"
 import { ACCOUNT_SINCE } from "@/lib/account-usage-words"
 import { poolWindows, shortLabel, type PoolAccount } from "@/lib/usage-pool"
 import { useMinuteClock } from "@/lib/minute-clock"
-import { reportedLimits, type ReportedLimit } from "@/lib/reported-limits"
+import { nextUsageExpiry, reportedLimits, type ReportedLimit } from "@/lib/reported-limits"
 import { planText, readingAgeText } from "@/lib/usage-window"
 import { ListCard, Segmented } from "@/components/ui/kit"
 import { PoolMeter } from "@/components/usage/pool-meter"
@@ -29,7 +29,7 @@ import { WebHarnessIcon } from "./harness-icon"
 import { webHarnessLabel } from "./labels"
 import { Group, Row } from "./settings-rows"
 
-export type UsageRead = { kind: "asking" } | { kind: "read"; answer: AccountUsageAnswer; at: number; access?: symbol; epoch?: symbol } | { kind: "failed"; why: string }
+export type UsageRead = { kind: "asking" } | { kind: "read"; answer: AccountUsageAnswer; at: number; access?: symbol; epoch?: symbol; checked?: number } | { kind: "failed"; why: string }
 
 /** How long after telling the account's hosts it looks the screen reads the account again: their round and upload. */
 const LOOKED_READ_MS = 6_000
@@ -60,14 +60,32 @@ function UsageForClient({ live }: { live: boolean }) {
   useEffect(() => {
     if (!access) return
     let generation = 0
+    let expiry: ReturnType<typeof setTimeout> | undefined
     const load = async () => {
       const request = ++generation
       const epoch = accountListStore.get().usageEpoch
+      const started = performance.now()
       try {
         const body = await client.gateway.rest("GET", ACCOUNT_USAGE_PATH + "?limits=2")
-        if (request === generation) setRead({ kind: "read", answer: AccountUsageAnswerSchema.parse(body), at: Date.now(), access, epoch })
+        if (request !== generation) return
+        const answer = AccountUsageAnswerSchema.parse(body)
+        const at = Date.now()
+        const received = performance.now()
+        clearTimeout(expiry)
+        // Expire locally even if the next visible read stalls. The spend chart keeps its own timestamp.
+        function update() {
+          const elapsed = performance.now()
+          const now = Math.max(Date.now(), at + Math.floor(elapsed - received))
+          const lease = USAGE_SHOWN_MS - (elapsed - started)
+          const delay = nextUsageExpiry(answer, now, lease)
+          setRead({ kind: "read", answer, at, access: delay > 0 ? access : undefined, epoch, checked: now })
+          if (delay > 0) expiry = setTimeout(update, Math.ceil(delay))
+        }
+        update()
       } catch (error) {
-        if (request === generation) setRead(shown => shown.kind === "read"
+        if (request !== generation) return
+        clearTimeout(expiry)
+        setRead(shown => shown.kind === "read"
           ? { ...shown, access: undefined }
           : { kind: "failed", why: errorMessage({ error }) })
       }
@@ -89,6 +107,7 @@ function UsageForClient({ live }: { live: boolean }) {
     const unheard = onWindowShown((shown) => {
       if (!shown) {
         generation++
+        clearTimeout(expiry)
         clearTimeout(later)
         setRead(shown => shown.kind === "read" ? { ...shown, access: undefined } : shown)
         tell(false)
@@ -96,6 +115,7 @@ function UsageForClient({ live }: { live: boolean }) {
     })
     return () => {
       generation++
+      clearTimeout(expiry)
       clearTimeout(later)
       stopLooking()
       unheard()
@@ -152,7 +172,7 @@ export function UsageScreen({ read, access }: { read: UsageRead; access?: symbol
   const [span, setSpan] = useState<AccountUsageWindow>("month")
   if (read.kind === "asking") return <Group title="Usage"><Row label="Reading your account's usage…" /></Group>
   if (read.kind === "failed") return <Group title="Usage"><Row label="Usage couldn't be read" detail={read.why} /></Group>
-  const now = Math.max(clock, read.at)
+  const now = Math.max(clock, read.at, read.checked ?? 0)
   const limits = reportedLimits(read.access ? { answer: read.answer, access: read.access } : undefined, access, now)
   return (
     <>

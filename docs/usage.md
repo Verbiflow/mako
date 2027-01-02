@@ -145,12 +145,11 @@ Settings › Usage (`view.usage`, on the desk and in a laptop's browser), and th
 palette finds Usage by that command, its key beside it.
 
 The phone's and the browser's Settings › Usage (`web-client/usage-settings.tsx`)
-read only what the account keeps, so they work with every Mac asleep: each
-harness's windows pooled the same way (`PoolMeter form="phone"`, a row a
-finger's height for each account under its bar, each opening its card) from
-each account's latest reading by any place (`latestLimits`), the accounts with
-their plans and readings' ages, then what every place spent over 24 hours, 7
-or 30 days: a figure, the desk's own chart drawn from the digests' hours
+read the account digest even when every desktop is asleep. Each place has
+its own pool per harness (`PoolMeter form="phone"`). A report names the
+place and gives the age of its provider reading. Labels identify neither a
+unique login across devices nor a login in the browser’s account picker.
+Spend over 24 hours, 7 or 30 days uses the desk's chart of the digests' hours
 (`placePeriods`), and a row a place (`placeTotals`). Under a finger it's a
 screen of its own (`UsagePage`, `settings/usage`), titled Usage and opened
 from Settings' Usage row or a `mako:settings` asking for usage, so it has the
