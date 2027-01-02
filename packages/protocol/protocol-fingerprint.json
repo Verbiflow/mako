@@ -4,7 +4,7 @@
       "PROTOCOL_VERSION": 1,
       "LINK_VERSION": 48
     },
-    "sha256": "f55ea28981466f96e522378d4cd00dcbf14dcfed0f4213648b810b68dc75010d",
+    "sha256": "c58753cfdbb5bc5d60484b1781795f860dcf9c4dc5571ae862615b695036a0ae",
     "keys": {
       "access-choices:ACCESS_CHOICES_MAX": "e29c9c180c6279b0",
       "access-choices:ACCESS_CHOICES_PATH": "6760ec130fb00f9a",
@@ -551,11 +551,12 @@
       "direct-routes:DIRECT_RETRY_MS[4]": "6ce318969619d1c3",
       "direct-routes:DIRECT_ROUTE_KINDS[0]": "a6aaf5f146a69454",
       "direct-routes:DIRECT_ROUTE_KINDS[1]": "262807f3e5b5d9fb",
+      "direct-routes:DIRECT_ROUTE_KINDS[2]": "ec884d2fef929355",
       "direct-routes:DIRECT_SEQ_BASE": "28a035611476b0c5",
       "direct-routes:DIRECT_STABLE_MS": "891937cb335016e9",
-      "direct-routes:DirectRouteKindSchema": "46ec3bbc37b6efd7",
+      "direct-routes:DirectRouteKindSchema": "0b1fa5e6f7db0ab0",
       "direct-routes:DirectRouteSchema": "86e3ecee5a1432cd",
-      "direct-routes:DirectRoutesSchema": "db8d305780855ba5",
+      "direct-routes:DirectRoutesSchema": "766f83ca7a7233c8",
       "entitlements:CLOUD_ENTITLEMENT": "bf99c34ab6beaa66",
       "entitlements:DEVICES_ENTITLEMENT": "b4e2330b0476ebe4",
       "envelope:ActorSchema": "c79c3eb5e786be9c",
@@ -1123,7 +1124,12 @@
       "wake:WakeMediumSchema": "b4ebf49c01dad4a1",
       "wake:WakeSendAnswerSchema": "e147887a7baf014e"
     },
-    "compatibleChanges": []
+    "compatibleChanges": [
+      {
+        "sha256": "c58753cfdbb5bc5d60484b1781795f860dcf9c4dc5571ae862615b695036a0ae",
+        "reason": "Discovery adds an optional peer boolean ignored by older readers. The URL list still contains only LAN and tailnet. test-direct-routes covers legacy discovery and peer admission."
+      }
+    ]
   },
   "public-api": {
     "versions": {

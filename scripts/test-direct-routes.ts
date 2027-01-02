@@ -8,7 +8,9 @@ import type { AddressInfo } from "node:net"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { after, beforeEach, test } from "node:test"
-import WebSocket from "ws"
+import WebSocket, { WebSocketServer } from "ws"
+import { candidateAddress, peerReads } from "@mako/host/contracts/direct-peer"
+import { hostCallInput } from "@mako/host/contracts/host-operations"
 import {
   CLOSE_CODES,
   ACTION_PATCH_LIVE_FORM,
@@ -37,10 +39,10 @@ import {
   type Subscription,
 } from "@mako/protocol"
 import { ConnectionKeysSchema, ConnectionTokenError, verifyConnectionToken } from "@mako/protocol/connection-token"
-import { DIRECT_LIVE_FORM, DIRECT_SEQ_BASE, directRoutedSession, resumeOn, type DirectRoute, type DirectRoutes } from "@mako/protocol/direct-routes"
+import { PeerSocket, DIRECT_FRAME_BYTES, DIRECT_LIVE_FORM, DIRECT_SEQ_BASE, directRoutedSession, resumeOn, type DirectRoute, type DirectRoutes } from "@mako/protocol/direct-routes"
 import { LINGER_MS, StreamCursor, readStreamNotice, streamNoticeText } from "@mako/protocol/live-tail"
 import { certificateFingerprint } from "@mako/host/transport/direct-cert"
-import { DIRECT_TAIL_BYTES, DirectWatchers, type DirectReader } from "@mako/host/transport/direct-server"
+import { DIRECT_TAIL_BYTES, DirectServer, DirectWatchers, type DirectReader } from "@mako/host/transport/direct-server"
 import { DIRECT_KEPT, GATEWAY_KEPT, KeptUpdates } from "@mako/host/transport/kept-updates"
 import { directTailAnswer } from "@mako/host/usage/cloud-account-methods"
 import { DIRECT_TAILNET_PORT, DirectRoutesHost, REMOVED_HELD_MS, localNetworkAddresses, serveHolder, tailnetName, type TailscaleRun } from "@mako/host/transport/direct-network"
@@ -1704,6 +1706,228 @@ test("a client's direct connection to a removed device ends at once, and it's ne
   await routed.call({ ...call(), target: { kind: "runtime", runtimeId: unseen } })
   assert.equal(gateway.calls.length, asked + 1, "only the call itself went, with no ask for routes")
   routed.close()
+})
+
+test("a repeated operation keeps its actor and payload, and a late gateway answer obeys revocation", async () => {
+  const carried = new CarriedOperations()
+  const operation: Operation = {
+    v: PROTOCOL_VERSION, id: randomUUID(), op: "host.live-state", target: { kind: "runtime", runtimeId },
+    actor: { kind: "client", client: "web", deviceId: phone }, attempt: 1,
+    correlationId: randomUUID(), input: hostCallInput(["first"], false),
+  }
+  const result = Promise.withResolvers<Reply>()
+  let runs = 0
+  let allowed = true
+  const run = () => { runs++; return result.promise }
+  const pending = carried.run(operation, run, () => allowed)
+  const repeat = carried.joined({ ...operation, attempt: 2 })
+  assert.equal((await carried.run({ ...operation, input: hostCallInput(["other"], false) }, run)).ok, false)
+  assert.equal((await carried.joined({ ...operation, actor: { kind: "client", client: "web", deviceId: mac } }))?.ok, false)
+  allowed = false
+  result.resolve({ v: operation.v, id: operation.id, ok: true })
+  await pending
+  assert.equal((await repeat)?.ok, false)
+  assert.equal((await carried.run(operation, run)).ok, false)
+  assert.equal(runs, 1)
+})
+
+test("a browser grant covers one reader, no write, neighboring stream, cloud runtime or tunnel", bounded, async () => {
+  const conversation = randomUUID()
+  const scope = { runtimeId, thread: randomUUID(), session: randomUUID(), generation: 4, conversation }
+  const gateway = standInGateway(() => host.routes())
+  const opened: string[] = []
+  const routed = directRoutedSession(gateway.session, {
+    learn: async () => ({ runtimeId, routes: [], peer: true }),
+    usable: () => false,
+    open: () => { throw new Error("A WebSocket route was not offered") },
+    peer: (asked) => ({
+      kind: "webrtc",
+      watches: (id) => conversation === id,
+      call: (operation) => peerReads(scope, operation),
+      open: async () => {
+        opened.push(asked)
+        return connect(lan(), clientsPath, token(phone))
+      },
+    }),
+  })
+  const read = (id: string): Operation => ({
+    v: PROTOCOL_VERSION, id: randomUUID(), op: "host.live-state", target: { kind: "runtime", runtimeId },
+    actor: { kind: "client", client: "web", deviceId: phone }, attempt: 1,
+    correlationId: randomUUID(), input: hostCallInput([id], false),
+  })
+  try {
+    const first = read(conversation)
+    await routed.call(first)
+    await until(() => routed.routeOf(runtimeId)?.via === "direct", "the scoped reader")
+    assert.equal(routed.directRoute(runtimeId), undefined, "no port tunnel")
+    await routed.call({ ...first, attempt: 2 })
+    assert.ok(!ran.includes(first.id), "a gateway repeat stays there")
+    const direct = read(conversation)
+    await routed.call(direct)
+    assert.ok(ran.includes(direct.id))
+    const other = read(randomUUID())
+    const write: Operation = { ...read(conversation), op: "host.live-prompt", repeatable: true }
+    const machine: Operation = { ...read(conversation), actor: { kind: "runtime", runtimeId: "cloud" } }
+    const cloud: Operation = { ...read(conversation), target: { kind: "runtime", runtimeId: "cloud" } }
+    for (const op of [other, write, machine, cloud]) {
+      await routed.call(op)
+      assert.ok(!ran.includes(op.id))
+    }
+    assert.equal(gateway.calls.filter((op) => op === write.op).length, 1)
+    const neighbor = sessionStream(runtimeId, randomUUID())
+    const ungranted = routed.subscribe({ stream: neighbor, after: 0 })
+    const granted = routed.subscribe({ stream: sessionStream(runtimeId, conversation), after: 0 })
+    assert.deepEqual(gateway.subscribed, [neighbor])
+    await granted.next(1_000)
+    assert.deepEqual(opened, [runtimeId])
+    routed.removed(runtimeId)
+    await assert.rejects(granted.next(1_000))
+    ungranted.close()
+  } finally {
+    routed.close()
+  }
+})
+
+/** An ordered pair without ICE, for testing admission and authenticated message handling independently of a native build. */
+class TestChannel {
+  readonly events = new EventTarget()
+  addEventListener(...args: ["open" | "close" | "error", () => void] | ["message", (event: { data: unknown }) => void]) {
+    if (args[0] === "message") this.events.addEventListener("message", event => {
+      if (event instanceof MessageEvent) args[1](event)
+    })
+    else this.events.addEventListener(args[0], args[1])
+  }
+  bufferedAmount = 0
+  readyState = "open"
+  other?: TestChannel
+  send(data: ArrayBuffer) {
+    this.other?.events.dispatchEvent(new MessageEvent("message", { data }))
+  }
+  close() {
+    if (this.readyState === "closed") return
+    this.readyState = "closed"
+    this.events.dispatchEvent(new Event("close"))
+    this.other?.close()
+  }
+}
+
+test("a data channel bounds frames, preserves split Unicode and drops incomplete input on close", () => {
+  const sending = new TestChannel()
+  const receiving = new TestChannel()
+  sending.other = receiving
+  const reader = new PeerSocket(receiving, () => {}, 64_000)
+  const writer = new PeerSocket(sending, () => {}, 64_000)
+  const frames: unknown[] = []
+  reader.addEventListener("message", ({ data }) => frames.push(data))
+  const text = "🌊".repeat(10_000)
+  writer.send(text)
+  writer.send("x".repeat(64_001))
+  assert.deepEqual(frames, [text])
+  assert.equal(reader.readyState, 3)
+})
+
+test("only a private UDP host candidate can reach the reader", () => {
+  assert.equal(candidateAddress("a=candidate:1 1 udp 1 192.168.0.2 9000 typ host"), "192.168.0.2")
+  for (const candidate of ["udp 1 192.0.2.1 9000 typ host", "tcp 1 10.0.0.2 9000 typ host",
+    "udp 1 10.0.0.2 9000 typ relay", "udp 1 example.com 9000 typ host", "udp 1 10.0.0.999 9000 typ host"])
+    assert.equal(candidateAddress("a=candidate:1 1 " + candidate), undefined)
+})
+
+test("peer admission binds account, device, runtime and generation before ICE and on every delivery", bounded, async (t) => {
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: Date.now() })
+  const scope = { runtimeId, thread: randomUUID(), session: randomUUID(), generation: 1, conversation: randomUUID() }
+  const offer = "m=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\na=fingerprint:sha-256 synthetic\r\n"
+  let signedIn = account
+  let generation = 1
+  const revoked = new AbortController()
+  let channel = new TestChannel()
+  const created: TestChannel[] = []
+  const calls: string[] = []
+  const server = new DirectServer({
+    WebSocketServer, runtimeId, account: () => signedIn, removed: () => false,
+    verify: async () => { throw new Error("The browser never offers a bearer token") },
+    handle: async (op) => {
+      calls.push(op.op)
+      return { v: PROTOCOL_VERSION, id: op.id, ok: true }
+    },
+    peer: {
+      addresses: () => ["127.0.0.1"],
+      grant: (user, device, row) => ({
+        revoked: revoked.signal, expiresAt: Date.now() + 10_000,
+        current: () => user === account && device === phone && row.thread === scope.thread &&
+          row.session === scope.session && row.conversation === scope.conversation && row.generation === generation,
+      }),
+      create: () => {
+        channel = new TestChannel()
+        created.push(channel)
+        return {
+          iceGatheringState: "complete", connectionState: "new",
+          localDescription: { sdp: "a=candidate:1 1 udp 1 127.0.0.1 1234 typ host\r\na=candidate:2 1 udp 1 192.168.0.2 7890 typ host\r\n" },
+          addEventListener() {}, createDataChannel: () => channel, close() {},
+          setRemoteDescription: async () => {}, setLocalDescription: async () => {},
+          createAnswer: async () => ({ type: "answer", sdp: "" }),
+        }
+      },
+    },
+  })
+  const connectReader = async () => {
+    assert.equal(await server.offer(phone, { scope, offer }, randomUUID(), Date.now() + 60_000), null)
+    assert.equal(await server.offer(phone, { scope, offer }, account, Date.now()), null)
+    const answer = await server.offer(phone, { scope, offer }, account, Date.now() + 60_000)
+    assert.ok(answer && !answer.answer.includes("192.168.0.2"))
+    const remote = new TestChannel()
+    channel.other = remote
+    remote.other = channel
+    const socket = new PeerSocket(remote, () => {}, DIRECT_FRAME_BYTES)
+    channel.events.dispatchEvent(new Event("open"))
+    assert.equal(server.readings().connections, 1)
+    return socket
+  }
+  try {
+    signedIn = randomUUID()
+    assert.equal(await server.offer(phone, { scope, offer }, account, Date.now() + 60_000), null)
+    signedIn = account
+    assert.equal(await server.offer(randomUUID(), { scope, offer }, account, Date.now() + 60_000), null)
+    for (const change of [{ generation: 2 }, { thread: randomUUID() }, { runtimeId: "d-other" }, { session: randomUUID() }])
+      assert.equal(await server.offer(phone, { scope: { ...scope, ...change }, offer }, account, Date.now() + 60_000), null)
+    assert.equal(await server.offer(phone, { scope, offer: offer + "a=candidate:1 1 udp 1 127.0.0.1 1111 typ host\r\n" }, account, Date.now() + 60_000), null)
+    assert.equal(created.length, 0)
+    const operation: Operation = {
+      v: PROTOCOL_VERSION, id: randomUUID(), correlationId: randomUUID(), op: "host.live-state", attempt: 1,
+      actor: { kind: "client", client: "web", deviceId: phone }, target: { kind: "runtime", runtimeId },
+      input: hostCallInput([scope.conversation], false),
+    }
+    assert.equal(peerReads(scope, { ...operation, op: "host.live-read", input: hostCallInput([scope.conversation, { kind: "snapshot", via: [] }], true) }), false)
+    assert.equal(peerReads(scope, { ...operation, op: "host.live-read", input: hostCallInput([scope.conversation, { kind: "snapshot" }], true) }), true)
+    const first = await connectReader()
+    first.send(encodeClientFrame({ type: "call", operation }))
+    first.send(encodeClientFrame({ type: "call", operation: { ...operation, op: "host.live-prompt", repeatable: true } }))
+    assert.deepEqual(calls, ["host.live-state"])
+    assert.equal(first.readyState, 3)
+    const stream = await connectReader()
+    stream.send(encodeClientFrame({ type: "subscribe", stream: sessionStream(runtimeId, scope.conversation), after: 0 }))
+    assert.equal(server.readings().watching, 1)
+    generation++
+    server.watchers.live(scope.conversation, "{}", { n: 1 })
+    assert.equal(stream.readyState, 3)
+    assert.equal(server.readings().watching, 0)
+    assert.equal(await server.offer(phone, { scope, offer }, account, Date.now() + 60_000), null)
+    scope.generation = generation
+    const other = await connectReader()
+    signedIn = randomUUID()
+    other.send(PING)
+    assert.equal(other.readyState, 3)
+    signedIn = account
+    const expired = await connectReader()
+    t.mock.timers.tick(10_001)
+    assert.equal(expired.readyState, 3)
+    const last = await connectReader()
+    revoked.abort()
+    assert.equal(last.readyState, 3)
+    assert.equal(await server.offer(phone, { scope, offer }, account, Date.now() + 60_000), null)
+  } finally {
+    server.close()
+  }
 })
 
 test("a browser takes a tailnet route and never a local network's", bounded, async () => {

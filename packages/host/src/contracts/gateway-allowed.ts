@@ -131,8 +131,9 @@ const ALLOWED: readonly string[] = [
   "mako:worktrees",
   "mako:harness-tuning",
   "mako:harness-order-saved",
-  // Another of the account's devices asks how else this one is reached, to talk to it directly on their network
-  // (`@mako/protocol/direct-routes`): its listeners' addresses and its own certificate, nothing secret.
+  // A browser offers a data channel for a single placement. Only its owner can authorize the reader.
+  "mako:direct-peer",
+  // A device asks how else a peer can be reached over the account's network.
   "mako:direct-routes",
   // A device that followed one of this device's conversations on a direct route and left it for the gateway asks what
   // its direct watchers were sent after the last it heard there (`askDirectTail`): what that route would have sent it.
@@ -354,10 +355,12 @@ export const GATEWAY_RUNTIME_ALLOWED: ReadonlySet<string> = new Set([
 
 /** Whether a runtime caller (`runtimeId`) may make `channel`: a borrower its simulator, the gateway also its moves and its notices. */
 export function runtimeAllows(channel: string, runtimeId: string): boolean {
+  if (channel === "mako:direct-peer") return runtimeId === "gateway:peer"
   return MACHINE_ALLOWED.has(channel) || (runtimeId.startsWith(GATEWAY_RUNTIME) && GATEWAY_RUNTIME_ALLOWED.has(channel))
 }
 
 /** Whether a `gateway:` caller may make `channel`: a person's device anything allowed, a runtime only its own. */
 export function gatewayAllows(channel: string, client: string): boolean {
+  if (channel === "mako:direct-peer") return client === "gateway:runtime:gateway:peer"
   return GATEWAY_ALLOWED.has(channel) && (!client.startsWith(MACHINE_CALLER) || runtimeAllows(channel, client.slice(MACHINE_CALLER.length)))
 }

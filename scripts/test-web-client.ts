@@ -1718,6 +1718,54 @@ test("a browser asks the gateway and a Mac's direct route alike for the owner's 
   assert.equal(path.searchParams.get("ephemeral"), "1")
 })
 
+test("a browser negotiates after its first numbered update paints and releases the reader on a move", async (t) => {
+  const gateway = new Gateway({ origin: "https://example.test", connect: async () => { throw Error("No network") } })
+  const before = accountListStore.get()
+  const listing = row(703, { runsOn: { kind: "device", deviceId: STUDIO } })
+  accountListStore.set({ phase: "live", rows: [listing], accountId: uuid(2), devices, quiet: new Map() })
+  const session = listedSession(listing, accountListStore.get())
+  const web = new WebConversations({ gateway, deviceId: uuid(1), account: uuid(2), row: () => accountListStore.get().rows[0] })
+  const paints: FrameRequestCallback[] = []
+  const next = Promise.withResolvers<EventFrame>()
+  const event = (seq: number, text: string, n?: number): EventFrame =>
+    ({ v: 1, stream: session.owner.stream, seq, at: at(1), n, event: Payload.encoded(text) })
+  const head = event(1_000, streamNoticeText({ streamNotice: "head", head: 1_000 }))
+  const frames = [Promise.resolve(head), next.promise]
+  t.mock.method(gateway.session, "subscribe", (): Subscription => ({
+    next: () => frames.shift() ?? new Promise<never>(() => {}), close() {},
+  }))
+  t.mock.method(gateway.session, "call", () => new Promise<never>(() => {}))
+  const released = t.mock.fn()
+  const open = t.mock.method(gateway, "readPeer", () => released)
+  const prior = Object.getOwnPropertyDescriptors(globalThis)
+  Object.defineProperty(globalThis, "requestAnimationFrame", { configurable: true, value: (fn: FrameRequestCallback) => paints.push(fn) })
+  Object.defineProperty(globalThis, "cancelAnimationFrame", { configurable: true, value: () => {} })
+  const close = web.open(session)
+  try {
+    await new Promise<void>((done) => setImmediate(done))
+    assert.equal(open.mock.callCount(), 0)
+    next.resolve(event(1_001, JSON.stringify({ u: 1 }), 1))
+    await new Promise<void>((done) => setImmediate(done))
+    paints.shift()?.(0)
+    assert.equal(open.mock.callCount(), 0)
+    paints.shift()?.(1)
+    assert.equal(open.mock.callCount(), 1)
+    accountListStore.set({ rows: [{ ...listing, generation: 2 }] })
+    assert.equal(released.mock.callCount(), 1)
+    accountListStore.set({ phase: "cached", rows: [listing] })
+    assert.equal(open.mock.callCount(), 1)
+  } finally {
+    close()
+    web.stopKeeping()
+    gateway.close()
+    accountListStore.set(before)
+    for (const name of ["requestAnimationFrame", "cancelAnimationFrame"] as const) {
+      if (prior[name]) Object.defineProperty(globalThis, name, prior[name])
+      else Reflect.deleteProperty(globalThis, name)
+    }
+  }
+})
+
 test("a browser whose first subscription went through the gateway resumes a Mac's direct route by its owner's numbers, reading nothing again", async (t) => {
   const gateway = new Gateway({ origin: "https://example.test", connect: async () => { throw Error("No network") } })
   const web = new WebConversations({ gateway, deviceId: uuid(1), account: uuid(2), row: () => undefined })

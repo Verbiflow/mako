@@ -1,3 +1,4 @@
+import { peerReads, type PeerScope } from "@mako/host/contracts/direct-peer"
 import type { JsonValue } from "@mako/host/contracts/json"
 import { z } from "zod"
 import { PROJECTLESS_READER } from "@mako/protocol/borrow"
@@ -90,7 +91,8 @@ const UPLOADS_REST_MS = 30_000
 /**
  * One browser's reach into its account through the gateway at its own origin: a token supply shared by every socket
  * and request, a client session over WebSockets (one per Thread, runtime or the account), and the account's REST API.
- * A Mac or Linux machine on the person's tailnet is reached directly (`@mako/protocol/direct-routes`): its calls and
+ * A browser can negotiate a scoped data channel for a device's active reader. Its initial page still uses the gateway.
+ * Where page policy permits, a computer on the person's tailnet is reached directly (`@mako/protocol/direct-routes`): its calls and
  * live streams go to it straight, by its tailnet name and Tailscale's certificate, under the same token, and through
  * the gateway again the moment that stops working. A device's local-network route isn't one a browser can take: its
  * certificate is the device's own, which no browser trusts, and the page's origin is https, so a plain one is blocked.
@@ -98,6 +100,7 @@ const UPLOADS_REST_MS = 30_000
 export class Gateway {
   readonly origin: string
   readonly session: DirectRoutedSession
+  readonly #readers = new Map<string, PeerScope>()
   readonly #connect: () => Promise<WebConnection>
   #ended = false
   #current: { connection: WebConnection; renewAt: number } | undefined
@@ -132,7 +135,7 @@ export class Gateway {
       token: async () => (await this.connection()).token,
       renewInMs: () => (this.#current ? this.#current.renewAt - Date.now() : 0),
     }
-    const reach = () => {
+    const reach = (reads = false) => {
       const gateway = clientSessionOverSockets((endpoint) => this.#open(endpoint), {
         heartbeatMs: HEARTBEAT_MS,
         credential,
@@ -145,14 +148,35 @@ export class Gateway {
       return directRoutedSession(gateway, {
         // Read with the host calls it makes, once a device is first called, not with the list.
         learn: async (runtimeId) => (await import("@mako/host/contracts/direct-routes")).askDirectRoutes(gateway, runtimeId, { kind: "client", client: "web", deviceId: (await this.connection()).deviceId }),
+        peer: (runtimeId) => {
+          const scope = reads && options.direct !== false && this.#readers.get(runtimeId)
+          if (!scope || !globalThis.RTCPeerConnection) return
+          return {
+            kind: "webrtc",
+            watches: (conversation) => scope.conversation === conversation,
+            call: (operation) => peerReads(scope, operation),
+            open: async (signal) => (await import("./direct-peer")).openPeer(this, scope, signal),
+          }
+        },
         usable: (route) => options.direct !== false && route.kind === "tailnet",
         open: (route, endpoint, signal) => this.#openDirect(route, endpoint, signal),
         session: { heartbeatMs: HEARTBEAT_MS, credential },
         changed: (runtimeId, state) => CONSOLE_LOG.info("a device is reached another way", { runtime: runtimeId, via: state.via, ...(state.via === "direct" ? { kind: state.kind } : { why: state.why }) }),
       })
     }
-    this.session = reach()
+    this.session = reach(true)
     this.#reach = reach
+  }
+
+  /** Release the old owner's reader before attaching to a new generation. */
+  readPeer(scope: PeerScope): () => void {
+    this.#readers.set(scope.runtimeId, scope)
+    this.session.refresh(scope.runtimeId)
+    return () => {
+      if (this.#readers.get(scope.runtimeId) !== scope) return
+      this.#readers.delete(scope.runtimeId)
+      this.session.refresh(scope.runtimeId)
+    }
   }
 
   /**
@@ -267,6 +291,7 @@ export class Gateway {
   close(): void {
     this.#ended = true
     this.#current = undefined
+    this.#readers.clear()
     this.session.close()
     clearTimeout(this.#uploadsRest)
     this.#uploads?.close()
@@ -294,8 +319,7 @@ export class Gateway {
 
   #endSignIn(): void {
     if (this.#ended) return
-    this.#ended = true
-    this.#current = undefined
+    this.close()
     for (const listener of this.#signedOut) listener()
   }
 }

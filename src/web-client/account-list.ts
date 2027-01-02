@@ -258,6 +258,7 @@ export class AccountList {
 
   #removed(id: string): void {
     if (this.#stopped) return
+    this.#gateway.session.removed(`d-${id}`)
     const devices = new Map(accountListStore.get().devices)
     this.#deviceRead++
     devices.delete(id)
@@ -310,10 +311,7 @@ export class AccountList {
           if (parsed.success && (parsed.data.type === "device-joined" || parsed.data.type === "device-removed")) {
             if (parsed.data.type === "device-joined") heardDeviceJoined(parsed.data.device)
             // A removed device's direct connection ends now, not when its token runs out (`DirectRoutedSession.removed`).
-            else {
-              this.#gateway.session.removed(`d-${parsed.data.deviceId}`)
-              this.#removed(parsed.data.deviceId)
-            }
+            else this.#removed(parsed.data.deviceId)
             void this.refreshDevices().catch((error) => this.#failed({ error }))
             continue
           }

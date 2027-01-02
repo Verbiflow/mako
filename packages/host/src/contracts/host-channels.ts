@@ -238,6 +238,7 @@ export const HOST_CHANNELS = [
   "mako:device-update",
   "mako:diff-comment-write",
   "mako:diff-comments",
+  "mako:direct-peer",
   "mako:direct-routes",
   "mako:direct-routes-reading",
   "mako:direct-tail",

@@ -88,7 +88,7 @@ const ToolStepsEventSchema = z.object({
 const MoveStepEventSchema = z.object({ type: z.enum(["thread-move-step", "thread-return-step"]), move: z.string(), step: z.object({ kind: z.string() }).loose() })
 
 /** One owner's stream as this browser follows it: its conversations, and how many follow each. */
-type Follow = { subscription?: Subscription; conversations: Set<string>; holds: Map<string, number>; stopped: boolean }
+type Follow = { afterUpdate?: () => void; subscription?: Subscription; conversations: Set<string>; holds: Map<string, number>; stopped: boolean }
 const BoardRequestSchema = z.object({ folders: z.array(z.string()).max(64), kind: z.enum(["pulls", "issues"]), why: z.enum(["look", "refresh"]).optional() })
 const BoardPullSchema = z.object({ repository: z.string(), number: z.number() })
 /** A host's board as the browser merges it: its lists, each row passed on as the host wrote it. */
@@ -564,14 +564,19 @@ export class WebConversations {
     return { ...parent, finRoot: root.row }
   }
 
+  /** A later enrollment or a move back to the same device gets a different cache key. */
+  #placement(row: ListedSession): string {
+    return JSON.stringify([this.#deviceId, listedOwner(row).stream, row.thread, row.session, row.generation])
+  }
+
   /** A repeated conversation ID on two devices cannot identify a safe preview. */
   #pageOwner(conversation: string): string | undefined {
     const list = accountListStore.get()
     if (this.#stopped || list.accountId !== this.#account || list.phase === "signed-out") return
     const row = this.#row(conversation)
-    if (!row) return
-    const owner = listedOwner(row).stream
-    if (list.rows.some((other) => other.conversation === conversation && listedOwner(other).stream !== owner)) return
+    if (!row || row.move || row.capture || (row.runsOn.kind === "device" && !list.devices.has(row.runsOn.deviceId))) return
+    const owner = this.#placement(row)
+    if (list.rows.some((other) => other.conversation === conversation && this.#placement(other) !== owner)) return
     return owner
   }
 
@@ -614,6 +619,47 @@ export class WebConversations {
     return "relisted"
   }
 
+  /** A cached listing can paint a page but cannot authorize a connection. Recheck on wake, a gap or a move. */
+  #watchReader({ row, owner, finRoot, machine }: WebSession): (() => void) | undefined {
+    const { thread, session, generation, runsOn, conversation } = row
+    if (runsOn.kind !== "device" || machine || finRoot) return
+    const follow = this.#follows.get(owner.stream)
+    if (!follow) return
+    const { deviceId } = runsOn
+    let release: (() => void) | undefined
+    const update = () => {
+      const list = accountListStore.get()
+      const current = this.#row(conversation)
+      const eligible = list.phase === "live" && list.devices.get(deviceId)?.kind === "desktop" &&
+        !list.quiet.has(deviceId) && current && !current.move && !current.capture && this.#currentRoot(row, current)
+      if (eligible) release ??= this.#gateway.readPeer({ runtimeId: `d-${deviceId}`, thread, session, generation, conversation })
+      else if (release) {
+        release()
+        release = undefined
+      }
+    }
+    // A reader with no owner number has to fetch its snapshot again when its stream moves.
+    // Keep static pages on their first route. Let the first numbered update paint before starting ICE.
+    let stop: (() => void) | undefined
+    let paint: number | undefined
+    const start = () => {
+      follow.afterUpdate = undefined
+      paint = requestAnimationFrame(() => {
+        paint = requestAnimationFrame(() => {
+          update()
+          stop = accountListStore.subscribe(update)
+        })
+      })
+    }
+    follow.afterUpdate = start
+    return () => {
+      if (follow.afterUpdate === start) follow.afterUpdate = undefined
+      if (paint !== undefined) cancelAnimationFrame(paint)
+      stop?.()
+      release?.()
+    }
+  }
+
   /**
    * Opens a Session on screen: listed as a window lists it, its owner's stream followed from now, its snapshot read
    * (the newest page; earlier ones by the page as the person scrolls), and made the active conversation, whose
@@ -628,13 +674,14 @@ export class WebConversations {
     threadsStore.set({ descriptors: webHarnessDescriptors() })
     if (prepared === "keep" && this.#lists(session)) listLive([session.summary])
     const stop = this.#hold(session.owner, conversation)
+    const release = this.#watchReader(session)
     // What this page kept of it paints at once; the read that catches it up says "Syncing…" while it runs.
     acp.activate(personNow(), conversation, false)
     this.#sync(conversation, false)
     // Nothing held (a cold start): the page this browser kept on its last visit draws as soon as it's read from
     // storage, until the owner's answer replaces it.
     const held = acpStore.get().conversations[conversation]
-    const owner = session.owner.stream
+    const owner = this.#placement(session.row)
     let closed = false
     if (!held?.hydrated && !held?.blocks.length && this.#pageOwner(conversation) === owner)
       void keptPage(this.#account, conversation, owner).then((page) => {
@@ -650,6 +697,7 @@ export class WebConversations {
         this.#fins.delete(conversation)
       }
       stop()
+      release?.()
       if (acpStore.get().activeKey === conversation) acp.deactivate(personNow())
     }
   }
@@ -858,6 +906,7 @@ export class WebConversations {
             if (owner.kind === "device") answered(macPlace(owner.deviceId))
             const heard = this.#heard(frame.event.text, follow.conversations, owner)
             readings.heard(heard?.emittedAt, heard?.compact)
+            if (frame.n !== undefined && cursor.numbered) follow.afterUpdate?.()
           }
         } finally {
           hearing?.()

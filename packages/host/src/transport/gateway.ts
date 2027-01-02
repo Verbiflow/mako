@@ -1,5 +1,6 @@
+import { createHash } from "node:crypto"
 import { z } from "zod"
-import { ACTION_PATCH_LIVE_FORM, BASE_PATCH_LIVE_FORM, COMPACT_LIVE_FORM, LIVE_FORM, MAX_EVENT_BYTES, ROSTER_LIVE_FORM, WHOLE_LIVE_FORM, readsLiveForm, serveRuntime, type LiveForm, type Actor, type ConnectionCredential, type Operation, type Reply, type RuntimeLink, type RuntimeOptions, type ServedRuntime } from "@mako/protocol"
+import { ACTION_PATCH_LIVE_FORM, BASE_PATCH_LIVE_FORM, COMPACT_LIVE_FORM, LIVE_FORM, MAX_EVENT_BYTES, ROSTER_LIVE_FORM, WHOLE_LIVE_FORM, readsLiveForm, problem, serveRuntime, type LiveForm, type Actor, type ConnectionCredential, type Operation, type Reply, type RuntimeLink, type RuntimeOptions, type ServedRuntime } from "@mako/protocol"
 import { fromHostOperation, hostFailure, hostSuccess } from "../contracts/host-operations.js"
 import { runtimeEventRouting, runtimeFailure } from "../contracts/runtime.js"
 import { encodeRuntimeEvent, payloadFor, runtimeEventLine, type RuntimeEvent, type RuntimeEventChannel } from "../contracts/runtime-value.js"
@@ -40,7 +41,23 @@ export type GatewayHostOptions = {
 }
 
 /** A carried operation's run: its answer, and when it settled. */
-type CarriedRun = { reply: Promise<Reply>; settledAt?: number }
+type CarriedRun = { identity: string; reply: Promise<Reply>; current?: () => boolean; settledAt?: number }
+
+/** Retry metadata changes between routes. The caller, destination, operation and bytes must stay the same. */
+function carriedIdentity(operation: Operation): string {
+  const { actor, target, op, input } = operation
+  const destination = target.kind === "runtime" ? target.runtimeId : target.threadId
+  return createHash("sha256").update(JSON.stringify([gatewayClientId(actor), target.kind, destination, op])).update(input.text).digest("hex")
+}
+
+function sameRun(kept: CarriedRun, operation: Operation): Promise<Reply> {
+  // Never run a second operation or disclose the first answer on a collision or after a grant ends.
+  const refused = (): Reply => ({ v: operation.v, id: operation.id, ok: false,
+    problem: problem("forbidden", "This operation belongs to another request or an expired grant", operation.correlationId, "unknown", { status: 403 }) })
+  if (kept.identity !== carriedIdentity(operation)) return Promise.resolve(refused())
+  const current = kept.current
+  return current ? kept.reply.then(reply => current() ? reply : refused()) : kept.reply
+}
 
 /**
  * The operations a woken cloud machine's Thread handed its host through the machine's agent before its link to the
@@ -58,11 +75,11 @@ export class CarriedOperations {
   }
 
   /** Runs a carried operation, or joins the run of one with its id already under way or settled. */
-  run(operation: Operation, handle: (operation: Operation) => Promise<Reply>): Promise<Reply> {
+  run(operation: Operation, handle: (operation: Operation) => Promise<Reply>, current?: () => boolean): Promise<Reply> {
     this.#forgetOld()
     const kept = this.#kept.get(operation.id)
-    if (kept) return kept.reply
-    const entry: CarriedRun = { reply: handle(operation) }
+    if (kept) return sameRun(kept, operation)
+    const entry: CarriedRun = { identity: carriedIdentity(operation), reply: handle(operation), current }
     this.#kept.set(operation.id, entry)
     void entry.reply.finally(() => (entry.settledAt = this.#now()))
     return entry.reply
@@ -71,7 +88,8 @@ export class CarriedOperations {
   /** The link's delivery of an operation: the carried run's answer when one ran or runs, else undefined. */
   joined(operation: Operation): Promise<Reply> | undefined {
     this.#forgetOld()
-    return this.#kept.get(operation.id)?.reply
+    const kept = this.#kept.get(operation.id)
+    return kept && sameRun(kept, operation)
   }
 
   #forgetOld(): void {

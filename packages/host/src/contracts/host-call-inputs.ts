@@ -3048,6 +3048,22 @@ const inputs = {
         z.object({ folder: z.string() }),
       ]),
     ]),
+  "mako:direct-peer": () =>
+    z.tuple([
+      z.object({
+        scope: z.object({
+          runtimeId: z.string(),
+          thread: z.string(),
+          session: z.string(),
+          conversation: z.string(),
+          generation: z.number(),
+        }),
+        offer: z.string(),
+      }),
+      z.string(),
+      z.string(),
+      z.number(),
+    ]),
   "mako:direct-routes": () => z.tuple([]),
   "mako:direct-routes-reading": () => z.tuple([]),
   "mako:direct-tail": () =>
@@ -6935,6 +6951,7 @@ const domains = /* @__PURE__ */ new Map<HostChannel, HostMethodDomain>([
   ["mako:device-update", "application"],
   ["mako:diff-comment-write", "git"],
   ["mako:diff-comments", "git"],
+  ["mako:direct-peer", "usage"],
   ["mako:direct-routes", "usage"],
   ["mako:direct-routes-reading", "usage"],
   ["mako:direct-tail", "usage"],

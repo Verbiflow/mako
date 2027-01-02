@@ -121,7 +121,7 @@ the same network.
 
 A client asks the device itself, through the gateway, with the passive host
 call `mako:direct-routes` (`contracts/direct-routes.ts`). The answer
-(`DirectRoutesSchema`, `@mako/protocol/direct-routes`) lists routes of two kinds:
+(`DirectRoutesSchema`, `@mako/protocol/direct-routes`) lists WebSocket routes of two kinds:
 
 - **`lan`**: `wss://<private IPv4>:<port>`, with the device's own self-signed
   certificate.
@@ -133,7 +133,7 @@ Nothing on the local network can hand a client another route, or another
 certificate to trust. A build from before direct routes refuses the call, and
 the client stays on the gateway. It asks again after `DIRECT_RELEARN_MS`.
 
-## Security
+## WebSocket security
 
 A direct listener asks for the same things the gateway does, and nothing more
 is open on it:
@@ -240,12 +240,56 @@ A browser can't take the LAN route, for three reasons:
   person before a public page reaches a private address. That would be a
   prompt for every device, on a route that can't open anyway.
 
-The web client considers only `tailnet` routes (`usable` in
+The web client considers only `tailnet` WebSocket routes (`usable` in
 `src/web-client/gateway.ts`). The page's Content Security Policy must allow
 the WebSocket destination. A `connect-src 'self'` rule blocks a cross-origin
 tailnet socket even when the browser trusts its certificate.
 The browser may also require local network access. If either policy blocks the
 connection, the client stays on the gateway.
+
+## Browser reading over WebRTC
+
+The prototype uses the same `directRoutedSession` and `DirectServer` for an
+ordered, reliable data channel. A host advertises `peer: true` only when it
+has a WebRTC implementation and an authority that checks a paired browser's
+reading permission. Installed hosts supply neither. The prototype runs in
+isolation until browser pairing, packaged support and security review are
+complete.
+
+A browser opens its first page on the gateway. Once a numbered update has
+painted, it can resume the stream on a faster route without fetching a second
+snapshot. A static page starts no negotiation. An active reader needs the
+live account listing to still name the same desktop, Thread, Session,
+conversation and generation. A cached list can supply a preview only.
+Saved pages are keyed by account, browser enrollment and placement, so a
+later generation on the same desktop cannot read the old preview.
+
+The browser sends a candidate-free offer in an authenticated POST to
+`/v1/runtimes/:runtimeId/direct-peer`. Only the gateway calls
+`mako:direct-peer` on that account's connected runtime. Signaling stays
+in memory, outside the durable operation queue and reply cache. An existing direct connection cannot signal a peer.
+The host checks the caller and an explicit grant before opening ICE. Only
+UDP host candidates on allowed interfaces go back. No STUN or TURN service
+is configured. WebRTC authenticates the DTLS fingerprints exchanged over
+the trusted gateway. No browser bearer token crosses the channel. This
+still trusts the signaling service, so it supplies no independent proof
+against a compromised gateway.
+
+The grant covers one stream and its live state, snapshot and earlier page
+reads. An operation has to match on both sides. A write, file, video,
+Fin path, port, screen or unrelated conversation cannot use this reader.
+Each text frame crosses as ordered binary pieces up to 16 KiB including
+a final-piece byte. Overruns or invalid frames close the connection.
+The grant ends on revocation, or at the earlier of its expiry and one
+minute. Reconnection requires fresh authorization. A change of account
+or owner stops delivery even for an in-flight reply. The gateway stays
+available while probing and after a drop. An operation already sent never
+moves with the stream.
+
+The addition needs no link version change. Discovery is additive, older
+readers ignore the optional capability, older devices never advertise it,
+and the gateway already carries opaque host calls. Only two peers that
+both opt in exchange the new data channel framing.
 
 ## The tailnet route
 
@@ -593,7 +637,8 @@ they're in no telemetry, and no host call returns them.
   - a removed device cut off at once on both sides, and its still-good token
     refused;
   - repeats staying on the gateway;
-  - the browser's tailnet-only rule;
+  - the browser's WebSocket destination rule, scoped data channel grants,
+    split frames, account switches, owner moves and revocation;
   - Tailscale's status and Serve parsing.
 - `scripts/test-route-counts.ts` covers time on each route through sleep and quiet
   devices, bytes by kind, restarts, the days kept and that no content is held.
