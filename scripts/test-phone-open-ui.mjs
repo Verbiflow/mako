@@ -487,6 +487,12 @@ async function checkOpen() {
       }
       console.log(`Opening ${where}: newest painted ${said.join(", ")}; no frame with an empty body`)
     }
+    await navigate(window, `${new URL("scripts/phone-apex.html", process.env.MAKO_OPEN_URL).href}?app=apex&apex=new&open=${APEX_THREAD}&fincount=2`)
+    await until("document.querySelector('[data-shiver] [data-stop-all]') && document.querySelector('[data-phone-digest] > button')", "two working Fins without questions")
+    assert.equal(await evaluate("document.querySelector('[data-phone-digest] > button').innerText.trim()"), "Overview", "the header already counts every Fin")
+    assert.equal(await evaluate("document.querySelectorAll('[data-stop-all]').length"), 1, "one bulk stop control")
+    await capture("apex-progress-only.png")
+
     // The roster cycles through seven states, including one question for the person.
     await navigate(window, `${new URL("scripts/phone-apex.html", process.env.MAKO_OPEN_URL).href}?app=apex&open=${APEX_THREAD}&fincount=84`)
     await until("document.querySelector('[data-phone-digest] > button')?.innerText.includes('12 need you')", "twelve pending questions")

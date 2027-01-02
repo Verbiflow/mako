@@ -541,7 +541,7 @@ function ShiverCardBody({
                 ) : row.kind === "heading" ? (
                   <h4
                     data-shiver-needs={row.group === "needs" || undefined}
-                    className={cn("flex items-center gap-1.5 px-1.5 pb-1 text-label text-faint", compact && row.group === "needs" && "sr-only")}
+                    className={cn("flex items-center gap-1.5 px-1.5 pb-1 text-label text-faint", compact && (row.group === "needs" || row.count === counts.total) && "sr-only")}
                   >
                     <span
                       className={

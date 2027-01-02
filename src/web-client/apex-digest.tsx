@@ -53,8 +53,9 @@ export function PhoneApexDigest({ thread, session, onOpenFin, compact = false, c
   const planCount = list.length ? `${list.length} ${PLAN_NEEDS_HEADING.toLowerCase()}` : undefined
   const news = digest.new.length ? `${digest.new.length} new` : undefined
   const progress = digest.progress.length ? `${digest.progress.length} in progress` : undefined
+  // The phone header already counts all Fins. A progress count adds information only for a subset.
   const rest = compact
-    ? planCount ?? (finCount ? undefined : news ?? progress)
+    ? planCount ?? (finCount ? undefined : news ?? (digest.progress.length === fins.length ? undefined : progress))
     : [planCount, news, progress, lastKnown && fins.length ? finsWord(fins.length) : undefined].filter(Boolean).join(" · ")
   const check = (item: DigestItem) => {
     if (!deviceId || !plan) return
