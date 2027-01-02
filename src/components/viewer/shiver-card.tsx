@@ -186,15 +186,15 @@ const STAGES = {
   changed: "Head changed", unknown: "Status unknown", closed: "Closed", merged: "Merged",
 } satisfies Record<DeliveryPull["stage"], string>
 
-function stageIcon(stage: DeliveryPull["stage"]) {
+function StageIcon({ stage }: { stage: DeliveryPull["stage"] }) {
   switch (stage) {
-    case "draft": return CircleDashedIcon
-    case "checks": case "waiting": return ClockIcon
-    case "failed": case "changes": case "changed": return CircleAlertIcon
-    case "queued": case "requested": return GitMergeIcon
-    case "returned": return Undo2Icon
-    case "review": return MessageSquareIcon
-    default: return GitPullRequestIcon
+    case "draft": return <CircleDashedIcon aria-hidden className="size-3.5" />
+    case "checks": case "waiting": return <ClockIcon aria-hidden className="size-3.5" />
+    case "failed": case "changes": case "changed": return <CircleAlertIcon aria-hidden className="size-3.5" />
+    case "queued": case "requested": return <GitMergeIcon aria-hidden className="size-3.5" />
+    case "returned": return <Undo2Icon aria-hidden className="size-3.5" />
+    case "review": return <MessageSquareIcon aria-hidden className="size-3.5" />
+    default: return <GitPullRequestIcon aria-hidden className="size-3.5" />
   }
 }
 
@@ -206,12 +206,11 @@ function stageLabel(pull: DeliveryPull) {
 }
 
 function PullLink({ pull }: { pull: DeliveryPull }) {
-  const Icon = stageIcon(pull.stage)
   const label = `${pull.repository}#${pull.number} · ${STAGES[pull.stage]}${pull.at === undefined ? "" : ` · ${observedTime.format(pull.at)}`}`
   return (
     <a href={`https://github.com/${pull.repository}/pull/${pull.number}`} target="_blank" rel="noreferrer noopener"
       title={label} aria-label={label} className="flex min-h-8 shrink-0 items-center gap-1 px-1.5 text-label text-muted-foreground hover:text-foreground hover:underline pointer-coarse:min-h-11">
-      <Icon aria-hidden className="size-3.5" />#{pull.number}
+      <StageIcon stage={pull.stage} />#{pull.number}
     </a>
   )
 }
@@ -229,19 +228,23 @@ function deliveryLine(delivery: FinDelivery) {
   return [first && stageLabel(first), delivery.actions ? delivery.actions === 1 ? "Open handoff" : `${delivery.actions} open handoffs` : ""].filter(Boolean).join(" · ")
 }
 
-function DeliveryLinks({ delivery, detail = false }: { delivery: FinDelivery; detail?: boolean }) {
+function DeliveryLinks({ delivery, detail = false, compact }: { delivery: FinDelivery; detail?: boolean; compact?: boolean }) {
   const [expanded, setExpanded] = useState(false)
   const [first, ...rest] = delivery.pulls
+  const more = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    if (expanded) more.current?.scrollIntoView({ block: "nearest" })
+  }, [expanded])
   return (
-    <div className={cn("flex shrink-0 flex-col items-end text-label text-muted-foreground", !detail && "max-w-[60%]")}>
-      <div className="flex max-w-full items-center">
+    <div className={compact ? "contents" : "flex shrink-0 flex-col items-end text-label text-muted-foreground"}>
+      <div className="flex max-w-full items-center text-label text-muted-foreground">
         {detail && deliveryLine(delivery)}
         {first && <PullLink pull={first} />}
         {rest.length > 0 && <button type="button" aria-expanded={expanded} aria-label="More pull requests" onClick={() => setExpanded(!expanded)}
           className="pressable min-h-8 min-w-8 hover:text-foreground pointer-coarse:min-h-11 pointer-coarse:min-w-11">+{rest.length}</button>}
       </div>
-      {expanded && rest.map(pull => (
-        <div key={`${pull.repository}#${pull.number}`} className="flex max-w-full items-center">
+      {expanded && rest.map((pull, index) => (
+        <div ref={index === 0 ? more : undefined} key={`${pull.repository}#${pull.number}`} className="flex w-full items-center justify-end text-label text-muted-foreground">
           {stageLabel(pull)}<PullLink pull={pull} />
         </div>
       ))}
@@ -356,8 +359,8 @@ export const ShiverLineRow = memo(function ShiverLineRow({
     </button>
   )
   const cancel = landing ? <LandCancel agent={agent} conversation={lands} touch={compact} /> : null
-  const links = delivery?.pulls.length ? <DeliveryLinks delivery={delivery} /> : null
-  if (!acts) return cancel || links ? <div className="flex items-center"><div className="min-w-0 flex-1">{row}</div>{links}{cancel}</div> : row
+  const links = delivery?.pulls.length ? <DeliveryLinks delivery={delivery} compact={compact} /> : null
+  if (!acts) return cancel || links ? <div className="flex flex-wrap items-center"><div className="min-w-0 flex-1">{row}</div>{links}{cancel}</div> : row
   // Opening it is the row; writing to it or stopping it stands inside the row's fill at its end, over its time, under
   // the pointer or focus, and always, in its line, for a quiet Fin.
   return (
@@ -490,7 +493,7 @@ function ShiverCardBody({
       <header
         className="flex flex-wrap items-center gap-2.5 px-1.5 py-2"
       >
-        <LiveMark state="idle" className="live-mark-still" cut="var(--surface)" />
+        {!(compact && jump) && <LiveMark state="idle" className="live-mark-still" cut="var(--surface)" />}
         <span data-fin-counts={rollupLabel(counts)} className="shrink-0 text-ui font-medium whitespace-nowrap text-foreground">
           {finsWord(counts.total)}
         </span>
@@ -516,7 +519,7 @@ function ShiverCardBody({
             className={cn("pressable flex shrink-0 items-center gap-1.5 px-2 text-label text-faint hover:bg-fill-hover hover:text-foreground", "h-7", ASK_TOUCH)}
           >
             <SquareIcon className="size-2.5 fill-current" aria-hidden />
-            Stop all
+            <span className={compact && jump ? "sr-only" : undefined}>Stop all</span>
           </button>
         ) : null}
       </header>

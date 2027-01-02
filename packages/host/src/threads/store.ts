@@ -299,6 +299,7 @@ export interface SessionPublication {
 const PENDING_FIN = "pending-fin"
 /** The account a journal was written for: none, an account, or a Fin's still being vouched for (`PENDING_FIN`). */
 const JournalOwnerRowSchema = z.lazy(() => z.object({ owner: z.string().nullable() }))
+const FinDeliveryRowSchema = z.lazy(() => z.object({ child: z.string(), record: z.string() }))
 const HandoffRowSchema = z.lazy(() => z.object({ handoff: z.string() }))
 /** An arrival this store recorded (`recordArrival`): where it sits in `moves`, and the handoff it took. */
 const ArrivalRowSchema = z.lazy(() => z.object({ at: z.number().int(), id: z.string(), handoff: z.string().nullable() }))
@@ -2027,7 +2028,7 @@ export class ThreadStore {
     if (!this.reader || this.sql("SELECT 1 FROM sqlite_master WHERE type='table' AND name='fin_delivery_pulls'").get()) {
       const rows = this.sql(`SELECT child, record FROM fin_delivery_pulls WHERE parent = ?${child ? " AND child = ?" : ""} ORDER BY rowid DESC`).all(...args)
       for (const row of rows) {
-        const { child: id, record } = z.object({ child: z.string(), record: z.string() }).parse(row)
+        const { child: id, record } = FinDeliveryRowSchema.parse(row)
         group(id).pulls.push(PullObservationSchema.parse(JSON.parse(record)))
       }
     }
