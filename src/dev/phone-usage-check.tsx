@@ -9,7 +9,7 @@ import "../web-client/style.css"
 /**
  * The phone's Settings › Usage screen (`UsageFrame` around `UsageScreen`) from what the account holds with every Mac asleep: two places' digests,
  * with recent device observations and an older machine digest whose spend remains.
- * `?theme=light` the light theme, `?mode=none` an account nothing has reported to, `?mode=fail` a read that failed.
+ * `?theme=light` the light theme, `?mode=spend` spend without login reports, `?mode=none` an account nothing has reported to, `?mode=fail` a read that failed.
  */
 
 const search = new URLSearchParams(location.search)
@@ -21,7 +21,7 @@ const read: UsageRead = mode === "fail"
   ? { kind: "failed", why: "The account couldn't be reached." }
   : mode === "none"
     ? { kind: "read", answer: { places: [] }, at: now, access }
-    : { kind: "read", answer: phoneUsageAnswer(now), at: now, access }
+    : { kind: "read", answer: phoneUsageAnswer(now, mode === "spend"), at: now, access }
 
 createRoot(document.getElementById("root")!).render(
   <TooltipProvider>

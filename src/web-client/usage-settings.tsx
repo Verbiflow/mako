@@ -176,14 +176,14 @@ export function UsageScreen({ read, access }: { read: UsageRead; access?: symbol
   const limits = reportedLimits(read.access ? { answer: read.answer, access: read.access } : undefined, access, now)
   return (
     <>
-      <PlanLimits limits={limits} now={now} />
+      <PlanLimits limits={limits} now={now} empty={!read.answer.places.length} />
       <Spend answer={read.answer} now={read.at} span={span} onSpan={setSpan} />
     </>
   )
 }
 
 /** A display label cannot establish that reports from different places belong to one login. */
-function PlanLimits({ limits, now }: { limits: ReportedLimit[]; now: number }) {
+function PlanLimits({ limits, now, empty }: { limits: ReportedLimit[]; now: number; empty: boolean }) {
   const harnesses = useMemo(() => {
     const by = new Map<string, ReportedLimit[]>()
     for (const reading of limits) {
@@ -197,14 +197,17 @@ function PlanLimits({ limits, now }: { limits: ReportedLimit[]; now: number }) {
   if (!harnesses.length)
     return (
       <Group title="Plan limits">
-        <Row label="No recent plan limits" detail="Limits appear when a computer reports them." />
+        <Row
+          label={empty ? "No recent plan limits" : "Plan limits unavailable here"}
+          detail="To check a login’s limits, open Settings › Usage on a computer signed in to that agent account."
+        />
       </Group>
     )
   return (
     <section className="flex flex-col gap-5" aria-labelledby="phone-usage-limits" data-phone-usage-limits>
       <h2 id="phone-usage-limits" className="text-label font-medium text-faint">Plan limits</h2>
       {harnesses.map(([key, readings]) => <HarnessLimits key={key} harness={readings[0]!.harness} readings={readings} now={now} />)}
-      <p className="-mt-2 text-label text-faint">Each computer reports its own readings.</p>
+      <p className="-mt-2 text-label text-faint">Reports are grouped by computer. Check individual logins in Settings › Usage on the computer that uses them.</p>
     </section>
   )
 }

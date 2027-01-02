@@ -149,7 +149,11 @@ read the account digest even when every desktop is asleep. Each place has
 its own pool per harness (`PoolMeter form="phone"`). A report names the
 place and gives the age of its provider reading. Labels identify neither a
 unique login across devices nor a login in the browser’s account picker.
-Spend over 24 hours, 7 or 30 days uses the desk's chart of the digests' hours
+Older computers can supply these unbound reports. New computers send
+login readings only for an existing shared sign-in. A browser has no local
+import to verify that login. When no recent report can be shown, the page
+points to Settings › Usage on a computer using the login. It makes no claim
+about the sign-in state. Spend over 24 hours, 7 or 30 days uses the desk's chart of the digests' hours
 (`placePeriods`), and a row a place (`placeTotals`). Under a finger it's a
 screen of its own (`UsagePage`, `settings/usage`), titled Usage and opened
 from Settings' Usage row or a `mako:settings` asking for usage, so it has the

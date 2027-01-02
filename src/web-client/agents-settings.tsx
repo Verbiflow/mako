@@ -71,7 +71,7 @@ function MacAgents({ mac }: { mac: Mac }) {
           ))}
         </div>
       )}
-      <p className="text-label text-faint">Keys and new accounts are added on {mac.name}, in its Settings › Accounts. Plans and spend are in Usage.</p>
+      <p className="text-label text-faint">On {mac.name}, add keys and logins in Settings › Accounts and check plan limits in Settings › Usage.</p>
     </section>
   )
 }
