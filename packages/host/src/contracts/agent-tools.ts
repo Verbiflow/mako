@@ -222,7 +222,7 @@ export interface AgentStrip {
   title?: string
   toolUses?: number
   /** Its last report, as one line; `unfinished` when its turn ended without a result (`Report.unfinished`). */
-  report?: { status: ReportStatus; unfinished?: true; line: string; at: number }
+  report?: { status: ReportStatus; unfinished?: true; line: string; at: number; id?: string }
   /** Outstanding explicit report questions, independently of its latest activity. */
   pendingQuestions?: number
   pendingActions?: number

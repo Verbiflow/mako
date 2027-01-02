@@ -124,6 +124,13 @@ exit 2
   assert.ok(waited.reports?.length >= 1, `a report came within the wait: ${JSON.stringify(waited)}`)
   const listed = await agents(session, "list")
   assert.equal(listed.children.length, 2)
+  const baseline = await agents(session, "list", "--tree", "--ended")
+  assert.ok(baseline.mark)
+  const delta = await agents(session, "list", "--tree", "--ended", "--since", baseline.mark)
+  assert.equal(delta.children.length + delta.unchanged, 2)
+  assert.ok(delta.mark && delta.mark !== baseline.mark)
+  const fresh = await agents(session, "list", "--tree", "--ended", "--since", "prior-host:1")
+  assert.equal(fresh.children.length, 2)
   const read = await agents(session, "read", started.child)
   assert.ok(read.text.length > 0, "its transcript reads back")
 

@@ -7,7 +7,7 @@ export interface ChangeFacts {
   unconfirmed?: string
   /** A host-owned wait is a change of standing, even while both readings are logically working. */
   awaiting?: string
-  report?: { status: ReportStatus; at: number }
+  report?: { status: ReportStatus; at: number; id?: string }
   pulls?: readonly FinPullRequest[]
   questions?: number
   actions?: number
@@ -41,7 +41,7 @@ function changePrint(facts: ChangeFacts): string {
     standing(facts.state),
     facts.unconfirmed ?? null,
     facts.awaiting ?? null,
-    facts.report ? [facts.report.status, facts.report.at] : null,
+    facts.report ? [facts.report.status, facts.report.at, facts.report.id] : null,
     (facts.pulls ?? []).map((pull) => [pull.repository ?? "", pull.number, pull.state]),
     facts.questions ?? 0,
     facts.actions ?? 0,

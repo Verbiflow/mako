@@ -851,6 +851,26 @@ On the next real need to check children, tree or all, pass the last `agents_list
 with the same scope and filters. The host counts unchanged Fins and still lists open decisions.
 Omit `since` for a complete refresh. Shiver, Apex and Thread searches have no change mark.
 
+In a shell, `mako agents list --tree --ended --json` includes older Fins and gives the whole
+answer in one call. On the next event, use the same flags with `--since "$mark"`. A delta can
+include `report.id` for an exact read even when two reports share a timestamp. Older hosts can
+omit it. A host restart gives a full refresh. This is a snapshot, so intervening reports can
+be superseded. Keep the previous mark until processing succeeds.
+
+For example, a script can read the changed rows and open decisions in one turn. Keep the
+roster rows themselves, including failures and uncertain states. For each direct Fin that needs
+detail, compare the whole read with the previous successful answer for that same request.
+
+```sh
+rows=$(mako agents list --tree --ended --since "$mark" --json) || { printf '%s\n' "$rows" >&2; exit 1; }
+printf '%s\n' "$rows" | jq -c '.children[]'
+current=$(mako agents read "$child" --report "$report" --json) || { printf '%s\n' "$current" >&2; exit 1; }
+if [ "$current" != "$previous" ]; then printf '%s\n' "$current"; fi
+```
+
+Matching report IDs alone cannot establish that ownership, questions, targets or settlement
+are unchanged. Check all pending pages and keep custody reads separate. A read never settles work.
+
 To find a sibling without reading every report, use `scope: shiver` with `query`. A query matches
 part of a name or displayed topic regardless of case. Use `fin:billing` for the exact name.
 Only matching siblings count toward the usual fold. Use `ended: true` to include older matches.
