@@ -7,7 +7,7 @@ export function AutomationRows({ start, count, children }: { start: number; coun
   useLayoutEffect(() => {
     const page = ref.current!
     if (!mounted) {
-      page.style.height = height.current?.count === count ? `${height.current.pixels}px` : `${count * 2.5}rem`
+      page.style.height = height.current?.count === count ? `${height.current.pixels}px` : `${count * 3.5}rem`
       return
     }
     page.style.height = ""

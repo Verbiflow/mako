@@ -1,0 +1,13 @@
+/* The stage is hidden while a standalone page is open. Let the same painting show
+   through its loading and reading surfaces. Keep the solid utility everywhere else. */
+@media (prefers-reduced-transparency: no-preference) and (forced-colors: none) {
+  [data-window-shell]:has(> [data-scene][data-material="glass"]) :is([data-inbox], [data-automations], [data-pulls-page]) {
+    background-color: var(--scene-panel, var(--surface));
+    backdrop-filter: blur(4px);
+    --faint: var(--muted-foreground);
+    & .text-attention { color: color-mix(in oklab, var(--attention) 72%, var(--foreground)); }
+    & .text-positive { color: color-mix(in oklab, var(--positive) 72%, var(--foreground)); }
+    & .text-negative { color: color-mix(in oklab, var(--negative) 72%, var(--foreground)); }
+    & .text-caution { color: color-mix(in oklab, var(--caution) 72%, var(--foreground)); }
+  }
+}

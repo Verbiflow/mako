@@ -1,3 +1,4 @@
+import { checkPageMaterial } from "./lib/list-page-material.mjs"
 import assert from "node:assert/strict"
 import { spawn } from "node:child_process"
 import { mkdirSync } from "node:fs"
@@ -118,7 +119,7 @@ async function checkWindow() {
   const open = async (url) => {
     await navigate(window, url)
     await until(`document.querySelector('[data-rail-top-row="automations"]') !== null`, "the rail")
-    await evaluate(`import('/src/state/prefs.ts').then(({prefsStore}) => prefsStore.set({railWidth: 264, theme: 'dark'}))`)
+    await evaluate(`import('/src/state/prefs.ts').then(({prefsStore}) => prefsStore.set({railWidth: 264}))`)
     await until(`import('/src/state/automations.ts').then(({ automationsStore }) => automationsStore.get().loaded)`, "automations read")
   }
   const ROW = (id) => `[data-automation-row$="#${id}"]`
@@ -173,14 +174,19 @@ async function checkWindow() {
   const attention = await evaluate(`document.querySelectorAll('[data-automations-group="needs"] [data-list-row]').length`)
   assert.equal(await text('[data-list-view="needs"] span'), String(attention), "the chip counts every decision")
   // Grouped by what each needs: Needs you (a proposal, a pause, a failure, a refused registration), Up next by its next
-  // run, then what's off or paused; one line each, the project a cell of its own.
+  // run, then what's off or paused; each with a trigger, preferred device and result.
   const groups = await evaluate(`[...document.querySelectorAll('[data-automations-group]')].map((node) => ({ group: node.dataset.automationsGroup, rows: [...node.querySelectorAll('[data-automation-row]')].map((row) => row.dataset.automationRow.split('#')[1]) }))`)
   assert.deepEqual(groups.map((group) => group.group), ["yours", "needs", "next", "paused", "elsewhere", "templates"], `the groups: ${jsString(groups)}`)
   assert.equal(groups.reduce((sum, group) => sum + group.rows.length, 0), 14, `every automation once: ${jsString(groups)}`)
   assert.deepEqual(groups[0].rows, ["loose-ends", "agent-friction"], "the person's own first, above every project's")
   assert.ok(["nightly-ci-triage", "weekly-deps", "slack-questions"].every((id) => groups[1].rows.includes(id)), `what needs you: ${jsString(groups[1])}`)
   const heights = await evaluate(`[...document.querySelectorAll('[data-automations-group="next"] [data-automation-row]')].map((row) => Math.round(row.getBoundingClientRect().height))`)
-  assert.ok(heights.length > 0 && heights.every((height) => height === 40), `Up next rows are one 40px line: ${heights}`)
+  assert.ok(heights.length > 0 && heights.every((height) => height >= 56 && height <= 64), `Up next rows fit two lines: ${heights}`)
+  assert.ok(await evaluate(`[...document.querySelectorAll('[data-automation-row]')].every(row =>
+    ["when", "device", "next", "last"].every(key => {
+      const cell = row.querySelector("[data-automation-" + key + "]")
+      return cell?.offsetWidth && cell.innerText.trim() && cell.innerText !== "—"
+    }))`), "every automation names its trigger, device, next state and result")
   const soonest = await evaluate(`[...document.querySelectorAll('[data-automations-group="next"] [data-automation-row]')].map((row) => row.querySelector('[data-automation-next]').title)`)
   console.log("UP NEXT", jsString(soonest))
   const standings = await evaluate(`[...new Set([...document.querySelectorAll('[data-automation-standing]')].map((node) => node.dataset.automationStanding))].sort()`)
@@ -192,7 +198,8 @@ async function checkWindow() {
   assert.equal((await when("release-notes")).text, "On release")
   assert.match((await when("release-notes")).title, /When a release is published in Verbiflow\/mako/)
   assert.equal(await evaluate(`document.querySelector('[data-automation-key$="#nightly-ci-triage"] [data-automation-last="fired"]')?.innerText`), "Running")
-  assert.match(await text(`[data-automation-key$="#weekly-deps"] [data-automation-fix]`), /Paused after 3 failed runs[\s\S]*Turn on/, "a pause says why, with Turn on")
+  assert.match(await text(`[data-automation-key$="#weekly-deps"] [data-automation-fix]`), /3 failed runs in a row[\s\S]*Turn on/, "a pause says why, with Turn on")
+  assert.match(await text('[data-automation-key$="#broken-links"] [data-automation-fix]'), /Definition changed since approval[\s\S]*Review/)
   // What waits on the cloud resolves by itself: its tip, never a line.
   assert.match((await when("check-failed-fix")).title, /waits for the cloud account to register it/)
   assert.equal(await evaluate(`document.querySelector('[data-automation-key$="#check-failed-fix"] [data-automation-fix]')`), null)
@@ -202,6 +209,7 @@ async function checkWindow() {
   assert.equal(await evaluate(`document.querySelectorAll('[data-automation-proposed="pr-review-digest"]').length`), 1, "a proposed new one is a row of its own")
   // A file in the first shape still reads: that's the log's, not a note on the list.
   assert.equal(await evaluate(`document.querySelector('[data-automations-file]')`), null, "no note for a file that reads")
+  await checkPageMaterial(evaluate, until, "[data-automations]")
   await capture("list-all.png")
   console.log("PASS: the rail opens the list: grouped by what each needs, one line each, short schedules, one fix per row")
 
@@ -235,7 +243,26 @@ async function checkWindow() {
   assert.equal(strip.length, 7, "a mark a day")
   assert.ok(["done", "quiet", "missed"].every((kind) => strip.includes(kind)), `done, quiet and missed days: ${strip}`)
   assert.equal(await evaluate(`document.querySelector('[data-automation-page-delete]')`), null, "a shipped default is turned off, not deleted")
+  const settings = "[data-run-settings]"
+  const openSettings = async () => {
+    await click(settings)
+    await until(`document.querySelector('[role=dialog] [data-automation-form]') !== null`, "settings open")
+  }
+  const closeSettings = async () => {
+    await press("Escape")
+    await until(`document.querySelector('[role=dialog] [data-automation-form]') === null`, "settings closed")
+  }
+  assert.ok(await evaluate(`document.querySelector('[aria-label="Runs"]').getBoundingClientRect().top < innerHeight`), "run history starts in view")
+  atSize(window, 760, 840)
+  await until("innerWidth <= 760", "narrow detail")
+  await frames()
+  await capture("loose-narrow.png")
+  assert.ok(await evaluate(`document.querySelector('[data-latest-run]').getBoundingClientRect().top < innerHeight / 2`), "latest result precedes history")
+  atSize(window, 1440, 900)
+  await until("innerWidth >= 1400", "wide detail")
+  await openSettings()
   assert.ok(await text("[data-automation-page-yours]"), "says it's Mako's and what it reads")
+  await closeSettings()
   const labels = await evaluate(`[...document.querySelectorAll('[data-run]')].map((row) => row.querySelector('.font-medium')?.innerText)`)
   assert.deepEqual(labels.slice(0, 4), ["Done", "Quiet", "Nothing to do", "Missed"], `run labels: ${jsString(labels)}`)
   assert.match(await evaluate(`document.querySelector('[data-run-status="missed"] [data-run-line]').className`), /text-caution/, "missed is amber with why")
@@ -264,7 +291,7 @@ async function checkWindow() {
     await until(`document.querySelector('[data-automations="list"]') !== null`, "Escape back to the list")
     await until(`document.activeElement?.matches('[data-automation-row]')`, "focus back on a row")
     await press(key)
-    await until(`document.querySelector('[data-list-view="${filter}"][aria-selected="true"]') !== null`, `${filter} by its key`)
+    await until(`document.querySelector('[data-list-view="${filter}"][aria-pressed="true"]') !== null`, `${filter} by its key`)
     if (filter === "needs") assert.equal(await evaluate(`document.querySelectorAll('[data-automations-group="needs"] [data-list-row]').length`), attention)
     await capture(`list-${filter}.png`)
   }
@@ -360,6 +387,8 @@ async function checkWindow() {
   await until(`document.querySelector('[data-automation-key$="#flaky-tests"] [data-automation-last="completed"]') !== null`, "the run completes live")
   console.log("PASS: arrows, T and R on a row; the run moves live")
 
+  // The Run now toast occupies the top right, where the next page opens Run settings.
+  await clearToasts()
   // 4. One automation's page and its runs.
   await evaluate(`document.querySelector('${ROW("nightly-ci-triage")}').focus()`)
   await press("Enter")
@@ -368,10 +397,10 @@ async function checkWindow() {
   for (const status of ["fired", "completed", "skipped", "failed-to-start"]) assert.ok(runs.includes(status), `a ${status} run: ${runs}`)
   assert.equal(await evaluate(`document.querySelector('[data-run-skips]')?.dataset.runSkips`), "3", "three gate skips in a row fold into one line")
   assert.equal(await text('[data-run-pull]'), "Verbiflow/mako#1042")
-  assert.match(await text('[data-run="' + (await evaluate(`document.querySelectorAll('[data-run]')[0].dataset.run`)) + '"] [data-run-gate-key]'), /11873,11871/)
+  await openSettings()
   assert.equal(await evaluate(`document.querySelectorAll('[data-next-runs] span.tabular').length`), 3, "the next three runs")
-  await clearToasts()
-  await aligned("[data-automation-page] h1", "[data-automation-page] [data-form-section] h3", "[data-automation-page] [data-automation-form]:not([data-form-compared]) [data-form-section] h3", "[data-automation-page] [aria-label=Notebook] h2", "[data-automation-page] [aria-label=Runs] h2")
+  await closeSettings()
+  await aligned("[data-automation-page] h1", "[data-automation-page] [aria-label=Notebook] h2", "[data-automation-page] [aria-label=Runs] h2")
   assert.ok(await evaluate(`document.querySelector('[data-automation-page] [aria-label=Runs]').offsetWidth > 900`), "runs use the wide desk")
   await capture("page-triage.png")
   const linkCount = () => evaluate(`import('/src/lib/bridge.ts').then(async ({ getMako }) => (await getMako().shares()).length)`)
@@ -412,6 +441,7 @@ async function checkWindow() {
   console.log("PASS: account files and results open and compare in place")
   await click('[data-run-details]')
   await until(`document.querySelector('[data-run-gate-context]') !== null`, "the gate's context")
+  assert.match(await text("[data-run-more]"), /11873,11871/, "Details reveals the full gate key")
   assert.match(await text('[data-run-gate-context]'), /"failures": 2/)
   await click('[data-run-skips] button')
   await capture("page-triage-details.png")
@@ -428,8 +458,12 @@ async function checkWindow() {
   console.log("PASS: a run's Thread says 'Run of … · next …' and leads back")
 
   // 5b. Where it runs: the Runs on line under its triggers, its popover anchored to it, and each run's place and why.
-  assert.equal(await text("[data-runs-on-line]"), "Runs on Studio · else another device · else the cloud · else waits up to 12 h")
-  assert.match(await text("[data-runs-on-next]"), /^Next: \w{3} 7:00 on Studio$/)
+  assert.equal(await text("[data-runs-on-line]"), "on Studio")
+  assert.ok(await evaluate(`(() => {
+    const time = document.querySelector("[data-runs-on-next]")
+    const format = new Intl.DateTimeFormat(undefined, { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZoneName: "short" })
+    return time.textContent === "Next " + format.format(new Date(time.dateTime))
+  })()`), "next occurrence uses the viewer's local calendar day and zone")
   assert.match(await text('[data-run="waiting"]'), /Waiting[\s\S]*Waiting for Studio until \d{1,2}:\d{2}/)
   assert.ok(await evaluate(`Boolean(document.querySelector('[data-run="waiting"] [data-run-waiting-here]') && document.querySelector('[data-run="waiting"] [data-run-waiting-cloud]'))`), "a waiting run offers Run here now and Run in the cloud now")
   assert.match(await text("[data-automation-runs]"), /Ran on Ada's MacBook Pro \(Studio was offline\)/)
@@ -443,12 +477,12 @@ async function checkWindow() {
   assert.equal(await evaluate(`document.querySelector('[data-place-choice="device:Studio"]')?.getAttribute('aria-checked')`), "true", "its place, picked")
   await capture("placement-popover.png")
   await click('[data-away-step="cloud"] [role="switch"]')
-  await until(`document.querySelector('[data-runs-on-line]')?.innerText === 'Runs on Studio · else another device · else waits up to 12 h'`, "the cloud step off, saved")
+  await until(`document.querySelector('[data-placement-summary]')?.innerText === 'Runs on Studio · else another device · else waits up to 12 h'`, "the cloud step off, saved")
   await click('[data-place-choice="here"]')
-  await until(`/^Runs on (this Mac|Ada's MacBook Pro) · else another device · else waits up to 12 h$/.test(document.querySelector('[data-runs-on-line]')?.innerText ?? '')`, "this device picked")
+  await until(`/^Runs on (this Mac|Ada's MacBook Pro) · else another device · else waits up to 12 h$/.test(document.querySelector('[data-placement-summary]')?.innerText ?? '')`, "this device picked")
   await click('[data-place-choice="device:Studio"]')
   await click('[data-away-step="cloud"] [role="switch"]')
-  await until(`document.querySelector('[data-runs-on-line]')?.innerText === 'Runs on Studio · else another device · else the cloud · else waits up to 12 h'`, "back as it was")
+  await until(`document.querySelector('[data-placement-summary]')?.innerText === 'Runs on Studio · else another device · else the cloud · else waits up to 12 h'`, "back as it was")
   await click("[data-runs-on-line]")
   await until(`document.querySelector('[data-runs-on-popover]') === null`, "closed from its line")
   await click('[data-run="waiting"] [data-run-waiting-here]')
@@ -472,6 +506,7 @@ async function checkWindow() {
   await click(ROW("weekly-deps"))
   await until(`document.querySelector('[data-automation-page="weekly-deps"] [data-proposal-status="expired"]') !== null`, "an expired proposal")
   assert.match(await text('[data-automation-page-note]'), /Paused after 3 failed runs/)
+  assert.equal(await text("[data-runs-on-next]"), null, "paused schedules have no next occurrence")
   await capture("page-paused-failed.png")
   await press("Escape")
   await click(ROW("check-failed-fix"))
@@ -526,9 +561,9 @@ async function checkWindow() {
   assert.doesNotMatch(await text('[data-automation-proposed="pr-review-digest"] [data-proposal]'), /off until you turn it on/)
   await evaluate(`document.querySelector('[data-automation-proposed="pr-review-digest"] [data-proposal]').scrollIntoView({ block: 'start' })`)
   await capture("create-proposal-dark.png")
-  await evaluate(`import('/src/state/prefs.ts').then(({prefsStore}) => prefsStore.set({theme: 'light'}))`)
+  await checkPageMaterial(evaluate, until, "[data-automations]", "light")
   await capture("create-proposal-light.png")
-  await evaluate(`import('/src/state/prefs.ts').then(({prefsStore}) => prefsStore.set({theme: 'dark'}))`)
+  await checkPageMaterial(evaluate, until, "[data-automations]")
   await click('[data-automation-proposed="pr-review-digest"] [data-proposal-answer="decline"]')
   await until(`document.querySelector('[data-automation-proposed]') === null`, "the declined create leaves")
   assert.equal(await store(`state.projects[0].proposals.find((each) => each.id === 'p-pr-digest').status`), "declined")
@@ -679,8 +714,10 @@ async function checkWindow() {
   await press("s", MOD)
   await until(`document.querySelector('[data-automation-page="morning-standup-notes"]') !== null`, "saved")
   assert.match(await text('[data-automation-page="morning-standup-notes"] h1'), /Standup notes/)
-  assert.match(await text('[data-automation-page] [data-form-trigger="schedule"]'), /On a custom schedule, 0 8 \* \* 2,4 in Europe\/London/)
-  assert.equal(await evaluate(`document.querySelectorAll('[data-automation-page] [data-form-trigger]').length`), 1, "the removed trigger is gone")
+  await openSettings()
+  assert.match(await text('[role=dialog] [data-form-trigger="schedule"]'), /On a custom schedule, 0 8 \* \* 2,4 in Europe\/London/)
+  assert.equal(await evaluate(`document.querySelectorAll('[role=dialog] [data-form-trigger]').length`), 1, "the removed trigger is gone")
+  await closeSettings()
   await press("e")
   await until(`document.querySelector('[data-cron-input]')?.value === '0 8 * * 2,4'`, "the editor reads it back")
   await press("Escape")
@@ -758,10 +795,23 @@ async function checkWindow() {
   await until(`!document.querySelector('[data-automations]') && document.querySelector('.composer-input')?.value === "Make an automation that every morning, summarise yesterday's merged pull requests"`, "a new Thread asking for it")
   console.log("PASS: the empty state asks what should run on its own and starts a Thread with it; templates under it")
 
+  await open(`${base}?mock&app=automations&tidy`)
+  await click('[data-rail-top-row="automations"]')
+  await until(`document.querySelector('${ROW("tidy-finished-work")}') !== null`, "Tidy listed")
+  await click(ROW("tidy-finished-work"))
+  await until(`document.querySelector('[data-automation-page="tidy-finished-work"]') !== null`, "Tidy details")
+  assert.equal(await text("[data-runs-on-next]"), null, "off schedules have no next occurrence")
+  await openSettings()
+  assert.equal(await evaluate("document.querySelectorAll('[data-next-runs]').length"), 0, "off schedules have no upcoming runs")
+  await closeSettings()
+  assert.match(await text("[data-automation-page]"), /Undo reopens the Thread but can’t restore deleted files/)
+
   await open(`${base}?mock&app=automations&tidy=offline&findings`)
   await evaluate(`import('/src/components/inbox/open-inbox.ts').then(({ openInbox }) => openInbox())`)
   const findings = '[data-automation-review="findings"]'
   await until(`document.querySelector('${findings}') && document.querySelector('[data-tidy-review]')`, "both grouped reviews")
+  await clearToasts()
+  await frames()
   await click(findings)
   await until(`document.activeElement?.matches('[role=dialog] h2')`, "read the findings without opening a tooltip")
   assert.equal(await evaluate(`document.querySelectorAll('[role=dialog] li').length`), 3)

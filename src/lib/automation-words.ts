@@ -636,7 +636,8 @@ export function hasSchedule(definition: Pick<AutomationDefinition, "triggers">):
 }
 
 /** The automation's next run from its local state, else from its schedules. */
-interface NextRun {
+export interface NextRun {
+  cron?: string
   at: number
   /** The timezone of the schedule it comes from, which its words are read in. */
   zone: string
@@ -644,10 +645,10 @@ interface NextRun {
 
 export function nextRunOf(view: AutomationView, now = Date.now()): NextRun | undefined {
   if (view.standing === "off" || view.standing === "paused" || view.standing === "unsupported") return undefined
-  const times = view.definition.triggers.flatMap((trigger) => (trigger.kind === "schedule" ? nextRuns(trigger.cron, trigger.timezone, 1, now).map((at) => ({ at, zone: trigger.timezone })) : []))
+  const times = view.definition.triggers.flatMap((trigger) => (trigger.kind === "schedule" ? nextRuns(trigger.cron, trigger.timezone, 1, now).map((at) => ({ at, zone: trigger.timezone, cron: trigger.cron })) : []))
   const soonest = times.sort((a, b) => a.at - b.at)[0]
   const kept = view.local.nextRunAt
-  if (kept && kept > now) return { at: kept, zone: times.find((each) => each.at === kept)?.zone ?? soonest?.zone ?? localZone() }
+  if (kept && kept > now) return times.find(each => each.at === kept) ?? { at: kept, zone: soonest?.zone ?? localZone() }
   return soonest
 }
 
@@ -664,16 +665,17 @@ function zoneParts(at: number, zone: string) {
   return { ...wall, weekday, monthName: ZONE_MONTH[wall.month - 1] ?? "", clock: clock(wall.hour, wall.minute) }
 }
 
+/** Date and offset belong to the occurrence, including the repeated hour when clocks go back. */
+export function runDateTime(at: number, timeZone = localZone()): string {
+  return new Intl.DateTimeFormat(undefined, {
+    timeZone, weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZoneName: "short",
+  }).format(at)
+}
+
 /** A run's time as its schedule says it, in the schedule's timezone: "Mon 23 Nov, 7:00". */
 export function zoneDate(at: number, zone: string): string {
   const parts = zoneParts(at, zone)
   return `${parts.weekday} ${parts.day} ${parts.monthName}, ${parts.clock}`
-}
-
-/** A run's time in a few words, in its schedule's timezone: "Mon 9:00". */
-export function zoneWeekdayClock(at: number, zone: string): string {
-  const parts = zoneParts(at, zone)
-  return `${parts.weekday} ${parts.clock}`
 }
 
 /** The same moment on this Mac's clock, when it reads differently there: "11:00 PM Sun your time"; else undefined. */

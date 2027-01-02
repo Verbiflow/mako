@@ -1,3 +1,4 @@
+import { checkPageMaterial } from "./lib/list-page-material.mjs"
 import assert from "node:assert/strict"
 import { spawn } from "node:child_process"
 import { writeFile } from "node:fs/promises"
@@ -175,7 +176,9 @@ async function check() {
   assert.equal(await evaluate("delete navigator.clipboard; window.copied"), chosen.join("\n"), "links in page order")
   await evaluate("document.querySelector('[data-pulls-page] [data-pull=\"acme/api#412\"]').click(); true")
   await until("document.querySelector('[data-board-preview]')?.dataset.boardPreview === 'acme/api#412'", "the preview")
+  assert.ok(await evaluate(`document.querySelector('[data-pulls-page] [data-pull-author]')?.innerText && document.querySelector('[data-board-preview]').innerText.includes("Open diff")`), "the page identifies authors and offers the diff")
   await until("/lint/.test(document.querySelector('[data-board-preview]').innerText) && /Retries now back off/.test(document.querySelector('[data-board-preview]').innerText)", "the preview's checks and description")
+  assert.ok(await evaluate("Boolean(document.querySelector('[data-board-preview] details[open]'))"), "failed checks are expanded")
   await key("Enter")
   await until("[...document.querySelectorAll('[role=tab]')].some((tab) => /api#412/.test(tab.textContent))", "the pull request's tab")
   await click('[data-rail-top-row="pulls"]')
@@ -212,29 +215,27 @@ async function check() {
     for (const theme of ["light", "dark"]) {
       nativeTheme.themeSource = theme
       await navigate(window, `${base}/?mock`).catch((error) => { if (!/ERR_ABORTED|ERR_FAILED/.test(String(error))) throw error })
-      // The desk paints the account's theme (dark in the mock); a shot paints the one it's of.
-      // The mock's own toasts (a demo plugin that fails to load) aren't the page's.
-      const paint = `(() => { document.documentElement.classList.toggle("light", ${theme === "light"}); document.documentElement.style.colorScheme = "${theme}"; document.querySelectorAll("[data-sonner-toast]").forEach((toast) => toast.remove()); return true })()`
+      const clearToasts = () => evaluate('document.querySelectorAll("[data-sonner-toast]").forEach(toast => toast.remove())')
       await click('[data-rail-top-row="pulls"]')
       await until("document.querySelectorAll('[data-pulls-page] [data-pull]').length > 0", `the page (${theme})`)
-      await evaluate("document.querySelector('[data-pulls-page] [data-pull=\"acme/web#93\"]').click(); true")
+      await evaluate("document.querySelector('[data-pulls-page] [data-pull=\"acme/api#412\"]').click(); true")
       await until("/Retries now back off/.test(document.querySelector('[data-board-preview]')?.innerText ?? '')", `the preview (${theme})`)
       await evaluate("document.fonts.ready.then(() => true)")
-      await evaluate(paint)
-      await new Promise((done) => setTimeout(done, 500))
+      await clearToasts()
+      await checkPageMaterial(evaluate, until, "[data-pulls-page]", theme)
       await writeFile(join(shots, `pulls-page-${theme}.png`), (await capturedPage(page)).toPNG())
       await click('[data-pulls-page] [data-list-view="issues"]')
       await until("document.querySelectorAll('[data-pulls-page] [data-issue]').length > 0", `the issues (${theme})`)
       await evaluate("document.querySelector('[data-pulls-page] [data-issue=\"acme/api#501\"]').click(); true")
       await until("document.querySelectorAll('[data-board-preview] [data-issue-thread]').length === 2", `the issue's preview (${theme})`)
-      await evaluate(paint)
-      await new Promise((done) => setTimeout(done, 500))
+      await clearToasts()
+      await checkPageMaterial(evaluate, until, "[data-pulls-page]", theme)
       await writeFile(join(shots, `issues-page-${theme}.png`), (await capturedPage(page)).toPNG())
       await key("Escape")
       await until("!document.querySelector('[data-pulls-page]')", `the page away (${theme})`)
       await click("[data-side-rail] [data-surface-id=pulls]")
       await until("document.querySelectorAll('[data-pulls-panel] [data-pull]').length > 0", `the panel (${theme})`)
-      await evaluate(paint)
+      await clearToasts()
       await new Promise((done) => setTimeout(done, 500))
       const box = await evaluate("(() => { const r = document.querySelector('[data-pulls-panel]').getBoundingClientRect(); return { x: Math.floor(r.x), y: Math.floor(r.y), width: Math.ceil(r.width), height: Math.ceil(r.height) } })()")
       await writeFile(join(shots, `pulls-panel-${theme}.png`), (await capturedPage(page, box)).toPNG())

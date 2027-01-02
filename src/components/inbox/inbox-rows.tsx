@@ -61,11 +61,11 @@ function questionOf(item: InboxRow): string {
   return item.kind === "fin" ? questionWords(item.ask) : item.question
 }
 
-/** Where the ask stands, after its Thread's title: the Thread that started it, then the harness. */
+/** Name the Thread that started this one only when its title adds context. */
 function contextOf(item: InboxRow): string {
   if (item.kind === "cause") return `${item.members.length} Threads`
   const apex = item.kind === "fin" || item.kind === "approval" ? item.apex?.title : undefined
-  return [apex, item.harness ? harnessLabel(item.harness) : undefined].filter(Boolean).join(" · ")
+  return apex && apex !== item.title ? apex : ""
 }
 
 /** What answering takes, for an ask that isn't selected: "3 choices", "approval". */
@@ -120,8 +120,8 @@ function OpenHint({ onOpen }: { onOpen: () => void }) {
 }
 
 /**
- * One ask: its mark, its Thread's title, where it stands and its age; then the question on one line. Selected, the
- * question opens to four lines and its answers come under it; 1–9 pick one (`inbox-view.tsx` presses the button).
+ * One ask: its mark, its Thread's title, where it stands and its age; then the question. Selected, the
+ * question opens in full and its answers come under it; 1–9 pick one (`inbox-view.tsx` presses the button).
  */
 export const AskRow = memo(function AskRow({ item, selected, onSelect }: { item: InboxRow; selected: boolean; onSelect: (key: string) => void }) {
   const [sending, setSending] = useState(false)
@@ -143,23 +143,23 @@ export const AskRow = memo(function AskRow({ item, selected, onSelect }: { item:
       aria-busy={sending || undefined}
       aria-label={`${item.title}: ${questionOf(item)}`}
       onClick={() => onSelect(item.key)}
-      className={cn("h-auto flex-col items-stretch gap-1 py-2", sending && "opacity-60")}
+      className={cn("h-auto flex-col items-stretch gap-1 py-2.5", sending && "opacity-60")}
     >
       <div data-ask-head className="flex h-5 min-w-0 items-center gap-2">
         <span className="flex size-5 shrink-0 items-center justify-center">
           <AskMark item={item} />
         </span>
-        <span className="min-w-0 shrink truncate text-ui font-medium text-foreground">{item.title}</span>
-        {context ? <span className={cn(ROW_META, "shrink-[4]")}>{context}</span> : null}
-        <span className={cn(ROW_AGE, "ml-auto w-12")}>{formatRelative(item.since)}</span>
+        <span className="min-w-0 shrink truncate text-label text-muted-foreground" title={item.title}>{item.title}</span>
+        {context ? <span className={cn(ROW_META, "shrink-[4]")} title={context}>· {context}</span> : null}
+        {hint ? <span className="ml-auto shrink-0 text-label text-muted-foreground">{hint}</span> : null}
+        <span className={cn(ROW_AGE, "w-12", !hint && "ml-auto")}>{formatRelative(item.since)}</span>
       </div>
       <div className="flex min-w-0 items-start gap-2 pl-7">
-        <p data-ask-question className={cn("min-w-0 flex-1 text-ui break-words", selected ? "line-clamp-4 text-foreground" : "line-clamp-1 text-muted-foreground")}>
+        <p data-ask-question className={cn("min-w-0 text-ui font-medium wrap-anywhere text-foreground", !selected && "line-clamp-2")}>
           {questionOf(item)}
         </p>
-        {hint ? <span className="shrink-0 pt-px text-label text-faint">{hint}</span> : null}
       </div>
-      {selected && item.kind === "fin" && item.ask.ask.action ? <p className="pl-7 text-label text-faint">{item.ask.ask.action}</p> : null}
+      {selected && item.kind === "fin" && item.ask.ask.action ? <p className="pl-7 text-label break-words text-muted-foreground">{item.ask.ask.action}</p> : null}
       {selected ? (
         item.kind === "agent-ask" && item.ask.want.kind === "proposal" ? (
           <ProposalAsk item={item} sending={sending} setSending={setSending} />
@@ -421,10 +421,10 @@ export function PlanRow({ ask, selected, onSelect, onOpen }: { ask: PlanAsk; sel
         <span className="flex size-5 shrink-0 items-center justify-center text-attention">
           <ApexMark className="size-3.5" />
         </span>
-        <span className="min-w-0 shrink truncate text-ui font-medium text-foreground">{ask.apex.name}</span>
+        <span className="min-w-0 shrink truncate text-label text-muted-foreground">{ask.apex.name}</span>
         <span className={cn(ROW_META, "shrink-[4]")}>{asked ? "asks you" : "your to-do"}</span>
       </div>
-      <p className={cn("pl-7 text-ui", selected ? "line-clamp-4 text-foreground" : "line-clamp-1 text-muted-foreground")}>{asked?.question ?? ask.text}</p>
+      <p className={cn("pl-7 text-ui font-medium break-words text-foreground", !selected && "line-clamp-2")}>{asked?.question ?? ask.text}</p>
       {selected ? (
         <div className="flex min-w-0 flex-wrap items-center gap-1.5 pt-1 pl-7">
           {asked ? (
@@ -458,16 +458,20 @@ export function ReadRow({ item, selected, read, onSelect, onSettle }: { item: Re
         onSelect(item.key)
         openInboxItem(item)
       }}
-      className="h-9"
+      className="h-auto min-h-10 py-1.5"
     >
       <span className="flex size-5 shrink-0 items-center justify-center">
         <LiveMark state={read ? "idle" : failed ? "failed" : "unread"} label={read ? "Read" : failed ? "Failed" : "Answer to read"}>
           <HarnessIcon harness={item.harness} />
         </LiveMark>
       </span>
-      <span className={cn("min-w-0 shrink truncate text-ui", read ? "text-muted-foreground" : "font-medium text-foreground")}>{item.title}</span>
-      <span className={cn(ROW_META, "hidden shrink-[4] @md/list:block")}>{[where, harnessLabel(item.harness)].filter(Boolean).join(" · ")}</span>
-      <span className={cn("min-w-0 flex-1 truncate text-label", failed && !read ? "text-negative/90" : "text-faint")}>{failed ? (item.detail ?? "Failed") : "Finished"}</span>
+      <div className="min-w-0 flex-1">
+        <div className="flex items-baseline gap-2">
+          <span className={cn("truncate text-ui", read ? "text-muted-foreground" : "font-medium text-foreground")} title={item.title}>{item.title}</span>
+          {where && where !== item.title ? <span className={cn(ROW_META, "hidden max-w-48 @md/list:block")}>{where}</span> : null}
+        </div>
+        {failed ? <p className={cn("text-label break-words", !selected && "line-clamp-1", read ? "text-faint" : "text-negative")}>{item.detail ?? "Failed"}</p> : null}
+      </div>
       <RowEnd
         className="w-14"
         age={<span className={ROW_AGE}>{formatRelative(item.at)}</span>}

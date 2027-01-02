@@ -1,6 +1,6 @@
 import { useWindowRoutes } from "@/state/window-routes"
 import { useEffect, useState } from "react"
-import { CheckIcon, CircleDotIcon, ExternalLinkIcon, MinusIcon, XIcon } from "lucide-react"
+import { CheckIcon, ExternalLinkIcon, XIcon } from "lucide-react"
 import { needsYou, rowCode, type BoardIssue, type BoardPull, type BoardPullDetail } from "@mako/host/contracts/project-pulls"
 import { Prose } from "@/components/transcript/markdown"
 import { Action, IconAction, Keys } from "@/components/ui/kit"
@@ -31,9 +31,9 @@ type Detail = { key: string; detail?: BoardPullDetail; failed?: true }
  */
 const issueFactsCode = chunk(() => import("@/components/pulls/issue-details"))
 
-function usePullDetail(pull: BoardPull | undefined): Detail | undefined {
+function usePullDetail(pull: BoardPull | undefined, attempt: number): Detail | undefined {
   const [held, setHeld] = useState<Detail>()
-  const key = pull?.key
+  const key = pull && JSON.stringify([pull.key, pull.updatedAt, attempt])
   const repository = pull?.repository
   const number = pull?.number
   useEffect(() => {
@@ -54,28 +54,34 @@ function usePullDetail(pull: BoardPull | undefined): Detail | undefined {
 export function BoardPreview({ row, multi, project, onStart }: { row: BoardPull | BoardIssue; multi: ReadonlySet<string>; project?: string; onStart?: (issue: BoardIssue) => void }) {
   const pull = "head" in row ? row : undefined
   const issue = "head" in row ? undefined : row
-  const held = usePullDetail(pull)
+  const [attempt, setAttempt] = useState(0)
+  const held = usePullDetail(pull, attempt)
   const routed = useWindowRoutes((state) => state.routes !== null)
   return (
-    <aside data-board-preview={row.key} aria-label="Preview" className="flex h-[36%] min-h-0 @3xl/board:h-auto @3xl/board:w-[min(420px,38%)] shrink-0 flex-col overflow-y-auto overscroll-contain bg-shell/40 px-5 pt-5 pb-16">
+    <aside key={row.key} data-board-preview={row.key} aria-label="Preview" className="flex h-[36%] min-h-0 @3xl/board:h-auto @3xl/board:w-[min(420px,38%)] shrink-0 flex-col overflow-y-auto overscroll-contain bg-shell/40 px-5 pt-5 pb-16">
       <div className="flex items-center gap-2 text-label text-faint">
         {pull ? <PullGlyph pull={pull} /> : issue ? <IssueGlyph issue={issue} /> : null}
-        <span className="tabular">{rowCode(row, multi)}</span>
+        <span className="tabular truncate">{rowCode(row, multi)}</span>
         {project ? <span className="truncate">· {project}</span> : null}
         <span className="flex-1" />
-        <IconAction size="xs" label="Open on GitHub" keys={["O"]} onClick={() => void desktop.openUrl(row.url)}><ExternalLinkIcon /></IconAction>
+        {!pull || !routed ? <IconAction size="xs" label="Open on GitHub" keys={["O"]} onClick={() => void desktop.openUrl(row.url)}><ExternalLinkIcon /></IconAction> : null}
       </div>
-      <h2 className="mt-2 text-title font-semibold text-foreground">{row.title}</h2>
-      <p className="mt-1 text-label text-faint">
+      <h2 className="mt-2 break-words text-title font-semibold text-foreground">{row.title}</h2>
+      <p className="mt-1 break-words text-label text-faint">
         {[row.author, pull ? `${pull.head} → ${pull.base}` : undefined, `updated ${formatRelative(row.updatedAt)}`].filter(Boolean).join(" · ")}
       </p>
       {pull ? (
         <>
           {pullNote(pull) ? <p className={cn("mt-2 text-label", needsYou(pull) ? "text-attention" : "text-muted-foreground")}>{pullNote(pull)}</p> : null}
           <div className="mt-4 flex items-center gap-2">
-            <Action tone="quiet" size="sm" onClick={() => openBoardRow(pull, multi)}>{routed ? "Open on GitHub" : "Open as tab"} <Keys keys={["↵"]} /></Action>
+            <Action tone="tonal" size="sm" onClick={() => openBoardRow(pull, multi)}>{routed ? "Open on GitHub" : "Open diff"} <Keys keys={["↵"]} /></Action>
           </div>
-          <PullFacts held={held} />
+          {held?.failed ? (
+            <div role="status" className="mt-5 flex flex-wrap items-center gap-2 text-label text-muted-foreground">
+              Couldn’t load pull request details.
+              <Action size="sm" tone="tonal" onClick={() => setAttempt(value => value + 1)}>Try again</Action>
+            </div>
+          ) : <PullFacts held={held} />}
         </>
       ) : (
         <>
@@ -107,11 +113,11 @@ function FactsSkeleton() {
 }
 
 function PullFacts({ held }: { held: Detail | undefined }) {
-  if (!held) return <FactsSkeleton />
-  if (held.failed || !held.detail) return <p className="mt-6 text-label text-faint">GitHub didn't answer for this one. It's read again when you come back to it.</p>
+  if (!held?.detail) return <FactsSkeleton />
   const { detail } = held
   const shown = detail.checks.filter((check) => check.state !== "skipped")
   const order = { failed: 0, running: 1, passed: 2, skipped: 3 } as const
+  const passed = shown.every(check => check.state === "passed")
   return (
     <>
       <p className="mt-5 text-label text-faint">
@@ -119,20 +125,22 @@ function PullFacts({ held }: { held: Detail | undefined }) {
         {detail.reviews.length ? ` · ${detail.reviews.filter((review) => review.state !== "commented").map((review) => `${review.state === "approved" ? "approved" : "changes"} by ${review.login}`).join(", ") || "commented"}` : ""}
       </p>
       {shown.length ? (
-        <section className="mt-5">
-          <h3 className="text-label font-medium text-muted-foreground">Checks</h3>
+        <details className="mt-5" open={!passed}>
+          <summary className="cursor-pointer text-label font-medium text-muted-foreground">
+            {passed ? `${shown.length} ${shown.length === 1 ? "check" : "checks"} passed` : "Checks"}
+          </summary>
           <ul className="mt-1 flex flex-col">
-            {[...shown].sort((left, right) => order[left.state] - order[right.state]).slice(0, 12).map((check, index) => (
+            {shown.sort((left, right) => order[left.state] - order[right.state]).map((check, index) => (
               <li key={`${check.name}-${index}`} className="flex h-7 items-center gap-2 text-label">
-                {check.state === "passed" ? <CheckIcon className="size-3 text-positive" /> : check.state === "failed" ? <XIcon className="size-3 text-negative" /> : check.state === "running" ? <Spinner className="size-3 text-faint" /> : <MinusIcon className="size-3 text-faint" />}
+                {check.state === "passed" ? <CheckIcon className="size-3 text-positive" /> : check.state === "failed" ? <XIcon className="size-3 text-negative" /> : <Spinner className="size-3 text-faint" />}
+                <span className="sr-only">{check.state}</span>
                 {check.url ? (
                   <button type="button" className="min-w-0 truncate text-left text-muted-foreground hover:text-foreground" onClick={() => void desktop.openUrl(check.url!)}>{check.name}</button>
                 ) : <span className="min-w-0 truncate text-muted-foreground">{check.name}</span>}
               </li>
             ))}
-            {shown.length > 12 ? <li className="flex h-7 items-center gap-2 text-label text-faint"><CircleDotIcon className="size-3" />{shown.length - 12} more</li> : null}
           </ul>
-        </section>
+        </details>
       ) : null}
       {detail.body.trim() ? <Prose text={detail.body} className={cn("mt-5 text-ui")} /> : null}
     </>

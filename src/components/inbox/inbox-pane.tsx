@@ -232,14 +232,14 @@ export function InboxPane() {
   const empty = !needs && !toRead && !today.length && !proposed
   return (
     <section data-inbox aria-label="Inbox" className="absolute inset-0 z-30 flex min-h-0 flex-col bg-surface">
-      <ListPage bulk={bulk} className="[&_[data-ask-answers]]:max-w-[88ch] [&_[data-ask-question]]:max-w-[88ch]" scrollRef={root} title="Inbox" summary={<span data-inbox-summary>{summary(needs, toRead, proposed)}</span>} summaryTone={needs ? "attention" : "faint"}>
+      <ListPage bulk={bulk} className="[&_[data-ask-answers]]:max-w-[88ch] [&_[data-ask-question]]:max-w-[88ch]" scrollRef={root} title="Inbox" summary={!empty && <span data-inbox-summary>{summary(needs, toRead, proposed)}</span>} summaryTone={needs && !toRead && !proposed ? "attention" : "faint"}>
         {empty ? (
           <p data-inbox-empty className="pt-24 text-center text-ui text-faint">
             Nothing needs you
           </p>
         ) : null}
         {needs ? (
-          <ListSection label="Needs you" count={needs} attention data-inbox-section="needs">
+          <ListSection label="Decisions" attention data-inbox-section="needs">
             {rows.map((item) => (
               <AskRow key={item.key} item={item} selected={selected === item.key} onSelect={select} />
             ))}

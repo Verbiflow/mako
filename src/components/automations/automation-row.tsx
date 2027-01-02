@@ -5,9 +5,9 @@ import { CopyIcon, LaptopIcon, MoreHorizontalIcon, PencilLineIcon, PlayIcon, Pow
 import { automationOwner, isUserAutomations, type AutomationElsewhere, type AutomationProposal, type AutomationView } from "@mako/host/contracts/automations"
 import { ProposalBlock } from "@/components/automations/automation-proposal"
 import { TRIGGER_ICONS } from "@/components/automations/trigger-icons"
-import { WeekStrip } from "@/components/automations/automation-week"
+import { placeName } from "@/lib/automation-placement-words"
 import { Action, IconAction, Keys, Toggle } from "@/components/ui/kit"
-import { ListRow, ROW_META, RowEnd } from "@/components/ui/list"
+import { ListRow, ROW_META } from "@/components/ui/list"
 import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from "@/components/ui/menu"
 import { automationFix, type AutomationFix } from "@/lib/automation-fix"
 import { nextRunOf, nextRunTitle, projectName, runAt, runStatus, shortTriggers, standingNote, triggersLine, whenAgo, whenAheadIn, PROPOSAL_CHANGE_WORDS, type RunTone } from "@/lib/automation-words"
@@ -36,18 +36,19 @@ interface NextWords {
 
 /** Its next run in few words, or what it waits on instead. */
 function nextWords(view: AutomationView, now: number): NextWords {
-  const next = nextRunOf(view, now)
-  if (next) return { text: whenAheadIn(next.at, next.zone, now), title: nextRunTitle(next) }
-  if (view.standing === "off") return { text: "Off" }
   if (view.standing === "paused") return { text: "Paused" }
-  return { text: "—", title: view.definition.triggers.some((trigger) => trigger.kind !== "manual") ? "On its triggers" : "Run now only" }
+  if (!view.local.enabled || view.standing === "off") return { text: "Off" }
+  const next = nextRunOf(view, now)
+  if (next) return { text: `Next ${whenAheadIn(next.at, next.zone, now)}`, title: nextRunTitle(next) }
+  if (view.standing === "unsupported") return { text: "Unavailable" }
+  return { text: "Enabled" }
 }
 
 /** The line under a row that needs the person: why, and the one action that fixes it. */
 function FixLine({ fix }: { fix: AutomationFix }) {
   return (
     <span data-automation-fix={fix.tone} className="flex w-full min-w-0 items-center gap-2 pl-13">
-      <span className={cn("min-w-0 max-w-[96ch] flex-1 truncate text-label", FIX_TONE[fix.tone])} title={fix.text}>
+      <span className={cn("line-clamp-2 min-w-0 max-w-[96ch] flex-1 wrap-anywhere text-label", FIX_TONE[fix.tone])} title={fix.text}>
         {fix.text}
       </span>
       <Action
@@ -58,7 +59,7 @@ function FixLine({ fix }: { fix: AutomationFix }) {
           event.stopPropagation()
           fix.action.run()
         }}
-        className="ml-auto text-label"
+        className="ml-auto shrink-0 text-label"
       >
         {fix.action.label}
       </Action>
@@ -66,13 +67,7 @@ function FixLine({ fix }: { fix: AutomationFix }) {
   )
 }
 
-/**
- * One automation, on one line: its trigger's mark, its name, its project (when there are several), when it runs in
- * few words, its next run, and its last run's dot and age, which Run now and its menu take over under the pointer or
- * the keyboard. One that needs the person says why on a second line, with the one action that fixes it; selected,
- * a pending proposal opens under it, answerable in place. Keys on the selected row (`automations-view.tsx`): Enter
- * opens it, E edits, R runs it now, T turns it on or off, Delete deletes it.
- */
+/** Keep the next trigger and the previous result visible even while the person uses the menu. */
 export const AutomationRow = memo(function AutomationRow({ view, proposals, now, selected, reviewing, showProject, onSelect, onReview }: { view: AutomationView; proposals: readonly AutomationProposal[]; now: number; selected: boolean; reviewing: boolean; showProject: boolean; onSelect: (key: string) => void; onReview: (key: string) => void }) {
   const { definition, local, standing, project } = view
   const key = rowKey(project, definition.id)
@@ -85,6 +80,10 @@ export const AutomationRow = memo(function AutomationRow({ view, proposals, now,
   const fix = automationFix(view, proposals, () => onReview(key))
   const next = nextWords(view, now)
   const note = standingNote(view)
+  const home = local.switched?.home
+  const device = definition.execution === "per-device" ? "Each device" : placeName(definition.start.place, home?.name)
+  const tidy = isUserAutomations(project) && definition.id === "tidy-finished-work"
+  const result = running ? "Running" : lastStatus?.label ?? "Never run"
   const owner = useApexNamed(automationOwner(definition))
   return (
     <div data-automation-key={key} data-automation-standing={running ? "running" : standing} className="flex flex-col">
@@ -93,67 +92,55 @@ export const AutomationRow = memo(function AutomationRow({ view, proposals, now,
         selected={selected}
         check={local.enabled ? { label: definition.name, revision: view.fingerprint } : undefined}
         data-automation-row={key}
-        aria-label={`${definition.name}: ${triggersLine(definition)}`}
+        aria-label={[definition.name, triggersLine(definition), device, next.text, result].join(", ")}
         onClick={() => {
           onSelect(key)
           showAutomation(personNow(), project, definition.id)
         }}
-        className={cn(fix && "h-auto flex-wrap gap-y-0.5 py-2")}
+        className="h-auto min-h-14 flex-wrap gap-x-2.5 gap-y-1 py-2"
       >
         <span className={cn("flex size-4 shrink-0 items-center justify-center", off ? "ml-6.5 text-faint" : "text-muted-foreground")}>
           <Icon aria-hidden className="size-3.5" />
         </span>
-        <span className={cn("min-w-0 flex-1 truncate text-ui font-medium", off ? "text-foreground/60" : "text-foreground")}>{definition.name}</span>
-        {owner ? (
-          <span data-automation-owner={owner} className={cn(ROW_META, "hidden max-w-24 shrink-0 items-center gap-1 @4xl/list:flex")} title={`Its runs go to ${owner}`}>
-            <ApexMark className="size-3 shrink-0" />
-            <span className="truncate">{owner}</span>
-          </span>
-        ) : null}
-        {showProject && !isUserAutomations(project) ? (
-          <span className={cn(ROW_META, "hidden w-28 shrink-0 @3xl/list:block")} title={project}>
-            {projectName(project)}
-          </span>
-        ) : null}
-        <WeekStrip week={view.week} className="hidden @2xl/list:flex" />
-        <span className={cn(ROW_META, "hidden w-32 shrink-0 @lg/list:block")} title={note ? `${triggersLine(definition)}. ${note.text}` : triggersLine(definition)} data-automation-when>
-          {shortTriggers(definition)}
-        </span>
-        <span className="tabular hidden w-24 shrink-0 truncate text-right @md/list:block text-label text-muted-foreground" title={next.title} data-automation-next>
-          {next.text}
-        </span>
-        {isUserAutomations(project) ? (
-          // The person's own are on with nothing asked: the switch that turns one off is on the row itself.
-          <span data-automation-row-switch className="flex shrink-0 items-center" onClick={(event) => event.stopPropagation()} onKeyDown={(event) => event.stopPropagation()}>
-            <Toggle label={`${definition.name} ${local.enabled ? "on" : "off"}`} on={local.enabled} onChange={() => void automations.setEnabled(project, definition.id, !local.enabled)} />
-          </span>
-        ) : <span aria-hidden className="hidden w-7 shrink-0 @md/list:block" />}
-        <RowEnd
-          className="w-20"
-          age={
-            running ? (
-              <span className="flex items-center gap-1.5 text-label text-foreground" data-automation-last="fired">
-                <span aria-hidden className={cn("size-1.5 rounded-full", DOT.working)} />
-                Running
-              </span>
-            ) : last && lastStatus ? (
-              <span className="tabular flex items-center gap-1.5 text-label text-faint" data-automation-last={last.status} title={`${lastStatus.label} · ${new Date(runAt(last)).toLocaleString()}`}>
-                <span aria-hidden className={cn("size-1.5 rounded-full", DOT[lastStatus.tone])} />
-                {whenAgo(runAt(last), now).replace(" ago", "").replace("just now", "now")}
-              </span>
-            ) : (
-              <span className="text-label text-faint">Never run</span>
-            )
-          }
-          actions={
-            <>
-              <IconAction size="xs" label="Run now" keys={["R"]} data-automation-run-now onClick={() => void automations.runNow(project, definition.id)}>
-                <PlayIcon />
-              </IconAction>
-              <RowMenu view={view} />
-            </>
-          }
-        />
+        <div className="grid min-w-0 flex-1 items-center gap-x-4 gap-y-0.5 @xl/list:grid-cols-[minmax(0,1fr)_10rem]">
+          <div className="min-w-0">
+            <div className="flex items-baseline gap-2">
+              <span className={cn("truncate text-ui font-medium", off ? "text-muted-foreground" : "text-foreground")} title={definition.name}>{definition.name}</span>
+              {showProject && !isUserAutomations(project) ? <span className={cn(ROW_META, "hidden max-w-32 @2xl/list:block")} title={project}>{projectName(project)}</span> : null}
+              {owner ? (
+                <span data-automation-owner={owner} className={cn(ROW_META, "hidden max-w-32 items-center gap-1 @2xl/list:flex")} title={`Its runs go to ${owner}`}>
+                  <ApexMark className="size-3 shrink-0" />
+                  <span className="truncate">{owner}</span>
+                </span>
+              ) : null}
+            </div>
+            <div className="flex items-center gap-1.5 text-label text-muted-foreground">
+              <span className="truncate" title={note ? `${triggersLine(definition)}. ${note.text}` : triggersLine(definition)} data-automation-when>{shortTriggers(definition)}</span>
+              <span aria-hidden className="text-faint">·</span>
+              <span data-automation-device className="max-w-[50%] truncate" title={device}>{device}</span>
+            </div>
+          </div>
+          <div className="tabular flex min-w-0 flex-wrap items-center gap-x-2 text-label @xl/list:flex-col @xl/list:items-end">
+            <span className={cn("max-w-full truncate", off ? "text-faint" : standing === "paused" || standing === "unsupported" ? "text-caution" : "text-foreground")} title={next.title} data-automation-next>{next.text}</span>
+            <span className="flex max-w-full items-center gap-1.5 text-muted-foreground" data-automation-last={running ? "fired" : last?.status ?? "never"} title={!running && last ? new Date(runAt(last)).toLocaleString() : undefined}>
+              {running || lastStatus ? <span aria-hidden className={cn("size-1.5 shrink-0 rounded-full", running ? DOT.working : lastStatus && DOT[lastStatus.tone])} /> : null}
+              <span className="truncate">{result}</span>
+              {!running && last ? <span className="shrink-0 text-faint">{whenAgo(runAt(last), now)}</span> : null}
+            </span>
+          </div>
+        </div>
+        <div className="flex shrink-0 items-center gap-1 @xl/list:w-24 @xl/list:justify-end" onClick={event => event.stopPropagation()} onKeyDown={event => event.stopPropagation()}>
+          {isUserAutomations(project) ? (
+            <span data-automation-row-switch className="flex items-center">
+              <Toggle label={definition.name} on={local.enabled} onChange={() => void automations.setEnabled(project, definition.id, !local.enabled)} />
+            </span>
+          ) : null}
+          <IconAction className="hidden opacity-0 group-hover/row:opacity-100 group-focus-within/row:opacity-100 group-data-selected/row:opacity-100 pointer-coarse:opacity-100 @xl/list:flex" size="xs" label="Run now" keys={["R"]} data-automation-run-now onClick={() => void automations.runNow(project, definition.id)}>
+            <PlayIcon />
+          </IconAction>
+          <RowMenu view={view} />
+        </div>
+        {tidy ? <p className="w-full pl-13 text-label text-muted-foreground">Suggests finished Threads. Marking them Done can remove worktrees and scratch files.</p> : null}
         {fix ? <FixLine fix={fix} /> : null}
       </ListRow>
       {reviewing
@@ -223,7 +210,7 @@ export function ElsewhereRow({ automation }: { automation: AutomationElsewhere }
       </span>
       <span className={cn("min-w-0 flex-1 truncate text-ui font-medium", on ? "text-foreground" : "text-foreground/60")}>{name}</span>
       <span className={cn("min-w-0 truncate text-label", on && paused ? "text-caution" : "text-faint")} title={paused}>
-        {!on ? "Off" : paused ? "Paused after failures" : home ? `Runs on ${home}` : "On"}
+        {[home, !on ? "Off" : paused ? "Paused" : "On"].filter(Boolean).join(" · ")}
       </span>
       {on && paused ? (
         <Action size="xs" tone="quiet" className="text-label" onClick={() => void automations.setElsewhereEnabled(key, id, true)}>

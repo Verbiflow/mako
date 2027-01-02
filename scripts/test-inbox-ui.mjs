@@ -1,3 +1,4 @@
+import { checkPageMaterial } from "./lib/list-page-material.mjs"
 import assert from "node:assert/strict"
 import { spawn } from "node:child_process"
 import { mkdir, writeFile } from "node:fs/promises"
@@ -146,7 +147,7 @@ async function checkWindow() {
   await until(`document.querySelector('[data-rail-top]') !== null && document.querySelector('.thread-jump-scope [data-apex-row] [data-apex-mark]') !== null`, "the rail with the Apex")
   // The rail's view and the theme follow the account (#2466): set in this window alone, the account's first answer,
   // which can land after the rail is drawn, puts them back. Set where they're kept, they hold.
-  await evaluate(`Promise.all([window.mako.setPreference('rail.grouping', 'project'), window.mako.setPreference('theme', 'dark'), import('/src/state/prefs.ts').then(({prefsStore}) => prefsStore.set({railWidth: 264}))]).then(() => true)`)
+  await evaluate(`Promise.all([window.mako.setPreference('rail.grouping', 'project'), window.mako.setPreference('theme', 'dark'), window.mako.setPreference('appearance', {theme: "San Francisco", style: "cinematic", sidebar: "glass", motion: false}), import('/src/state/prefs.ts').then(({prefsStore}) => prefsStore.set({railWidth: 264}))]).then(() => true)`)
   await until(`document.querySelector('[data-rail-threads-heading]')?.dataset.railView === 'project'`, "the rail by project")
   await frames()
 
@@ -264,6 +265,7 @@ async function checkWindow() {
   assert.equal(shownPage.row, counted, "the row says what the page does")
   assert.deepEqual(items.filter((item) => item.kind === "fin").map((item) => item.fin).sort(), [...facts.fins].sort(), "one item per asking Fin")
   assert.ok(items.filter((item) => item.kind === "fin").every((item) => item.text.includes("Mobile polish")), "each Fin's item says where it is")
+  await checkPageMaterial(evaluate, until, "[data-inbox]")
   await capture("desktop-inbox.png")
   // Each ask is two lines, its answers only while it's the selected row: the first is selected as the Inbox opens.
   const shown = await evaluate(`[...document.querySelectorAll('[data-inbox-section="needs"] [data-inbox-item]')].map((node) => ({ selected: node.hasAttribute('data-selected'), answers: Boolean(node.querySelector('[data-ask-answers]')) }))`)
@@ -271,6 +273,7 @@ async function checkWindow() {
   assert.ok(shown.every((row) => row.answers === row.selected), `only the selected ask shows its answers: ${JSON.stringify(shown)}`)
   // Each ask's anatomy, selected, which the phone's and the iPad's cards share (`web-client/fin-ask.tsx`): where it is,
   // the question, the answers in a row.
+  assert.ok(await evaluate(`(() => { const node = document.querySelector('[data-inbox-item][data-selected] [data-ask-question]'); return node && node.scrollHeight <= node.clientHeight + 1 })()`), "the selected decision can be read in full")
   const deskAnatomy = await evaluate(`(async () => { const out = []; for (const card of document.querySelectorAll(${JSON.stringify('[data-inbox-section="needs"] [data-inbox-item][data-inbox-kind="fin"]')})) { card.click(); await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))); out.push({ head: Boolean(card.querySelector('[data-ask-head]')), question: card.querySelector('[data-ask-question]')?.innerText.trim() ?? null, answers: Boolean(card.querySelector('[data-ask-answers] [data-fin-typed], [data-ask-answers] button')), order: [...card.querySelectorAll('[data-ask-head], [data-ask-question], [data-ask-answers]')].map((node) => Object.keys(node.dataset).find((key) => key.startsWith('ask'))) }) } return out })()`)
   assert.ok(deskAnatomy.length > 0 && deskAnatomy.every((card) => card.head && card.question && card.answers), `the desk's Inbox asks: ${JSON.stringify(deskAnatomy)}`)
   // Every Fin's question (a Thread's approval answers with its harness's own options) offers words of the person's own beside its options, or as its only answer: no ask is a dead end.
@@ -319,7 +322,7 @@ async function checkWindow() {
   // 5. The phone: Search and the Inbox with its count in the bar, Needs you at the list's head; projects with their
   // Threads, an Apex's asking Fins hung under it.
   window.setContentSize(390, 844)
-  await navigate(window, `${base}scripts/phone-apex.html?app=apex`)
+  await navigate(window, `${base}scripts/phone-apex.html?app=apex&palette=Abyss`)
   await until(`document.querySelector('[data-bar-inbox]') !== null && document.querySelectorAll('[data-asking-fin]').length > 0`, "the phone's bar and asking Fins")
   const phone = await evaluate(`({ chips: [...document.querySelectorAll('[data-rail-top] [data-rail-top-row]')].map((node) => node.dataset.railTopRow), bar: [...document.querySelectorAll('.web-bar [data-bar-search], .web-bar [data-bar-inbox]')].map((node) => node.getAttribute('aria-label').split(',')[0]), needsFirst: document.querySelector('[data-list="screen"] .web-scroll [data-needs-you], [data-list="screen"] .web-scroll [data-setup-card], [data-list="screen"] .web-scroll [data-list-view]')?.hasAttribute('data-needs-you') ?? false, needs: document.querySelectorAll('[data-needs-you] [data-need]').length, needsOpen: document.querySelectorAll('[data-needs-you] [data-need] [data-fin-open]').length, count: Number(document.querySelector('[data-bar-inbox] [data-inbox-count]')?.textContent ?? 0), groups: document.querySelectorAll('[data-project-group]').length, fins: [...document.querySelectorAll('[data-asking-fin]')].map((node) => ({ fin: node.dataset.finRow, text: node.innerText.replace(/\\s+/g, ' '), under: node.closest('[data-hung-fins]')?.dataset.hungFins })) })`)
   console.log("PHONE", JSON.stringify(phone))
@@ -364,9 +367,12 @@ async function checkWindow() {
   assert.equal(phone.count, phone.fins.length + phoneWaiting + phonePlans, "the chip counts what needs you, plan lines included")
   assert.equal(await evaluate(`parseInt(document.querySelector('[data-inbox-summary]')?.textContent ?? '0', 10)`), phone.count, "the page's count is the chip's")
   await capture("phone-inbox.png")
-  const phoneCards = await evaluate(`[...document.querySelectorAll('[data-inbox] [data-ask=fin]')].map((card) => ({ approval: card.dataset.finAsk === 'approval', typed: Boolean(card.querySelector('[data-fin-typed]')), open: card.querySelector('[data-fin-open]')?.textContent ?? null }))`)
+  const phoneCards = await evaluate(`[...document.querySelectorAll('[data-inbox] [data-ask=fin]')].map((card) => ({ approval: card.dataset.finAsk === 'approval', typed: Boolean(card.querySelector('[data-fin-typed]')), source: card.querySelector('[data-ask-head] [data-fin-open]')?.getAttribute('aria-label') }))`)
   assert.ok(phoneCards.filter((card) => !card.approval).every((card) => card.typed), `a phone Inbox question takes typed words: ${JSON.stringify(phoneCards)}`)
-  assert.ok(phoneCards.every((card) => card.open === "Open"), `every phone Inbox ask opens its Apex, in the desk's word: ${JSON.stringify(phoneCards)}`)
+  assert.ok(phoneCards.every((card) => card.source?.startsWith("Open ")), `each source header opens its Apex: ${JSON.stringify(phoneCards)}`)
+  const targets = await evaluate(`["allow", "refuse"].map(action => document.querySelector('[data-inbox] [data-fin-answer="' + action + '"]').getBoundingClientRect().toJSON())`)
+  assert.ok(targets.every(rect => rect.width >= 44 && rect.height >= 44) && targets[1].left - targets[0].right >= 12, "approval and refusal have separate touch targets")
+  assert.ok(await evaluate(`Boolean(document.querySelector('[data-inbox] [data-fin-answer][data-recommended]:not([data-primary]):not([data-chosen])'))`), "a recommendation is not a selection")
   const phoneAnatomy = await evaluate(`[...document.querySelectorAll(${JSON.stringify('[data-inbox] [data-ask=fin]')})].map((card) => ({ head: Boolean(card.querySelector('[data-ask-head]')), question: card.querySelector('[data-ask-question]')?.innerText.trim() ?? null, answers: Boolean(card.querySelector('[data-ask-answers] [data-fin-typed], [data-ask-answers] button')), order: [...card.querySelectorAll('[data-ask-head], [data-ask-question], [data-ask-answers]')].map((node) => Object.keys(node.dataset).find((key) => key.startsWith('ask'))) }))`)
   assert.deepEqual(phoneAnatomy.map((card) => card.order), deskAnatomy.slice(0, phoneAnatomy.length).map((card) => card.order), `the phone's asks in the desk's anatomy: ${JSON.stringify(phoneAnatomy)}`)
   assert.deepEqual(phoneAnatomy.map((card) => card.question).sort(), deskAnatomy.map((card) => card.question).filter((question) => phoneAnatomy.some((card) => card.question === question)).sort(), "and the same questions")

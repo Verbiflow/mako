@@ -10,7 +10,7 @@ export function mockBoard(request: BoardRequest, now = Date.now()): Board {
   const hour = 60 * 60_000
   const pull = (repository: string, number: number, title: string, patch: Partial<BoardPull>): BoardPull => ({
     key: boardKey(repository, number), repository, number, title, url: `https://github.com/${repository}/pull/${number}`,
-    author: "mako-dev", draft: false, state: "open", head: `branch-${number}`, base: "main",
+    author: patch.mine ? "mako-dev" : "teammate", draft: false, state: "open", head: `branch-${number}`, base: "main",
     createdAt: now - 30 * hour, updatedAt: now - 2 * hour, checks: { passed: 7, failed: 0, running: 0, total: 7 },
     reviewRequested: false, mine: false, ...patch,
   })
@@ -69,20 +69,18 @@ export function mockIssueDetail(request: BoardIssueRequest, now = Date.now()): B
 
 /** One mock pull request opened: a description, its checks and two files. */
 export function mockPullDetail(request: BoardPullRequest): BoardPullDetail {
+  const pull = mockBoard({ kind: "pulls", folders: [] }).pulls.find(row => row.key === boardKey(request.repository, request.number))
+  const checks = pull?.checks
   return {
-    body: `## What changed\n\nRetries now back off: 1 s, 4 s, 16 s, then the delivery parks.\n\n- One queue per endpoint\n- A parked delivery shows in the endpoint's page (${request.repository}#${request.number})`,
+    body: request.number !== 412 ? "" : `## What changed\n\nRetries now back off: 1 s, 4 s, 16 s, then the delivery parks.\n\n- One queue per endpoint\n- A parked delivery shows in the endpoint's page (${request.repository}#${request.number})`,
     additions: 48,
     deletions: 12,
     changedFiles: 2,
-    mergeable: "unstable",
-    checks: [
-      { name: "lint", state: "failed" },
-      { name: "e2e", state: "failed" },
-      { name: "typecheck", state: "passed" },
-      { name: "unit", state: "passed" },
-      { name: "build", state: "passed" },
-    ],
-    reviews: [{ login: "teammate", state: "commented" }],
+    mergeable: checks?.failed ? "unstable" : pull?.mergeable,
+    checks: checks ? ["lint", "e2e", "typecheck", "unit", "build", "integration", "docs"].slice(0, checks.total).map((name, index) => ({
+      name, state: index < checks.failed ? "failed" : index < checks.failed + checks.running ? "running" : "passed",
+    })) : [],
+    reviews: pull?.review ? [{ login: "reviewer", state: pull.review === "approved" ? "approved" : "changes" }] : [],
     files: [
       { path: "src/webhooks/retry.ts", status: "modified", additions: 40, deletions: 10, patch: "@@ -1,5 +1,9 @@\n import { queue } from \"./queue\"\n-const DELAY = 1000\n+const DELAYS = [1000, 4000, 16000]\n+\n+export function delayFor(attempt: number) {\n+  return DELAYS[attempt] ?? null\n+}\n export function retry() {}" },
       { path: "src/webhooks/park.ts", status: "added", additions: 8, deletions: 0, patch: "@@ -0,0 +1,3 @@\n+export function park(id: string) {\n+  return { id, parkedAt: Date.now() }\n+}" },

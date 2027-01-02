@@ -1,3 +1,4 @@
+import "@/components/ui/list-page.css"
 import { CodePiece } from "@/components/ui/code-piece"
 import { automationsCode } from "@/desk/pieces"
 import { useInboxView } from "@/state/inbox-view"

@@ -10,6 +10,7 @@ import { CheckIcon, ChevronLeftIcon } from "lucide-react"
 import { MakoMark } from "@/components/ui/mako-mark"
 import { cn } from "@/lib/utils"
 import { useAccountList } from "./account-list"
+import { InboxSource } from "./inbox-source"
 import { FinAskCard } from "./fin-ask"
 import { useWebFinAsks, waitingThreads, asksBesidePlaced, webInboxCount } from "./inbox"
 import { ThreadRow } from "./list"
@@ -38,11 +39,13 @@ export function InboxScreen({ onBack, onOpen }: { onBack: (() => void) | undefin
   const dismissed = useDismissed((state) => state.asks)
   const now = useAskClock()
   // Asks put aside here leave the Inbox too; those waiting over a day follow the rest, under Older.
-  const sorted = sortAsks({ fins: asksBesidePlaced(asks, folded.placed), waiting: waitingThreads(threads, asks, folded.placed), dismissed, now })
+  const pendingFins = asksBesidePlaced(asks, folded.placed)
+  const pendingThreads = waitingThreads(threads, asks, folded.placed)
+  const sorted = sortAsks({ fins: pendingFins, waiting: pendingThreads, dismissed, now })
   const fins = sorted.fins
   const waiting = needsYouOrder(sorted.waiting)
   const older = { fins: sorted.older.fins, waiting: needsYouOrder(sorted.older.waiting) }
-  const allAsks = [...asksBesidePlaced(asks, folded.placed).map(finAskKey), ...waitingThreads(threads, asks, folded.placed).map(threadAskKey)]
+  const allAsks = [...pendingFins.map(finAskKey), ...pendingThreads.map(threadAskKey)]
   const putAsideHere = allAsks.filter((key) => dismissed[key] !== undefined)
   const toRead = threads.filter((thread) => thread.standing === "failed" || (thread.standing === "idle" && isUnread(read, thread)))
   // The person's Apexes' plan lines that wait on them, read from each Mac their Threads are on.
@@ -55,7 +58,7 @@ export function InboxScreen({ onBack, onOpen }: { onBack: (() => void) | undefin
     ...thread.tidy, title: thread.title, project: thread.project, device: thread.where,
     blocked: thread.quietSince || list.phase !== "live" ? "Device offline · Pending" : undefined,
   }] : [])
-  const empty = !reviewing && !count && !toRead.length && !older.fins.length && !older.waiting.length
+  const empty = !reviewing && !tidy.length && !putAsideHere.length && !count && !toRead.length && !older.fins.length && !older.waiting.length
   // A Fin's ask opens its Apex's Thread, where its Shiver card holds it.
   const openApex = (id: string) => {
     const thread = threads.find((each) => each.id === id)
@@ -79,52 +82,50 @@ export function InboxScreen({ onBack, onOpen }: { onBack: (() => void) | undefin
         {empty ? (
           <div className="web-enter mx-auto flex max-w-[300px] flex-col items-center px-6 pt-28 text-center">
             <MakoMark className="size-8 opacity-35" />
-            <p data-inbox-empty className="mt-5 text-ui text-muted-foreground">Nothing needs you. Asks from every Thread and Fin land here.</p>
+            <p data-inbox-empty className="mt-5 text-ui text-muted-foreground">{list.phase === "live" ? "Nothing needs you" : list.phase === "starting" ? "Checking your Threads…" : "Waiting for a connection…"}</p>
           </div>
         ) : null}
         {fins.length ? (
-          <section aria-label="Needs you" data-inbox-section="needs" className="web-section flex flex-col gap-2.5 px-2">
-            <h2 className="web-section-label -mx-2 text-attention">Needs you</h2>
+          <section aria-label="From Fins" data-inbox-section="needs" className="web-section flex flex-col gap-2">
+            <h2 className="web-section-label text-attention">From Fins</h2>
             {fins.map((fin) => (
               <DismissSwipe key={fin.key} onDismiss={() => putAside([finAskKey(fin)], "Ask dismissed")}>
                 <div data-inbox-item={fin.key}>
-                  <FinAskCard apex={fin.apex.conversation} ask={fin.ask} more={0} from={fin.apex.title} onOpen={openApex(fin.apex.thread)} />
+                  <FinAskCard inbox apex={fin.apex.conversation} ask={fin.ask} more={0} from={fin.apex.title} onOpen={openApex(fin.apex.thread)} />
                 </div>
               </DismissSwipe>
             ))}
           </section>
         ) : null}
         {planAsks.length ? (
-          <section aria-label="Your Apexes wait on you" data-inbox-section="apexes" className="web-section flex flex-col gap-2.5 px-2">
-            <h2 className="web-section-label -mx-2 text-attention">Your Apexes wait on you</h2>
-            {planAsks.map((ask) => (
-              <div key={`${ask.apex.thread}:${ask.section}:${ask.index}`} data-inbox-plan={ask.apex.name} className="flex flex-col gap-2.5 bg-raised px-4 py-3.5">
-                <span className="flex min-w-0 items-center gap-1.5 text-label text-faint">
-                  <ApexMark className="size-3 shrink-0" />
-                  <span className="truncate font-medium text-foreground/90">{ask.apex.name}</span>
-                </span>
-                {planQuestion(ask.text) ? (
-                  <div className="-mx-4">
-                    <QuestionLine item={{ key: ask.text, line: planQuestion(ask.text)!.question, kind: "question", options: planQuestion(ask.text)!.options }} onAnswer={(answer) => checkWebAnswer(client, ask.apex.deviceId, ask.apex.thread, ask.section, ask.index, answer)} />
-                  </div>
-                ) : <span className="text-ui text-foreground"><span className="mr-1.5 text-label text-attention">Your to-do</span>{ask.text}</span>}
-                <span className="flex items-center gap-2">
-                  {planQuestion(ask.text) ? null : (
-                    <button type="button" data-inbox-plan-done onClick={() => void checkWebPlan(client, ask.apex.deviceId, ask.apex.thread, ask.section, ask.index)} className="pressable flex h-10 items-center gap-1.5 bg-foreground px-3.5 text-label text-background">
-                      <CheckIcon className="size-3.5" />Mark done
-                    </button>
+          <section aria-label="Apex decisions" data-inbox-section="apexes" className="web-section flex flex-col gap-2">
+            <h2 className="web-section-label text-attention">Apex decisions</h2>
+            {planAsks.map(ask => {
+              const question = planQuestion(ask.text)
+              return (
+                <div key={`${ask.apex.thread}:${ask.section}:${ask.index}`} data-inbox-plan={ask.apex.name} className="flex flex-col px-4 pb-3">
+                  <InboxSource label={`Open ${ask.apex.name}`} onOpen={openApex(ask.apex.thread)}>
+                    <ApexMark className="size-4 shrink-0" />
+                    <span className="font-medium wrap-anywhere">{ask.apex.name}</span>
+                  </InboxSource>
+                  {question ? (
+                    <QuestionLine inbox item={{ key: ask.text, line: question.question, kind: "question", options: question.options }} onAnswer={(answer) => checkWebAnswer(client, ask.apex.deviceId, ask.apex.thread, ask.section, ask.index, answer)} />
+                  ) : (
+                    <>
+                      <p className="text-ui font-medium wrap-anywhere text-foreground">{ask.text}</p>
+                      <button type="button" data-inbox-plan-done onClick={() => void checkWebPlan(client, ask.apex.deviceId, ask.apex.thread, ask.section, ask.index)} className="web-ask-option mt-2">
+                        <CheckIcon className="size-4" />Mark done
+                      </button>
+                    </>
                   )}
-                  {openApex(ask.apex.thread) ? (
-                    <button type="button" onClick={openApex(ask.apex.thread)} className="pressable flex h-10 items-center px-3.5 text-label text-foreground">Open {ask.apex.name}</button>
-                  ) : null}
-                </span>
-              </div>
-            ))}
+                </div>
+              )
+            })}
           </section>
         ) : null}
         {waiting.length ? (
-          <section aria-label={fins.length ? "Waiting in their Threads" : "Needs you"} data-inbox-section="waiting" className="web-section">
-            <h2 className={cn("web-section-label", !fins.length && "text-attention")}>{fins.length ? "Waiting in their Threads" : "Needs you"}</h2>
+          <section aria-label={fins.length ? "Thread decisions" : "Needs you"} data-inbox-section="waiting" className="web-section">
+            <h2 className={cn("web-section-label", !fins.length && "text-attention")}>{fins.length ? "Thread decisions" : "Needs you"}</h2>
             <ul role="list" className="flex flex-col gap-2 px-4">
               {waiting.map((thread, index) => (
                 <li key={thread.id} data-inbox-item={`thread:${thread.id}`}>
@@ -137,13 +138,13 @@ export function InboxScreen({ onBack, onOpen }: { onBack: (() => void) | undefin
           </section>
         ) : null}
         {older.fins.length || older.waiting.length ? (
-          <section aria-label="Older asks" data-inbox-section="older" className="web-section">
+          <section aria-label="Older asks" data-inbox-section="older" className="web-section [&_[data-ask=fin]>div]:px-0">
             <h2 className="web-section-label">Older · waiting over a day</h2>
             <ul role="list" className="flex flex-col gap-2 px-4">
               {older.fins.map((fin) => (
                 <li key={fin.key} data-inbox-item={fin.key}>
                   <DismissSwipe onDismiss={() => putAside([finAskKey(fin)], "Ask dismissed")}>
-                    <FinAskCard apex={fin.apex.conversation} ask={fin.ask} more={0} from={fin.apex.title} onOpen={openApex(fin.apex.thread)} />
+                    <FinAskCard inbox apex={fin.apex.conversation} ask={fin.ask} more={0} from={fin.apex.title} onOpen={openApex(fin.apex.thread)} />
                   </DismissSwipe>
                 </li>
               ))}

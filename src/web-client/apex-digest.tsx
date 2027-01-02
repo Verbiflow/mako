@@ -169,7 +169,7 @@ function PlanLine({ item, onDone }: { item: DigestItem; onDone?: () => void }) {
 }
 
 /** A question the plan asks the person, answered where it stands: its answers a tap each, their own words beside. */
-export function QuestionLine({ item, onAnswer }: { item: DigestItem; onAnswer?: (answer: string) => Promise<boolean> }) {
+export function QuestionLine({ item, onAnswer, inbox }: { inbox?: boolean; item: DigestItem; onAnswer?: (answer: string) => Promise<boolean> }) {
   const [sent, setSent] = useState<string | null>(null)
   const exit = useItemExit<HTMLDivElement>(item)
   const send = async (answer: string) => {
@@ -185,11 +185,12 @@ export function QuestionLine({ item, onAnswer }: { item: DigestItem; onAnswer?: 
       </div>
     )
   return (
-    <div ref={exit} data-phone-digest-item="question" className="flex flex-col gap-2 px-4 py-2">
+    <div ref={exit} data-phone-digest-item="question" className={cn("flex flex-col gap-2", !inbox && "px-4 py-2")}>
       <span className="text-ui font-medium text-foreground">{item.line}</span>
-      <div className="flex flex-wrap items-center gap-1.5">
+      <div className={cn("flex flex-wrap items-center gap-1.5", inbox && "gap-2 [&_[data-fin-typed]]:basis-full [&_input]:min-h-11 [&_input]:px-3")}>
         {(item.options ?? []).map((option, at) => (
-          <button key={option} type="button" data-phone-answer={option} disabled={sent !== null} onClick={() => void send(option)} className={cn("pressable flex h-9 items-center px-3 text-label font-medium disabled:opacity-50", at === 0 ? "bg-foreground text-background" : "bg-raised text-foreground/85")}>
+          <button key={option} type="button" data-phone-answer={option} data-chosen={sent === option || undefined} disabled={sent !== null} onClick={() => void send(option)} className={inbox ? "web-ask-option min-w-0 flex-1 wrap-anywhere" : cn("pressable flex h-9 items-center px-3 text-label font-medium disabled:opacity-50", at === 0 ? "bg-foreground text-background" : "bg-raised text-foreground/85")}>
+            {inbox && sent === option ? <CheckIcon aria-label="Sending" className="size-4" /> : null}
             {option}
           </button>
         ))}

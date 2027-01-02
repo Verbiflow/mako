@@ -17,7 +17,7 @@ import { accountListStore } from "@/web-client/account-list"
 import { syncingStore } from "@/web-client/syncing"
 import { copyMissingStore } from "@/web-client/copies"
 import { webApexesStore } from "@/web-client/apexes"
-import { applyTheme } from "@/web-client/theme"
+import { followFixtureAppearance } from "./web-fixture-appearance"
 import { chooseListView, type ListView } from "@/web-client/list-view"
 import { fixtureHarnesses } from "./harness-fixtures"
 import { installMockBridge } from "./mock-bridge"
@@ -39,7 +39,7 @@ const WAKE = search.get("wake")
 const MINI = "a0000000-0000-4000-8000-00000000057d"
 // By project unless `?view=` says otherwise: the checks on this page read the list's projects.
 chooseListView((["apexes", "project", "recent"] as const).find((view: ListView) => view === search.get("view")) ?? "project")
-applyTheme(search.get("theme") === "light" ? "light" : "dark")
+followFixtureAppearance(search)
 
 installMockBridge()
 // The phone writes a value an agent asked for to the account under its own sign-in: here it takes a moment and keeps nothing.
