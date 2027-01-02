@@ -86,7 +86,8 @@ export function openUsage({ providerHost, finDefaults, environment, late, shell,
   // What this place spent, told to the account so every device shows every place: a cloud machine on its credential.
   const usageDigest = new UsageDigestUpload({
     read: usage.read,
-    limits: () => providerHost.accounts.usage.held(),
+    limits: () => [],
+    scopedLimits: (now) => config.machineAgentFd === undefined ? providerHost.accounts.usage.scoped.held(now) : [],
     destination: () => {
       if (config.machineAgentFd === undefined) return late.cloud?.usageDestination?.()
       const linked = machineLink()
@@ -128,6 +129,7 @@ export function openUsage({ providerHost, finDefaults, environment, late, shell,
   })
   // While another device shows the account's usage, what this host reads reaches the account within seconds, and a
   // round read for its look at once.
+  providerHost.accounts.usage.scoped.onLoss = () => usageDigest.soon()
   digestFollowsReadings(usageDigest, { onChange: (listener) => providerHost.accounts.usage.onChange(listener), onShownRound: (listener) => providerHost.accounts.onShownRound(listener) }, harnesses.usageViewers)
   const hotDays = sessionRetentionDays(workspaces.retention)
   // Only an enrolled desktop can verify its quiet Sessions for local cleanup.

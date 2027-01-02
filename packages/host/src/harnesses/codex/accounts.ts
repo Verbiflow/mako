@@ -826,7 +826,7 @@ export function codexAccountCapability(root: AccountRoot, processes: DiscoveryPr
         const id = jwtClaims(tokens.id_token)
         const principal = portablePrincipal(tokens.account_id, id, access)
         if (!principal) return null
-        return { kind: "chain", principal: JSON.stringify([principal.workspace, principal.user]), payload: { auth: parsed.data }, expiresAt: jwtExpiry(tokens.access_token) }
+        return { kind: "chain", principal: JSON.stringify([principal.workspace, principal.user]), portableIdentity: portableIdentity("codex", principal.user, principal.workspace), payload: { auth: parsed.data }, expiresAt: jwtExpiry(tokens.access_token) }
       },
       async writeAccess(name, expected, next) {
         if (!await writableSource(root, "codex", name)) return false
@@ -856,10 +856,18 @@ export function codexAccountCapability(root: AccountRoot, processes: DiscoveryPr
       update: (name, signIn) => replaceFile(join(root.dir("codex", name), "auth.json"), JSON.stringify(signIn.payload.auth)),
     },
     cloudSignIn: codexCloudSignIn,
-    credentialRevision: async (name, _env, hold = unheld) => {
+    credentialRevision: async (name, _env, hold = unheld, confirm) => {
       const home = name === "default" ? join(homedir(), HOME) : null
       const fingerprint = (raw: string | null) => principalFingerprint(withKeyToken(raw, keyTokens), CodexPrincipal)
-      if (!home) return credentialFingerprint([home, fingerprint(await optionalFile(join(root.dir("codex", name), "auth.json")))])
+      if (!home) {
+        const raw = await optionalFile(join(root.dir("codex", name), "auth.json"))
+        if (confirm && raw) {
+          const auth = parseCodexAuth(raw)
+          const principal = auth.accessToken && portablePrincipal(auth.accountId, jwtClaims(auth.idToken), jwtClaims(auth.accessToken))
+          if (principal) confirm(portableIdentity("codex", principal.user, principal.workspace))
+        }
+        return credentialFingerprint([home, fingerprint(raw)])
+      }
       const store = await codexCredentialStore(home)
       if (store?.kind !== "keychain") return credentialFingerprint([home, fingerprint(await readCodexCredentials(home))])
       return credentialFingerprint([home, await keychainFingerprint(store, fingerprint, hold)])

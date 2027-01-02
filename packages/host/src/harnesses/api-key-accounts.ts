@@ -140,10 +140,10 @@ export function withApiKeyAccounts(
       return keyEnvironment(record.value, base, name, record.version)
     },
     selectedAccount: (name, env) => name && isApiKeyAccount(name) ? { name, dir: root.dir(native.provider, name) } : native.selectedAccount(name, env),
-    credentialRevision: async (name, env, hold) => {
+    credentialRevision: async (name, env, hold, confirm) => {
       if (isApiKeyAccount(name)) return (await records()).find((r) => r.name === prefix + name)?.version ?? "missing"
       const given = name === "default" ? await cloudKey(native.provider, cloudKeyTokens) : null
-      return given ? given.revision : native.credentialRevision(name, env, hold)
+      return given ? given.revision : native.credentialRevision(name, env, hold, confirm)
     },
     accountUsage: (name) => isApiKeyAccount(name) ? keyUsage() : native.accountUsage(name),
     async removeAccount(name) {

@@ -125,6 +125,7 @@ const LISTED_SAFETY_MS = 60 * 60_000
 export interface CloudSignInStore {
   deviceSignIns?(known?: string): Promise<DeviceSignInsRead | undefined>
   publishDeviceSignIns?(write: DeviceSignInsWrite): Promise<void>
+  usageOwner?(): string | undefined
   scope?(): string | undefined
   /** Stable across permission changes, specific to this account and device enrollment. */
   enrollment?(): string | undefined
@@ -349,6 +350,7 @@ export class CloudSignInSync {
       }
     }
     this.#store = {
+      usageOwner: store.usageOwner,
       blocked: () => store.blocked(),
       deviceSignIns: store.deviceSignIns && guarded(store.deviceSignIns.bind(store), false),
       publishDeviceSignIns: store.publishDeviceSignIns && guarded(store.publishDeviceSignIns.bind(store), false),
@@ -459,9 +461,19 @@ export class CloudSignInSync {
     })
   }
 
+  usageViewer() {
+    return this.#accounts.usage.scoped.viewer()
+  }
+
+  invalidateUsage(): void {
+    this.#accounts.usage.scoped.invalidate()
+    this.#onChange(this.#sameCheck() ? { ...this.#state, ...this.#consent() } : { ...this.#consent(), harnesses: [] })
+  }
+
   /** The host is stopping: no check starts the timer again. */
   stop(): void {
     this.#stopped = true
+    this.#accounts.usage.scoped.invalidate()
     this.#rest()
   }
 
@@ -591,6 +603,7 @@ export class CloudSignInSync {
     const enrollment = this.#enrollment()
     if (!enrollment || enrollment !== this.#deviceEnrollment || !this.#shares || !this.#sameCheck() || !this.#offline.choose(enrollment, approval, enabled)) return this.current()
     this.#choice++
+    this.invalidateUsage()
     await this.#save()
     return this.check()
   }
@@ -603,6 +616,7 @@ export class CloudSignInSync {
     if (sharing && (!enrollment || enrollment !== this.#enrollment())) return this.current()
     const choice = ++this.#choice
     this.#sharing = sharing
+    this.invalidateUsage()
     this.#deviceWithdrawal = undefined
     if (sharing && enrollment) {
       this.#machineEnrollment = enrollment
@@ -766,6 +780,7 @@ export class CloudSignInSync {
     if (this.#checkedScope !== scope || this.#checkedEnrollment !== enrollment) {
       this.#ownershipReady = this.#ownershipTracked
       this.#offline.reset()
+      this.#accounts.usage.scoped.invalidate()
       this.#devices = undefined
       this.#checkedEnrollment = enrollment
       this.#checkedScope = scope
@@ -818,16 +833,23 @@ export class CloudSignInSync {
     let retry = false
     if (devices) {
       try {
-        if (!connected || !this.#shares || this.#deviceEnrollment !== enrollment) await devices.clear()
-        else {
-          await devices.check(({ harness, account }) => this.#mayRenew(harness, account), this.#accessOnly ? undefined : (local, held) =>
+        if (!connected || !this.#shares || this.#deviceEnrollment !== enrollment) {
+          this.#accounts.usage.scoped.invalidate()
+          await devices.clear()
+        } else {
+          const confirm = this.#accounts.usage.scoped.begin()
+          const owner = this.#store.usageOwner?.()
+          const slots = await devices.check(({ harness, account }) => this.#mayRenew(harness, account), this.#accessOnly ? undefined : (local, held) =>
             this.#offline.prepare(enrollment, local, held, this.#accounts, this.#capabilities,
               (harness, fingerprint) => this.#available(harness, fingerprint), () => this.#sameCheck() && !this.#stopped, () => this.#save()),
             async renewals => {
               if (this.#sameCheck() && this.#offline.confirmed(enrollment, renewals)) await this.#save()
-            })
+            }, owner)
+          confirm(slots, () => !!owner && owner === this.#store.usageOwner?.() && !this.#stopped && this.#sameCheck()
+            && this.#shares && this.#deviceEnrollment === enrollment && this.#checkedEnrollment === enrollment)
         }
       } catch {
+        this.#accounts.usage.scoped.invalidate()
         retry = true
         hostWarn("cloud", "device accounts will be checked again")
       }

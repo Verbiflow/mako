@@ -253,10 +253,15 @@ export function antigravityAccounts(root: AccountRoot, secrets: Secrets) {
       return launched
     },
     selectedAccount: (name) => name && name !== "default" ? { name, dir: root.dir("antigravity", name) } : { name: "default" },
-    credentialRevision: async (name, env = process.env) => name && name !== "default"
-      ? credentialFingerprint([agySignInDirectory(name), await readFile(signInFile(env, name), "utf8").catch(() => null),
-        await readFile(join(root.dir("antigravity", name), "kind.json"), "utf8").catch(() => null)])
-      : credentialFingerprint([env.GEMINI_HOME ?? null, keyTokens.of(env.GEMINI_API_KEY)]),
+    credentialRevision: async (name, env = process.env, _hold, confirm) => {
+      if (!name || name === "default") return credentialFingerprint([env.GEMINI_HOME ?? null, keyTokens.of(env.GEMINI_API_KEY)])
+      const raw = await readFile(signInFile(env, name), "utf8").catch(() => null)
+      if (raw && confirm) {
+        const entry = DeviceSignIn.safeParse(JSON.parse(raw)).data
+        if (entry) confirm(credentialFingerprint([JSON.stringify(entry)]))
+      }
+      return credentialFingerprint([agySignInDirectory(name), raw, await readFile(join(root.dir("antigravity", name), "kind.json"), "utf8").catch(() => null)])
+    },
     shownReads: { everyMs: 5 * 60_000, reason: "Each read of its limits starts agy, a binary of over 200 MB." },
     // A saved key's account never reaches here (`withApiKeyAccounts` answers for it).
     accountUsage: async name => {
@@ -315,7 +320,7 @@ export function antigravityAccounts(root: AccountRoot, secrets: Secrets) {
         if (!parsed.success) return null
         const expiresAt = instant(parsed.data.token.expiry)
         if (parsed.data.token.expiry !== undefined && !expiresAt) return null
-        return { kind: "chain", principal: parsed.data.auth_method + ":" + parsed.data.id_token_email.toLowerCase(), payload: parsed.data, expiresAt }
+        return { kind: "chain", proof: credentialFingerprint([JSON.stringify(parsed.data)]), principal: parsed.data.auth_method + ":" + parsed.data.id_token_email.toLowerCase(), payload: parsed.data, expiresAt }
       },
       create: (name, signIn) => root.imported("antigravity", name, async dir => {
         const base = childProcessEnv(process.env)

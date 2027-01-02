@@ -1,3 +1,4 @@
+import { ScopedUsage } from "./scoped-usage.js"
 import { isApiKeyAccount } from "./api-key-accounts.js"
 import type { AccountProvider, AccountUsage, HarnessAccount, ResetCreditOutcome, UsageWindow } from "../contracts/accounts.js"
 import { hasReset, nextReset } from "../contracts/account-usage.js"
@@ -38,6 +39,7 @@ const SHOWN_SLACK_MS = 30_000
  * with its age rather than blanking it.
  */
 export class AccountUsageReadings {
+  readonly scoped = new ScopedUsage()
   private readonly cache = new Map<string, CachedUsage>()
   /** The latest good reading per account, kept through failed refreshes. */
   private readonly lastGood = new Map<string, Extract<AccountUsage, { status: "ok" }>>()
@@ -78,14 +80,20 @@ export class AccountUsageReadings {
     const key = `${provider}:${name}`
     const capability = this.capabilities.get(provider)
     const generation = this.generations.get(key)
+    const slot = this.scoped.owner(key)
+    let before: string | undefined
     let revision: string | undefined
-    try { revision = await capability?.credentialRevision(name) }
-    catch { return { status: "error", detail: "The account credentials could not be read." } }
+    try { revision = await capability?.credentialRevision(name, undefined, undefined, slot && (proof => { before = proof })) }
+    catch {
+      if (generation === this.generations.get(key)) this.scoped.drop(key)
+      return { status: "error", detail: "The account credentials could not be read." }
+    }
     if (generation !== this.generations.get(key) && revision !== this.revisions.get(key)) return superseded()
     if (revision !== undefined && this.revisions.get(key) !== revision) {
       this.forgetKey(key)
       this.revisions.set(key, revision)
     }
+    if (slot && before !== slot.proof) this.scoped.drop(key)
     const cached = this.cache.get(key)
     if (cached && Date.now() < cached.expiresAt) return cached.usage
     const reading = this.reads.get(key)
@@ -95,12 +103,14 @@ export class AccountUsageReadings {
       .then(async (result) => {
         // A native refresh can rotate credentials while reading. Never cache a
         // result or carry last-good usage across that unacknowledged boundary.
-        const after = await capability?.credentialRevision(name).catch(() => undefined)
+        let confirmed: string | undefined
+        const after = await capability?.credentialRevision(name, undefined, undefined, slot && (proof => { confirmed = proof })).catch(() => undefined)
         if (after !== revision) {
           if (this.reads.get(key) === read) this.forgetKey(key)
           return superseded()
         }
         if (this.reads.get(key) !== read) return superseded()
+        this.scoped.settle(key, slot, result, Date.now(), before, confirmed)
         const usage = this.settle(key, result)
         this.publish(provider, name, usage)
         return usage
@@ -162,12 +172,27 @@ export class AccountUsageReadings {
   private async readBackground(provider: string, name: string, reader: (name: string) => Promise<AccountUsage>, hold: CredentialHold | undefined, always: boolean, current: () => boolean): Promise<AccountUsage> {
     const key = `${provider}:${name}`
     const capability = this.capabilities.get(provider)
-    const check = () => capability?.credentialRevision(name, undefined, hold).catch(() => undefined)
+    const slot = this.scoped.owner(key)
+    let proof: string | undefined
+    const check = () => capability?.credentialRevision(name, undefined, hold, slot && (value => { proof = value })).catch(() => undefined)
     const revision = await check()
-    if (!current() || revision === undefined) return superseded()
+    if (!current()) return superseded()
+    const initial = proof
+    if (revision === undefined || initial !== slot?.proof) this.scoped.drop(key)
+    if (revision === undefined) return superseded()
     const result = await reader(name).catch(() => ({ status: "error" as const }))
-    if (result.status !== "ok") return result
-    if (await check() !== revision || !current()) return superseded()
+    if (result.status !== "ok") {
+      if (current()) this.scoped.drop(key)
+      return result
+    }
+    proof = undefined
+    const after = await check()
+    if (!current()) return superseded()
+    if (after !== revision) {
+      this.scoped.drop(key)
+      return superseded()
+    }
+    this.scoped.settle(key, slot, result, Date.now(), initial, proof)
     if (this.revisions.get(key) !== revision) {
       this.generations.set(key, Symbol())
       this.lastGood.delete(key)
@@ -298,11 +323,13 @@ export class AccountUsageReadings {
 
   /** The account's credentials changed: what was read for them no longer applies. */
   forget(harness: string, name: string): void {
+    this.scoped.forget(`${harness}:${name}`)
     this.forgetKey(`${harness}:${name}`)
   }
 
   /** A different login under the same account name: its old reading belongs to someone else. */
-  noteIdentities(accounts: readonly HarnessAccount[]): void {
+  noteIdentities(accounts: readonly HarnessAccount[], harness?: string): void {
+    this.scoped.catalog(accounts, harness)
     for (const account of accounts) {
       const key = `${account.harness}:${account.name}`
       const label = account.email ?? account.plan ?? ""
@@ -359,6 +386,7 @@ export class AccountUsageReadings {
   }
 
   private forgetKey(key: string): void {
+    this.scoped.drop(key)
     this.expire(key)
     this.lastGood.delete(key)
     this.revisions.delete(key)

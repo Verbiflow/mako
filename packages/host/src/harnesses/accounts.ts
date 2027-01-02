@@ -331,7 +331,7 @@ export class HarnessAccounts {
   async catalog(harness?: string): Promise<AccountCatalog> {
     if (harness !== undefined) {
       const accounts = await this.harnessAccounts(harness, "catalog")
-      this.usage.noteIdentities(accounts)
+      this.usage.noteIdentities(accounts, harness)
       return { providers: [], accounts }
     }
     return {
@@ -435,6 +435,7 @@ export class HarnessAccounts {
       // either finds it and finishes the removal, or is already gone below.
       const marker = removalMarker(this.root, harness, name)
       await publishFile(marker, JSON.stringify({ version: 1, requestedAt: new Date().toISOString() }), { mode: 0o600, dirMode: 0o700 })
+      this.usage.scoped.forget(`${harness}:${name}`)
       if (await this.held(harness, name)) return { status: "pending" }
       return this.finishRemoval(capability, name)
     })
@@ -452,6 +453,7 @@ export class HarnessAccounts {
     const marker = removalMarker(this.root, provider, name)
     const pending = await withdrawalAt(marker)
     if (!pending) await publishFile(marker, JSON.stringify({ version: 1, withdrawal }), { mode: 0o600, dirMode: 0o700 })
+    this.usage.scoped.forget(`${provider}:${name}`)
     if (await this.held(provider, name)) return !pending
     if (pending && pending !== withdrawal) return false
     await this.finishRemoval(capability, name, true)

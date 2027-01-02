@@ -75,7 +75,7 @@ export function parseGrokAccounts(
         harness: "grok",
         name: "default",
         email,
-        ...(logins.size === 1 && user?.trim() && { portableIdentity: portableIdentity("grok", user, team ?? null) }),
+        ...(logins.size === 1 && grokIdentity(user, team)),
         ...((user ?? team) !== undefined && { identity: `xai:${user ?? ""}:${team ?? ""}` }),
         dir: path,
         active: true,
@@ -84,6 +84,10 @@ export function parseGrokAccounts(
     ]
   }
   return []
+}
+
+function grokIdentity(user?: string, team?: string) {
+  return user?.trim() ? { portableIdentity: portableIdentity("grok", user, team ?? null) } : {}
 }
 
 const BillingSchema = z.lazy(() => z.object({
@@ -448,8 +452,12 @@ export function grokAccountCapability(root: AccountRoot, processes: DiscoveryPro
       return {}
     },
     selectedAccount: (selection, env) => ({ name: selection ?? "default", dir: grokAuthPath(env) }),
-    credentialRevision: async (name, env = process.env) =>
-      principalFingerprint(await readOptionalFile(name === "default" ? grokAuthPath(env) : accountAuthPath(root, name)), GrokPrincipal),
+    credentialRevision: async (name, env = process.env, _hold, confirm) => {
+      const path = name === "default" ? grokAuthPath(env) : accountAuthPath(root, name)
+      const raw = await readOptionalFile(path)
+      confirm?.(raw ? parseGrokAccounts(raw, path)[0]?.portableIdentity : undefined)
+      return principalFingerprint(raw, GrokPrincipal)
+    },
     accountUsage: name => read(name).catch(() => ({ status: "error", detail: "Grok did not report billing." })),
     usageProbes: probes,
     renewal: {
@@ -471,7 +479,7 @@ export function grokAccountCapability(root: AccountRoot, processes: DiscoveryPro
         const expiresAt = instant(entry.expires_at)
         if (entry.expires_at !== undefined && !expiresAt) return null
         const principal = JSON.stringify([entry.user_id ?? entry.principal_id ?? entry.email, entry.team_id])
-        return { kind: "chain", principal, payload: { auth: { [login.id]: entry } }, expiresAt }
+        return { kind: "chain", principal, ...grokIdentity(entry.user_id ?? entry.principal_id, entry.team_id), payload: { auth: { [login.id]: entry } }, expiresAt }
       },
       create: (name, signIn) => root.imported("grok", name, async () => {
         await replaceFile(accountAuthPath(root, name), JSON.stringify(signIn.payload.auth))

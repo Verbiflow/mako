@@ -439,7 +439,7 @@ export function createCursorAccountCapability(
         if (expiresAt !== undefined && !Number.isFinite(Date.parse(expiresAt))) return null
         if (!parsed.data.email && parsed.data.email !== undefined) return null
         const principal = parseCursorApiKey(apiKey)
-        return { kind: "native", principal, payload: { ...parsed.data, apiKey: principal }, expiresAt: expiresAt ?? null }
+        return { kind: "native", principal, proof: keyTokens.of(principal) ?? undefined, payload: { ...parsed.data, apiKey: principal }, expiresAt: expiresAt ?? null }
       },
       async create(name, signIn) {
         const store = keys.store(name)
@@ -449,15 +449,17 @@ export function createCursorAccountCapability(
       },
     },
     cloudSignIn: cursorCloudSignIn(auth, keys),
-    credentialRevision: async (name, env) => {
+    credentialRevision: async (name, env, _hold, confirm) => {
       if (name !== "default") {
         const credential = await keys.store(name).load()
+        if (credential) confirm?.(keyTokens.of(credential.apiKey) ?? undefined)
         // A key saved before records had revisions is told apart by its token until it is saved again.
         return credentialFingerprint([credential?.revision ?? null, credential?.revision ? null : keyTokens.of(credential?.apiKey)])
       }
       const launch = await auth.childLaunch(env)
       const key = launch.env.CURSOR_API_KEY
       const revision = launch.credential.kind === "configured" && launch.credential.revision.kind === "reported" ? launch.credential.revision.value : undefined
+      if (key && launch.credential.kind === "configured" && launch.credential.source === "mako") confirm?.(keyTokens.of(key) ?? undefined)
       if (key) return credentialFingerprint([revision ?? null, revision ? null : keyTokens.of(key)])
       const path = join(launch.env.HOME ?? homedir(), CURSOR_SDK_AUTH_FILE)
       const raw = await readFile(path, "utf8").catch(error => {

@@ -1,3 +1,5 @@
+import { AccountUsageAnswerSchema } from "@mako/protocol/account-usage"
+import type { DeviceSignInsWrite } from "@mako/protocol/device-sign-ins"
 import assert from "node:assert/strict"
 import { createHash, randomUUID } from "node:crypto"
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
@@ -215,6 +217,50 @@ else process.exit(1)
     assert.ok(saved)
     return saved.choice
   }
+  // The owner can report only after a second exchange confirms its original position.
+  const generation = randomUUID()
+  let write: DeviceSignInsWrite | undefined
+  const publisher = new DeviceSignInSync(source.sync(), {
+    deviceSignIns: async () => ({ mine: write?.revision ?? null, revision: generation, peers: [], origins: [] }),
+    publishDeviceSignIns: async next => { write = next },
+  }, () => {})
+  const publish = () => publisher.check(() => false, undefined, undefined, "owner")
+  assert.deepEqual(await publish(), [])
+  const confirmed = await publish()
+  assert.ok(write)
+  const ownerUsage = source.accounts.usage
+  ownerUsage.scoped.begin()(confirmed, () => true)
+  const provider = source.registry.get("claude")
+  assert.ok(provider)
+  const report = { status: "ok" as const, windows: [{ usedPercent: 37, windowMinutes: 300, resetsAt: null }] }
+  const usageMock = mock.method(provider, "accountUsage", async () => report)
+  await ownerUsage.read("claude", first)
+  const [sample] = ownerUsage.scoped.held(Date.now())
+  assert.ok(sample)
+  assert.equal(write.entries[sample.binding.index]?.account, first)
+  assert.equal(sample.binding.publication, write.revision)
+  assert.deepEqual(Object.keys(JSON.parse(JSON.stringify(sample))).sort(), ["binding", "harness", "readAt", "windows"])
+  assert.equal((await ownerUsage.readShown("claude", first, 0, async () => ({ status: "error" })))?.status, "error")
+  assert.ok(ownerUsage.heldOf("claude", first), "local fallback survives")
+  assert.deepEqual(ownerUsage.scoped.held(Date.now()), [], "a failed refresh withdraws the shared reading")
+  await ownerUsage.readShown("claude", first, 0, async () => report)
+  assert.equal(ownerUsage.scoped.held(Date.now()).length, 1)
+  await ownerUsage.readShown("claude", first, 0, async () => {
+    ownerUsage.scoped.invalidate()
+    ownerUsage.scoped.begin()(confirmed, () => true)
+    return report
+  })
+  assert.deepEqual(ownerUsage.scoped.held(Date.now()), [], "a late read cannot inherit a new confirmation")
+  await ownerUsage.readShown("claude", first, 0, async () => report)
+  assert.deepEqual(ownerUsage.scoped.held(Date.now() + 30 * 60_000), [])
+  assert.deepEqual(ownerUsage.scoped.held(Date.now()), [], "clock rollback cannot revive an expired reading")
+  const identityPath = join(source.root.dir("claude", first), ".claude.json")
+  const identity = await readFile(identityPath, "utf8")
+  await writeFile(identityPath, identity.replace('"organization"', '"different"'))
+  await ownerUsage.readShown("claude", first, 0, async () => report)
+  assert.deepEqual(ownerUsage.scoped.held(Date.now()), [], "same user in a different organization")
+  await writeFile(identityPath, identity)
+  usageMock.mock.restore()
   const team = entries.filter(entry => entry.harness === "codex" && entry.kind === "chain")
   assert.deepEqual(team.map(entry => entry.account).sort(), [first, second])
   assert.equal(new Set(team.map(entry => entry.id)).size, 2)
@@ -264,6 +310,52 @@ else process.exit(1)
   assert.equal((await destination.sync().list()).length, 2, "only local accounts can be sent back")
   assert.equal(await destination.sync().apply(entries), false)
   assert.ok(await target.isImported("claude", second))
+
+  const publication = write.revision
+  const shared = write.entries
+  const viewer = destination.accounts.usage
+  const recipient = new DeviceSignInSync(target, {
+    deviceSignIns: async () => ({
+      mine: null, revision: generation, peers: shared,
+      origins: shared.map((_, index) => ({ owner: "owner", publication, index, generation })),
+    }),
+    publishDeviceSignIns: async () => { throw new Error("Unexpected publication") },
+  }, () => {})
+  const imported = await recipient.check(() => false, async () => ({ entries: [] }), undefined, "recipient")
+  viewer.scoped.begin()(imported, () => true)
+  const account = catalog.find(row => row.harness === "claude" && row.name === first)
+  const local = (await destination.accounts.catalog("claude")).accounts
+  assert.ok(local.some(row => row.portableIdentity === account?.portableIdentity && row.name !== first))
+  const authorizedUntil = Date.now() + 25_000
+  const answer = AccountUsageAnswerSchema.parse({ places: [{ id: "owner", kind: "device", digest: {
+    name: "Owner", at: Date.now(), hours: [], sources: [], limits: [], scopedLimits: [{ ...sample, validUntil: authorizedUntil }],
+  } }] })
+  const verify = viewer.scoped.viewer()
+  const [verified] = verify(answer)
+  assert.ok(verified)
+  assert.equal(verified.portableIdentity, account?.portableIdentity)
+  assert.equal(verified.source, "owner")
+  assert.equal(verified.validUntil, authorizedUntil)
+  const unconfirmed = structuredClone(answer)
+  delete unconfirmed.places[0]!.digest.scopedLimits![0]!.validUntil
+  assert.deepEqual(verify(unconfirmed), [])
+  assert.ok(!("binding" in verified))
+  assert.deepEqual(viewer.held(), [])
+  for (const change of [{ owner: "other" }, { index: 127 }, { generation: randomUUID() }, { publication: randomUUID() }]) {
+    const wrong = structuredClone(answer)
+    Object.assign(wrong.places[0]!.digest.scopedLimits![0]!.binding, change)
+    assert.deepEqual(verify(wrong), [])
+  }
+  const resetAnswer = structuredClone(answer)
+  resetAnswer.places[0]!.digest.scopedLimits![0]!.windows[0]!.resetsAt = Date.now()
+  assert.deepEqual(verify(resetAnswer), [])
+  viewer.scoped.invalidate()
+  viewer.scoped.begin()(imported, () => true)
+  assert.deepEqual(verify(answer), [], "a late viewer answer cannot cross a reconnection")
+  const activeViewer = viewer.scoped.viewer()
+  assert.equal(activeViewer(answer).length, 1)
+  viewer.noteIdentities(local.map(row => ({ ...row, signedOut: true })), "claude")
+  assert.deepEqual(activeViewer(answer), [])
   const claude = destination.registry.get("claude")
   assert.ok(claude)
   const listed = await claude.listAccounts(first)

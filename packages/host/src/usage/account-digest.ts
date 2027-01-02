@@ -1,4 +1,4 @@
-import { USAGE_DIGEST_DAYS, USAGE_DIGEST_ROWS, UsageDigestSchema, type UsageDigest, type UsageLimitReading } from "@mako/protocol/account-usage"
+import { USAGE_DIGEST_DAYS, USAGE_DIGEST_ROWS, UsageDigestSchema, type ScopedLimit, type UsageDigest, type UsageLimitReading } from "@mako/protocol/account-usage"
 import type { HostUsageSummary as UsageSummary } from "./worker-contract.js"
 
 /** A spend is said at most this often: the account's figures are a glance, not a meter. */
@@ -14,13 +14,14 @@ export const LOOKED_EVERY_MS = 30_000
 export interface UsageDestination {
   name: string
   since: number
-  send(digest: UsageDigest): Promise<"sent" | "unserved">
+  send(digest: UsageDigest, beforeDispatch?: () => void): Promise<"sent" | "unserved">
 }
 
 interface UsageDigestDeps {
   destination(): UsageDestination | undefined
   read(digestSince: number): Promise<UsageSummary>
   limits(): UsageLimitReading[]
+  scopedLimits?(now: number): ScopedLimit[]
   log?(message: string, fields?: { error: string }): void
   now?(): number
 }
@@ -135,7 +136,17 @@ export class UsageDigestUpload {
       const summary = await this.#deps.read(target.since)
       if (generation !== this.#generation) return
       const limits = this.#deps.limits().filter((reading) => reading.readAt >= target.since)
-      const sent = await target.send(digestOf(summary, limits, target.name, this.#now()))
+      const now = this.#now()
+      const digest = digestOf(summary, limits, target.name, now)
+      const scoped = this.#deps.scopedLimits?.(now).filter(row => row.readAt >= target.since)
+      if (scoped?.length) digest.scopedLimits = scoped.slice(0, 32)
+      // Token acquisition can outlive a withdrawal. Retain only the very observations we captured.
+      const sent = await target.send(digest, () => {
+        if (!digest.scopedLimits) return
+        const current = this.#deps.scopedLimits?.(this.#now())
+        digest.scopedLimits = digest.scopedLimits.filter(row => current?.includes(row))
+        if (!digest.scopedLimits.length) delete digest.scopedLimits
+      })
       if (generation !== this.#generation) return
       this.#missed = false
       this.#sentAt = this.#now()

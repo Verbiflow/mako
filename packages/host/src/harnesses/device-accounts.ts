@@ -1,3 +1,4 @@
+import type { SharedSlot } from "./scoped-usage.js"
 import { createHash, randomUUID } from "node:crypto"
 import { existsSync } from "node:fs"
 import { readdir } from "node:fs/promises"
@@ -24,9 +25,9 @@ export interface DeviceAccount {
 }
 
 export interface DeviceAccounts {
-  list(mayRefresh?: (entry: DeviceAccount) => boolean | Promise<boolean>, includeExpired?: boolean): Promise<DeviceAccount[]>
+  list(mayRefresh?: (entry: DeviceAccount) => boolean | Promise<boolean>, includeExpired?: boolean, published?: (entry: DeviceAccount, slot: SharedSlot) => void): Promise<DeviceAccount[]>
   clearForeign?(): Promise<boolean>
-  apply(entries: DeviceAccount[]): Promise<boolean>
+  apply(entries: DeviceAccount[], imported?: (index: number, slot: SharedSlot) => void): Promise<boolean>
   isImported(harness: string, account: string): Promise<boolean>
 }
 
@@ -40,7 +41,7 @@ export interface DeviceAccountAdapter {
   /** Only a default backed by the actual saved credential can resolve a shared choice. */
   savedDefault?(): Promise<boolean>
   read(name: string): Promise<LocalSignIn | null>
-  identity(payload: CloudSignInPayload): { kind: DeviceAccount["kind"]; principal: string; payload: CloudSignInPayload; expiresAt: string | null } | null
+  identity(payload: CloudSignInPayload): { kind: DeviceAccount["kind"]; principal: string; portableIdentity?: string; proof?: string; payload: CloudSignInPayload; expiresAt: string | null } | null
   /** Fields a renewal actually replaces when profile metadata lives separately. */
   access?(payload: CloudSignInPayload): JsonValue
   create(name: string, signIn: CloudSignInExport): Promise<void>
@@ -88,6 +89,7 @@ function savedKey(payload: CloudSignInPayload): string | null {
 
 // The legacy digest belongs only to the sealed credential exchange. Fin preferences use the random login ID.
 interface LocalEntry extends DeviceAccount {
+  index?: number
   login?: string
   renewalFingerprint?: string
 }
@@ -180,6 +182,15 @@ function identify(capability: SelectableAccountCapability, account: string, sign
   return { harness, account, id, kind, signIn: { ...signIn, payload: identity.payload } }
 }
 
+function sharedSlot(capability: SelectableAccountCapability, entry: LocalEntry, name: string): SharedSlot | undefined {
+  if (isApiKeyAccount(name)) return
+  const identity = capability.deviceAccounts?.identity(entry.signIn.payload)
+  const portableIdentity = entry.login ? digest(["device-login", entry.harness, entry.login]) : identity?.portableIdentity
+  const proof = entry.login ? identity?.proof : identity?.portableIdentity
+  if (!portableIdentity || !proof) return
+  return { name, harness: entry.harness, portableIdentity, proof, expiresAt: entry.signIn.expiresAt ? Date.parse(entry.signIn.expiresAt) : Infinity }
+}
+
 function stampOf(capability: SelectableAccountCapability, entry: DeviceAccount): string {
   const { payload } = entry.signIn
   return digest(capability.deviceAccounts?.access?.(payload) ?? payload)
@@ -229,7 +240,7 @@ export function deviceAccounts(
     return capability.deviceAccounts?.list?.() ?? capability.listAccounts(null)
   }
 
-  async function list(mayRefresh?: (entry: DeviceAccount) => boolean | Promise<boolean>, includeExpired = false): Promise<DeviceAccount[]> {
+  async function list(mayRefresh?: (entry: DeviceAccount) => boolean | Promise<boolean>, includeExpired = false, published?: (entry: DeviceAccount, slot: SharedSlot) => void): Promise<DeviceAccount[]> {
     if (scope === "signed-out") return []
     const result: DeviceAccount[] = []
     for (const capability of selectable()) {
@@ -263,14 +274,17 @@ export function deviceAccounts(
         if (!includeExpired && entry.signIn.expiresAt && Date.parse(entry.signIn.expiresAt) <= Date.now()) continue
         // Renewal above needs the actual local slot. Only the publication uses the synthetic name.
         const account = entry.login ? publicationName(entry, entry.login) : entry.account
-        result.push({ harness, account, id: entry.id, kind: entry.kind, signIn: entry.signIn })
+        const outgoing = { harness, account, id: entry.id, kind: entry.kind, signIn: entry.signIn }
+        result.push(outgoing)
+        const slot = published && sharedSlot(capability, entry, entry.account)
+        if (slot) published(outgoing, slot)
       }
     }
     ensureCurrent()
     return result
   }
 
-  async function reconcile(capability: SelectableAccountCapability, incoming: LocalEntry[], foreignOnly = false): Promise<boolean> {
+  async function reconcile(capability: SelectableAccountCapability, incoming: LocalEntry[], foreignOnly = false, imported?: (index: number, slot: SharedSlot) => void): Promise<boolean> {
     const harness = capability.provider
     const adapter = capability.deviceAccounts
     const owned = await origins(harness)
@@ -283,6 +297,11 @@ export function deviceAccounts(
       const expiry = entry.signIn.expiresAt ? Date.parse(entry.signIn.expiresAt) : Infinity
       if (expiry <= Date.now() || (prior && (!prior.signIn.expiresAt || Date.parse(prior.signIn.expiresAt) >= expiry))) continue
       wanted.set(entry.login ?? entry.id, entry)
+    }
+    const accepted = (entry: LocalEntry, name: string) => {
+      if (!imported || entry.index === undefined || incoming.some(other => other !== entry && (other.login ?? other.id) === (entry.login ?? entry.id))) return
+      const slot = sharedSlot(capability, entry, name)
+      if (slot) imported(entry.index, slot)
     }
     const selected = await root.readSelection(harness)
     const free = (name: string, reservation?: typeof owned[number]) => (name !== selected || reservation?.account === name)
@@ -323,7 +342,11 @@ export function deviceAccounts(
             await save()
             changed = true
           }
-          if (!adapter?.update || stamp === stampOf(capability, next)) continue
+          if (stamp === stampOf(capability, next)) {
+            if (origin.written === stamp && origin.login === next.login) accepted(next, name)
+            continue
+          }
+          if (!adapter?.update) continue
           if (next.signIn.expiresAt && here.signIn.expiresAt && Date.parse(next.signIn.expiresAt) < Date.parse(here.signIn.expiresAt)) continue
           origin.previous = stamp
           origin.written = stampOf(capability, next)
@@ -333,6 +356,7 @@ export function deviceAccounts(
           delete origin.previous
           await save()
           accounts.catalogChanged(harness, name)
+          if (origin.login === next.login) accepted(next, name)
           changed = true
           continue
         }
@@ -384,6 +408,7 @@ export function deviceAccounts(
       else if (adapter) await adapter.create(name, entry.signIn)
       else throw new Error("This harness cannot import the sign-in.")
       accounts.catalogChanged(harness, name)
+      accepted(entry, name)
       changed = true
     }
     return changed
@@ -403,12 +428,12 @@ export function deviceAccounts(
     async isImported(harness, account) {
       return !!capabilities.get(harness) && (await origins(harness)).some(item => item.account === account && item.written)
     },
-    async apply(entries) {
+    async apply(entries, imported) {
       ensureCurrent()
       if (scope === "signed-out" && entries.length) throw new Error("This device has signed out.")
       const providers = selectable()
       const valid: LocalEntry[] = []
-      for (const entry of entries) {
+      for (const [index, entry] of entries.entries()) {
         const capability = providers.find(provider => provider.provider === entry.harness)
         if (!capability || entry.harness !== entry.signIn.harness) continue
         let verified: DeviceAccount | null
@@ -423,14 +448,14 @@ export function deviceAccounts(
         if (verified.account.startsWith(sharedPrefix)) {
           if (!opaque(capability, verified)) continue
           const shared = await sharedEntry(root, verified)
-          if (shared) valid.push(shared)
-        } else valid.push(verified)
+          if (shared) valid.push({ ...shared, index })
+        } else valid.push({ ...verified, index })
       }
       let changed = false
       for (const capability of providers) {
         const incoming = valid.filter(entry => entry.harness === capability.provider)
         if (!incoming.length && !(await origins(capability.provider)).length) continue
-        if (await accounts.changing(capability.provider, null, () => reconcile(capability, incoming), true)) changed = true
+        if (await accounts.changing(capability.provider, null, () => reconcile(capability, incoming, false, imported), true)) changed = true
       }
       ensureCurrent()
       return changed
