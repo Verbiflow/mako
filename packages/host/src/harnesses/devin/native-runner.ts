@@ -15,7 +15,11 @@ export const devinNativeRunner: NativeRunner = {
   provider: "devin",
   transport: "devin-cli-headless",
   launchCredentials: CLI_OWNED_CREDENTIALS,
-  available: () => resolveExecutable(devinExecutable() ?? "devin") !== null,
+  available() {
+    // The resolver already searched PATH when allowed. A missing or removed pinned copy stays unavailable.
+    const executable = devinExecutable()
+    return executable !== null && resolveExecutable(executable) !== null
+  },
   fastMode: "supported",
   carries: CARRIES,
   prepare: async (options) => dropUncarried(options, CARRIES),

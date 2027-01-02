@@ -42,10 +42,7 @@ interface SignInWatchDeps {
   loaders(): readonly ProviderProfileLoader[]
   /** The environment the harness's selected account runs in. */
   env(harness: string): Promise<NodeJS.ProcessEnv>
-  /**
-   * The harnesses that can run here: one that can't has no sign-in to look for. Asked once a check, since each answer
-   * looks for every harness's program on PATH.
-   */
+  /** Read once per check so a new install is visible without repeating discovery for each loader. */
   installed(): ReadonlySet<string>
   profiles: WatchedProfiles
 }

@@ -5,7 +5,7 @@ import type { MethodTable } from "../base/methods.js"
 import { hostClient } from "../base/host-client.js"
 import type { HostJobs, JobDemand } from "../base/host-jobs.js"
 import type { Foreground } from "../base/foreground.js"
-import type { ProviderHost } from "./host.js"
+import { installedHarnesses, type ProviderHost } from "./host.js"
 import { describeHarnesses, harnessLabel } from "./harness-descriptors.js"
 import { describeConnection } from "./connection-capability.js"
 import { toolHarnesses } from "./tool-harnesses.js"
@@ -172,10 +172,7 @@ export function openHarnesses({ host, appRoot, userRoot, catalog, live, emit, jo
   const usageViewers = new UsageViewers(usageShown, windowStream)
   accounts.watchShown(jobs, usageViewers, usageShown)
   profiles.onProfile(({ profile, cwd }) => emit({ type: "harness-profile", profile, cwd }))
-  const installed = () => new Set([
-    ...nativeHarnesses(host.nativeRunners),
-    ...host.liveDrivers.list().filter((driver) => driver.available(appRoot)).map((driver) => driver.provider),
-  ])
+  const installed = () => installedHarnesses(host, appRoot)
   // A sign-in or sign-out made in a terminal reaches the picker while a window is open (`SignInWatch`).
   const signIns = new SignInWatch({
     loaders: () => host.profiles.list(),

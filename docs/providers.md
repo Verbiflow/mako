@@ -67,6 +67,10 @@ and endpoint, never the whole environment or a salted fingerprint, since every h
 where it keeps a sign-in (`signIn`: stores the host stamps by metadata to notice a login or logout made outside Mako).
 `docs/access-and-steering.md` describes both, and `scripts/test-sign-in-watch.ts` holds them for every harness.
 
+Each sign-in check reads the current installation state. A working native runner establishes availability.
+The host checks the live driver when a runner is absent or unavailable. A missing or removed pinned Devin
+build no longer triggers a search for a personal copy on PATH.
+
 The host scopes a saved catalog to the harness, login name, loader key and sign-in store metadata. It stores a
 digest of those fields. A changed sign-in stamp starts a new cache entry even for the same login name. A token
 renewal can also change that stamp. A folder that defines models has its own list and expiry.
