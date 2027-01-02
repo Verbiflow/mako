@@ -3,6 +3,7 @@ import { isDeepStrictEqual } from "node:util"
 import { z } from "zod"
 import type { Entry } from "@mako/sessions/entries"
 import type { LiveRequest } from "../contracts/live-conversations.js"
+import { SyncScope } from "../base/sync-scope.js"
 import type { Measured } from "../contracts/residency.js"
 
 /**
@@ -99,6 +100,15 @@ type RowEntry = z.infer<typeof RowEntrySchema>
 /** A request's row, checked to be that request by its ID. */
 const RowRequestSchema = z.lazy(() => z.looseObject({ id: z.string() }))
 type RowRequest = z.infer<typeof RowRequestSchema>
+// A preview checks a tool's size, copies its fields and reads its media. After release those getters
+// would each fetch and parse the same row. Keep only the last one for this synchronous page walk.
+// Putting it in the journal's cache would keep the entry alive and prevent the journal from closing.
+const pageReads = new SyncScope<{ last?: { entry: Pageable; value: RowEntry | RowRequest } }>()
+
+export function withPageReads<T>(read: () => T): T {
+  return pageReads.run({}, read)
+}
+
 /** The paged entry each warm one became, for whoever still holds the warm one: a view of an earlier revision. */
 const pagedFrom = new WeakMap<Pageable, Pageable>()
 /** Entries looked at and kept as they are, nothing of them long enough to page: a sweep passes them by. */
@@ -424,6 +434,8 @@ export class EntryPager {
   }
 
   private content(paged: Pageable): RowEntry | RowRequest {
+    const pageRead = pageReads.get()
+    if (pageRead?.last?.entry === paged) return pageRead.last.value
     const hit = this.cache.get(paged)
     if (hit) {
       this.cache.delete(paged)
@@ -436,8 +448,10 @@ export class EntryPager {
     const json = JSON.parse(text)
     const parsed = source.table === "requests" ? sameRequest(paged, RowRequestSchema.parse(json)) : sameEntry(paged, RowEntrySchema.parse(json))
     if (!parsed) throw new Error(`Mako's journal row ${source.row} of ${source.table} holds another entry than the one paged from it`)
-    // Closed: read straight from the rows, holding nothing that would keep the entry from being collected.
-    if (this.released) return parsed
+    if (this.released) {
+      if (pageRead) pageRead.last = { entry: paged, value: parsed }
+      return parsed
+    }
     this.cache.set(paged, { value: parsed, chars: text.length })
     this.cachedChars += text.length
     for (const [key, cached] of this.cache) {

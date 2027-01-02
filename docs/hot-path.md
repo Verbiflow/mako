@@ -125,6 +125,13 @@ is read for at each refresh while the mark stands, and the block withdrawn
 stays shown until the next turn's end. The mark is the host's alone: a host that
 restarts before the merge shows the withdrawn block until the next turn's end
 merges the record.
+
+A pinned view can outlive its journal. While making a history page the host
+keeps the last row it parsed from a closed journal. Checking a tool's size,
+cutting its preview and reading its media can then share one read. The host
+drops that row when the synchronous walk finishes or throws, so the view's
+entries can still be collected and the read connection can close.
+
 The conversation's history page the merge makes (`base`, up to 512 entries) is the
 page before with the turn's entries added: a window or another host over a
 direct route that reads page patches (live form 4, `BASE_PATCH_LIVE_FORM`)

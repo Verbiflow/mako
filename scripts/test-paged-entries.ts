@@ -12,7 +12,7 @@ import { LiveConversations } from "@mako/host/conversations/live-conversations"
 import { LiveHistoryReader } from "@mako/host/conversations/live-history-reader"
 import { LiveJournal } from "@mako/host/conversations/live-journal"
 import { WARM_CHARS } from "@mako/host/conversations/live-records"
-import { isPaged, pagedWeight, textStartsWith } from "@mako/host/conversations/paged-entries"
+import { EntryPager, isPaged, pagedWeight, textStartsWith } from "@mako/host/conversations/paged-entries"
 import { ContentWeights } from "@mako/host/contracts/residency"
 import type { LiveRequest, LiveSnapshot } from "@mako/host/contracts/live-conversations"
 import type { LiveSessionState } from "@mako/host/contracts/providers-acp"
@@ -46,6 +46,40 @@ function snapshotOf(id: string, blocks: Entry[], base: ThreadPage | null = null)
 }
 
 async function verifyPagedEntries(root: string) {
+  // A released journal still serves a pinned view. A tool's preview reads several fields of one row.
+  {
+    const tool: Entry = { type: "tool", id: "call", name: "tool", status: "completed", input: long("input"), output: long("result") }
+    const row = JSON.stringify(tool)
+    let reads = 0
+    let failed = false
+    const rows = {
+      read: () => {
+        reads++
+        return failed ? undefined : row
+      },
+      readRequest: () => undefined,
+    }
+    const pager = new EntryPager(rows)
+    const entry = pager.page(tool, "blocks", 0)
+    const reader = new LiveHistoryReader()
+    const snapshot = snapshotOf(randomUUID(), [entry])
+    const capture = () => reader.capture(snapshot)
+    const warm = capture()
+    pager.forgetReads()
+    reads = 0
+    assert.equal(JSON.stringify(capture()), JSON.stringify(warm))
+    assert.equal(reads, 1)
+    void pager.release(rows)
+    reads = 0
+    assert.equal(JSON.stringify(capture()), JSON.stringify(warm))
+    assert.equal(reads, 1, "a released preview reads its row only once")
+    failed = true
+    assert.throws(capture, /no longer has row/, "a second capture must read again")
+    failed = false
+    assert.equal(JSON.stringify(capture()), JSON.stringify(warm))
+    assert.equal(JSON.stringify(entry), row, "the preview leaves the full detail intact")
+  }
+
   // An entry paged is the entry: its fields, JSON, a spread and deep equality are what they were.
   {
     const id = randomUUID()
