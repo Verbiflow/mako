@@ -1,21 +1,14 @@
 import { useEffect, useState, useSyncExternalStore, type CSSProperties, type KeyboardEvent, type ReactNode } from "react"
-import { CheckIcon, ChevronRightIcon } from "lucide-react"
-import { appearanceBackground, appearanceName, appearanceTheme, artStyle, ART_STYLES, BACKGROUNDS, builtInTheme, MAKO_THEME, SAVED_THEMES_MAX, type Appearance, type ArtStyle, type BackgroundId, type SidebarLook, type Theme } from "@mako/host/contracts/appearance"
-import { PLACES, placeNamed } from "@mako/host/contracts/places"
+import { CheckIcon } from "lucide-react"
+import { appearanceName, appearanceTheme, artStyle, ART_STYLES, THEME_COLLECTIONS, MAKO_THEME, SAVED_THEMES_MAX, type Appearance, type SidebarLook, type Theme } from "@mako/host/contracts/appearance"
+import { placeNamed } from "@mako/host/contracts/places"
 import { Action, Segmented, SettingRow, Toggle } from "@/components/ui/kit"
 import { useLight } from "@/components/ui/use-light"
 import { Scene } from "@/components/ui/scene"
-import { OceanScene } from "@/components/ui/ocean-scene"
 import { chosenLook, chosenPart, endPreview, glassAllowed, previewAppearance, REDUCED_GLASS, sidebarInEffect, useBackground } from "@/state/appearance"
 import { cn } from "@/lib/utils"
 
-const groups = {
-  Core: [MAKO_THEME, "True Black"],
-  Earth: ["Abyss", "Kelp", "Driftwood", "Fern", "Lagoon"],
-  Places: PLACES.map(({ name }) => name),
-  Expressive: ["Ink", "Dusk", "Coral", "Iris", "Honey", "Orchid"],
-}
-const cardsByGroup = Object.entries(groups).map(([key, names]) => [key, names.flatMap((name) => builtInTheme(name) ?? [])] as const)
+const cardsByGroup = Object.entries(THEME_COLLECTIONS)
 const styleNames = { cinematic: "Cinematic", painted: "Hand-painted", woodblock: "Woodblock" }
 
 function useMedia(query: string) {
@@ -26,47 +19,39 @@ function useMedia(query: string) {
   }, () => matchMedia(query).matches, () => false)
 }
 
-function artwork(name: string, style: ArtStyle, small: boolean, motion = false) {
-  if (name === MAKO_THEME && style === "cinematic") {
-    return small ? <span className="background-tile size-full" data-background="engraving" /> : <OceanScene tone="ink" animated={motion} />
-  }
-  return <Scene name={name} style={style} motion={motion} small={small} />
-}
-
 export function ThemePicker({ appearance, saved, onChoose, onSave, onUndo, sidebarShown = true }: ThemeProps) {
   const light = useLight()
   useEffect(() => endPreview, [])
   const reduced = useMedia("(prefers-reduced-motion: reduce)")
   const opaque = useMedia(REDUCED_GLASS)
-  const [open, setOpen] = useState(false)
   const current = appearanceName(appearance)
   const custom = appearance?.custom
   const unsaved = custom && !saved.some((theme) => theme.name === custom.name) ? custom : undefined
   const own = unsaved ? [unsaved, ...saved] : saved
-  const selectedGroup = custom ? "Custom" : Object.entries(groups).find(([, names]) => names.some((name) => name === current))?.[0] ?? "Core"
+  const selectedGroup = custom ? "Custom" : cardsByGroup.find(([, themes]) => themes.some(({ name }) => name === current))?.[0] ?? "Core"
   const [browsing, browse] = useState<{ from: string; group: string }>()
   const collections = new Map<string, readonly Theme[]>(cardsByGroup)
   if (own.length) collections.set("Custom", own)
   const group = browsing?.from === selectedGroup && collections.has(browsing.group) ? browsing.group : selectedGroup
   const cards = collections.get(group) ?? []
   const builtIn = group !== "Custom"
-  const style = appearance?.style ?? "cinematic"
+  const style = artStyle(appearance)
   const shown = useBackground((state) => state)
-  const place = placeNamed(shown.scene ?? "")
-  const heading = shown.scene && !custom ? shown.scene : current
+  const place = placeNamed(shown.scene)
+  const heading = custom ? current : shown.scene
   const motion = shown.motion && !reduced
-  const styleSelected = artStyle(appearance) ?? (!appearance?.background && current === MAKO_THEME ? "cinematic" : undefined)
   const canGlass = !opaque && (!globalThis.CSS || CSS.supports("backdrop-filter", "blur(1px)")) && glassAllowed(appearanceTheme(appearance ?? undefined))
   const sidebar = canGlass ? sidebarInEffect(appearance) : "solid"
   const change = (next: Appearance) => {
+    // Commit under the preview so releasing it never repaints the previous palette.
+    onChoose(next)
     endPreview()
     browse(undefined)
-    onChoose(next)
   }
   const choose = (theme: Theme) => change(chosenLook(theme, builtIn, appearance))
   const forget = (theme: Theme) => {
     onSave(saved.filter((each) => each.name !== theme.name))
-    if (theme.name === custom?.name) change(chosenPart(appearance, { background: undefined, style: undefined, theme: MAKO_THEME, custom: undefined }))
+    if (theme.name === custom?.name) change(chosenPart(appearance, { style: undefined, theme: MAKO_THEME, custom: undefined }))
   }
   return (
     <div className="flex flex-col gap-3" data-theme-picker>
@@ -75,7 +60,7 @@ export function ThemePicker({ appearance, saved, onChoose, onSave, onUndo, sideb
         {place && <span className="text-label text-muted-foreground">{place.shore}</span>}
       </div>
       <div aria-hidden className="theme-preview relative isolate overflow-hidden bg-shell" data-material={sidebar}>
-        {shown.scene && shown.style ? artwork(shown.scene, shown.style, false, motion) : <OceanScene animated={motion} />}
+        <Scene name={shown.scene} style={shown.style} motion={motion} />
         {sidebarShown && <><span className="preview-rail" /><span className="preview-composer"><span>↑</span></span></>}
       </div>
       <div className="flex flex-wrap gap-1" role="group" aria-label="Collection">
@@ -84,24 +69,24 @@ export function ThemePicker({ appearance, saved, onChoose, onSave, onUndo, sideb
             className="pressable px-2 py-1 text-label font-medium text-muted-foreground hover:bg-fill-hover aria-pressed:bg-raised aria-pressed:text-foreground">{key}</button>
         ))}
       </div>
-      <Tiles label="Theme">
+      <Tiles>
         {cards.map((card, index) => {
           const selected = group === selectedGroup && card.name === current
           const next = chosenLook(card, builtIn, appearance)
-          const palette = appearanceTheme(next) ?? card
+          const theme = appearanceTheme(next)
+          const palette = theme ?? card
           const mode = light ? palette.light : palette.dark
           const colours: CSSProperties & Record<`--${string}`, string> = { "--shell": mode.background, "--surface": mode.surface, "--sea": mode.accent, "--foreground": mode.text, background: mode.background }
-          const previewStyle = artStyle(next)
           const scene = builtIn ? card.name : MAKO_THEME
           return (
             <Tile key={group + card.name} name={card.name} title={card.name === MAKO_THEME && builtIn ? "Classic" : card.name}
               selected={selected} first={group !== selectedGroup && index === 0}
-              onPreview={() => previewAppearance({ theme: palette, background: appearanceBackground(next), scene: previewStyle ? scene : undefined, style: previewStyle })}
+              onPreview={() => previewAppearance({ theme, scene, style })}
               onChoose={() => choose(card)}
               onForget={builtIn || card === unsaved ? undefined : () => forget(card)}>
               {builtIn ? <span className="relative flex size-full overflow-hidden" style={colours}>
-                {artwork(card.name, style, true)}
-              </span> : <Miniature mode={mode} background={appearanceBackground(appearance)} sidebar={sidebar} />}
+                <Scene name={card.name} style={style} small />
+              </span> : <Miniature mode={mode} sidebar={sidebar} />}
             </Tile>
           )
         })}
@@ -116,11 +101,11 @@ export function ThemePicker({ appearance, saved, onChoose, onSave, onUndo, sideb
         <div data-setting-title className="mb-2 text-ui font-medium">Art style</div>
         <div role="group" aria-label="Art style" className="grid grid-cols-3 gap-2">
           {ART_STYLES.map((value) => (
-            <button key={value} type="button" aria-pressed={styleSelected === value}
-              onClick={() => change(chosenPart(appearance, { style: value, background: undefined }))}
+            <button key={value} type="button" aria-pressed={style === value}
+              onClick={() => change(chosenPart(appearance, { style: value }))}
               className="pressable flex min-w-0 flex-col items-center gap-1 text-label text-muted-foreground aria-pressed:font-medium aria-pressed:text-foreground">
-              <span className="pointer-events-none relative flex h-14 w-full overflow-hidden bg-shell">{artwork(custom ? MAKO_THEME : current, value, true)}</span>
-              <span>{styleSelected === value && <CheckIcon className="mr-1 inline size-3" />}{styleNames[value]}</span>
+              <span className="pointer-events-none relative flex h-14 w-full overflow-hidden bg-shell"><Scene name={custom ? MAKO_THEME : current} style={value} small /></span>
+              <span>{style === value && <CheckIcon className="mr-1 inline size-3" />}{styleNames[value]}</span>
             </button>
           ))}
         </div>
@@ -134,17 +119,6 @@ export function ThemePicker({ appearance, saved, onChoose, onSave, onUndo, sideb
         <SettingRow title="Background motion" description={reduced ? "Paused by Reduce Motion." : undefined}>
           <Toggle label="Background motion" on={motion} disabled={reduced} onChange={() => change(chosenPart(appearance, { motion: !motion }))} />
         </SettingRow>
-      </div>
-      <div>
-        <button type="button" aria-expanded={open} data-theme-customize onClick={() => setOpen(!open)}
-          className="pressable -ml-1 flex h-7 items-center gap-1 px-1 text-label text-muted-foreground hover:text-foreground">
-          <ChevronRightIcon className={cn("size-3 transition-transform duration-100", open && "rotate-90")} />
-          Custom background
-        </button>
-        {open && <div className="mt-2 flex flex-col gap-3">
-          <BackgroundPicker appearance={appearance} onChoose={change} />
-          {appearance?.background && <div><Action size="xs" tone="tonal" onClick={() => change(chosenPart(appearance, { background: undefined, style }))}>Use theme artwork</Action></div>}
-        </div>}
       </div>
     </div>
   )
@@ -160,34 +134,8 @@ interface ThemeProps {
   sidebarShown?: boolean
 }
 
-/** What lies behind an empty Thread and the glass chrome: today's engraving, its recolourings, and backgrounds of their own. */
-function BackgroundPicker({ appearance, onChoose }: Pick<ThemeProps, "appearance" | "onChoose">) {
-  const current = artStyle(appearance) ? undefined : appearanceBackground(appearance)
-  const choose = (background: BackgroundId) => {
-    endPreview()
-    onChoose(chosenPart(appearance, { background }))
-  }
-  return (
-    <Tiles label="Background">
-      {BACKGROUNDS.map((background, index) => (
-        <Tile
-          key={background.id}
-          name={background.name}
-          title={background.moves ? `${background.name}, moving` : background.name}
-          selected={background.id === current}
-          first={!current && index === 0}
-          onPreview={() => previewAppearance({ background: background.id })}
-          onChoose={() => choose(background.id)}
-        >
-          <span aria-hidden className="background-tile" data-background={background.id} />
-        </Tile>
-      ))}
-    </Tiles>
-  )
-}
-
 /** A row of tiles as one listbox: the arrows, Home and End move along it, Escape ends the preview. */
-function Tiles({ label, children }: { label: string; children: ReactNode }) {
+function Tiles({ children }: { children: ReactNode }) {
   const keys = (event: KeyboardEvent<HTMLDivElement>) => {
     const options = [...event.currentTarget.querySelectorAll<HTMLElement>("[role=option]")]
     const at = options.findIndex((option) => option === document.activeElement)
@@ -205,9 +153,9 @@ function Tiles({ label, children }: { label: string; children: ReactNode }) {
   return (
     <div
       role="listbox"
-      aria-label={label}
+      aria-label="Theme"
       aria-orientation="horizontal"
-      className={cn("grid gap-3", label === "Theme" ? "theme-grid" : "background-grid")}
+      className="theme-grid grid gap-3"
       onKeyDown={keys}
       onPointerLeave={endPreview}
       onBlur={(event) => {
@@ -272,7 +220,7 @@ function Tile({ name, title, selected, first = false, onPreview, onChoose, onFor
  * A theme in small, in the mode the window wears: its chrome down the left, glass with the palette's light through it
  * or solid, and a pane with its background, a line of text and the accent's mark.
  */
-function Miniature({ mode, background, sidebar }: { mode: Theme["dark"]; background: BackgroundId; sidebar: SidebarLook }) {
+function Miniature({ mode, sidebar }: { mode: Theme["dark"]; sidebar: SidebarLook }) {
   // Keep the artwork independent of the palette being previewed on the rest of the page.
   const colours: CSSProperties & Record<`--${string}`, string> = {
     "--shell": mode.background,
@@ -293,7 +241,7 @@ function Miniature({ mode, background, sidebar }: { mode: Theme["dark"]; backgro
           <span className="h-0.5 w-1/2 bg-foreground" />
           <span className="ml-auto size-2 rounded-full bg-sea" />
         </span>
-        <span className="background-tile flex-1" data-background={background} />
+        <span className="background-tile flex-1" />
       </span>
     </span>
   )

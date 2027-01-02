@@ -1,7 +1,9 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import { glassHolds, ThemeSchema, themeProblems } from "@mako/host/contracts/appearance"
-import { NATURAL_THEMES } from "@mako/host/contracts/natural-palettes"
+import { EARTH, EXPRESSIVE, TRUE_BLACK } from "@mako/host/contracts/natural-palettes"
+
+const NATURAL_THEMES = [TRUE_BLACK, ...EARTH, ...EXPRESSIVE]
 
 test("The natural palettes leave Classic alone and read on glass in both modes", () => {
   assert.deepEqual(NATURAL_THEMES.map(theme => theme.name), [

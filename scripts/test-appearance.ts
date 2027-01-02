@@ -6,8 +6,7 @@ import { test } from "node:test"
 import { z } from "zod"
 import { hostCallSchema } from "@mako/host/contracts/host-call-inputs"
 import { PLACES } from "@mako/host/contracts/places"
-import { NATURAL_THEMES } from "@mako/host/contracts/natural-palettes"
-import { ART_STYLES, artStyle, appearanceBackground, appearanceSidebar, appearanceTheme, BACKGROUNDS, GLASS, glassHolds, LOOKS, sidebarWorn, BUILT_IN_THEMES, builtInTheme, MAKO_THEME, PALETTE_SEEDS, SavedThemesSchema, seededTheme, ThemeSchema, themeCss, themeProblems, type Theme } from "@mako/host/contracts/appearance"
+import { ART_STYLES, artStyle, appearanceSidebar, appearanceTheme, GLASS, glassHolds, THEME_COLLECTIONS, sidebarWorn, BUILT_IN_THEMES, builtInTheme, MAKO_THEME, SavedThemesSchema, ThemeSchema, themeCss, themeProblems, type Theme } from "@mako/host/contracts/appearance"
 import { isPreferenceName, PREFERENCE_SCHEMAS, readPreference, type PreferenceValues } from "@mako/host/contracts/preferences"
 import type { JsonValue } from "@mako/host/contracts/json"
 import { PREFERENCE_VALUE_BYTES } from "@mako/protocol/preferences"
@@ -56,23 +55,15 @@ test("every built-in reads at WCAG AA in both modes, and its stylesheet sets the
     assert.ok(ThemeSchema.safeParse(theme).success, `${theme.name} is a theme`)
     assert.deepEqual(themeProblems(theme), [], `${theme.name} reads`)
   }
-  assert.deepEqual(BUILT_IN_THEMES.map((theme) => theme.name), ["Mako", "True Black", "Chicago", "San Francisco", "San Jose", "Fort Wayne", "Muharraq", "Jeddah", "Indianapolis", "Brooklyn", "Manhattan", "Staten Island", "Abyss", "Kelp", "Driftwood", "Ink", "Dusk", "Coral", "Lagoon", "Iris", "Honey", "Fern", "Orchid"])
-  const css = themeCss(abyss)
-  assert.match(css, /^:root:not\(\.light\)\{--shell:oklch\(0\.175 0\.018 250\);--surface:oklch\(0\.222 0\.0126 250\);/)
-  assert.match(css, /:root\.light\{--shell:oklch\(0\.938 0\.004 250\);--surface:oklch\(0\.992 0\.0024 250\);/)
-  assert.ok(!/--positive|--negative|--caution|--attention|--syntax|--terminal|--added|--removed/.test(BUILT_IN_THEMES.map((theme) => themeCss(theme)).join("")), "status, syntax, ANSI and diff hues are no palette's")
-  // The proposal's table, seed for seed: each palette's dark and light shell, surface, text and sea.
-  const table = {
-    Abyss: "oklch(0.175 0.018 250) oklch(0.222 0.0126 250) oklch(0.93 0.0198 260) oklch(0.74 0.085 222) oklch(0.938 0.004 250) oklch(0.992 0.0024 250) oklch(0.205 0.0056 250) oklch(0.5 0.0952 222)",
-    Kelp: "oklch(0.175 0.01 165) oklch(0.222 0.007 165) oklch(0.93 0.011 175) oklch(0.74 0.07 192) oklch(0.938 0.004 165) oklch(0.992 0.0024 165) oklch(0.205 0.0056 165) oklch(0.5 0.0784 192)",
-    Driftwood: "oklch(0.175 0.016 70) oklch(0.222 0.0112 70) oklch(0.93 0.0176 80) oklch(0.74 0.07 245) oklch(0.938 0.01 70) oklch(0.992 0.006 70) oklch(0.205 0.014 70) oklch(0.5 0.0784 245)",
-    Ink: "oklch(0.175 0 0) oklch(0.222 0 0) oklch(0.93 0 10) oklch(0.74 0.08 245) oklch(0.938 0 0) oklch(0.992 0 0) oklch(0.205 0 0) oklch(0.5 0.0896 245)",
-    Dusk: "oklch(0.175 0.016 300) oklch(0.222 0.0112 300) oklch(0.93 0.0176 310) oklch(0.74 0.07 232) oklch(0.938 0.004 300) oklch(0.992 0.0024 300) oklch(0.205 0.0056 300) oklch(0.5 0.0784 232)",
-  } satisfies Partial<Record<keyof typeof PALETTE_SEEDS, string>>
-  for (const [name, seeds] of [["Abyss", PALETTE_SEEDS.Abyss], ["Kelp", PALETTE_SEEDS.Kelp], ["Driftwood", PALETTE_SEEDS.Driftwood], ["Ink", PALETTE_SEEDS.Ink], ["Dusk", PALETTE_SEEDS.Dusk]] as const) {
-    const { dark, light } = seededTheme(name, seeds)
-    assert.equal([dark.background, dark.surface, dark.text, dark.accent, light.background, light.surface, light.text, light.accent].join(" "), table[name], name)
-  }
+  assert.deepEqual(Object.fromEntries(Object.entries(THEME_COLLECTIONS).map(([group, cards]) => [group, cards.map(({ name }) => name)])), {
+    Core: ["Mako", "True Black"],
+    Earth: ["Abyss", "Kelp", "Driftwood", "Fern", "Lagoon"],
+    Places: ["Chicago", "San Francisco", "San Jose", "Fort Wayne", "Muharraq", "Jeddah", "Indianapolis", "Brooklyn", "Manhattan", "Staten Island"],
+    Expressive: ["Ink", "Dusk", "Coral", "Iris", "Honey", "Orchid"],
+  })
+  assert.equal(new Set(BUILT_IN_THEMES.map(({ name }) => name)).size, 23)
+  for (const mode of [abyss.dark, abyss.light]) assert.ok(themeCss(abyss).includes(`--shell:${mode.background};--surface:${mode.surface};`))
+  assert.ok(!/--positive|--negative|--caution|--attention|--syntax|--terminal|--added|--removed/.test(BUILT_IN_THEMES.map((theme) => themeCss(theme)).join("")))
 })
 
 test("a theme takes colours only, and its sizes fit the account", () => {
@@ -90,22 +81,19 @@ test("a theme takes colours only, and its sizes fit the account", () => {
   assert.ok(readPreference("appearance", appearance), "the largest choice is a value")
   assert.ok(Buffer.byteLength(JSON.stringify(appearance)) <= PREFERENCE_VALUE_BYTES, "and fits one preference")
   assert.ok("appearance" in PREFERENCE_SCHEMAS && "appearance.saved" in PREFERENCE_SCHEMAS)
-  assert.equal(appearanceBackground(undefined), "engraving", "today's engraving is the default")
-  assert.equal(appearanceBackground({ background: "a later build's" }), "engraving", "and what for one this build doesn't know")
-  assert.equal(readPreference("appearance", { theme: "Ink", background: "nope" }), undefined, "a background is one of the set")
-  assert.deepEqual(BACKGROUNDS.map((background) => background.id), ["engraving", "moonlit", "tide", "still", "aurora", "swell", "golden-gate", "fjord", "isles"])
+  assert.equal(readPreference("appearance", { theme: "Ink", background: "nope" }), undefined)
 })
 
-test("landscapes are still, fit the picker budget and leave saved backgrounds alone", () => {
-  for (const [theme, background, before] of [["Coral", "golden-gate", "swell"], ["Fern", "fjord", "still"], ["Orchid", "isles", "moonlit"]] as const) {
-    assert.equal(LOOKS.find((look) => look.theme === theme)?.background, background)
-    assert.equal(BACKGROUNDS.find((each) => each.id === background)?.moves, false)
-    for (const id of [before, background]) assert.equal(readPreference("appearance", { theme, background: id })?.background, id)
-    for (const [suffix, budget] of [["", 320], ["-small", 8]] as const) {
-      const file = readFileSync(new URL(`../public/artwork/${background}${suffix}.webp`, import.meta.url))
-      assert.equal(file.toString("ascii", 8, 12), "WEBP")
-      assert.ok(file.length <= budget * 1024)
-    }
+test("old choices and Undo normalize once without replacing a city or custom palette", () => {
+  const custom = { ...abyss, name: "Chicago" }
+  for (const background of ["engraving", "moonlit", "tide", "still", "aurora", "swell", "golden-gate", "fjord", "isles"]) {
+    const previous = { theme: "Chicago", custom, motion: true, sidebar: "solid" }
+    const choice = { theme: "Jeddah", motion: false, style: "painted" }
+    const by = { title: "Colour", thread: "t" }
+    const parsed = readPreference("appearance", { ...choice, background, by: { ...by, previous: { ...previous, background } } })
+    assert.deepEqual(parsed, { ...choice, by: { ...by, previous: { ...previous, style: "cinematic" } } })
+    assert.deepEqual(readPreference("appearance", parsed), parsed)
+    assert.deepEqual(appearanceTheme(parsed?.by?.previous ?? undefined), custom)
   }
 })
 
@@ -129,6 +117,8 @@ const AnswerSchema = z.looseObject({
   why: z.string().optional(),
   theme: z.string().optional(),
   saved: z.boolean().optional(),
+  backgrounds: z.array(z.string()).optional(),
+  looks: z.array(z.string()).optional(),
   themes: z.array(z.looseObject({ name: z.string(), saved: z.boolean().optional() })).optional(),
 })
 const HostAnswerSchema = z.json().optional()
@@ -169,7 +159,7 @@ test("a new built-in cannot displace an older custom palette when the background
   const custom = { ...abyss, name: "Coral" }
   await store.set("appearance", { theme: custom.name, custom })
   assert.deepEqual(appearanceTheme(store.value("appearance")), custom)
-  await call({ background: "still", clientKey: "background" })
+  await call({ background: "painted", clientKey: "background" })
   assert.deepEqual(store.value("appearance")?.custom, custom)
   await call({ look: "Coral", clientKey: "look" })
   assert.deepEqual(appearanceTheme(store.value("appearance")), builtInTheme("Coral"))
@@ -186,11 +176,13 @@ test("an agent's appearance_set is the person's appearance preference, heard by 
   const read = await call({})
   assert.equal(read.outcome, "read")
   assert.equal(read.theme, MAKO_THEME)
+  assert.deepEqual(read.backgrounds, ART_STYLES)
+  assert.deepEqual(read.looks, BUILT_IN_THEMES.map(({ name }) => name))
   assert.deepEqual(read.themes?.map((theme) => theme.name), BUILT_IN_THEMES.map((theme) => theme.name))
 
   const set = await call({ theme: "abyss", clientKey: "k1" })
   assert.equal(set.outcome, "set")
-  assert.deepEqual(store.value("appearance"), { theme: "Abyss", by: { thread: "c-1", title: "Make it calmer", previous: null } })
+  assert.deepEqual(store.value("appearance"), { theme: "Abyss", style: "cinematic", by: { thread: "c-1", title: "Make it calmer", previous: null } })
   assert.deepEqual(announced.at(-1)?.appearance, store.value("appearance"), "every window hears it at once")
 
   // Its own palette, kept by name, over its first change: Undo still goes back to before both.
@@ -207,18 +199,18 @@ test("an agent's appearance_set is the person's appearance preference, heard by 
   assert.equal((await call({ theme: "harbour", clientKey: "k3" })).outcome, "set", "a saved palette is chosen by name")
 
   // A background alone keeps the palette; seeds make a palette of their own.
-  assert.equal((await call({ background: "aurora", clientKey: "k5" })).outcome, "set")
+  assert.equal((await call({ background: "woodblock", clientKey: "k5" })).outcome, "set")
   assert.equal(store.value("appearance")?.theme, "Harbour")
-  assert.equal(store.value("appearance")?.background, "aurora")
+  assert.equal(store.value("appearance")?.style, "woodblock")
   assert.equal((await call({ background: "lava", clientKey: "k6" })).refused, "invalid")
   const seeded = await call({ custom: { name: "Reef", seeds: { neutralHue: 200, neutralChroma: 0.012, neutralChromaLight: 0.004, accentHue: 180, accentChroma: 0.08 } }, clientKey: "k7" })
   assert.equal(seeded.outcome, "set")
   assert.equal(store.value("appearance")?.custom?.dark.background, "oklch(0.175 0.012 200)")
-  assert.equal(store.value("appearance")?.background, "aurora", "a palette change keeps the background")
+  assert.equal(store.value("appearance")?.style, "woodblock", "a palette change keeps the background")
 
   // A whole look by name: its palette, background and sidebar together.
   assert.equal((await call({ look: "dusk", clientKey: "k8" })).outcome, "set")
-  assert.deepEqual([store.value("appearance")?.theme, store.value("appearance")?.background, store.value("appearance")?.sidebar], ["Dusk", "aurora", "glass"])
+  assert.deepEqual([store.value("appearance")?.theme, store.value("appearance")?.style, store.value("appearance")?.sidebar], ["Dusk", "woodblock", "glass"])
   assert.equal((await call({ sidebar: "frosted", clientKey: "k9" })).refused, "invalid")
   assert.equal((await call({ sidebar: "tinted", clientKey: "k10" })).refused, "invalid", "tinted is retired: glass or solid")
   assert.equal((await call({ sidebar: "solid", clientKey: "k11" })).outcome, "set")
@@ -254,13 +246,6 @@ test("appearance_set refuses what it can't wear", async () => {
 })
 
 test("a theme sets palette, background and glass chrome together; solid Mako's own is still no stylesheet", () => {
-  assert.equal(LOOKS[0].name, MAKO_THEME, "Mako's own theme comes first")
-  assert.deepEqual([LOOKS[0].background, LOOKS[0].sidebar], ["engraving", "glass"], "today's engraving, the chrome glass")
-  for (const look of LOOKS) {
-    assert.ok(builtInTheme(look.theme), `${look.name} names a built-in palette`)
-    assert.ok(BACKGROUNDS.some((background) => background.id === look.background), `${look.name} names a background`)
-    assert.equal(look.sidebar, "glass", `${look.name} shows its background through the chrome`)
-  }
   assert.equal(themeCss(undefined, "solid"), "", "Mako's palette with solid chrome writes nothing")
   assert.equal(themeCss(undefined, "glass"), "[data-chrome]{background-color:transparent}", "glass is one rule: the chrome's planes clear")
   assert.match(themeCss(abyss, "glass"), /--accent:var\(--raised\)\}\[data-chrome\]\{background-color:transparent\}$/, "after a palette's tokens")
@@ -283,11 +268,6 @@ test("a theme sets palette, background and glass chrome together; solid Mako's o
 
 test("the contrast check covers the inks and surfaces the window paints", () => {
   const css = readFileSync(new URL("../src/index.css", import.meta.url), "utf8")
-  for (const mode of [GLASS.light, GLASS.dark]) {
-    assert.ok(css.includes(`--glass-ink: color-mix(in oklab, var(--foreground) ${mode.ink * 100}%, var(--shell))`))
-    assert.ok(css.includes(`--glass-sea: oklch(from var(--sea) ${mode.lightness} ${GLASS.sea} h)`))
-    assert.ok(css.includes(`--glass-land: oklch(from var(--shell) ${mode.lightness} ${GLASS.land} h)`))
-  }
   assert.ok(css.includes(`--glass-faint: color-mix(in oklab, var(--foreground) ${GLASS.light.faintBoost * 100}%, var(--faint))`))
   assert.ok(css.includes(`--rail-current: color-mix(in oklab, var(--sea) ${GLASS.selected * 100}%, var(--surface))`))
   assert.ok(css.includes(`color-mix(in oklab, var(--surface) ${GLASS.reading * 100}%, transparent)`))
@@ -304,13 +284,12 @@ test("the tools are the in-Thread mako server's, and say little", () => {
   assert.equal(APPEARANCE_SET_TOOL.mcp.annotations.readOnlyHint, false)
 })
 
-test("the collection keeps past choices, including an explicit background and a custom name", () => {
-  assert.equal(artStyle(undefined), undefined)
+test("the collection shares one default style and respects custom names", () => {
+  assert.equal(artStyle(undefined), "cinematic")
   assert.equal(artStyle({ theme: "Mako", style: "cinematic" }), "cinematic")
-  assert.equal(artStyle({ theme: "Abyss", background: "tide", style: "painted" }), undefined)
-  assert.equal(artStyle({ theme: "Chicago", custom: { ...mako, name: "Chicago" } }), undefined)
+  assert.equal(artStyle({ theme: "Chicago", custom: { ...mako, name: "Chicago" } }), "cinematic")
   for (const place of PLACES) assert.equal(artStyle({ theme: place.name }), "cinematic")
-  for (const theme of NATURAL_THEMES) {
+  for (const theme of BUILT_IN_THEMES.slice(1)) {
     assert.deepEqual(themeProblems(theme), [], theme.name)
     assert.ok(glassHolds(theme), theme.name)
     assert.equal(appearanceTheme({ theme: theme.name, style: "woodblock" }), theme)

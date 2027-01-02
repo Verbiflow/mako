@@ -394,7 +394,7 @@
    * Each is a shadow in the look's own ink (`--shadow-ink`, the shell taken toward black, so Kelp's falls green and
    * Dusk's violet) and a 0.5px edge in its text colour, so all looks carry it without a token of their own. Dark
    * mode adds a 0.5px top rim light, a surface catching light from above. The edge is what parts a raised panel from a
-   * busy background (the engraving, aurora, a glass workbench); the shadow is what parts it from the composer under it.
+   * busy background (the engraving, a glass workbench); the shadow is what parts it from the composer under it.
    */
   --shadow-ink: color-mix(in oklab, var(--shell) 30%, black);
   --elevation-edge: color-mix(in oklab, var(--foreground) 12%, transparent);
@@ -2681,88 +2681,21 @@ button.ref-token:hover { --ref-bg: var(--ref-fill-hover); }
   mask-image: linear-gradient(to bottom, transparent 20%, black 60%, black 89%, transparent);
 }
 
-.ocean-scene[data-background="moonlit"],
-.ocean-scene[data-background="tide"] {
-  --ocean-filter: grayscale(1);
-}
-
-/*
- * The backgrounds an empty Thread can wear (`OceanScene`, `BACKGROUNDS`). Tide is the engraving in the palette's
- * accent: a flat layer of it blended as colour over the grey lines, painted once. Still is a glow of the accent alone.
- * Aurora and Swell are their own: soft bands of the accent, a layer drawn once and slid by the compositor while the
- * scene moves (`data-water-moving`), never repainted; and still lines of the text.
- */
-.ocean-tint {
-  position: absolute;
-  inset: 0;
-  background: var(--sea);
-  mix-blend-mode: color;
-}
-
-.ocean-glow {
-  position: absolute;
-  inset: 0;
-  background: radial-gradient(120% 70% at 50% 100%, color-mix(in oklab, var(--sea) 55%, transparent), transparent 70%);
-}
-
-.aurora-band {
-  position: absolute;
-  /* Only as much larger than the scene as its drift needs: the compositor fills every pixel of it each frame. */
-  inset: -10% -12%;
-  background:
-    radial-gradient(40% 30% at 30% 70%, color-mix(in oklab, var(--sea) 70%, transparent), transparent 70%),
-    radial-gradient(35% 25% at 65% 55%, color-mix(in oklab, var(--fin-glint) 45%, transparent), transparent 70%);
-  animation: aurora-drift 28s ease-in-out infinite alternate;
-  animation-play-state: paused;
-}
-
-.aurora-band[data-second] {
-  opacity: 0.6;
-  animation-duration: 36s;
-  animation-direction: alternate-reverse;
-}
-
-@keyframes aurora-drift {
-  from { transform: translate3d(-8%, 3%, 0); }
-  to { transform: translate3d(8%, -4%, 0); }
-}
-
-.swell-lines {
-  position: absolute;
-  inset: 30% 0 0 0;
-  background: var(--foreground);
-  opacity: 0.55;
-  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='480' height='240'%3E%3Cg fill='none' stroke='black' stroke-width='1'%3E%3Cpath d='M0 40 Q120 10 240 40 T480 40'/%3E%3Cpath d='M0 90 Q120 60 240 90 T480 90'/%3E%3Cpath d='M0 140 Q120 110 240 140 T480 140'/%3E%3Cpath d='M0 190 Q120 160 240 190 T480 190'/%3E%3C/g%3E%3C/svg%3E") 0 0 / 480px 240px repeat;
-}
-
-.swell-lines[data-second] {
-  inset-block-start: 38%;
-  opacity: 0.3;
-  mask-position: 120px 0;
-}
-
 /* The pickers' tiles: each background small and still, from the same art and tokens. */
 [data-theme-picker] {
   container-type: inline-size;
 }
-.theme-grid, .background-grid {
+.theme-grid {
   grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 @container (min-width: 17rem) {
   .theme-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-}
-@container (min-width: 20rem) {
-  .background-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
 @container (min-width: 24rem) {
   .theme-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 }
 @container (min-width: 35rem) {
   .theme-grid { grid-template-columns: repeat(6, minmax(0, 1fr)); }
-}
-.background-grid [role="option"] > span:first-child {
-  height: auto;
-  aspect-ratio: 2 / 1;
 }
 .theme-miniature {
   background-color: var(--shell);
@@ -2771,46 +2704,6 @@ button.ref-token:hover { --ref-bg: var(--ref-fill-hover); }
   background-image:
     radial-gradient(ellipse 80% 120% at 0% 0%, color-mix(in oklab, var(--sea) 50%, transparent), transparent),
     radial-gradient(ellipse 90% 75% at 100% 100%, color-mix(in oklab, var(--sea) 35%, transparent), transparent);
-}
-
-/* One monochrome print per scene. Only the picker uses the small plates.
- * Keep the fin in frame at the same relative position even on tall or very wide panes. */
-[data-background="golden-gate"] {
-  --landscape-art: url("/artwork/golden-gate.webp");
-  --landscape-preview: url("/artwork/golden-gate-small.webp");
-}
-[data-background="fjord"] {
-  --landscape-art: url("/artwork/fjord.webp");
-  --landscape-preview: url("/artwork/fjord-small.webp");
-}
-[data-background="isles"] {
-  --landscape-art: url("/artwork/isles.webp");
-  --landscape-preview: url("/artwork/isles-small.webp");
-}
-.landscape,
-.background-tile:is([data-background="golden-gate"], [data-background="fjord"], [data-background="isles"])::after,
-.window-backdrop:is([data-background="golden-gate"], [data-background="fjord"], [data-background="isles"])::after {
-  mask:
-    linear-gradient(black, black) exclude,
-    var(--landscape-art) 70% 78% / cover no-repeat luminance;
-}
-.landscape {
-  position: absolute;
-  bottom: 0;
-  width: 100%;
-  aspect-ratio: 3 / 2;
-  max-height: 100%;
-  background: linear-gradient(145deg, var(--sea) 16%, var(--foreground) 64%, var(--sea) 96%);
-}
-.background-tile:is([data-background="golden-gate"], [data-background="fjord"], [data-background="isles"])::after {
-  --landscape-art: var(--landscape-preview);
-  background: linear-gradient(120deg, var(--sea), var(--foreground));
-  opacity: 0.85;
-}
-/* Stay within the two ink limits tested by glassHolds, even on the darkest cliffs. */
-.window-backdrop:is([data-background="golden-gate"], [data-background="fjord"], [data-background="isles"])::after {
-  background: linear-gradient(145deg, var(--glass-sea), var(--glass-ink) 66%);
-  opacity: 0.68;
 }
 
 .background-tile {
@@ -2826,40 +2719,14 @@ button.ref-token:hover { --ref-bg: var(--ref-fill-hover); }
   position: absolute;
   inset: 0;
   opacity: 0.6;
-}
-.background-tile:is([data-background="engraving"], [data-background="moonlit"], [data-background="tide"])::after {
   background: url("/artwork/mako-ocean-engraving.webp") center bottom / cover no-repeat;
   filter: invert(1) sepia(0.3);
   mix-blend-mode: screen;
 }
-.background-tile[data-background="moonlit"]::after,
-.background-tile[data-background="tide"]::after {
-  filter: invert(1) grayscale(1);
-}
-.background-tile[data-background="tide"] {
-  background-color: color-mix(in oklab, var(--sea) 30%, var(--surface));
-}
-.background-tile[data-background="still"]::after {
-  background: radial-gradient(120% 80% at 50% 100%, color-mix(in oklab, var(--sea) 50%, transparent), transparent 70%);
-}
-.background-tile[data-background="aurora"]::after {
-  background:
-    radial-gradient(60% 40% at 30% 70%, color-mix(in oklab, var(--sea) 70%, transparent), transparent 70%),
-    radial-gradient(50% 35% at 70% 45%, color-mix(in oklab, var(--fin-glint) 45%, transparent), transparent 70%);
-}
-.background-tile[data-background="swell"]::after {
-  background: var(--foreground);
-  opacity: 0.35;
-  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='48' height='24'%3E%3Cpath d='M0 12 Q12 4 24 12 T48 12' fill='none' stroke='black'/%3E%3C/svg%3E") 0 0 / 48px 12px repeat;
-}
-.light .background-tile:is([data-background="engraving"], [data-background="moonlit"], [data-background="tide"])::after {
+.light .background-tile::after {
   filter: sepia(0.3);
   mix-blend-mode: multiply;
 }
-.light .background-tile:is([data-background="moonlit"], [data-background="tide"])::after {
-  filter: grayscale(1);
-}
-
 /* Dates and bylines sit directly over the drawing. Use the palette's checked text ink. */
 [data-window-shell]:has(> .window-backdrop) :is(.rail-scroll, [data-transcript-viewport]) {
   --faint: var(--muted-foreground);
@@ -2891,73 +2758,18 @@ button.ref-token:hover { --ref-bg: var(--ref-fill-hover); }
 }
 
 
-/*
- * A single scene under the window. Every stroke uses a bounded ink on the shell (glassHolds).
- * No live blur, scroll attachment or animated texture. The engraving is the same file the empty
- * Thread uses. Invert its luminance mask to print the drawing in the palette's ink.
- */
 .window-backdrop {
-  --glass-ink: color-mix(in oklab, var(--foreground) 20%, var(--shell));
-  --glass-sea: oklch(from var(--sea) 0.32 0.066 h);
-  --glass-land: oklch(from var(--shell) 0.32 0.056 h);
-  --glass-horizon: color-mix(in oklab, var(--glass-land) 86%, var(--glass-ink));
-  --glass-water: var(--glass-ink);
   position: absolute;
   inset: 0;
   z-index: -1;
   pointer-events: none;
   contain: strict;
-  background:
-    radial-gradient(ellipse 65% 52% at 84% -8%, var(--glass-sea), transparent),
-    radial-gradient(ellipse 64% 55% at 0% 0%, var(--glass-horizon), transparent),
-    radial-gradient(ellipse 85% 25% at 60% 110%, var(--glass-horizon), transparent);
+  background: var(--shell);
 }
-.light .window-backdrop {
-  --glass-ink: color-mix(in oklab, var(--foreground) 11%, var(--shell));
-  --glass-sea: oklch(from var(--sea) 0.866 0.066 h);
-  --glass-land: oklch(from var(--shell) 0.866 0.056 h);
-}
-.window-backdrop::before,
 .window-backdrop::after {
   content: "";
   position: absolute;
   inset: 0;
-  background: var(--glass-water);
-}
-.window-backdrop::before {
-  bottom: 28%;
-  mask: url("/artwork/ocean-current.svg") center / 100% 100%;
-  opacity: 0.85;
-}
-.window-backdrop:is([data-background="engraving"], [data-background="moonlit"], [data-background="tide"])::after {
-  /* Soften the engraving once so both rails and their resize handles see the same scene. */
-  opacity: 0.5;
-  mask:
-    linear-gradient(black, black) exclude,
-    url("/artwork/mako-ocean-engraving.webp") center bottom / 100% 135% no-repeat luminance;
-}
-.window-backdrop:is([data-background="moonlit"], [data-background="tide"], [data-background="swell"]) {
-  --glass-horizon: var(--glass-sea);
-}
-.window-backdrop[data-background="tide"] {
-  --glass-water: color-mix(in oklab, var(--glass-sea) 72%, var(--glass-ink));
-}
-.window-backdrop[data-background="aurora"] {
-  background:
-    radial-gradient(ellipse 75% 75% at 92% 0%, var(--glass-land), transparent),
-    radial-gradient(ellipse 54% 74% at 0% 12%, var(--glass-sea), transparent),
-    radial-gradient(ellipse 72% 58% at 28% 96%, var(--glass-land), transparent);
-}
-.window-backdrop:is([data-background="swell"], [data-background="aurora"], [data-background="still"])::after {
-  top: 4%;
-  mask: url("/artwork/ocean-current.svg") center / 100% 100%;
-  transform: rotate(180deg);
-}
-.window-backdrop[data-background="still"] {
-  background: radial-gradient(ellipse 94% 50% at 80% 107%, var(--glass-ink), transparent);
-}
-.window-backdrop[data-background="still"]::after {
-  opacity: 0.5;
 }
 
 /* Frost only the shallow strip over the still scene. A scrolling pane never sits under this filter.
@@ -2990,10 +2802,6 @@ button.ref-token:hover { --ref-bg: var(--ref-fill-hover); }
 [data-window-shell]:has(> .window-backdrop) [data-thread-screen] > [data-slide-anchor="center"] {
   background-color: color-mix(in oklab, var(--surface) 66%, transparent);
 }
-[data-window-shell]:has(> .window-backdrop) .workbench-pane[data-chat] .agent-surface:has(> .ocean-scene) {
-  background-color: var(--surface);
-}
-
 /* The scene belongs to the whole agent pane and fades out where the
  * composer at rest begins (`--composer-rest`), so the waves never run behind
  * the box's margins or the status line. Its geometry must never depend on how
@@ -3096,26 +2904,12 @@ button.ref-token:hover { --ref-bg: var(--ref-fill-hover); }
 .ocean-scene[data-water-moving] .ocean-light,
 .ocean-scene[data-water-moving] .ocean-light .ocean-engraving,
 .ocean-scene[data-water-moving] .ocean-grain,
-.ocean-scene[data-water-moving] .ocean-fin-glint,
-.ocean-scene[data-water-moving] .aurora-band {
+.ocean-scene[data-water-moving] .ocean-fin-glint {
   animation-play-state: running;
-}
-
-/* Promoted only while they move, so a resting scene keeps no layers of its own. */
-.ocean-scene[data-water-moving] .aurora-band {
-  will-change: transform;
 }
 
 .ocean-scene:not([data-water-moving]) .ocean-light {
   visibility: hidden;
-}
-
-.agent-surface:has(.composer-input:focus) .ocean-light,
-.agent-surface:has(.composer-input:focus) .ocean-light .ocean-engraving,
-.agent-surface:has(.composer-input:focus) .ocean-grain,
-.agent-surface:has(.composer-input:focus) .ocean-fin-glint,
-.agent-surface:has(.composer-input:focus) .aurora-band {
-  animation-play-state: paused;
 }
 
 @keyframes ocean-water {
@@ -3157,7 +2951,7 @@ button.ref-token:hover { --ref-bg: var(--ref-fill-hover); }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .ocean-light, .ocean-light .ocean-engraving, .ocean-grain, .ocean-fin-glint, .aurora-band { animation: none; }
+  .ocean-light, .ocean-light .ocean-engraving, .ocean-grain, .ocean-fin-glint { animation: none; }
 }
 
 .usage-dither {
@@ -3906,12 +3700,6 @@ button.ref-token:hover { --ref-bg: var(--ref-fill-hover); }
 }
 
 /* Only the reading surfaces need a scrim. The unoccupied part of the conversation shows open water. */
-.window-backdrop[data-scene] {
-  background: var(--shell);
-}
-.window-backdrop[data-scene]::before {
-  content: none;
-}
 .window-backdrop[data-scene]::after {
   background: linear-gradient(var(--shell), color-mix(in srgb, var(--shell) 88%, transparent) 36%, transparent 70%, transparent 92%, var(--shell));
 }
@@ -4008,9 +3796,12 @@ button.ref-token:hover { --ref-bg: var(--ref-fill-hover); }
     background-color: color-mix(in srgb, var(--scene-panel) 86%, var(--sea));
   }
   & :is(.composer-box, .commit-editor) {
-    background-image: radial-gradient(ellipse 75% 10px at 18% 0, rgb(255 255 255 / .1), transparent), var(--scene-glint);
-    backdrop-filter: blur(14px) saturate(135%);
-    box-shadow: inset 0 1px rgb(255 255 255 / .08), 0 6px 20px rgb(0 0 0 / .1);
+    background-image: radial-gradient(ellipse 65% 52px at 20% 12%, rgb(255 255 255 / .045), transparent), var(--scene-glint);
+    backdrop-filter: blur(8px) saturate(135%);
+    box-shadow: 0 1px 3px rgb(0 0 0 / .12), 0 5px 14px rgb(0 0 0 / .09);
+  }
+  & .composer-box::after {
+    transition-duration: var(--duration-switch);
   }
 }
 [data-window-shell] > .window-backdrop[data-scene] {
@@ -4045,7 +3836,7 @@ button.ref-token:hover { --ref-bg: var(--ref-fill-hover); }
 .ocean-scene[data-still] {
   animation: none;
 }
-.ocean-scene[data-still] :is(.ocean-light, .ocean-engraving, .ocean-grain, .ocean-fin-glint, .aurora-band) {
+.ocean-scene[data-still] :is(.ocean-light, .ocean-engraving, .ocean-grain, .ocean-fin-glint) {
   animation: none;
   will-change: auto;
 }

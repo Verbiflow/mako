@@ -1,6 +1,7 @@
 import { lazy, Suspense } from "react"
-import type { ArtStyle } from "@mako/host/contracts/appearance"
+import { MAKO_THEME, type ArtStyle } from "@mako/host/contracts/appearance"
 import { placeNamed, type PLACES } from "@mako/host/contracts/places"
+import { OceanScene } from "./ocean-scene"
 import { useLight } from "./use-light"
 
 const Water = lazy(() => import("./place-scene").then(({ PlaceScene }) => ({ default: PlaceScene })))
@@ -31,6 +32,9 @@ interface SceneProps {
 /** Settings only fetches small prints for the tiles. The selected painting is shared with the desk. */
 export function Scene({ name, style, motion = false, small = false }: SceneProps) {
   const light = useLight()
+  if (name === MAKO_THEME && style === "cinematic") {
+    return small ? <span className="background-tile size-full" /> : <OceanScene animated={motion} />
+  }
   const place = placeNamed(name)
   if (!place) {
     return <Suspense><Nature name={name} style={style} light={light} motion={motion} /></Suspense>
