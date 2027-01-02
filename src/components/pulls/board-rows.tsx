@@ -203,7 +203,7 @@ export function ProblemLines({ repositories, folders, kind }: { repositories: re
     <div data-board-problems className="flex flex-col pb-1">
       {failed.map((repository) => (
         <p key={repository.name} data-board-problem={repository.name} className="flex min-h-8 items-center gap-2 px-2 text-label text-faint">
-          <span className="min-w-0 flex-1 truncate" title={`${repository.name} couldn't be read: ${problemWords(repository.problem!)}`}>
+          <span className="min-w-0 flex-1 wrap-anywhere" title={`${repository.name} couldn't be read: ${problemWords(repository.problem!)}`}>
             <span className="text-muted-foreground">{repository.name}</span> couldn't be read: {problemWords(repository.problem!)}
           </span>
           <ProblemFix repository={repository} folders={folders} kind={kind} />

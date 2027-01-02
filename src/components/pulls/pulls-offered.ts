@@ -1,5 +1,5 @@
-import { usePullsView } from "@/state/pulls-view"
 import { useMemo } from "react"
+import { usePullsView } from "@/state/pulls-view"
 import { useWorkspaceFocus } from "@/components/stage/workspace-focus-context"
 import { useBoardStore, useBoardWatch } from "@/state/project-board"
 
@@ -18,7 +18,6 @@ export function usePullsOffered(): boolean {
   useBoardWatch(folders, "pulls", "glance")
   return useBoardStore((state) => folders.length > 0 && (state.projects[folders[0]!]?.length ?? 0) > 0)
 }
-
 
 /** The Issues toggle changes what the tab opens until the person switches back. */
 export function usePullsLabel(): string {

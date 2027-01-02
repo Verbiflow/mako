@@ -45,7 +45,7 @@ export function PanelPull({ pull, multi, selected, onSelect, onOpen }: {
           {checks?.failed ? <span className="tabular text-negative">{checks.failed}/{checks.total}{countingFailures ? "" : " failed"}</span> : null}
           {checks?.running ? <span className="tabular">{checks.running} running</span> : null}
         </div>
-        <button type="button" tabIndex={-1} className={cn("block w-full truncate text-left text-ui font-medium hover:underline", open ? "text-foreground" : "text-muted-foreground")}
+        <button type="button" tabIndex={-1} className={cn("block w-full wrap-anywhere text-left text-ui font-medium hover:underline", open ? "text-foreground" : "text-muted-foreground")}
           title={pull.title} onClick={(event) => { event.stopPropagation(); if (event.detail < 2) onOpen() }} onDoubleClick={(event) => event.stopPropagation()}>
           {pull.title}
         </button>

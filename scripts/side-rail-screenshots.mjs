@@ -1,6 +1,6 @@
 import { withoutAccounts } from "./lib/account-variables.mjs"
 import { spawn } from "node:child_process"
-import { mkdir, mkdtemp, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, realpath, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
@@ -27,7 +27,7 @@ if (process.versions.electron) {
   const scratch = await mkdtemp(join(tmpdir(), "mako-side-rail-shots-"))
   await mkdir(out, { recursive: true })
   // Production's title bar: Reload UI and the preview's button stand where a packaged build draws them.
-  const server = await createServer({ define: { "import.meta.env.MAKO_MANUAL_RELOAD": "true" }, server: { host: "127.0.0.1", port, strictPort: true, hmr: false, watch: null } })
+  const server = await createServer({ define: { "import.meta.env.MAKO_MANUAL_RELOAD": "true" }, server: { fs: { allow: [resolve("."), await realpath("node_modules/@fontsource-variable/geist/files")] }, host: "127.0.0.1", port, strictPort: true, hmr: false, watch: null } })
   await server.listen()
   await writeFile(join(scratch, "package.json"), JSON.stringify({ name: "mako-side-rail-screenshots", main: fileURLToPath(import.meta.url) }))
   const env = { ...withoutAccounts(process.env), ...(args.includes("--tabs") && { MAKO_SHOTS_ONLY: "tabs" }), HOME: join(scratch, "home"), MAKO_SHOTS: out, MAKO_SHOTS_SCRATCH: scratch, MAKO_SHOTS_URL: `http://127.0.0.1:${port}/` }

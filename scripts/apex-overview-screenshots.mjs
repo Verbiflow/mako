@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { spawn } from "node:child_process"
-import { mkdir, writeFile } from "node:fs/promises"
+import { mkdir, realpath, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { capturedPage } from "./lib/test-window.mjs"
@@ -24,7 +24,7 @@ if (process.versions.electron) {
   const { createServer } = await import("vite")
   const { default: electronPath } = await import("electron")
   await mkdir(join(out, "electron"), { recursive: true })
-  const server = await createServer({ server: { host: "127.0.0.1", port, strictPort: true, watch: null } })
+  const server = await createServer({ server: { fs: { allow: [resolve("."), await realpath("node_modules/@fontsource-variable/geist/files")] }, host: "127.0.0.1", port, strictPort: true, watch: null } })
   await server.listen()
   await writeFile(join(out, "electron", "package.json"), JSON.stringify({ name: "mako-apex-overview-screenshots", main: fileURLToPath(import.meta.url) }))
   const env = { ...process.env, MAKO_OVERVIEW_SHOTS: out, MAKO_OVERVIEW_URL: `http://127.0.0.1:${port}/` }

@@ -375,7 +375,7 @@ const FinRow = memo(function FinRow({
           aria-current={lit || undefined}
           title={tip}
           onClick={() => onOpen?.(agent)}
-          className="pressable flex min-w-0 flex-1 items-start gap-2 px-2 py-1.5 text-left"
+          className="pressable flex min-w-0 flex-1 items-start gap-2 py-1.5 pr-10 pl-2 text-left"
         >
           {needs ? null : (
             <span className="flex h-5 w-[1.125rem] shrink-0 items-center justify-center">
@@ -388,7 +388,7 @@ const FinRow = memo(function FinRow({
               <span className={cn("min-w-0 flex-1", needs ? "wrap-anywhere text-label text-muted-foreground" : "truncate text-ui text-foreground")}>{agent.title}</span>
               {where ? <span data-fin-place={where} className="wrap-anywhere text-label text-muted-foreground">{where}</span> : null}
             </span>
-            {needs ? null : <span className={cn("text-label text-muted-foreground", state.kind === "queued" && state.evidence ? "wrap-anywhere" : group === "failed" || group === "waiting" ? "line-clamp-2 wrap-anywhere" : "truncate")}>{line}</span>}
+            {needs ? null : <span className={cn("text-label text-muted-foreground", state.kind === "queued" && state.evidence ? "wrap-anywhere" : group === "failed" || group === "queued" || group === "idle" || waitsOutside(state) ? "line-clamp-2 wrap-anywhere" : "truncate")}>{line}</span>}
             <FinMovedLine agent={agent} />
             <FinSharingLine agent={agent} />
             {agent.runsOn?.note ? (

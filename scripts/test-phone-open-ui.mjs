@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { spawn } from "node:child_process"
-import { mkdir, writeFile } from "node:fs/promises"
+import { mkdir, realpath, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { testScratch } from "./lib/test-scratch.mjs"
@@ -36,7 +36,7 @@ if (process.versions.electron) {
   const root = testScratch("mako-phone-open-ui-")
   const evidence = args[0] ? resolve(args[0]) : root
   await mkdir(evidence, { recursive: true })
-  const server = await createServer({ cacheDir: join(root, "cache"), server: { host: "127.0.0.1", port, strictPort: port !== 0, hmr: false } })
+  const server = await createServer({ cacheDir: join(root, "cache"), server: { fs: { allow: [resolve("."), await realpath("node_modules/@fontsource-variable/geist/files")] }, host: "127.0.0.1", port, strictPort: port !== 0, hmr: false } })
   await server.listen()
   await writeFile(join(root, "package.json"), JSON.stringify({ name: "mako-phone-open-check", main: fileURLToPath(import.meta.url) }))
   const env = { ...process.env, MAKO_OPEN_ROOT: root, MAKO_OPEN_EVIDENCE: evidence, MAKO_OPEN_URL: server.resolvedUrls.local[0] }
@@ -477,7 +477,7 @@ async function checkOpen() {
           assert.ok(await evaluate("document.querySelector('[data-shiver] [data-stop-all]').offsetHeight >= 44"), "Stop all has a full touch target")
           await tap(digest)
           await until(`document.querySelector(${JSON.stringify(digest)}).getAttribute('aria-expanded') === 'true' && document.querySelector('[data-phone-digest]').innerText.includes('Needs you')`, `${where}: its digest, opened`)
-          assert.equal(await evaluate("getComputedStyle(document.querySelector('[data-shiver]')).visibility"), "hidden", "the open overview has one set of answer controls")
+          await until("getComputedStyle(document.querySelector('[data-shiver]')).visibility === 'hidden'", "the open overview has one set of answer controls")
           await capture(`apex-digest-open-${place}.png`)
           await tap(digest)
           await until(`document.querySelector(${JSON.stringify(digest)}).getAttribute('aria-expanded') === 'false'`, `${where}: its digest, folded again`)
@@ -520,6 +520,9 @@ async function checkOpen() {
       await until(`document.querySelector('[data-phone-digest]').innerText.includes('On your list')`, `${where}: its digest, opened`)
       assert.equal(await evaluate(`document.querySelectorAll('[data-phone-digest-item="plan"]').length`), 1, `${where}: its to-do stands`)
       assert.equal(await evaluate(`document.querySelectorAll('[data-phone-plan-done], [data-phone-answer]').length`), 0, `${where}: nothing in it to act on while the Mac is off`)
+      await capture("apex-digest-mac-off.png")
+      await tap(digest)
+      await until("!document.querySelector('[data-phone-digest][data-expanded]')", "return to the offline conversation")
       // Nothing on screen acts on the Mac while it's off: no answer, approval, Stop all or Stop, and the composer says its
       // message waits for it, as it does for any conversation read from a quiet Mac's copy.
       const offControls = await evaluate(`(() => {
@@ -542,10 +545,14 @@ async function checkOpen() {
       assert.equal(offControls.notices, 0, `Mac off: no notice says it again: ${JSON.stringify(offControls)}`)
       assert.deepEqual(offControls.said, [], `Mac off: no notice's words on screen: ${JSON.stringify(offControls)}`)
       assert.equal(offControls.stage, 1, `Mac off: the composer says what it is and what brings it back, once: ${JSON.stringify(offControls)}`)
-      await capture("apex-digest-mac-off.png")
+      await tap(digest)
+      await until("!!document.querySelector('[data-phone-digest][data-expanded]')", "reopen before the Mac reconnects")
       await evaluate("window.phoneApex.back(), true")
       await until(`!document.querySelector('[data-phone-digest][data-last-known]') && !document.querySelector('[data-place="quiet"]')`, `${where}: back, the moon gone`)
       await until(`document.querySelectorAll('[data-phone-plan-done]').length === 0 && document.querySelectorAll('[data-phone-answer]').length > 0`, `${where}: back, its question answerable and the to-do its Mac checked off gone`)
+      await capture("apex-digest-mac-back.png")
+      await tap(digest)
+      await until("!document.querySelector('[data-phone-digest][data-expanded]')", "return to the live conversation")
       const backNeeds = waiting(await evaluate(`document.querySelector(${JSON.stringify(digest)}).innerText`))
       // Back, its line is its Mac's word again: the to-do it checked off meanwhile gone, its Fins' live asks counted.
       assert.ok(backNeeds > 0 && backNeeds !== offNeeds, `${where}: back, its line counts what its Mac says now: ${offNeeds} then ${backNeeds}`)
@@ -559,7 +566,6 @@ async function checkOpen() {
     })()`)
       assert.ok(backControls.answers > 0 && backControls.named.length > 0, `Mac back: its asks are answerable again: ${JSON.stringify(backControls)}`)
       assert.notEqual(backControls.composer, "Queue a message for when it reconnects", "Mac back: the composer sends to it again")
-      await capture("apex-digest-mac-back.png")
       console.log(`Opening ${where}: its digest from the account's list, as last said (${offNeeds} need you, nothing to act on); back, ${backNeeds} need you, live`)
     }
   } finally {

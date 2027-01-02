@@ -1,4 +1,4 @@
-import { Dialog, DialogContent, DialogTitle, DialogTrigger } from "@/components/ui/dialog"
+import { AnchoredPopover, AnchoredTitle } from "@/components/ui/anchored"
 import { personNow } from "@/state/screen-origin"
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react"
 import { CheckIcon, ChevronRightIcon, MessageCircleQuestionIcon, PencilLineIcon, XIcon } from "lucide-react"
@@ -38,30 +38,30 @@ function editKeys(save: () => void, cancel: () => void) {
 /** Only the device keeping the Apex can edit its description. Proposals use the same editor. */
 export function ApexDetails({ apex }: { apex: ApexEntry }) {
   const elsewhere = useApexElsewhere(apex.thread)
+  const anchor = useRef<HTMLButtonElement>(null)
   const [draft, setDraft] = useState<string>()
   const saved = apex.description ?? apex.purpose ?? ""
   const title = elsewhere ? "Apex details" : "Edit Apex"
   return (
-    <Dialog open={draft !== undefined} onOpenChange={(open) => setDraft(open ? saved : undefined)}>
-      <DialogTrigger asChild>
-        <button type="button" data-edit-apex className="pressable shrink-0 px-2 py-1 text-label text-muted-foreground hover:bg-fill-hover hover:text-foreground pointer-coarse:min-h-11">
-          {title}
-        </button>
-      </DialogTrigger>
-      <DialogContent onOpenAutoFocus={(event) => {
+    <>
+      <button ref={anchor} type="button" data-edit-apex aria-haspopup="dialog" aria-expanded={draft !== undefined} onClick={() => setDraft(draft === undefined ? saved : undefined)}
+        className="pressable shrink-0 px-2 py-1 text-label text-muted-foreground hover:bg-fill-hover hover:text-foreground pointer-coarse:min-h-11">
+        {title}
+      </button>
+      <AnchoredPopover anchor={anchor} align="end" open={draft !== undefined} onOpenChange={(open) => setDraft(open ? saved : undefined)} onOpenAutoFocus={(event) => {
         const input = event.currentTarget instanceof HTMLElement ? event.currentTarget.querySelector<HTMLElement>(draft === saved ? "[data-apex-name]" : "textarea") : null
         if (input) { event.preventDefault(); input.focus() }
       }} className="max-h-[85dvh] w-[min(28rem,92vw)] overflow-y-auto p-4">
         <div className="mb-3 flex items-center justify-between">
-          <DialogTitle>{title}</DialogTitle>
+          <AnchoredTitle>{title}</AnchoredTitle>
           <button type="button" aria-label="Close" onClick={() => setDraft(undefined)} className="pressable flex size-8 items-center justify-center hover:bg-fill-hover pointer-coarse:size-11"><XIcon className="size-4" /></button>
         </div>
         {elsewhere ? <ApexElsewhereHeader apex={apex} elsewhere={elsewhere} /> : draft !== undefined ? (
           <ApexFields apex={apex} initial={draft} close={() => setDraft(undefined)} />
         ) : null}
-      </DialogContent>
+      </AnchoredPopover>
       {!elsewhere && apex.proposed ? <ProposedDescription apex={apex} proposed={apex.proposed} onEdit={setDraft} /> : null}
-    </Dialog>
+    </>
   )
 }
 
