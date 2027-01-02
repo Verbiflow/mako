@@ -64,6 +64,8 @@ export const ReportActionSchema = z.lazy(() => z.object({
   updatedAt: z.number(),
   disposition: z.union([z.object({ kind: z.literal("pending") }), ReportDispositionSchema]),
   landing: LandingSchema.optional(),
+  /** Still pending after its landing was handed back and the notice delivered. */
+  returned: z.literal(true).optional(),
 }))
 export type ReportAction = z.infer<typeof ReportActionSchema>
 export interface ReportActionsPage { items: ReportAction[]; total: number; next?: string }

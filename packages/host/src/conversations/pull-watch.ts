@@ -39,6 +39,7 @@ export interface PullWait {
 }
 
 interface PullWatchDeps {
+  observed?(wait: PullWait, reading: PullReading): void
   /** What waits now: every open Fin's latest report's retained pull request dependencies. */
   waits(): readonly PullWait[]
   read(target: PullTarget): Promise<PullReading | null>
@@ -180,6 +181,7 @@ export class PullWatch {
       watched.last = reading
       for (const wait of waits) {
         if (wait.target.key !== key || !current(wait)) continue
+        this.deps.observed?.(wait, reading)
         if (wait.observed) {
           wait.observed(reading)
           continue

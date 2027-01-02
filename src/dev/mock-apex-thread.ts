@@ -258,6 +258,14 @@ export function apexFin(index: number, state: ChildState = CHILDREN[index]!.stat
       ask: { kind: "report", id: `report:swipe:${number}`, subject: `#${number}`, options: [{ label: "Include" }, { label: "Skip" }] },
     }))
   }
+  if (entry.child && new URLSearchParams(globalThis.location?.search).get("fins") === "delivery") {
+    if (fixture.name === "swipe") entry.child.delivery = { actions: 0, pulls: [
+      { repository: "example/app", number: 371, stage: "queued" },
+      { repository: "example/kit", number: 102, stage: "review" },
+    ] }
+    if (fixture.name === "composer-chips") entry.child.delivery = { actions: 0, pulls: [{ repository: "example/app", number: 366, stage: "checks" }] }
+    if (fixture.name === "deep-links") entry.child.delivery = { actions: 1, pulls: [] }
+  }
   if (LANDINGS.has(fixture.name) && entry.child) entry.child.landing = LANDINGS.get(fixture.name)
   const limited = LIMIT_SCENE && entry.child ? LIMIT_FINS.get(fixture.name) : undefined
   // What it waits on comes from its report, which this fixture doesn't write: said on the entry as its host would say it.

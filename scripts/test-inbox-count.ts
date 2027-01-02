@@ -64,7 +64,7 @@ const apex: ApexEntry = { thread: "0b9c7f1e-4a3d-4c55-9a51-7d2f3e8c1a20", name: 
     assert.deepEqual(desk.asks.flatMap(row => row.kind === "fin" ? [row.ask.ask.id] : []).sort(), ids)
     assert.deepEqual(phone.map(row => row.ask.ask.id).sort(), ids)
     assert.deepEqual(composer.map(row => row.ask.id).sort(), ids)
-    assert.deepEqual(buildRows(agents, false).flatMap(row => row.kind === "child" && row.question?.ask ? [row.question.ask.id] : []).sort(), ids)
+    assert.deepEqual(buildRows(agents, false).flatMap(row => row.kind === "child" ? row.questions?.map(question => question.ask?.id) ?? [] : []).sort(), ids)
     assert.equal(shownFinAsks(composer, agents, "worker-0", false).asks.length, after ? 8 : 9)
   }
 }

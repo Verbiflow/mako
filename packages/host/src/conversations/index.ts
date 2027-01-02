@@ -974,6 +974,7 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
     })
     deps.finCapacity?.subscribe(() => agents?.capacityChanged())
     const engine = agents
+    if (workspaces.worktrees) workspaces.worktrees.finPull = (child, url, head, stage, own) => engine.observeDelivery(child, url, head, stage, own)
     apexes = new Apexes({
       ...(!deps.machineNotices && { projectApexes }),
       store: () => threads.store ?? undefined,

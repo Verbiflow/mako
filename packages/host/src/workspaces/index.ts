@@ -675,7 +675,7 @@ export function openWorkspaces(deps: WorkspacesDeps): Workspaces {
     worktrees.followSummaries((summaries) => emit({ type: "worktree-summaries", summaries }))
     worktrees.followSummaryChanges((changes) => {
       emit({ type: "worktree-summary-changes", ...changes })
-      if (!deps.readOnly) markMergedDone(deps.store, changes.changed, emit)
+      if (!deps.readOnly) recordPullChanges(deps.store, changes.changed, emit, worktrees.finPull)
       retention?.changed()
       scratch?.changed()
       threadData?.changed()
@@ -978,6 +978,10 @@ function agentTools({ git, workspaces, live, store, emit, person, pullRequestsAs
     ...(pullRequestCredit && { credit: pullRequestCredit }),
     ...(hidden && { hidden }),
     ...(pullOpened && { opened: pullOpened }),
+    observed: (id, url, head, stage, own) => {
+      const child = store?.journalPlacement(id)?.thread
+      if (child) workspaces.worktrees?.finPull?.(child, url, head, stage, own)
+    },
     threadOf: (id) => store?.journalPlacement(id)?.thread,
     turnOf: (id) => turnOf(live.snapshot(id)?.requests),
     title: (id) => {
@@ -1058,13 +1062,17 @@ export { declareRemoteAppMethods } from "./app-methods.js"
  * A Thread whose worktree's pull request merged is Done (`ThreadStore.markPullMerged`): once per pull request, so a
  * Thread the person moved back stays where they put it as the same merge is read again.
  */
-function markMergedDone(store: ThreadStore | null, changed: readonly WorktreeSummary[], emit: (event: HostEvent) => void): void {
-  const merged = changed.filter((summary) => summary.pull?.state === "merged")
-  if (!store || !merged.length) return
-  const threadOf = new Map(store.worktrees().map((worktree) => [worktree.path, worktree.thread]))
-  const marks = merged.flatMap((summary) => {
-    const thread = threadOf.get(summary.path)
-    const entry = thread && summary.pull ? store.markPullMerged(thread, summary.pull.url) : undefined
+function recordPullChanges(store: ThreadStore | null, changed: readonly WorktreeSummary[], emit: (event: HostEvent) => void, observe: ThreadWorktreeService["finPull"]): void {
+  if (!store || !changed.some(summary => summary.pull)) return
+  const trees = new Map(store.worktrees().map(tree => [tree.path, tree]))
+  const marks = changed.flatMap(({ path, pull }) => {
+    const tree = trees.get(path)
+    if (!tree || !pull) return []
+    if (tree.branch === pull.branch) {
+      const stage = pull.state !== "open" ? pull.state : pull.checks === "running" ? "checks" : pull.checks === "failed" ? "failed" : "open"
+      observe?.(tree.thread, pull.url, pull.head, stage, true)
+    }
+    const entry = pull.state === "merged" ? store.markPullMerged(tree.thread, pull.url) : undefined
     return entry ? [entry] : []
   })
   if (marks.length) emit({ type: "thread-marks", marks })

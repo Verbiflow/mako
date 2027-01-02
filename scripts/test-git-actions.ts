@@ -368,6 +368,7 @@ try {
       async end(_pull, _repository, merged) { assert.equal(merged, false) },
     }))
     assert.deepEqual(result.queued, { position: 2 })
+    assert.equal(result.headRefOid, pushed, "the queue receipt belongs to the checked head, even after a push")
     const writes = github().calls.filter(call => call.includes("id=PR_fixture"))
     assert.equal(writes.length, 1)
     assert.ok(writes[0]!.includes(`head=${pushed}`))
@@ -616,7 +617,10 @@ try {
   const web = { ...members[1]!.repository, origin: members[1]!.origin }
   let here: ReachableRepository | undefined
   const place = async (): Promise<RepositoryPlace> => ({ folder: multi, repositories: members.map(({ repository }) => repository), here })
-  const project2 = pullRequestTools({ git: gitRunner, place, changed: () => {} })
+  const observed: { url: string; head?: string; stage: string; own: boolean }[] = []
+  const project2 = pullRequestTools({ git: gitRunner, place, changed: () => {},
+    observed: (_conversation, url, head, stage, own) => observed.push({ url, head, stage, own }),
+  })
   const pullOf = (name: string) => github().pulls.filter((pull) => pull.repo === name)
 
   commit(api.root, "api.txt", "api", "Add the endpoint")
@@ -705,9 +709,13 @@ try {
   here = undefined
 
   const mergedBefore = github().merged.length
+  observed.length = 0
   await assert.rejects(project2.merge("c"), /^Error: Several of this project's repositories have an open pull request; nothing was merged\. Pass repository to merge one at a time, the one the others depend on first:\n- api: #102 is open/)
   assert.equal(github().merged.length, mergedBefore, "nothing merged without a repository named")
+  assert.deepEqual(observed, [], "calling merge provides no evidence")
+  setGithub(db => { for (const pull of db.pulls) if (pull.number === 102) pull.headRefOid = "d".repeat(40) })
   assert.equal(await project2.merge("c", { repository: "api", method: "merge" }), "api: Merged #102 into main (merge). The branch is kept.")
+  assert.deepEqual(observed, [{ url: "https://github.com/o/r/pull/102", head: "d".repeat(40), stage: "merged", own: true }])
   assert.equal(await project2.merge("c"), "web: Merged #103 into main (merge). The branch is kept.", "with one left open, it's the one merged")
   await assert.rejects(project2.merge("c"), /^Error: None of this project's repositories has an open pull request:\n- api: .*\n- web: /)
 

@@ -3,6 +3,7 @@ import type { TidyProposal, TidyReview } from "../contracts/tidy.js"
 import type { AgentsAnswered } from "../contracts/agent-tools.js"
 import { TurnWaitSchema, type TurnWait, type TurnWaitCancel, type TurnWaitMet } from "../contracts/turn-waits.js"
 import { ApiRunBoundSchema, type ApiRunBound } from "@mako/protocol/device-runs"
+import { PullObservationSchema, type PullObservation } from "../contracts/fin-delivery.js"
 import { ReportActionSchema, ReportActionTargetSchema, ReportDispositionSchema, pendingReportAction, type Landing, type ReportAction, type ReportActionTarget, type ReportActionsPage, type ReportDisposition } from "../contracts/report-actions.js"
 import { createHash, randomUUID } from "node:crypto"
 import { existsSync, mkdirSync, renameSync } from "node:fs"
@@ -2004,6 +2005,54 @@ export class ThreadStore {
     return threads
   }
 
+  /** Read the roster together on first use. A later change reads only its Fin. */
+  finDeliveryOf(parent: string, child?: string) {
+    this.syncVersion()
+    const byChild = new Map<string, { actions: ReportAction[]; pulls: PullObservation[] }>()
+    const group = (id: string) => {
+      const found = byChild.get(id)
+      if (found) return found
+      const made = { actions: new Array<ReportAction>(), pulls: new Array<PullObservation>() }
+      byChild.set(id, made)
+      return made
+    }
+    const args = child ? [parent, child] : [parent]
+    if (!this.reader || this.sql("SELECT 1 FROM sqlite_master WHERE type='table' AND name='agent_report_actions'").get()) {
+      const rows = this.sql(`SELECT record FROM agent_report_actions WHERE parent_thread = ?${child ? " AND pending IN (0,1) AND child_thread = ?" : ""} ORDER BY rowid DESC`).all(...args)
+      for (const row of rows) {
+        const action = ReportActionSchema.parse(JSON.parse(RecordRowSchema.parse(row).record))
+        group(action.child).actions.push(action)
+      }
+    }
+    if (!this.reader || this.sql("SELECT 1 FROM sqlite_master WHERE type='table' AND name='fin_delivery_pulls'").get()) {
+      const rows = this.sql(`SELECT child, record FROM fin_delivery_pulls WHERE parent = ?${child ? " AND child = ?" : ""} ORDER BY rowid DESC`).all(...args)
+      for (const row of rows) {
+        const { child: id, record } = z.object({ child: z.string(), record: z.string() }).parse(row)
+        group(id).pulls.push(PullObservationSchema.parse(JSON.parse(record)))
+      }
+    }
+    return byChild
+  }
+
+  observeFinPull(parent: string, child: string, input: PullObservation): boolean {
+    const pull = PullObservationSchema.parse(input)
+    const key = `${pull.repository}#${pull.number}`
+    return this.write(() => {
+      const row = this.sql("SELECT record FROM fin_delivery_pulls WHERE child = ? AND parent = ? AND pull = ?").get(child, parent, key)
+      if (row) {
+        const last = PullObservationSchema.parse(JSON.parse(RecordRowSchema.parse(row).record))
+        if (last.head === pull.head && (last.stage === "queued" || last.stage === "requested") &&
+          (pull.stage === "open" || pull.stage === "checks" || pull.stage === "review")) return false
+        if (last.at > pull.at || last.stage === "merged") return false
+        pull.own ||= last.own
+        if (last.head === pull.head && last.stage === pull.stage && last.own === pull.own) return false
+      }
+      this.sql("INSERT INTO fin_delivery_pulls(child,parent,pull,record) VALUES (?,?,?,?) ON CONFLICT(child,parent,pull) DO UPDATE SET record=excluded.record")
+        .run(child, parent, key, JSON.stringify(pull))
+      return true
+    })
+  }
+
   /** A follow-up's immutable report/target plus its current exact disposition. Never a delivery receipt. */
   reportAction(report: string): ReportAction | undefined {
     this.syncVersion()
@@ -2097,7 +2146,7 @@ export class ThreadStore {
       }
       // What lands stays pending, under the lead that asked, with the landing beside it; any other disposition ends one.
       const landing = disposition.kind === "land" ? { phase: "waiting" as const, ...(disposition.method && { method: disposition.method }), since: input.at, at: input.at } : undefined
-      const action = ReportActionSchema.parse({ ...current, version: current.version + 1, updatedAt: input.at, disposition: landing ? { kind: "pending" } : disposition, landing,
+      const action = ReportActionSchema.parse({ ...current, version: current.version + 1, returned: undefined, updatedAt: input.at, disposition: landing ? { kind: "pending" } : disposition, landing,
         ...(landing && { owner: current.parent, custody: undefined }),
         ...((disposition.kind === "dispatch" || disposition.kind === "handoff") && { owner: disposition.to, custody: disposition }),
         ...(disposition.kind === "reclaim" && { owner: current.parent, custody: undefined }) })
@@ -2127,7 +2176,7 @@ export class ThreadStore {
       const current = this.reportAction(from.report)
       if (!current?.landing || current.version !== from.version || current.landing.phase !== from.landing.phase || current.landing.at !== from.landing.at) return undefined
       const landed = next && "landed" in next ? next.landed : undefined
-      const action = ReportActionSchema.parse({ ...current, updatedAt: at, landing: next && !("landed" in next) ? next : undefined,
+      const action = ReportActionSchema.parse({ ...current, updatedAt: at, returned: next === null && current.landing.phase === "returned" ? true : undefined, landing: next && !("landed" in next) ? next : undefined,
         ...(landed !== undefined && { version: current.version + 1, disposition: { kind: "resolve", evidence: landed } }) })
       this.sql("UPDATE agent_report_actions SET pending = ?, record = ? WHERE report = ?").run(pendingReportAction(action) ? 1 : 0, JSON.stringify(action), from.report)
       return action

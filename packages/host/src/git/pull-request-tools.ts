@@ -1,3 +1,4 @@
+import type { DeliveryPull } from "../contracts/fin-delivery.js"
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { readFile } from "node:fs/promises"
 import { basename, join, relative, resolve, sep } from "node:path"
@@ -12,7 +13,7 @@ import { authorWords, MAKO_GITHUB_APP } from "../contracts/github-person.js"
 import { PULL_REQUESTS_AS, PULL_REQUESTS_FALLBACK_SENTENCE, type PullRequestsAs } from "../contracts/github-authorship.js"
 import { MACHINE_IDENTITY_DIR } from "../contracts/machine-agent.js"
 import { toolText } from "../base/tool-text.js"
-import { hostLog } from "../base/host-log.js"
+import { hostLog, hostWarn } from "../base/host-log.js"
 import { PollAnswers } from "../base/poll-answers.js"
 import { afterChecksPending, unchangedNext } from "../contracts/poll-words.js"
 import type { Git } from "@mako/git"
@@ -51,6 +52,7 @@ interface Deps {
   place(conversationId: string): Promise<RepositoryPlace>
   /** A pull request changed: cached pull requests are forgotten and windows read GitHub again. */
   changed(): void
+  observed?(conversation: string, url: string, head: string | undefined, stage: DeliveryPull["stage"], own: boolean): void
   /** On a cloud machine: whether its pull requests go as its person, asked before each write; undefined elsewhere. */
   person?: PersonOf
   /** On a cloud machine: who its pull requests go as, as its agent last wrote it (`machinePullRequestsAs`); undefined elsewhere. */
@@ -188,6 +190,18 @@ function standing(report: PullRequestReport): string {
 /** How an agent reads GitHub without tripping its limits: Mako's tools and waits first, and slow, shared polling only when it must. */
 
 export function pullRequestTools(deps: Deps): PullRequestTools {
+  const observed = (conversation: string, own: boolean) => (pull: PullRequest, head: string | undefined, receipt?: "queued" | "requested") => {
+    const stage = pull.state !== "open" ? pull.state : receipt ?? (pull.draft ? "draft"
+      : pull.reviewDecision === "changes" ? "changes"
+      : pull.checks.some(check => check.state === "failed" || check.state === "cancelled") ? "failed"
+      : pull.checks.some(check => check.state === "running") ? "checks"
+      : pull.reviewDecision === "required" ? "review" : "open")
+    try {
+      deps.observed?.(conversation, pull.url, head, stage, own)
+    } catch {
+      hostWarn("agents", "could not record a pull request reading")
+    }
+  }
   const report = (repository: ReachableRepository, logs = false, checks?: "all") => pullRequestReport(deps.git, repository.root, { startedFrom: repository.startedFrom, logs, checks })
   const toldFallback = new Set<string>()
   const polls = deps.polls ?? new PollAnswers()
@@ -273,7 +287,7 @@ export function pullRequestTools(deps: Deps): PullRequestTools {
         }
         const named = place.repositories.length > 1 ? { repository: one.name } : {}
         const target = { ...options, repository: one.name }
-        const read = await readStatus(target, () => namedStatus(one.root, { number, logs, checks, log }))
+        const read = await readStatus(target, () => namedStatus(one.root, { number, logs, checks, log, observed: observed(conversationId, false) }))
         if (read.reason) {
           const text = await toolText({ ...target, ...read })
           if (log) throw new Error(text)
@@ -283,7 +297,7 @@ export function pullRequestTools(deps: Deps): PullRequestTools {
         return answered(conversationId, options, { ...named, ...read })
       }
       const one = meant(place, repository)
-      const readBranch = (each: ReachableRepository) => readStatus({ ...options, repository: each.name }, () => report(each, logs, checks))
+      const readBranch = (each: ReachableRepository) => readStatus({ ...options, repository: each.name }, () => pullRequestReport(deps.git, each.root, { startedFrom: each.startedFrom, logs, checks, observed: observed(conversationId, false) }))
       if (one && place.repositories.length === 1) return answered(conversationId, options, await readBranch(one))
       if (one) {
         const others = place.repositories.filter((other) => other !== one).map((other) => other.name)
@@ -303,6 +317,7 @@ export function pullRequestTools(deps: Deps): PullRequestTools {
       const result = await openPullRequest(deps.git, one.root, { ...draft, ...title !== undefined && { title }, ...body !== undefined && { body } }, one.startedFrom, deps.person, deps.credit)
       deps.changed()
       deps.opened?.(conversationId, result.pull, one.root)
+      observed(conversationId, true)(result.pull, result.headRefOid)
       const left = result.uncommitted
         ? ` ${plural(result.uncommitted, "file")} with uncommitted changes stayed behind; commit what belongs in it and call again to push.`
         : ""
@@ -324,8 +339,9 @@ export function pullRequestTools(deps: Deps): PullRequestTools {
     async merge(conversationId, { method, repository, as } = {}) {
       const place = await deps.place(conversationId)
       const one = meant(place, repository) ?? await onlyOne(place, "pull")
-      const { pull, method: used, author, queued } = await mergePullRequest(one.root, method, deps.person, as === "app", landingFor(conversationId, one.root))
+      const { pull, headRefOid, method: used, author, queued } = await mergePullRequest(one.root, method, deps.person, as === "app", landingFor(conversationId, one.root))
       deps.changed()
+      observed(conversationId, true)(pull, headRefOid, queued ? "queued" : "requested")
       const named = place.repositories.length > 1 ? `${one.name}: ` : ""
       if (queued) {
         const place = queued.position ? ` at place ${queued.position}` : ""

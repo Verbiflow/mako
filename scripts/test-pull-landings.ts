@@ -169,6 +169,7 @@ try {
       again: async (next) => { kept(await world.agents.report(world.caller(fin.conversation!), { clientKey: next, status: "done", summary: "One more commit.", action: `Merge #${number} again.`, followUp: { ref: target.ref, version: NEWER } })) },
     }
   }
+  const delivery = (led: Led) => world.agents.roster(led.conversation).find(agent => agent.nativeId === led.nativeId())?.child?.delivery
   const action = (led: Led) => world.store.reportAction(led.report)!
 
   // From every harness: one call, one answer, a merge at the head that was read, and no turn of the lead's.
@@ -233,6 +234,7 @@ try {
     assert.equal(led.notes().length, 1)
     assert.match(led.notes()[0]!, /^Mako: acme\/app#220 didn't land: .*lint.*\. Its action is pending with you again: Merge #220\. Settle it with agents_settle \{"to":"n\d+","report":".*","version":2,/s)
     assert.deepEqual([action(led).disposition.kind, action(led).landing, led.row(), github.times(220)], ["pending", undefined, undefined, 0])
+    assert.equal(delivery(led)?.pulls[0]?.stage, "returned", "the handoff stays visible after its notice arrived")
     await tick()
     assert.equal(led.notes().length, 1, "said once")
     github.set(220, { checks: green })
@@ -304,6 +306,7 @@ try {
     kept(await lands.settle())
     await world.settle(100)
     assert.deepEqual(lands.row(), { pull: "#260", phase: "queued" })
+    assert.deepEqual(delivery(lands), { pulls: [{ repository: "acme/app", number: 260, stage: "queued" }], actions: 0 })
     await tick()
     github.set(260, { state: "merged", mergeQueue: undefined })
     await tick()
@@ -401,6 +404,31 @@ try {
     await world.restart()
     await world.settle(100)
     assert.equal(asked.notes().length, 1, "told once, across restarts")
+  }
+  // A branch merge and a report can refer to the same PR. Only an exact receipt closes that handoff.
+  {
+    const fin = await lead(310)
+    const url = "https://github.com/acme/app/pull/310"
+    const read = (stage: "draft" | "queued" | "open" | "merged", head = HEAD) =>
+      world.agents.observeDelivery(fin.child, url, head, stage, true)
+    assert.equal(delivery(fin)?.pulls[0]?.stage, "unknown")
+    read("draft")
+    assert.equal(delivery(fin)?.pulls[0]?.stage, "draft")
+    read("queued")
+    read("open")
+    await world.restart()
+    assert.equal(delivery(fin)?.pulls[0]?.stage, "queued")
+    world.agents.observeDelivery(fin.child, "https://github.com/other/app/pull/310", HEAD, "merged", false)
+    assert.equal(delivery(fin)?.pulls[0]?.stage, "queued")
+    read("open", NEWER)
+    assert.equal(delivery(fin)?.pulls[0]?.stage, "changed")
+    await fin.again("next-head")
+    assert.equal(delivery(fin)?.pulls[0]?.stage, "open")
+    read("merged", NEWER)
+    assert.equal(delivery(fin), undefined)
+    await world.restart()
+    assert.equal(delivery(fin), undefined, "a superseded action cannot pin a merged PR")
+    assert.equal(action(fin).disposition.kind, "pending", "projection never grants settlement authority")
   }
   console.log("PASS: asked once and never twice; back with why at once; cancelled, or too late; the same after a restart")
   await world.close()

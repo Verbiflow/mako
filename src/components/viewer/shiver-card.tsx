@@ -25,13 +25,20 @@ import {
   ArrowRightLeftIcon,
   ChevronRightIcon,
   CornerUpLeftIcon,
+  CircleAlertIcon,
+  CircleDashedIcon,
+  ClockIcon,
+  GitMergeIcon,
   GitPullRequestIcon,
+  MessageSquareIcon,
+  Undo2Icon,
   MessagesSquareIcon,
   SquareIcon,
 } from "lucide-react"
-import { CHILD_GROUPS, askWords, childGroup, childStateOf, finLine, landingLine, openAsk, rollupLabel, rollupLine, stoodFor, timeWords, type ChildGroup, type OpenAsk, type Rollup } from "@mako/host/contracts/children"
+import { askWords, childGroup, childStateOf, finLine, landingLine, openAsk, rollupLabel, rollupLine, stoodFor, timeWords, type OpenAsk } from "@mako/host/contracts/children"
 import { FIN_WORD, finsWord } from "@mako/host/contracts/agents"
 import { isLimitAsk } from "@mako/host/contracts/fin-fallback"
+import type { DeliveryPull, FinDelivery } from "@mako/host/contracts/fin-delivery"
 import type { NativeAgent } from "@mako/host/contracts/native-agents"
 import { buildRows, shiverRowKey, waitsOutside, type ShiverRow } from "@/lib/shiver-rows"
 import { FinMark } from "@/components/stage/child-tabs"
@@ -39,8 +46,7 @@ import { NOT_OPENABLE } from "@/components/rail/apex-asks"
 import { RoutedOpenContext } from "@/components/transcript/routed-open"
 import { LiveMark } from "@/components/ui/live-mark"
 import { useTickingText } from "@/components/ui/second-clock"
-import { observeVisibleAnimation } from "@/lib/visible-animation"
-import { useHarnessIdentity, harnessLabel } from "@/lib/harness-label"
+import { useHarnessIdentity } from "@/lib/harness-label"
 import { ASK_TOUCH } from "@/lib/ask-card"
 import { cn } from "@/lib/utils"
 import { finActionOwner, useAcp, useRailAcp } from "@/state/acp-state"
@@ -77,24 +83,7 @@ function ConversationButton({ thread, conversation, title, compact }: { thread: 
   )
 }
 
-const HEADINGS = {
-  needs: "Needs you",
-  working: "Working",
-  queued: "Queued",
-  idle: "Idle",
-  failed: "Failed",
-  done: "Done",
-} satisfies Record<ChildGroup, string>
-
-const BAR_GROUPS: readonly ChildGroup[] = CHILD_GROUPS
-const BAR_TONE = {
-  needs: "bg-attention",
-  working: "bg-muted-foreground",
-  queued: "bg-faint/50",
-  idle: "bg-faint",
-  failed: "bg-negative/80",
-  done: "bg-positive/70",
-} satisfies Record<ChildGroup, string>
+const HEADINGS = { needs: "Needs you", working: "In progress", idle: "Open work" }
 
 /** An Apex's name as its Thread's title, read the same way the Agents panel does. */
 function useApexCardTitle(thread: string | undefined): string {
@@ -109,54 +98,18 @@ function useApexCardTitle(thread: string | undefined): string {
   return listed ?? live ?? "This Thread"
 }
 
-/** The header's thin bar, split by group; the working stretch sweeps while it runs, on the compositor alone. */
-function ShiverBar({
-  counts,
-  className,
-}: {
-  counts: Rollup
-  className?: string
-}) {
-  return (
-    <span
-      aria-hidden
-      className={cn(
-        "shiver-bar flex h-1 gap-0.5 overflow-hidden",
-        className
-      )}
-    >
-      {BAR_GROUPS.filter((group) => counts[group] > 0).map((group) =>
-        group === "working" ? (
-          <span
-            key={group}
-            ref={observeVisibleAnimation}
-            data-group={group}
-            className={cn(BAR_TONE[group], "shiver-bar-working")}
-            style={{ flexGrow: counts[group] }}
-          />
-        ) : (
-          <span
-            key={group}
-            data-group={group}
-            className={BAR_TONE[group]}
-            style={{ flexGrow: counts[group] }}
-          />
-        )
-      )}
-    </span>
-  )
-}
-
 /** A Fin needing the person: its question or command, its options as buttons, the recommended one first and labelled. */
 export const NeedsRow = memo(function NeedsRow({
   agent,
   question,
+  continuation,
   apex,
   apexTitle,
   onOpen,
   compact,
 }: {
   agent: NativeAgent
+  continuation?: boolean
   question?: OpenAsk
   apex?: string
   apexTitle: string
@@ -172,7 +125,7 @@ export const NeedsRow = memo(function NeedsRow({
   const ask = open.ask
   return (
     <div
-      data-shiver-row={agent.child.thread}
+      data-shiver-row={continuation ? undefined : agent.child.thread}
       data-child-group="needs"
       data-fin-ask={ask?.kind}
       data-fin-decision={open.done || undefined}
@@ -180,7 +133,7 @@ export const NeedsRow = memo(function NeedsRow({
       aria-busy={sent ? true : undefined}
       className="bg-[color-mix(in_oklab,var(--attention)_8%,var(--raised))] px-3 py-2.5 shadow-[inset_2px_0_0_var(--attention)]"
     >
-      <div className="flex items-center gap-2">
+      {!continuation && <div className="flex items-center gap-2">
         <FinMark agent={agent} state={state} cut="var(--raised)" />
         <button
           type="button"
@@ -192,17 +145,7 @@ export const NeedsRow = memo(function NeedsRow({
         >
           {agent.title}
         </button>
-        {!compact ? (
-          <span className="shrink-0 text-label text-faint">
-            {harnessLabel(agent.provider)}
-            {agent.model ? (
-              <span className="text-faint/80"> · {agent.model}</span>
-            ) : null}
-          </span>
-        ) : null}
-        <span className="flex-1" />
-        <ShiverElapsed agent={agent} className="text-label text-faint" />
-      </div>
+      </div>}
       <p className="mt-1.5 pl-7 text-ui break-words text-foreground/90">{askWords(open)}</p>
       {apex && ask ? <FinAnswerButtons agent={agent} ask={ask} apexTitle={apexTitle} sent={sent} send={send} hint={!compact} onReview={reviewProposal} className="mt-2 pl-7" /> : null}
     </div>
@@ -234,6 +177,61 @@ export const ShiverElapsed = memo(function ShiverElapsed({
   return <span title={title} data-row-end={end || undefined} className={cn("tabular shrink-0", className)}>{time}</span>
 })
 
+const STAGES = {
+  draft: "Draft", open: "Open", checks: "Checks running", failed: "Checks failed",
+  review: "Needs review", changes: "Changes requested", queued: "In merge queue",
+  requested: "Merge requested", waiting: "Waiting to merge", returned: "Returned for review",
+  changed: "Head changed", unknown: "Status unknown", closed: "Closed", merged: "Merged",
+} satisfies Record<DeliveryPull["stage"], string>
+
+function stageIcon(stage: DeliveryPull["stage"]) {
+  switch (stage) {
+    case "draft": return CircleDashedIcon
+    case "checks": case "waiting": return ClockIcon
+    case "failed": case "changes": case "changed": return CircleAlertIcon
+    case "queued": case "requested": return GitMergeIcon
+    case "returned": return Undo2Icon
+    case "review": return MessageSquareIcon
+    default: return GitPullRequestIcon
+  }
+}
+
+function PullLink({ pull }: { pull: DeliveryPull }) {
+  const Icon = stageIcon(pull.stage)
+  const label = `${pull.repository}#${pull.number} · ${STAGES[pull.stage]}`
+  return (
+    <a href={`https://github.com/${pull.repository}/pull/${pull.number}`} target="_blank" rel="noreferrer noopener"
+      title={label} aria-label={label} className="flex min-h-8 shrink-0 items-center gap-1 px-1.5 text-label text-muted-foreground hover:text-foreground hover:underline pointer-coarse:min-h-11">
+      <Icon aria-hidden className="size-3.5" />#{pull.number}
+    </a>
+  )
+}
+
+function deliveryLine(delivery: FinDelivery) {
+  const first = delivery.pulls[0]
+  return [first && STAGES[first.stage], delivery.actions ? delivery.actions === 1 ? "Open handoff" : `${delivery.actions} open handoffs` : ""].filter(Boolean).join(" · ")
+}
+
+function DeliveryLinks({ delivery, detail = false }: { delivery: FinDelivery; detail?: boolean }) {
+  const [expanded, setExpanded] = useState(false)
+  const [first, ...rest] = delivery.pulls
+  return (
+    <div className={cn("flex shrink-0 flex-col items-end text-label text-muted-foreground", !detail && "max-w-[60%]")}>
+      <div className="flex items-center">
+        {detail && deliveryLine(delivery)}
+        {first && <PullLink pull={first} />}
+        {rest.length > 0 && <button type="button" aria-expanded={expanded} aria-label="More pull requests" onClick={() => setExpanded(!expanded)}
+          className="pressable min-h-8 min-w-8 hover:text-foreground pointer-coarse:min-h-11 pointer-coarse:min-w-11">+{rest.length}</button>}
+      </div>
+      {expanded && rest.map(pull => (
+        <div key={`${pull.repository}#${pull.number}`} className="flex items-center">
+          {STAGES[pull.stage]}<PullLink pull={pull} />
+        </div>
+      ))}
+    </div>
+  )
+}
+
 /** Working, queued, failed or done: one line, its mark, title, current line and time. */
 export const ShiverLineRow = memo(function ShiverLineRow({
   agent,
@@ -260,14 +258,13 @@ export const ShiverLineRow = memo(function ShiverLineRow({
   // "Waiting on acme/app#371 checks · 12m", "Quiet 18m · …": the same string for a whole minute, so the row repaints once a minute.
   const ticking = waiting || quiet
   const waited = useTickingText(ticking, (now) => (ticking ? finLine(state, now) ?? "" : ""))
-  const line = landing ? landingLine(landing) : ticking ? waited : finLine(state)
+  const leadQuestion = openAsk(state)
+  const delivery = agent.child?.delivery
+  const line = leadQuestion ? finLine(state) : delivery ? deliveryLine(delivery) : landing ? landingLine(landing) : ticking ? waited : finLine(state)
   const evidence = state.kind === "queued" ? state.evidence : undefined
-  const lead = openAsk(state)?.on === "lead"
+  const lead = leadQuestion?.on === "lead"
   const moved = finMoved(agent)
   const sharing = agent.child?.sharing
-  // `childState()` keeps a reason for a failed Fin but drops it for one that succeeded (`agents.ts`, not this
-  // card's own), so the glyph only ever has a failure's line to read on real data today.
-  const pr = Boolean(landing) || ((group === "done" || group === "failed") && /\bPR\b/.test(line ?? ""))
   // With actions the fill is the whole row's (`HOVER_ROW`), so it spans them too; alone (the web's, a phone's) the button lights itself.
   const acts = Boolean(conversation && !compact)
   const row = (
@@ -318,7 +315,7 @@ export const ShiverLineRow = memo(function ShiverLineRow({
               </span>
             </span>
           ) : null}
-          {pr ? (
+          {landing && !delivery ? (
             <GitPullRequestIcon className="size-3 shrink-0" aria-hidden />
           ) : null}
           {sharing ? (
@@ -332,7 +329,7 @@ export const ShiverLineRow = memo(function ShiverLineRow({
           </span>
         </span>
       </span>
-      {ticking || landing ? null : (
+      {ticking || landing || delivery ? null : (
         <ShiverElapsed
           agent={agent}
           end={acts && !quiet}
@@ -342,13 +339,15 @@ export const ShiverLineRow = memo(function ShiverLineRow({
     </button>
   )
   const cancel = landing ? <LandCancel agent={agent} conversation={lands} touch={compact} /> : null
-  if (!acts) return cancel ? <div className="flex items-center"><div className="min-w-0 flex-1">{row}</div>{cancel}</div> : row
+  const links = delivery?.pulls.length ? <DeliveryLinks delivery={delivery} /> : null
+  if (!acts) return cancel || links ? <div className="flex items-center"><div className="min-w-0 flex-1">{row}</div>{links}{cancel}</div> : row
   // Opening it is the row; writing to it or stopping it stands inside the row's fill at its end, over its time, under
   // the pointer or focus, and always, in its line, for a quiet Fin.
   return (
     <div data-quiet-row={quiet || undefined} data-flat={openable ? undefined : true} className={cn(HOVER_ROW, "flex items-center")}>
       <div className="min-w-0 flex-1">{row}</div>
-      <FinRowActions agent={agent} conversation={conversation} always={quiet} />
+      {links}
+      <FinRowActions agent={agent} conversation={conversation} menu={Boolean(links) && !quiet} always={quiet || Boolean(links)} />
       {cancel}
     </div>
   )
@@ -357,7 +356,7 @@ export const ShiverLineRow = memo(function ShiverLineRow({
 
 /** The settled Fins, folded: "24 done · 1 idle", which opens their list and closes it again. */
 export function SettledLine({ row, onToggle }: { row: Extract<ShiverRow, { kind: "settled" }>; onToggle: () => void }) {
-  const words = [row.done ? `${row.done} done` : "", row.idle ? `${row.idle} idle` : ""].filter(Boolean).join(" · ")
+  const words = `Finished ${row.done + row.idle}`
   return (
     <button
       type="button"
@@ -479,10 +478,10 @@ function ShiverCardBody({
         <span data-fin-counts={rollupLabel(counts)} className="shrink-0 text-ui font-medium whitespace-nowrap text-foreground">
           {finsWord(counts.total)}
         </span>
-        <span className="min-w-0 flex-1 truncate text-label text-muted-foreground">
+        <span className="sr-only">
           {rollupLine(counts)}
         </span>
-        <ShiverBar counts={counts} className={compact ? "w-14" : "w-24"} />
+        <span className="flex-1" />
         {thread && conversation ? <ConversationButton key={conversation} thread={thread} conversation={conversation} title={apexTitle} compact={compact} /> : null}
         {stoppable ? (
           <button
@@ -549,17 +548,22 @@ function ShiverCardBody({
                     >
                       {HEADINGS[row.group]}
                     </span>
-                    <span className="tabular">{row.count}</span>
                   </h4>
                 ) : row.group === "needs" ? (
-                  <NeedsRow
-                    question={row.question}
-                    agent={row.agent}
-                    apex={conversation}
-                    apexTitle={apexTitle}
-                    onOpen={onOpen}
-                    compact={compact}
-                  />
+                  <>
+                    {row.questions?.map((question, index) => <NeedsRow
+                      continuation={index > 0}
+                      key={question.ask?.id}
+                      question={question}
+                      agent={row.agent}
+                      apex={conversation}
+                      apexTitle={apexTitle}
+                      onOpen={onOpen}
+                      compact={compact}
+                    />)}
+                    {row.agent.child?.delivery && <DeliveryLinks delivery={row.agent.child.delivery} detail />}
+                    {row.agent.child?.landing && <LandCancel agent={row.agent} conversation={conversation} touch={compact} />}
+                  </>
                 ) : (
                   <>
                     <ShiverLineRow

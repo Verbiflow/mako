@@ -1,3 +1,4 @@
+import type { DeliveryPull } from "../contracts/fin-delivery.js"
 import { retirementAdmin } from "./retirement-admin.js"
 import { Protection } from "./done-retirement.js"
 import { inSlices } from "@mako/sessions/slices"
@@ -2112,6 +2113,8 @@ export class ThreadWorktreeService {
     }))
     return this.pullStates.get(key)
   }
+
+  finPull?: (child: string, url: string, head: string | undefined, stage: DeliveryPull["stage"], own: boolean) => void
 
   private readonly pullsChanged: (repoRoot: string) => Promise<void>
   private readonly pullInvalidations = new Map<string, Promise<void>>()
