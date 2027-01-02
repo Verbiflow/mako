@@ -16,9 +16,10 @@ import { after, beforeEach, test } from "node:test"
 import WebSocket, { WebSocketServer } from "ws"
 import { DeviceTrustHost } from "@mako/host/control/device-trust"
 import { DeviceKeys } from "@mako/host/control/device-key"
+import { openPeer } from "../src/web-client/direct-peer"
 import { beginReader } from "../src/web-client/reader-pairing"
-import { newRunnerSigner, KeyEntrySchema, type KeyEntry } from "@mako/protocol/device-trust"
-import { readerOffer, singleReaderJournal, verifiedAnswer } from "@mako/host/contracts/reader-permission"
+import { newBrowserSigner, newRunnerSigner, KeyEntrySchema, type KeyEntry } from "@mako/protocol/device-trust"
+import { desktopAnswer, readerOffer, singleReaderJournal, verifiedAnswer } from "@mako/host/contracts/reader-permission"
 import { ReaderApprovals } from "@mako/host/transport/reader-approvals"
 import { candidateAddress, peerReads, PeerAnswerSchema, type PeerOffer } from "@mako/host/contracts/direct-peer"
 import { hostCallInput } from "@mako/host/contracts/host-operations"
@@ -1989,6 +1990,156 @@ test("reader approval ends with pending revocation, uncertain placement or resta
   assert.equal(await pending, undefined)
 })
 
+test("browser gathering waits for a signed answer and stops on revocation", bounded, async () => {
+  const scope = { runtimeId, thread: randomUUID(), session: randomUUID(), generation: 1, conversation: randomUUID() }
+  const permission = { id: randomUUID(), env: "https://cloud.example.com", account, reader: phone, scope, expiresAt: Date.now() + 60_000 }
+  const browser = await newBrowserSigner()
+  const desktop = await newRunnerSigner()
+  const offer = "m=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\na=fingerprint:sha-256 " + "AA:".repeat(31) + "AA\r\n"
+  const answer = offer + "a=candidate:1 1 udp 1 192.168.1.2 1234 typ host\r\n"
+  const signed = await desktopAnswer(permission, browser, desktop, offer, answer)
+  const original = Object.getOwnPropertyDescriptor(globalThis, "RTCPeerConnection")
+  const location = Object.getOwnPropertyDescriptor(globalThis, "location")
+  const events: string[] = []
+  const revoke = new AbortController()
+  class Peer extends EventTarget {
+    constructor(options: RTCConfiguration) {
+      super()
+      assert.deepEqual(options, { iceServers: [], iceCandidatePoolSize: 0 })
+    }
+    createDataChannel() { return new TestChannel() }
+    async createOffer() { return { type: "offer", sdp: offer } }
+    async setLocalDescription() {
+      events.push("gather")
+      revoke.abort()
+    }
+    async setRemoteDescription() { events.push("remote") }
+    close() { events.push("close") }
+  }
+  try {
+    Object.defineProperty(globalThis, "RTCPeerConnection", { configurable: true, value: Peer })
+    Object.defineProperty(globalThis, "location", { configurable: true, value: { hostname: "example.com" } })
+    const cancelled = new AbortController()
+    await assert.rejects(openPeer({
+      connection: async () => {
+        cancelled.abort()
+        return {
+          deviceId: phone, account: { id: account, name: "Fixture", email: "test@example.com", image: null, entitlements: [] },
+          expiresAt: permission.expiresAt, cloud: permission.env, token: randomUUID(),
+        }
+      },
+      rest: async () => { events.push("signal"); return undefined },
+    }, scope, { browser, desktop, permission, revoked: revoke.signal }, cancelled.signal))
+    assert.deepEqual(events, ["close"])
+    for (const valid of [false, true]) {
+      events.length = 0
+      await assert.rejects(openPeer({
+        connection: async () => ({
+          deviceId: phone, account: { id: account, name: "Fixture", email: "test@example.com", image: null, entitlements: [] },
+          expiresAt: permission.expiresAt, cloud: permission.env, token: randomUUID(),
+        }),
+        rest: async () => {
+          events.push("signal")
+          return valid ? signed : { ...signed, answer: answer.replace("1234", "4321") }
+        },
+      }, scope, { browser, desktop, permission, revoked: revoke.signal }, new AbortController().signal))
+      assert.deepEqual(events, valid ? ["signal", "gather", "close"] : ["signal", "close"])
+    }
+  } finally {
+    if (original) Object.defineProperty(globalThis, "RTCPeerConnection", original)
+    else Reflect.deleteProperty(globalThis, "RTCPeerConnection")
+    if (location) Object.defineProperty(globalThis, "location", location)
+    else Reflect.deleteProperty(globalThis, "location")
+  }
+})
+
+test("a same-IP binding loss withdraws discovery, consent, idle grants, negotiation and live readers", bounded, async () => {
+  const scope = { runtimeId, thread: randomUUID(), session: randomUUID(), generation: 1, conversation: randomUUID() }
+  const browser = await newBrowserSigner()
+  const signer = await newRunnerSigner()
+  const enrollment = randomUUID()
+  const expiresAt = Date.now() + 60_000
+  const pair = { account, desktop: mac, reader: phone, env: cloudUrl.origin, browser, signer, expiresAt, revoked: new AbortController().signal }
+  const placement = { readerPublished: () => true }
+  const offer = "m=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\na=fingerprint:sha-256 " + "AA:".repeat(31) + "AA\r\n"
+  const answer = offer + "a=candidate:1 1 udp 1 127.0.0.1 1234 typ host\r\n"
+  const pending = Promise.withResolvers<void>()
+  const release = Promise.withResolvers<void>()
+  const channels: TestChannel[] = []
+  const bind = () => {
+    const path = new AbortController()
+    const binding = {
+      address: "127.0.0.1", lost: path.signal,
+      createBound: () => {
+        const channel = new TestChannel()
+        channels.push(channel)
+        return {
+          iceGatheringState: "complete", connectionState: "new", localDescription: { sdp: answer },
+          addEventListener() {}, createDataChannel: () => channel, close() {},
+          setRemoteDescription: async () => { pending.resolve(); await release.promise },
+          setLocalDescription: async () => {},
+          createAnswer: async () => ({ type: "answer" as const, sdp: answer }),
+        }
+      },
+    }
+    const readers = host.bindReader(binding, enrollment, placement)
+    assert.ok(readers && host.routes().peer)
+    binding.createBound = () => { throw new Error("the live provider cannot replace this binding") }
+    return {
+      readers,
+      lose() {
+        path.abort()
+        assert.equal(host.routes().peer, undefined)
+        assert.equal(host.bindReader(binding, enrollment, placement), undefined)
+      },
+    }
+  }
+  const approve = async (readers: ReaderApprovals) => {
+    const permission = await readers.approve(pair, scope, async () => true)
+    assert.ok(permission)
+    const reader = { browser, desktop: signer, permission, revoked: pair.revoked }
+    return { reader, request: await readerOffer(reader, offer) }
+  }
+  const first = bind()
+  const shown = Promise.withResolvers<AbortSignal>()
+  const confirmed = Promise.withResolvers<boolean>()
+  const consent = first.readers.approve(pair, scope, async (_permission, signal) => {
+    shown.resolve(signal)
+    return confirmed.promise
+  })
+  const dialog = await shown.promise
+  first.lose()
+  assert.ok(dialog.aborted)
+  confirmed.resolve(true)
+  assert.equal(await consent, undefined)
+  const second = bind()
+  assert.equal(await first.readers.approve(pair, scope, async () => true), undefined)
+  const stale = await approve(second.readers)
+  second.lose()
+  assert.equal(await second.readers.take(account, phone, stale.request), undefined)
+  const third = bind()
+  assert.equal(await host.offer(phone, stale.request, account, expiresAt), null)
+  assert.equal(channels.length, 0)
+  const negotiating = await approve(third.readers)
+  const dialing = host.offer(phone, negotiating.request, account, expiresAt)
+  await pending.promise
+  third.lose()
+  assert.equal(channels[0]?.readyState, "closed")
+  release.resolve()
+  assert.equal(await dialing, null)
+  for (let i = 1; i <= 2; i++) {
+    const active = bind()
+    const { request, reader } = await approve(active.readers)
+    const response = await host.offer(phone, request, account, expiresAt)
+    assert.equal(await verifiedAnswer(reader, offer, response), answer)
+    channels[i]!.events.dispatchEvent(new Event("open"))
+    assert.equal(host.reading().server?.connections, 1)
+    active.lose()
+    assert.equal(channels[i]!.readyState, "closed")
+    assert.equal(host.reading().server?.connections, 0)
+  }
+})
+
 test("peer admission binds account, device, runtime and generation before ICE and on every delivery", bounded, async (t) => {
   t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: Date.now() })
   const scope = { runtimeId, thread: randomUUID(), session: randomUUID(), generation: 1, conversation: randomUUID() }
@@ -2002,9 +2153,12 @@ test("peer admission binds account, device, runtime and generation before ICE an
   const delayed = Promise.withResolvers<void>()
   let holdRead = false
   let holdRemote = false
+  let listening = true
+  let unexpected = false
+  let network = new AbortController()
   const negotiating = Promise.withResolvers<void>()
   const releaseRemote = Promise.withResolvers<void>()
-  const browser = await newRunnerSigner()
+  const browser = await newBrowserSigner()
   const signer = await newRunnerSigner()
   const identity = { env: "test", account, desktop: mac, enrollment: randomUUID() }
   let shared = true
@@ -2026,15 +2180,17 @@ test("peer admission binds account, device, runtime and generation before ICE an
       if (holdRead) await delayed.promise
       return { v: PROTOCOL_VERSION, id: op.id, ok: true }
     },
-    peer: {
-      addresses: () => ["127.0.0.1"],
+    peer: () => ({
+      address: "127.0.0.1",
+      get lost() { return network.signal },
+      listening: () => listening,
       readers,
-      create: () => {
+      createBound: () => {
         channel = new TestChannel()
         created.push(channel)
         return {
           iceGatheringState: "complete", connectionState: "new",
-          localDescription: { sdp: offer + "a=candidate:1 1 udp 1 127.0.0.1 1234 typ host\r\na=candidate:2 1 udp 1 192.168.0.2 7890 typ host\r\n" },
+          localDescription: { sdp: offer + "c=IN IP4 192.168.0.2\r\na=candidate:1 1 udp 1 127.0.0.1 1234 typ host\r\n" + (unexpected ? "a=candidate:2 1 udp 1 192.168.0.2 7890 typ host\r\n" : "") },
           addEventListener() {}, createDataChannel: () => channel, close() {},
           setRemoteDescription: async () => {
             if (holdRemote) {
@@ -2046,7 +2202,7 @@ test("peer admission binds account, device, runtime and generation before ICE an
           createAnswer: async () => ({ type: "answer", sdp: "" }),
         }
       },
-    },
+    }),
   })
   let parsed: string[] = []
   let identical = false
@@ -2113,6 +2269,23 @@ test("peer admission binds account, device, runtime and generation before ICE an
     }
     assert.equal(peerReads(scope, { ...operation, op: "host.live-read", input: hostCallInput([scope.conversation, { kind: "snapshot", via: [] }], true) }), false)
     assert.equal(peerReads(scope, { ...operation, op: "host.live-read", input: hostCallInput([scope.conversation, { kind: "snapshot" }], true) }), true)
+    listening = false
+    assert.equal(await signal(phone, (await issue()).request, account, Date.now() + 60_000), null)
+    assert.equal(created.length, 0, "no peer is created without an active listener on the bound interface")
+    listening = true
+    unexpected = true
+    assert.equal(await signal(phone, (await issue()).request, account, Date.now() + 60_000), null)
+    assert.equal(channel.readyState, "closed", "a candidate on another interface rejects the whole answer")
+    unexpected = false
+    readers.invalidate()
+    const changed = await connectReader()
+    network.abort()
+    assert.equal(changed.readyState, 3, "even a path change retaining the same IP closes the reader")
+    const before = created.length
+    assert.equal(await signal(phone, (await issue()).request, account, Date.now() + 60_000), null)
+    assert.equal(created.length, before)
+    readers.invalidate()
+    network = new AbortController()
     const first = await connectReader()
     first.send(encodeClientFrame({ type: "call", operation }))
     first.send(encodeClientFrame({ type: "call", operation: { ...operation, op: "host.live-prompt", repeatable: true } }))

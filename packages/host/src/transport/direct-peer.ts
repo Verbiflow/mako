@@ -15,22 +15,18 @@ export interface DevicePeer {
   close(): void
 }
 
-/** Provided by a desktop build with a native data channel implementation. No renderer bridge or media APIs. */
+/** The native provider owns a single interface-bound UDP transport, including its route changes.
+ * No wildcard socket, candidate pool, discovery server or fallback transport is admissible here.
+ * It must revoke the binding before the path can change, including a change retaining the same IP. */
 export interface DesktopReader {
-  readers: ReaderApprovals
-  RTCPeerConnection: new (options: { iceServers: never[]; iceCandidatePoolSize: 0 }) => DevicePeer
+  readonly address: string
+  readonly lost: AbortSignal
+  readonly createBound: (this: void) => DevicePeer | undefined
 }
 
-export function desktopPeer({ readers, RTCPeerConnection }: DesktopReader, addresses: () => string[]): PeerAuthority {
-  return { readers, addresses, create: () => new RTCPeerConnection({ iceServers: [], iceCandidatePoolSize: 0 }) }
-}
-
-export interface PeerAuthority {
-  /** Only an explicitly paired reader with a current grant for this exact placement may signal. */
-  readers: ReaderApprovals
-  create(): DevicePeer
-  /** A device discloses only the addresses on which it already offers direct routes. */
-  addresses(): string[]
+export interface PeerAuthority extends DesktopReader {
+  readonly readers: ReaderApprovals
+  listening(): boolean
 }
 
 export type PeerGrant = { scope: PeerScope; expiresAt: number; current(): boolean }
@@ -42,13 +38,18 @@ export async function answerPeer(authority: PeerAuthority, account: string, devi
   if (!received.success) return null
   const { scope, offer } = received.data
   if (/^a=candidate:/im.test(offer) || !dataDescription(offer)) return null
+  const { address, lost } = authority
   const allowed = await authority.readers.take(account, device, received.data)
   if (!allowed || !Number.isFinite(allowed.expiresAt)) return null
   const expiresAt = Math.min(Date.now() + 60_000, sessionExpiry, allowed.expiresAt)
-  const grant = { scope, expiresAt, current: () => !allowed.revoked.aborted && Date.now() < expiresAt && current() && allowed.current() }
+  const grant = { scope, expiresAt, current: () => !lost.aborted && authority.lost === lost && authority.address === address && authority.listening() && !allowed.revoked.aborted && Date.now() < expiresAt && current() && allowed.current() }
   if (!grant.current() || pending.size >= 4) return null
-  if (!authority.addresses().length) return null
-  const peer = authority.create()
+  const peer = authority.createBound()
+  if (!peer) return null
+  if (!grant.current()) {
+    peer.close()
+    return null
+  }
   let channel: OrderedChannel
   try {
     channel = peer.createDataChannel("mako.v1", { negotiated: true, id: 0 })
@@ -60,7 +61,11 @@ export async function answerPeer(authority: PeerAuthority, account: string, devi
   pending.set(socket, device)
   const revoke = () => socket.close()
   allowed.revoked.addEventListener("abort", revoke, { once: true })
-  socket.addEventListener("close", () => allowed.revoked.removeEventListener("abort", revoke))
+  lost.addEventListener("abort", revoke, { once: true })
+  socket.addEventListener("close", () => {
+    lost.removeEventListener("abort", revoke)
+    allowed.revoked.removeEventListener("abort", revoke)
+  })
   const deadline = setTimeout(() => socket.close(), Math.min(10_000, expiresAt - Date.now()))
   deadline.unref()
   const finished = () => {
@@ -77,12 +82,21 @@ export async function answerPeer(authority: PeerAuthority, account: string, devi
     finished()
   })
   try {
+    if (!grant.current()) {
+      socket.close()
+      return null
+    }
     await peer.setRemoteDescription({ type: "offer", sdp: offer })
     if (!grant.current() || !pending.has(socket)) {
       socket.close()
       return null
     }
-    await peer.setLocalDescription(await peer.createAnswer())
+    const local = await peer.createAnswer()
+    if (!grant.current() || !pending.has(socket)) {
+      socket.close()
+      return null
+    }
+    await peer.setLocalDescription(local)
     if (peer.iceGatheringState !== "complete") await new Promise<void>((resolve) => {
       const check = () => {
         if (peer.iceGatheringState === "complete" || socket.readyState === 3) resolve()
@@ -91,13 +105,11 @@ export async function answerPeer(authority: PeerAuthority, account: string, devi
       socket.addEventListener("close", resolve)
       check()
     })
-    const addresses = new Set(authority.addresses())
-    const answer = peer.localDescription?.sdp.split("\r\n").filter((line) => {
-      if (!line.startsWith("a=candidate:")) return true
-      const address = candidateAddress(line)
-      return address !== undefined && addresses.has(address)
-    }).map(line => line.startsWith("c=") ? "c=IN IP4 0.0.0.0" : line).join("\r\n")
-    if (answer && dataDescription(answer) && /^a=candidate:/m.test(answer) && grant.current() && pending.has(socket)) {
+    // An unexpected candidate means the provider did not confine gathering. Never sign a filtered subset.
+    const answer = peer.localDescription?.sdp.replace(/^c=[^\r\n]*/gim, "c=IN IP4 0.0.0.0")
+    const candidates = answer?.split(/\r?\n/).filter(line => /^a=candidate:/i.test(line))
+    if (answer && dataDescription(answer) && candidates?.length && candidates.every(line => candidateAddress(line) === address) &&
+        grant.current() && pending.has(socket)) {
       const response = await allowed.answer(answer)
       if (grant.current() && pending.has(socket)) {
         authenticated = true

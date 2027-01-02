@@ -83,6 +83,18 @@ export interface MlDsa65Key {
   sign(bytes: Uint8Array<ArrayBuffer>, context: Uint8Array<ArrayBuffer>): Promise<Uint8Array<ArrayBuffer>>
 }
 
+/** A tab needs no private key encoding. Let its WebCrypto own the key for its entire lifetime. */
+export async function newWebMlDsa65Key(): Promise<MlDsa65Key> {
+  // Node's WebCrypto typings still treat an unlisted algorithm as a symmetric key.
+  const generate = (): Promise<NodeCrypto.webcrypto.CryptoKeyPair | NodeCrypto.webcrypto.CryptoKey> =>
+    crypto.subtle.generateKey({ name: NAME }, false, ["sign", "verify"])
+  const pair = await generate()
+  if (!("privateKey" in pair) || pair.privateKey.extractable) throw new Error("This browser cannot hold an ML-DSA-65 key.")
+  const spki = new Uint8Array(await crypto.subtle.exportKey("spki", pair.publicKey))
+  if (!isMlDsa65Spki(spki)) throw new Error("This browser cannot export the ML-DSA-65 public key.")
+  return { spki, sign: async (bytes, context) => new Uint8Array(await crypto.subtle.sign(webParams(context), pair.privateKey, bytes)) }
+}
+
 /** An ML-DSA-65 private key from its PKCS #8 (either form: its seed alone, or the seed and the expanded key). */
 export async function mlDsa65Key(pkcs8: Uint8Array<ArrayBuffer>): Promise<MlDsa65Key> {
   // A deferred fallback must open the same key even if the caller later reuses its input buffer.

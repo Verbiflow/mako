@@ -64,7 +64,7 @@ export { DIRECT_FRAME_BYTES }
 const BUFFERED_MOST = 8 * 1024 * 1024
 
 export type DirectServerOptions = {
-  peer?: PeerAuthority
+  peer?(): PeerAuthority | undefined
   runtimeId: string
   /** The account this device is signed in to: a token for any other is refused. */
   account(): string | undefined
@@ -163,7 +163,7 @@ export class DirectServer {
 
   /** A gateway-authenticated browser offers a fresh DTLS fingerprint for this one grant. */
   offer(device: string, request: PeerOffer, account: string, expiresAt: number) {
-    const authority = this.#options.peer
+    const authority = this.#options.peer?.()
     if (!Number.isFinite(expiresAt) || expiresAt <= Date.now()) return null
     const current = () => !this.#closed && this.#options.account() === account && !this.#options.removed(device)
     if (!authority || !account || !current() || request.scope.runtimeId !== this.runtimeId ||
@@ -204,7 +204,7 @@ export class DirectServer {
    * own, rather than when its token runs out. `removed` refuses it from then on.
    */
   revoke(deviceId: string): number {
-    this.#options.peer?.readers.invalidate(deviceId)
+    this.#options.peer?.()?.readers.invalidate(deviceId)
     for (const [socket, device] of this.#pending) if (device === deviceId) socket.close()
     let ended = 0
     for (const connection of this.#connections) {
@@ -219,7 +219,7 @@ export class DirectServer {
   /** Ends every connection, saying why first: their clients go on through the gateway. */
   close(): void {
     this.#closed = true
-    this.#options.peer?.readers.invalidate()
+    this.#options.peer?.()?.readers.invalidate()
     for (const socket of this.#pending.keys()) socket.close()
     clearInterval(this.#sharedCheck)
     for (const connection of this.#connections) this.#end(connection, 1001, "the device stopped its direct route")

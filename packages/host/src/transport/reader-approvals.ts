@@ -15,7 +15,7 @@ export interface ReaderPair {
   revoked: AbortSignal
 }
 
-interface Placement {
+export interface ReaderPlacement {
   readerPublished(scope: PeerScope, enrollment: string): boolean
 }
 
@@ -29,11 +29,12 @@ type Approval = {
 /** Memory only, scoped to one desktop enrollment. Never infer consent from account membership. */
 export class ReaderApprovals {
   readonly #held = new Map<string, Approval>()
-  readonly #placement: Placement
+  readonly #placement: ReaderPlacement
   readonly #identity: { env: string; account: string; desktop: string; enrollment: string }
   #epoch = 0
+  #retired = false
 
-  constructor(identity: { env: string; account: string; desktop: string; enrollment: string }, placement: Placement) {
+  constructor(identity: { env: string; account: string; desktop: string; enrollment: string }, placement: ReaderPlacement) {
     this.#identity = { ...identity }
     this.#placement = placement
   }
@@ -55,6 +56,7 @@ export class ReaderApprovals {
   }
 
   async approve(pair: ReaderPair, scope: PeerScope, confirm: (permission: ReaderPermission, signal: AbortSignal) => Promise<boolean>): Promise<ReaderPermission | undefined> {
+    if (this.#retired) return
     const epoch = this.#epoch
     const { account, env, desktop } = this.#identity
     const placed = PeerScopeSchema.safeParse(scope)
@@ -104,6 +106,12 @@ export class ReaderApprovals {
       expiresAt: permission.expiresAt, revoked: stop.signal, current: () => this.#current(entry),
       answer: (answer: string) => desktopAnswer(permission, pair.browser, pair.signer, request.offer, answer),
     }
+  }
+
+  /** A replaced interface never takes a new approval, including a pairing already in progress. */
+  retire(): void {
+    this.#retired = true
+    this.invalidate()
   }
 
   invalidate(reader?: string): void {
