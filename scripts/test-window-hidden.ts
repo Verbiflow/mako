@@ -4,7 +4,7 @@ import type { LiveBatch } from "@mako/host/contracts/live-conversations"
 import { auditId, auditSnapshot } from "./performance-audit-fixtures"
 
 Object.defineProperty(globalThis, "window", { value: {}, configurable: true })
-const { acpStore, railAcpStore } = await import("../src/state/acp-state")
+const { acpStore, railAcpStore, subscribeAcpView } = await import("../src/state/acp-state")
 const { applyLiveAhead, applyLiveBatch, applyLiveSnapshot } = await import("../src/state/live-recovery")
 const { everyWhileShown, setWindowShown, windowShown } = await import("../src/lib/window-shown")
 const { followWindowShown } = await import("../src/state/window-hidden")
@@ -102,6 +102,37 @@ test("a hidden window takes every batch in and draws none; shown, it holds what 
   assert.equal(unseen.count(), 1, "shown again, it's drawn once")
   unseen.stop()
   assert.deepEqual(settled(), visible, "and holds exactly what the window that was visible throughout holds")
+})
+
+test("hidden text waits for the view, but a mixed batch and a surrounding store batch are heard", () => {
+  let revision = open()
+  setWindowShown(false)
+  applyLiveBatch(text(++revision))
+  const heard: number[] = []
+  const stop = subscribeAcpView(() => heard.push(held().revision ?? 0))
+  try {
+    for (let word = 0; word < WORDS; word++) applyLiveBatch(text(++revision))
+    assert.deepEqual(heard, [])
+    applyLiveBatch({ ...text(++revision), permissions: [{
+      id: "waiting", observationId: "o", sessionId: ID, title: "Run",
+      options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }],
+    }] })
+    assert.equal(held().permission?.id, "waiting")
+    assert.deepEqual(heard, [revision])
+    acpStore.batch(() => {
+      acpStore.set({ activeKey: "elsewhere" })
+      applyLiveBatch(text(++revision))
+    })
+    assert.equal(heard.length, 2)
+    applyLiveBatch(text(++revision))
+    assert.equal(heard.length, 2)
+    setWindowShown(true)
+    assert.equal(heard.length, 3)
+    assert.equal(heard.at(-1), revision)
+  } finally {
+    stop()
+    setWindowShown(true)
+  }
 })
 
 test("a conversation that left the screen while hidden keeps what it drew for when it's opened", () => {

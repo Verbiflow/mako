@@ -1,3 +1,4 @@
+import { onWindowShown, windowShown } from "@/lib/window-shown"
 import type { ProjectDraft } from "./project-draft"
 import type { PendingPrompt } from "@/state/prompt-delivery"
 import type { ComposerTarget } from "@/state/composer-settings"
@@ -238,7 +239,33 @@ acpStore.subscribe(() => {
   }
 })
 
-export const useAcp = createHook(acpStore)
+// A hidden transcript holds its projection still. Keep the same boundary for React's
+// whole-store selectors, while direct subscribers still hear every revision.
+const viewListeners = new Set<() => void>()
+let hiddenText: AcpState["conversations"] | undefined
+let stopWaiting: (() => void) | undefined
+
+function notifyView(): void {
+  stopWaiting?.()
+  stopWaiting = undefined
+  for (const listener of viewListeners) listener()
+}
+
+acpStore.subscribe(() => {
+  const defer = hiddenText === acpStore.get().conversations
+  hiddenText = undefined
+  if (!defer) return notifyView()
+  stopWaiting ??= onWindowShown(shown => {
+    if (shown) notifyView()
+  })
+})
+
+export function subscribeAcpView(listener: () => void): () => void {
+  viewListeners.add(listener)
+  return () => { viewListeners.delete(listener) }
+}
+
+export const useAcp = createHook({ ...acpStore, subscribe: subscribeAcpView })
 
 /**
  * One conversation as its transcript's rows read it: `selector` is given the conversation `key` names and runs when
@@ -857,9 +884,12 @@ function sameStopTarget(previous: LiveAcpConversation, next: LiveAcpConversation
   return next.session.status === "running"
 }
 
+const TEXT_FIELDS = new Set<keyof LiveAcpConversation>(["blocks", "revision", "updatedAt"])
+
 export function replaceAcpConversation(
   key: string,
-  conversation: AcpConversation
+  conversation: AcpConversation,
+  textOnly = false
 ): void {
   const before = acpStore.get().conversations
   const previous = before[key]
@@ -886,7 +916,17 @@ export function replaceAcpConversation(
     if (before === quiet || before === railAcpStore.get().conversations) quiet = conversations
   }
   if (admits) admitting = conversations
-  acpStore.set({ conversations })
+  // A text batch can also carry a permission, a new status or other facts. Only
+  // defer the exact write, never a later notification from a surrounding batch.
+  if (textOnly && !moved && !windowShown() && previous?.kind === "live" && next.kind === "live" &&
+      !fieldsMoved(previous, next, TEXT_FIELDS)) {
+    hiddenText = conversations
+    try {
+      acpStore.set({ conversations })
+    } finally {
+      hiddenText = undefined
+    }
+  } else acpStore.set({ conversations })
 }
 
 function carrySayings(before: Conversations, after: Conversations): void {

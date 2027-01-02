@@ -1187,8 +1187,8 @@ function applyBatch(batch: LiveBatch, heard: HeardLiveBatch, unread: boolean): v
   if (current?.kind !== "live" || batch.revision <= (current.revision ?? 0)) return
   const session = sessionAfter(current.session, batch)
   const blocks = reduceLiveUpdates(current.blocks, batch.updates)
-  const history = current.history ? { ...current.history,
-    blockEnd: batch.blockCount ?? current.history.blockStart + blocks.length } : undefined
+  const blockEnd = batch.blockCount ?? (current.history?.blockStart ?? 0) + blocks.length
+  const history = current.history && current.history.blockEnd !== blockEnd ? { ...current.history, blockEnd } : current.history
   const base = spliced ? spliced.base : batch.base === undefined ? (current.base ?? null) : batch.base
   const baseCoveredBlocks = batch.baseCoveredBlocks ?? current.baseCoveredBlocks
   if (spliced && history && base !== (current.base ?? null)) splicedViews.set(batch.id, history.token)
@@ -1268,7 +1268,7 @@ function applyBatch(batch: LiveBatch, heard: HeardLiveBatch, unread: boolean): v
     ...drawn,
     updatedAt: Date.now(),
     failureSeen: carriedFailureSeen(current, session),
-  })
+  }, batch.updates.length > 0 && batch.updates.every(update => update.kind === "text"))
   // A contiguous update caught the transcript up, even if it landed just after the failed read.
   if (!pending.has(batch.id) && failures.get().byId.get(batch.id)?.transient) restoredLive(batch.id)
   notifyCompletion(current.requests, changedRequests)
